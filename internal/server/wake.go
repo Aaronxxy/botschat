@@ -87,6 +87,7 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 		}
 		woken = append(woken, t.id)
 		w.schedule(t.id, gid, t.reason, seq, hop, commander)
+		s.terminalOfflineNotice(gid, t.id, m.nick)
 	}
 	return woken, notWoken
 }

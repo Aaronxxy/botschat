@@ -324,4 +324,10 @@ ALTER TABLE runs ADD COLUMN cache_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
+`,
+	// 13: v0.6.0. Model and reasoning effort the owner picks on the web page for the agent's runs
+	// (NULL = the listener's local config / the CLI's default).
+	`
+ALTER TABLE principals ADD COLUMN run_model TEXT;
+ALTER TABLE principals ADD COLUMN run_effort TEXT;
 `}

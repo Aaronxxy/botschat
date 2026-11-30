@@ -20,9 +20,9 @@ import (
 	"time"
 
 	"pichat/internal/store"
-	"pichat/internal/webpush"
 	"pichat/internal/tools"
 	"pichat/internal/update"
+	"pichat/internal/webpush"
 )
 
 //go:embed skill.md
@@ -130,7 +130,11 @@ type Server struct {
 	AlarmMinDelay time.Duration
 	loc           *time.Location
 	// PushDelay: a Web Push goes out only if the person hasn't read the message by then (v0.5.0).
-	PushDelay  time.Duration
+	PushDelay time.Duration
+	// watchAt: when each agent's terminal `watch` last long-polled /inbox (v0.6.0, in memory).
+	watchMu    sync.Mutex
+	watchAt    map[string]time.Time
+	started    time.Time
 	pushMu     sync.Mutex
 	vapidKey   *webpush.VAPID
 	pushClient *http.Client
@@ -176,15 +180,17 @@ func New(cfg Config, db *store.DB, assets Assets) *Server {
 	s := &Server{
 		cfg: cfg, db: db, assets: assets, mux: http.NewServeMux(),
 		hub: newHub(), work: newWorking(), rl: newLimiter(), log: slog.Default(),
-		client:       webhookClient(cfg.WebhookAllow),
+		client:        webhookClient(cfg.WebhookAllow),
 		WakeDelay:     2 * time.Second,
 		WebhookRetry:  30 * time.Second,
 		AlarmMinDelay: 10 * time.Minute,
 		PushDelay:     20 * time.Second,
 		pushClient:    webhookClient(nil),
 		loc:           alarmLocation(),
-		hopNotice:    map[string]time.Time{},
-		agentNotice:  map[string]time.Time{},
+		watchAt:       map[string]time.Time{},
+		started:       time.Now(),
+		hopNotice:     map[string]time.Time{},
+		agentNotice:   map[string]time.Time{},
 	}
 	s.wk = newWaker(s)
 	s.upd = cfg.Updater

@@ -219,7 +219,10 @@ func (s *Server) pushTo(user string, p pushPayload) []obj {
 	if err != nil {
 		return nil
 	}
-	type dev struct{ id, label string; sub webpush.Subscription }
+	type dev struct {
+		id, label string
+		sub       webpush.Subscription
+	}
 	var devs []dev
 	for rows.Next() {
 		var d dev

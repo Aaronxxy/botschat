@@ -28,6 +28,8 @@ export interface Member {
   mainSession?: string | null
   /** Listener notice (session used by a terminal process, fork detected), until replaced or dismissed. */
   notice?: string | null
+  /** Terminal mode, but no `watch` is listening in that terminal: @s only queue (v0.6.0). */
+  terminalOffline?: boolean
 }
 
 export interface Working {
@@ -176,6 +178,11 @@ export interface Agent {
   sessions?: { session: string; host?: string | null; startedAt: number }[]
   /** Longest single run before the listener stops it (v0.4.0; default 60). */
   runMaxMinutes?: number
+  /** Model and reasoning effort set on the web page for runs ('' = the machine's default; v0.6.0). */
+  model?: string
+  effort?: string
+  /** Terminal mode with no `watch` listening there (v0.6.0). */
+  terminalOffline?: boolean
 }
 
 export interface AgentRuntime {

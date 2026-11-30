@@ -90,3 +90,18 @@ test('a person @ing the agent must get a reply, an agent may get [SILENT]', () =
   const agent = buildPrompt({ ...base, trigger: { seq: 9, kind: 'text', author: { id: 'a2', kind: 'agent', name: 'cc' } } });
   assert.match(agent, /只输出 \[SILENT\]/);
 });
+
+test('model and effort become each CLI\'s own flags', async () => {
+  const { agentCommand } = await import('./pichat-listen.mjs');
+  const s = { id: 'sess-1', started: true };
+  const claude = agentCommand({ agent: 'claude', model: 'ant-5.5-ops-nexus', effort: 'max' }, 'project', s).args;
+  assert.deepEqual(claude.slice(claude.indexOf('--model'), claude.indexOf('--model') + 2), ['--model', 'ant-5.5-ops-nexus']);
+  assert.deepEqual(claude.slice(claude.indexOf('--effort'), claude.indexOf('--effort') + 2), ['--effort', 'max']);
+  const pi = agentCommand({ agent: 'pi', model: 'anthropic/claude-opus-5-5', effort: 'high' }, 'project', s).args;
+  assert.ok(pi.includes('--thinking') && pi[pi.indexOf('--thinking') + 1] === 'high');
+  const codex = agentCommand({ agent: 'codex', model: 'gpt-6.1-sol', effort: 'max' }, 'project', s).args;
+  assert.ok(codex.includes('model_reasoning_effort="xhigh"'));
+  assert.ok(codex[codex.indexOf('-m') + 1] === 'gpt-6.1-sol');
+  const none = agentCommand({ agent: 'claude' }, 'project', s).args;
+  assert.ok(!none.includes('--effort') && !none.includes('--model'));
+});

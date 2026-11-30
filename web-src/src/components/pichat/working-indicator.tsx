@@ -11,6 +11,8 @@ export interface WorkingAgent {
   startedAt: number
   /** Owner is using the agent's main session in a terminal; wakes wait until it detaches. */
   attached?: boolean
+  /** ...and no `watch` listens in that terminal, so nothing will pick the @ up (v0.6.0). */
+  terminalOffline?: boolean
 }
 
 /** Bottom-of-conversation row: avatar, pixel grid, "CC 正在处理…" and a live timer per running agent. */
@@ -33,7 +35,7 @@ export function WorkingIndicator({ agents, layoutKey }: { agents: WorkingAgent[]
           {a.attached ? (
             <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
               <SquareTerminal className="size-3.5 text-warning" />
-              {a.name} 在终端模式，等终端处理
+              {a.terminalOffline ? `${a.name} 的终端没有在监听，消息已排队` : `${a.name} 在终端模式，等终端处理`}
             </span>
           ) : (
             <LoadingState label={`${a.name} 正在处理…`} startedAt={a.startedAt} />

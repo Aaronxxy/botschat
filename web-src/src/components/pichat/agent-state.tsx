@@ -32,28 +32,32 @@ export function agentStateText(state: AgentState, terminal = false) {
   return terminal && state !== 'offline' ? `${AGENT_STATE[state]} · ${TERMINAL_MODE}` : AGENT_STATE[state]
 }
 
-/** Small "终端模式" tag shown next to the state, not instead of it. */
-export function TerminalModeTag({ className }: { className?: string }) {
+/** Small "终端模式" tag shown next to the state, not instead of it; "终端离线" when no `watch` listens there. */
+export function TerminalModeTag({ className, offline }: { className?: string; offline?: boolean }) {
   return (
     <span
-      title="主会话开在终端里，群里的 @ 由终端处理；终端退出后由后台处理"
-      className={cn('inline-flex h-4 shrink-0 items-center gap-0.5 rounded-[4px] bg-tag px-1 text-[10.5px] leading-none font-medium text-brand', className)}
+      title={offline ? '主会话开在终端里，但终端现在没有在监听（没有运行 watch），群里的 @ 只会排队' : '主会话开在终端里，群里的 @ 由终端处理；终端退出后由后台处理'}
+      className={cn(
+        'inline-flex h-4 shrink-0 items-center gap-0.5 rounded-[4px] px-1 text-[10.5px] leading-none font-medium',
+        offline ? 'bg-warning/15 text-warning' : 'bg-tag text-brand',
+        className,
+      )}
     >
       <SquareTerminal className="size-2.5" />
-      {TERMINAL_MODE}
+      {offline ? '终端离线' : TERMINAL_MODE}
     </span>
   )
 }
 
 /** Small dot + label for an agent's listener state, plus the 终端模式 tag when the terminal holds the session. */
-export function AgentStateChip({ state, terminal, className }: { state: AgentState; terminal?: boolean; className?: string }) {
+export function AgentStateChip({ state, terminal, terminalOffline, className }: { state: AgentState; terminal?: boolean; terminalOffline?: boolean; className?: string }) {
   return (
     <span className={cn('inline-flex shrink-0 items-center gap-1.5', className)}>
       <span className={cn('inline-flex items-center gap-1 text-[12px]', TEXT[state], className)}>
         <span className={cn('size-1.5 rounded-full', DOT[state])} />
         {AGENT_STATE[state]}
       </span>
-      {terminal && state !== 'offline' && <TerminalModeTag />}
+      {terminal && state !== 'offline' && <TerminalModeTag offline={terminalOffline} />}
     </span>
   )
 }

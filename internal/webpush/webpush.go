@@ -144,7 +144,9 @@ type VAPID struct {
 }
 
 // GenerateVAPID makes a new P-256 key.
-func GenerateVAPID() (*ecdsa.PrivateKey, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) }
+func GenerateVAPID() (*ecdsa.PrivateKey, error) {
+	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+}
 
 // ParseVAPID rebuilds a key from its 32-byte private scalar (base64url).
 func ParseVAPID(priv string) (*ecdsa.PrivateKey, error) {

@@ -98,6 +98,11 @@ func (s *Server) inbox(c *ctx) (any, error) {
 		return nil, err
 	}
 	wait = min(wait, 25)
+	// A terminal's `watch` long-polls with its long-lived token; listeners use SSE (v0.6.0).
+	if c.a.isAgent() && c.a.TokenKind == "agent" && wait > 0 {
+		s.sawWatch(c.a.ID)
+		defer s.sawWatch(c.a.ID)
+	}
 	if hasSince && wait > 0 {
 		ch := s.hub.wait(c.a.ID)
 		if !s.relevantSince(c.a, since) {

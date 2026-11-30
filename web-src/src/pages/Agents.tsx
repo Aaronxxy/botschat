@@ -11,6 +11,7 @@ import {
 } from '@/components/motion/dropdown-menu'
 import { Collapsible, CollapsibleContent, CollapsibleIndicator, CollapsibleTrigger } from '@/components/motion/collapsible'
 import { Alert, AlertClose, AlertContent, AlertDescription, AlertIcon } from '@/components/motion/alert'
+import { AgentOverview } from '@/components/agents/overview'
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
 import { useConfirm } from '@/components/pichat/confirm'
@@ -67,6 +68,7 @@ export function Agents() {
         </Button>
       }
     >
+      {agents != null && agents.length > 0 && <AgentOverview />}
       <PairSection />
       {agents == null ? (
         <Skeleton className="h-64 w-full rounded-card" />
@@ -423,7 +425,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || '未知平台'
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes'>>, msg = '已保存') => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort'>>, msg = '已保存') => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -507,7 +509,7 @@ function AgentCard({ a }: { a: Agent }) {
             {a.disabled && <span className="rounded-chip bg-destructive/10 px-1.5 py-px text-[11px] text-destructive">已停用</span>}
           </div>
           <div className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-            <AgentStateChip state={state} terminal={terminal} className="text-[12.5px]" />
+            <AgentStateChip state={state} terminal={terminal} terminalOffline={a.terminalOffline} className="text-[12.5px]" />
             {status && <span>· {status}</span>}
             {state !== 'offline' && a.runtime?.host && <span className="truncate">· {a.runtime.host}</span>}
           </div>
@@ -567,6 +569,7 @@ function AgentCard({ a }: { a: Agent }) {
         {PLATFORM_LIMITS[a.platform ?? ''] && (
           <p className="rounded-control bg-accent/60 px-3 py-2 text-[12.5px] leading-relaxed text-body">{PLATFORM_LIMITS[a.platform ?? '']}</p>
         )}
+        <ModelEffort a={a} onSave={(body) => patch(body, '已保存，下一次运行生效')} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, '已保存单次运行上限')} />
         <Runtime a={a} state={state} />
         <NotesEditor a={a} onSave={(ownerNotes) => patch({ ownerNotes })} />
@@ -612,6 +615,79 @@ function Segmented({
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
+  )
+}
+
+// Common model names per platform, offered as suggestions; any name the gateway knows works.
+const MODEL_HINTS: Record<string, string[]> = {
+  claude_code: ['ant-5.5-ops-nexus', 'opus', 'sonnet', 'fable', 'haiku'],
+  codex: ['gpt-6.1-sol'],
+  pi: ['anthropic/claude-opus-5-5', 'anthropic/claude-sonnet-5-5'],
+}
+const EFFORTS = [
+  { value: 'low', label: '低（low）' },
+  { value: 'medium', label: '中（medium）' },
+  { value: 'high', label: '高（high）' },
+  { value: 'xhigh', label: '很高（xhigh）' },
+  { value: 'max', label: '最高（max）' },
+]
+const DEFAULT = '__default'
+
+/** Model and reasoning effort for this agent's runs (v0.6.0); empty = the machine's own setting. */
+function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string; effort?: string }) => void }) {
+  const [model, setModel] = useState(a.model ?? '')
+  useEffect(() => setModel(a.model ?? ''), [a.model])
+  const hints = MODEL_HINTS[a.platform ?? ''] ?? []
+  const listId = `models-${a.id}`
+  const dirty = model.trim() !== (a.model ?? '')
+  return (
+    <Row
+      label="模型和推理档位"
+      hint="留空就用那台机器上的设置。改完下一次运行生效（需要 listener 0.6.0 以上）。模型名要是那台机器的网关认识的名字；Codex 没有「最高」，会按「很高」运行。"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (dirty) onSave({ model: model.trim() })
+          }}
+        >
+          <Input
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+            list={listId}
+            placeholder="默认模型"
+            aria-label="模型"
+            className="h-8 w-56 font-mono text-[12.5px]"
+            maxLength={100}
+          />
+          <datalist id={listId}>
+            {hints.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+          {dirty && (
+            <Button type="submit" size="sm" variant="outline" className="h-8">
+              保存
+            </Button>
+          )}
+        </form>
+        <Select value={a.effort || DEFAULT} onValueChange={(v) => onSave({ effort: v === DEFAULT ? '' : v })}>
+          <SelectTrigger className="h-8 w-36" aria-label="推理档位">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={DEFAULT}>默认档位</SelectItem>
+            {EFFORTS.map((e) => (
+              <SelectItem key={e.value} value={e.value}>
+                {e.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </Row>
   )
 }
 
@@ -980,7 +1056,7 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
         </Alert>
       )}
       <div className="flex flex-col divide-y divide-border rounded-control border border-border px-3">
-        {kv('状态', <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} className="text-[13px]" />)}
+        {kv('状态', <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} terminalOffline={a.terminalOffline} className="text-[13px]" />)}
         {kv('主机', rt?.host || <span className="text-muted-foreground">未知</span>)}
         {kv('本地名', localName ? <span className="font-mono text-[12.5px]">{localName}</span> : <span className="text-muted-foreground">未知</span>)}
         {kv(

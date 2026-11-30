@@ -1,0 +1,205 @@
+package server
+
+// v0.6.0: terminal-mode liveness, per-agent model and effort chosen on the web page, and the
+// overview (dashboard + today's timeline) of the owner's agents.
+
+import (
+	"database/sql"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// watchGrace: a terminal's `watch` re-polls /inbox every <=25 s while it listens; after this
+// long without a poll nobody is listening in the terminal (and an @ only queues).
+const watchGrace = 90 * time.Second
+
+func (s *Server) sawWatch(id string) {
+	s.watchMu.Lock()
+	s.watchAt[id] = time.Now()
+	s.watchMu.Unlock()
+}
+
+// watching: a `watch` polled recently. Right after a server start nobody has had the chance to
+// re-poll yet, so the first watchGrace counts as listening.
+func (s *Server) watching(id string) bool {
+	if time.Since(s.started) < watchGrace {
+		return true
+	}
+	s.watchMu.Lock()
+	t, ok := s.watchAt[id]
+	s.watchMu.Unlock()
+	return ok && time.Since(t) < watchGrace
+}
+
+// terminalOfflineNotice tells the group once per 30 minutes per agent that an agent in terminal
+// mode has no terminal listening: the @ is queued, not handled.
+func (s *Server) terminalOfflineNotice(gid, agentID, nick string) {
+	var state string
+	s.db.R.QueryRow(`SELECT COALESCE(runtime_state,'') FROM principals WHERE id=?`, agentID).Scan(&state)
+	if s.effectiveState(agentID, state) != "attached" || s.watching(agentID) {
+		return
+	}
+	key := "term|" + gid + "|" + agentID
+	s.hopMu.Lock()
+	last, ok := s.agentNotice[key]
+	if ok && time.Since(last) < agentNoticeEvery {
+		s.hopMu.Unlock()
+		return
+	}
+	s.agentNotice[key] = time.Now()
+	s.hopMu.Unlock()
+	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		return s.systemMessage(tx, after, gid, fmt.Sprintf("%s 在终端模式，但终端现在没有在监听，消息已排队；终端开始监听或关掉终端后才会处理", nick))
+	}); err != nil {
+		s.log.Error("terminal offline notice", "err", err)
+	}
+}
+
+// ---- model and effort (v0.6.0) ----
+
+var (
+	modelRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}$`)
+	effortOK = map[string]bool{"": true, "minimal": true, "low": true, "medium": true, "high": true, "xhigh": true, "max": true}
+)
+
+func (s *Server) setRunModel(id string, model, effort *string) error {
+	if model != nil {
+		m := strings.TrimSpace(*model)
+		if m != "" && !modelRe.MatchString(m) {
+			return badRequest("模型名只能用字母、数字和 . _ : / @ [ ] -，最多 100 个字符")
+		}
+		if _, err := s.db.W.Exec(`UPDATE principals SET run_model=? WHERE id=?`, nullStr(m), id); err != nil {
+			return err
+		}
+	}
+	if effort != nil {
+		e := strings.TrimSpace(*effort)
+		if !effortOK[e] {
+			return badRequest("推理档位只能是 minimal、low、medium、high、xhigh、max，或留空用默认")
+		}
+		if _, err := s.db.W.Exec(`UPDATE principals SET run_effort=? WHERE id=?`, nullStr(e), id); err != nil {
+			return err
+		}
+	}
+	var m, e sql.NullString
+	s.db.R.QueryRow(`SELECT run_model,run_effort FROM principals WHERE id=?`, id).Scan(&m, &e)
+	s.hub.send(id, encodeEvent(0, "config", obj{"runModel": m.String, "runEffort": e.String}))
+	return nil
+}
+
+// ---- overview (v0.6.0) ----
+
+// GET /agents/overview: per agent of mine, what it is doing now and today's runs as timeline
+// segments, plus its open tasks, jobs and alarms.
+func (s *Server) agentsOverview(c *ctx) (any, error) {
+	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM principals WHERE kind='agent' AND owner_id=? AND deleted_at IS NULL ORDER BY created_at`, c.a.ID))
+	if err != nil {
+		return nil, err
+	}
+	nowT := time.Now().In(s.loc)
+	dayStart := time.Date(nowT.Year(), nowT.Month(), nowT.Day(), 0, 0, 0, 0, s.loc).UnixMilli()
+	out := []obj{}
+	for _, id := range ids {
+		var name, platform, state string
+		var model sql.NullString
+		s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),COALESCE(runtime_state,''),run_model FROM principals WHERE id=?`, id).Scan(&name, &platform, &state, &model)
+		eff := s.effectiveState(id, state)
+		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "model": model.String,
+			"terminalOffline": eff == "attached" && !s.watching(id)}
+
+		// Running now: the groups whose working timer is on.
+		working := []obj{}
+		gnames := map[string]string{}
+		gname := func(gid string) string {
+			if n, ok := gnames[gid]; ok {
+				return n
+			}
+			var n, k string
+			s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, gid).Scan(&n, &k)
+			if k == "dm" {
+				n = "私聊"
+			}
+			gnames[gid] = n
+			return n
+		}
+		for _, gid := range s.groupsOf(id) {
+			for _, w := range s.work.list(gid) {
+				if w["agentId"] == id {
+					working = append(working, obj{"groupId": gid, "groupName": gname(gid), "startedAt": w["startedAt"]})
+				}
+			}
+		}
+		a["working"] = working
+
+		// Today's runs: each report ends a run; its start is end - duration (older listeners
+		// report no duration: a short block).
+		runs := []obj{}
+		var lastFail obj
+		var tokens int64
+		rows, err := s.db.R.Query(`SELECT COALESCE(group_id,''),ok,detail,created_at,duration_ms,input_tokens+output_tokens+cache_tokens FROM runs
+			WHERE agent_id=? AND created_at>=? ORDER BY created_at`, id, dayStart)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var gid, detail string
+			var ok int
+			var at, dur, tok int64
+			rows.Scan(&gid, &ok, &detail, &at, &dur, &tok)
+			tokens += tok
+			start := at - dur
+			if dur <= 0 {
+				start = at - 30_000
+			}
+			r := obj{"groupId": gid, "groupName": gname(gid), "ok": ok != 0, "start": max(start, dayStart), "end": at, "detail": truncRunes(detail, 200)}
+			runs = append(runs, r)
+			if ok == 0 {
+				lastFail = r
+			}
+		}
+		rows.Close()
+		a["runs"], a["tokensToday"], a["lastFailure"] = runs, tokens, lastFail
+
+		// Open tasks assigned to it (doing first), background jobs and alarms.
+		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE t.assignee_id=? AND t.status IN ('doing','blocked','todo')`+taskOrder+` LIMIT 6`, id))
+		if err != nil {
+			return nil, err
+		}
+		a["tasks"] = s.tasksJSON(s.db.R, c.a.ID, ts)
+		jobs := []obj{}
+		jr, err := s.db.R.Query(`SELECT id,group_id,label,started_at FROM jobs WHERE agent_id=? AND status='running' ORDER BY started_at`, id)
+		if err != nil {
+			return nil, err
+		}
+		for jr.Next() {
+			var jid, gid, label string
+			var st int64
+			jr.Scan(&jid, &gid, &label, &st)
+			jobs = append(jobs, obj{"id": jid, "groupId": gid, "groupName": gname(gid), "label": label, "startedAt": st})
+		}
+		jr.Close()
+		a["jobs"] = jobs
+		alarms := []obj{}
+		ar, err := s.db.R.Query(`SELECT id,group_id,fire_at,note FROM alarms WHERE agent_id=? ORDER BY fire_at LIMIT 5`, id)
+		if err != nil {
+			return nil, err
+		}
+		for ar.Next() {
+			var aid, gid, note string
+			var at int64
+			ar.Scan(&aid, &gid, &at, &note)
+			alarms = append(alarms, obj{"id": aid, "groupId": gid, "groupName": gname(gid), "fireAt": at, "note": note})
+		}
+		ar.Close()
+		a["alarms"] = alarms
+		out = append(out, a)
+	}
+	return obj{"agents": out, "dayStart": dayStart, "now": now()}, nil
+}
+
+func (s *Server) groupsOf(id string) []string {
+	ids, _ := scanStrings(s.db.R.Query(`SELECT group_id FROM members WHERE principal_id=?`, id))
+	return ids
+}

@@ -44,6 +44,7 @@ func (s *Server) routes() {
 
 	h("POST "+p+"/pairing-codes", human, s.createPairCode)
 	h("GET "+p+"/agents", human, s.listAgents)
+	h("GET "+p+"/agents/overview", human, s.agentsOverview)
 	h("PATCH "+p+"/agents/{id}", human, s.patchAgent)
 	h("DELETE "+p+"/agents/{id}", human, s.deleteAgent)
 	h("POST "+p+"/agents/{id}/reset-token", human, s.resetToken)

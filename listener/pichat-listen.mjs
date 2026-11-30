@@ -549,6 +549,10 @@ class Listener {
     if (disk.main?.id && (disk.main.setAt || 0) > (this.state.main?.setAt || 0)) this.state.main = disk.main;
     writeJSON(path.join(this.dir, 'state.json'), this.state);
   }
+  // config.json plus the model and effort the owner set on the web page (those win when set).
+  runConfig() {
+    return { ...this.config, model: this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
+  }
   call(method, p, body, token = this.token) { return api(this.config.server, token, method, p, body); }
   reloadConfig() { this.config = readJSON(path.join(this.dir, 'config.json'), this.config); this.scope = sessionScope(this.config); }
 
@@ -857,6 +861,8 @@ class Listener {
     if (type === 'hello') {
       this.log('已连接');
       if (data.you?.runMaxMinutes > 0) this.runMaxMs = data.you.runMaxMinutes * 60e3;
+      if (typeof data.you?.runModel === 'string') this.serverModel = data.you.runModel;
+      if (typeof data.you?.runEffort === 'string') this.serverEffort = data.you.runEffort;
       if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle');
       this.pollInbox('hello');
       if (data.listener?.sha256) this.selfUpdateCheck(data.listener);
@@ -874,9 +880,16 @@ class Listener {
     } else if (type === 'deleted') this.shutdown('agent 已被 owner 删除', 0);
     else if (type === 'replaced') this.shutdown('同一 agent 的另一个 listener 已连接，本进程退出', 0);
     else if (type === 'resync') this.pollInbox('resync');
-    else if (type === 'config' && data.runMaxMinutes > 0) {
-      this.runMaxMs = data.runMaxMinutes * 60e3;
-      this.log(`单次运行上限改为 ${data.runMaxMinutes} 分钟（下一次 run 生效）`);
+    else if (type === 'config') {
+      if (data.runMaxMinutes > 0) {
+        this.runMaxMs = data.runMaxMinutes * 60e3;
+        this.log(`单次运行上限改为 ${data.runMaxMinutes} 分钟（下一次 run 生效）`);
+      }
+      if (typeof data.runModel === 'string' || typeof data.runEffort === 'string') {
+        if (typeof data.runModel === 'string') this.serverModel = data.runModel;
+        if (typeof data.runEffort === 'string') this.serverEffort = data.runEffort;
+        this.log(`模型改为 ${this.serverModel || '默认'}，推理档位 ${this.serverEffort || '默认'}（下一次 run 生效）`);
+      }
     }
   }
 
@@ -1087,6 +1100,9 @@ class Listener {
       // Every tier gets the server's read-only tools when the server has them (older servers: none).
       const hasMcp = await this.mcpAvailable();
       if (meRes.runMaxMinutes > 0) this.runMaxMs = meRes.runMaxMinutes * 60e3;
+      // Model and reasoning effort picked on the web page (v0.6.0) win over config.json.
+      if (typeof meRes.runModel === 'string') this.serverModel = meRes.runModel;
+      if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
       const myNick = group.members?.find((m) => m.id === me)?.nick || meRes.displayName || this.config.displayName;
       const ownerId = meRes.ownerId || group.members?.find((m) => m.id === me)?.ownerId;
       const prompt = buildPrompt({ nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.config.agent, askers });
@@ -1094,7 +1110,7 @@ class Listener {
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
-      if (tier === 'restricted' && this.config.agent === 'claude') applyClaudeGateway(env, this.config);
+      if (tier === 'restricted' && this.config.agent === 'claude') applyClaudeGateway(env, this.runConfig());
       for (const k of ['PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
@@ -1130,7 +1146,7 @@ class Listener {
       const secs = Math.round((Date.now() - t0) / 1000);
       let text = normalizeMentions((r.text || '').trim(), group.members || [], { ownerId });
       let detail = `${this.config.agent} ${tier} ${secs}s`;
-      const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, model: this.config.model || '' } : { durationMs: Date.now() - t0 };
+      const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, model: this.runConfig().model } : { durationMs: Date.now() - t0 };
       // Claude's total_cost_usd counts the whole resumed session, not this run: report the change
       // since the last run of the same session, and nothing when there is no earlier total.
       if (this.config.agent === 'claude' && usage.costUsd) {
@@ -1298,7 +1314,7 @@ export default function (pi) {
     let r;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
-      const { cmd, args } = agentCommand(this.config, tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
+      const { cmd, args } = agentCommand(this.runConfig(), tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
       r = await this.spawnAgent(cmd, args, cwd, env, prompt);
       if (this.config.agent === 'codex') {
         // The thread id is only known once Codex has started the session (thread.started).
@@ -1510,6 +1526,8 @@ function codexCommand(config, tier, s, addDirs, mcp) {
   }
   args.push(...codexMcpArgs(mcp));
   if (config.model) args.push('-m', config.model);
+  // Codex calls it model_reasoning_effort; it has no "max" (xhigh is its top level).
+  if (config.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(config.effort === 'max' ? 'xhigh' : config.effort)}`);
   args.push('-');
   return { cmd: BIN.codex, args };
 }
@@ -1554,6 +1572,11 @@ function agentCommand(config, tier, s, addDirs = [], resumeAt, mcp, env = proces
     } else if (mcp) args.push('-e', mcp.file);
   }
   if (config.model) args.push('--model', config.model);
+  // claude --effort low..max; pi --thinking off..max ("minimal" is pi's lowest on).
+  if (config.effort) {
+    if (config.agent === 'claude') args.push('--effort', config.effort === 'minimal' ? 'low' : config.effort);
+    else args.push('--thinking', config.effort);
+  }
   return { cmd: BIN[config.agent === 'claude' ? 'claude' : 'pi'], args };
 }
 
@@ -2397,7 +2420,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { agentCommand, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

@@ -717,6 +717,10 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - 用量：`POST /runs` 新增 `inputTokens, outputTokens, cacheTokens, costUsd, durationMs, model`（服务端截断到合理范围）；`GET /usage?days=1..30&scope=mine|all`（all 只限管理员）返回 total、agents、groups、byDay，日期按 `TZ`（默认 Asia/Shanghai）。listener：Claude 取 result 的 usage，费用用 `total_cost_usd` 相对同一会话上次的差值（它是整个会话的累计值）；Codex 累加 `turn.completed.usage`；pi 累加每条 assistant 消息的 usage。
   - listener 的失败原因（群里的"我这次没能运行：…"和运行记录）区分：模型服务 5xx、429/额度、401/403 鉴权、网络、超时。
 
+- v0.6.0：迁移 13：`principals.run_model`、`run_effort`（NULL = 用机器本地设置）。`PATCH /agents/{id} {model?, effort?}`（model 只能用字母、数字和 `._:/@[]-`，最多 100 字符；effort 是 minimal/low/medium/high/xhigh/max 或空），改动通过 SSE `config {runModel, runEffort}` 推给 listener；agent JSON 返回 `model`、`effort`、`terminalOffline`，`GET /me`（agent）返回 `runModel`、`runEffort`。listener 用网页上的值覆盖 config.json 的 model，并按 CLI 转成 `--effort`（claude）、`--thinking`（pi）、`-c model_reasoning_effort`（codex，max 按 xhigh）。
+  - 终端离线：服务端在内存里记每个 agent 最近一次用长期 token 长轮询 `/inbox`（带 wait）的时间；runtime_state 是 attached 且 90 秒内没有长轮询时，成员 JSON 的 `terminalOffline` 为 true，有人 @ 它时发一条系统消息（每群每 agent 30 分钟一次）。服务端刚启动的 90 秒内一律算在监听。
+  - `GET /agents/overview`（人，只看自己的 agent）：每个 agent 的 state、terminalOffline、正在运行的群（工作计时）、今天的运行（开始 = 上报时间 − durationMs）、今天的 token、最近一次失败、分给它的未完成任务、运行中的后台任务和定时。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

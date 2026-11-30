@@ -147,8 +147,9 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	var dn, platform, intro, tier, notes string
 	var disabled int
 	var lastSeen, runMax sql.NullInt64
-	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min FROM principals WHERE id=?`, id).
-		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax)
+	var runModel, runEffort sql.NullString
+	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort FROM principals WHERE id=?`, id).
+		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort)
 	if err != nil {
 		return nil, notFoundIf(err)
 	}
@@ -185,7 +186,9 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	}
 	return obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
 		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
-		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax)}, nil
+		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
+		"model": runModel.String, "effort": runEffort.String,
+		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id)}, nil
 }
 
 func (s *Server) grants(agentID string) ([]obj, error) {
@@ -229,7 +232,9 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	var req struct {
 		DisplayName, CommanderTier, OwnerNotes *string
 		Disabled                               *bool
-		RunMaxMinutes                          *int `json:"runMaxMinutes"`
+		RunMaxMinutes                          *int    `json:"runMaxMinutes"`
+		Model                                  *string `json:"model"`
+		Effort                                 *string `json:"effort"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -281,6 +286,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 			return nil, err
 		}
 		s.hub.send(id, encodeEvent(0, "config", obj{"runMaxMinutes": runMaxOf(sql.NullInt64{Int64: int64(v), Valid: v != 0})}))
+	}
+	if req.Model != nil || req.Effort != nil {
+		if err := s.setRunModel(id, req.Model, req.Effort); err != nil {
+			return nil, err
+		}
 	}
 	if req.Disabled != nil {
 		if _, err := s.db.W.Exec(`UPDATE principals SET disabled=? WHERE id=?`, b2i(*req.Disabled), id); err != nil {

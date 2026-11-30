@@ -462,7 +462,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                                 working={workingIds.has(m.id)}
                               />
                               <span className="min-w-0 truncate">{memberName(m)}</span>
-                              <AgentStateChip state={agentStateOf(m, workingIds.has(m.id))} terminal={terminalModeOf(m)} className="ml-auto text-[11.5px]" />
+                              <AgentStateChip state={agentStateOf(m, workingIds.has(m.id))} terminal={terminalModeOf(m)} terminalOffline={m.terminalOffline} className="ml-auto text-[11.5px]" />
                             </span>
                           </DropdownMenuItem>
                         ))}
@@ -587,7 +587,7 @@ export function MemberLine({ m, working, stacked, profile }: { m: Member; workin
           </span>
           {m.kind === 'agent' && (
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
-              {state && <AgentStateChip state={state} terminal={terminalModeOf(m)} />}
+              {state && <AgentStateChip state={state} terminal={terminalModeOf(m)} terminalOffline={m.terminalOffline} />}
               {m.ownerName && <span className="min-w-0 truncate">· owner：{m.ownerName}</span>}
               {m.notice && (
                 <Tooltip>

@@ -140,7 +140,7 @@ export function Chat({ gid }: { gid: string }) {
       )
     for (const m of info?.members ?? [])
       if (m.kind === 'agent' && !working[m.id] && agentStateOf(m) === 'attached' && (m.lastReadSeq || 0) < lastSeq && aimedAt(m.id, m.lastReadSeq || 0))
-        rows.push({ id: m.id, name: memberName(m), platform: m.platform, startedAt: 0, attached: true })
+        rows.push({ id: m.id, name: memberName(m), platform: m.platform, startedAt: 0, attached: true, terminalOffline: !!m.terminalOffline })
     return rows
   }, [working, info?.members, info?.kind, lastSeq, chat?.msgs])
   const mentions = useMemo(() => mentionTargets(info?.members ?? [], meId), [info?.members, meId])

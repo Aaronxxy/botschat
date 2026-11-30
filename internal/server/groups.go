@@ -26,8 +26,10 @@ type memberJSON struct {
 	State       string `json:"state,omitempty"`       // agent: offline / idle / running / attached
 	MainSession string `json:"mainSession,omitempty"` // agent: the listener's current main session
 	Notice      string `json:"notice,omitempty"`      // agent: listener runtime notice (external use, fork)
-	LastReadSeq int64  `json:"lastReadSeq"`
-	joinedAt    int64
+	// TerminalOffline: terminal mode, but no `watch` is listening there, so @s only queue (v0.6.0).
+	TerminalOffline bool  `json:"terminalOffline,omitempty"`
+	LastReadSeq     int64 `json:"lastReadSeq"`
+	joinedAt        int64
 }
 
 type groupRow struct {
@@ -63,6 +65,7 @@ func (s *Server) members(q querier, gid string) ([]memberJSON, error) {
 		if m.Kind == "agent" {
 			m.Online = s.hub.online(m.ID)
 			m.State = s.effectiveState(m.ID, state)
+			m.TerminalOffline = m.State == "attached" && !s.watching(m.ID)
 		}
 		out = append(out, m)
 	}
