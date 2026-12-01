@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
-import { Plus, Trash2, X } from 'lucide-react'
+import { Play, Plus, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
@@ -238,12 +240,170 @@ function Helpers({ a }: { a: Agent }) {
   )
 }
 
+interface Schedule {
+  id: string
+  groupId: string
+  groupName: string
+  name: string
+  prompt: string
+  at: string | null
+  everyMin: number | null
+  enabled: boolean
+  nextAt: number
+  lastAt: number | null
+}
+
+const TIDY = {
+  name: '整理记忆',
+  at: '02:00',
+  prompt:
+    '整理你的长期记忆：用 memory_list 看一遍全部记忆，把过时的、重复的、记错的用 memory_forget 删掉；几条说同一件事的，合并成一条新的（memory_write）再删掉旧的；今天新学到的偏好和约定补记下来。做完只回复一句：删了几条、合并了几条、新记了几条。',
+}
+
+/** Recurring tasks the owner sets for the agent (v0.8.2): daily at HH:MM or every N minutes. */
+function Schedules({ a }: { a: Agent }) {
+  const groups = useStore((s) => s.groups).filter((g) => !g.workOf)
+  const [list, setList] = useState<Schedule[] | null>(null)
+  const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string } | null>(null)
+  const load = () => api<{ schedules: Schedule[] }>('GET', `/agents/${a.id}/schedules`).then((r) => setList(r.schedules ?? []), () => setList([]))
+  useEffect(() => {
+    load()
+  }, [a.id])
+  const run = async (f: () => Promise<unknown>, ok: string) => {
+    try {
+      await f()
+      notify(ok)
+      await load()
+      return true
+    } catch (e) {
+      fail(e)
+      return false
+    }
+  }
+  const startNew = (preset?: typeof TIDY) =>
+    setDraft({ name: preset?.name ?? '', prompt: preset?.prompt ?? '', mode: 'at', at: preset?.at ?? '09:00', every: 60, groupId: a.workspaceId || groups[0]?.id || '' })
+  const save = async () => {
+    if (!draft) return
+    const body = { name: draft.name, prompt: draft.prompt, groupId: draft.groupId, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
+    if (await run(() => api('POST', `/agents/${a.id}/schedules`, body), '已添加定时任务')) setDraft(null)
+  }
+  const when = (x: Schedule) => (x.at ? `每天 ${x.at}` : `每 ${x.everyMin! >= 60 ? `${x.everyMin! / 60} 小时` : `${x.everyMin} 分钟`}`)
+  return (
+    <Block label="定时任务" hint="到点时在选定的群里给它发一条任务并叫醒它，相当于你亲自派活。最短间隔 30 分钟。常用：每晚整理记忆。">
+      {list && list.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {list.map((x) => (
+            <li key={x.id} className="flex flex-col gap-1 rounded-control border border-border bg-background px-2.5 py-1.5 text-[13px]">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-foreground">{x.name}</span>
+                <span className="text-muted-foreground">
+                  {when(x)} · 在「{x.groupName}」
+                </span>
+                <span className="ml-auto flex items-center gap-1">
+                  <Button size="icon-sm" variant="ghost" aria-label={`现在运行 ${x.name}`} title="现在运行一次" onClick={() => run(() => api('POST', `/schedules/${x.id}/run`), '已发出，agent 马上会被叫醒')}>
+                    <Play />
+                  </Button>
+                  <Switch checked={x.enabled} onCheckedChange={(on) => run(() => api('PATCH', `/schedules/${x.id}`, { enabled: on }), on ? '已开启' : '已暂停')} aria-label={`开启 ${x.name}`} />
+                  <Button size="icon-sm" variant="ghost" aria-label={`删除 ${x.name}`} onClick={() => run(() => api('DELETE', `/schedules/${x.id}`), '已删除')}>
+                    <Trash2 />
+                  </Button>
+                </span>
+              </div>
+              <p className="line-clamp-2 text-[12px] text-muted-foreground">{x.prompt}</p>
+              <p className="text-[11.5px] text-muted-foreground">
+                {x.enabled ? `下次 ${fmtTime(x.nextAt)}` : '已暂停'}
+                {x.lastAt ? ` · 上次 ${fmtTime(x.lastAt)}` : ''}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!draft ? (
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" variant="outline" className="h-7" onClick={() => startNew()}>
+            <Plus />
+            添加定时任务
+          </Button>
+          {!list?.some((x) => x.name === TIDY.name) && (
+            <Button size="sm" variant="ghost" className="h-7" onClick={() => startNew(TIDY)}>
+              每晚整理记忆
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2 rounded-control border border-border bg-background p-2.5 animate-fade-in">
+          <input
+            value={draft.name}
+            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            maxLength={40}
+            placeholder="名字，例如 整理记忆、早盘检查"
+            aria-label="定时任务名字"
+            className="h-8 rounded-control border border-input bg-card px-2.5 text-[13px] outline-none focus-visible:border-ring"
+          />
+          <Textarea rows={3} maxLength={2000} value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} placeholder="到点时要它做什么，写清楚要求和怎么汇报" className="bg-card text-[13px]" />
+          <div className="flex flex-wrap items-center gap-2 text-[13px]">
+            <Select value={draft.mode} onValueChange={(v) => setDraft({ ...draft, mode: v as 'at' | 'every' })}>
+              <SelectTrigger className="h-8 w-28" aria-label="频率">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="at">每天</SelectItem>
+                <SelectItem value="every">每隔</SelectItem>
+              </SelectContent>
+            </Select>
+            {draft.mode === 'at' ? (
+              <input type="time" value={draft.at} onChange={(e) => setDraft({ ...draft, at: e.target.value })} aria-label="时间" className="h-8 rounded-control border border-input bg-card px-2 text-[13px]" />
+            ) : (
+              <Select value={String(draft.every)} onValueChange={(v) => setDraft({ ...draft, every: Number(v) })}>
+                <SelectTrigger className="h-8 w-28" aria-label="间隔">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {[30, 60, 120, 240, 360, 720].map((m) => (
+                    <SelectItem key={m} value={String(m)}>
+                      {m < 60 ? `${m} 分钟` : `${m / 60} 小时`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+            <span className="text-muted-foreground">在</span>
+            <Select value={draft.groupId} onValueChange={(v) => setDraft({ ...draft, groupId: v })}>
+              <SelectTrigger className="h-8 w-44" aria-label="在哪个群">
+                <SelectValue placeholder="选一个群" />
+              </SelectTrigger>
+              <SelectContent>
+                {a.workspaceId && <SelectItem value={a.workspaceId}>它的工作区</SelectItem>}
+                {groups.map((g) => (
+                  <SelectItem key={g.id} value={g.id}>
+                    {g.kind === 'dm' ? '私聊' : g.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-[11.5px] text-muted-foreground">要选它所在的群；任务消息和它的回复都会出现在那个群。整理记忆这类后台活建议选它的工作区或你和它的私聊。</p>
+          <div className="flex gap-1.5">
+            <Button size="sm" onClick={save} disabled={!draft.name.trim() || !draft.prompt.trim() || !draft.groupId}>
+              保存
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setDraft(null)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
+    </Block>
+  )
+}
+
 /** v0.7.0: soul, memories and helpers in the agent card. */
 export function BotSettings({ a, onSaveSoul }: { a: Agent; onSaveSoul: (soul: string) => Promise<boolean> }) {
   return (
     <>
       <SoulEditor a={a} onSave={onSaveSoul} />
       <Memories a={a} />
+      <Schedules a={a} />
       <Helpers a={a} />
     </>
   )

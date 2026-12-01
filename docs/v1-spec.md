@@ -734,6 +734,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - webhook 唤醒的 payload 新增 `message`（触发消息，按这个 agent 的视角）、`group {id,name,kind}`、`sendUrl`；`POST /agents/{id}/wake/test`（owner，每小时 20 次）发一条 `test:true` 的样例。
   - listener 转交模式：config.forward（shell 命令）。被唤醒时以 `/bin/sh -c` 运行，stdin 是提示词加转交说明，环境里有 PICHAT_GROUP、PICHAT_TRIGGER_SEQ、PICHAT_TIER、PICHAT_NAME、PICHAT_SERVER、PICHAT_HOME（非受限档另有 PICHAT_TOKEN）；120 秒超时；退出码 0 时把 stdout 作为回复发出（可以为空）。
 
+- v0.8.2：迁移 16：`agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at)`。`GET/POST /agents/{id}/schedules`、`PATCH/DELETE /schedules/{id}`、`POST /schedules/{id}/run`（owner）。`at` 是每天 HH:MM（`TZ`，默认 Asia/Shanghai），`everyMin` 30 分钟到 7 天，二选一；agent 必须在所选群里。每 15 秒检查一次，到点发系统消息 `meta {type:'schedule', scheduleId, name, agentId, commander:true}`，给 agent 记 mention 并以指挥者身份唤醒，然后把 next_at 推到下一次（停机期间错过的只补一次）。默认协作规则加了第 6 条（主动汇报）。listener 的可用模型每 10 分钟和每次运行前刷新。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

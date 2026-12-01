@@ -373,4 +373,23 @@ CREATE TABLE group_hooks (
   count INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE INDEX ix_hooks_group ON group_hooks(group_id);
+`,
+	// 16: v0.8.2 recurring schedules the owner sets for an agent (e.g. "every night at 02:00, tidy
+	// your memory"): at_hhmm daily (server time zone) or every_min minutes; each firing posts a
+	// message addressed to the agent in group_id and wakes it as a commander.
+	`
+CREATE TABLE agent_schedules (
+  id TEXT PRIMARY KEY,                 -- sc_...
+  agent_id TEXT NOT NULL REFERENCES principals(id),
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  at_hhmm TEXT,                        -- 'HH:MM' daily
+  every_min INTEGER,                   -- or every N minutes (>= 30)
+  enabled INTEGER NOT NULL DEFAULT 1,
+  next_at INTEGER NOT NULL,
+  last_at INTEGER,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX ix_schedules_next ON agent_schedules(enabled, next_at);
 `}

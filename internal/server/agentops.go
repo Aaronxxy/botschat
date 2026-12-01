@@ -99,6 +99,7 @@ func (s *Server) opsLoop(ctx context.Context) {
 		case <-t.C:
 			s.fireAlarms()
 			s.expireJobs()
+			s.fireSchedules()
 		}
 	}
 }

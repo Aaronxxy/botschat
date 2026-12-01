@@ -194,6 +194,35 @@ function Readers({ readers, className }: { readers: Member[]; className?: string
   )
 }
 
+// v0.8.2: long messages (more than 15 lines or about 900 characters) start folded to a few lines.
+const LONG_LINES = 15
+const LONG_CHARS = 900
+const isLong = (t: string) => t.split('\n').length > LONG_LINES || t.length > LONG_CHARS
+
+function Collapsible({ long, dark, children }: { long: boolean; dark?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  if (!long) return <>{children}</>
+  return (
+    <div className="relative">
+      <div className={cn(!open && 'max-h-[13.5em] overflow-hidden')}>{children}</div>
+      {!open && (
+        <div
+          aria-hidden="true"
+          className={cn('pointer-events-none absolute inset-x-0 bottom-6 h-10 bg-gradient-to-t', dark ? 'from-primary' : 'from-background')}
+        />
+      )}
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={cn('mt-1 text-[12.5px] font-medium hover:underline', dark ? 'text-primary-foreground/80' : 'text-brand')}
+      >
+        {open ? '收起' : '展开全文'}
+      </button>
+    </div>
+  )
+}
+
 export const MessageItem = memo(function MessageItem({
   m,
   grouped,
@@ -299,12 +328,14 @@ export const MessageItem = memo(function MessageItem({
     ) : null
 
   const text = m.text ? (
-    <MarkdownText
-      text={m.text}
-      mentions={mentions}
-      seqRefs={seqRefs}
-      className={cn('msg-text text-[14px]', mine && 'md-on-dark')}
-    />
+    <Collapsible long={isLong(m.text)} dark={mine}>
+      <MarkdownText
+        text={m.text}
+        mentions={mentions}
+        seqRefs={seqRefs}
+        className={cn('msg-text text-[14px]', mine && 'md-on-dark')}
+      />
+    </Collapsible>
   ) : null
   const quote = m.replyTo ? <Quote seq={m.replyTo} quoted={quoted} onJump={onJump} fill={!isAgent} /> : null
   const files = m.files?.length ? <Files files={m.files} align={mine ? 'end' : 'start'} /> : null
