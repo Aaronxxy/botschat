@@ -241,7 +241,8 @@ async function cmdSend({ pos, opt }) {
   const creds = apiCreds(opt);
   await printCall(async () => {
     const res = await api(server, token, 'POST', `/groups/${encodeURIComponent(groupId)}/messages`, body, headers);
-    await endTerminalRun(creds, groupId, true);
+    // --keep: a progress note, the work goes on (v0.8.3); the timer keeps running.
+    if (!opt.keep) await endTerminalRun(creds, groupId, true);
     return res;
   });
 }
@@ -334,8 +335,17 @@ async function cmdWatch({ opt }) {
   // --keep: still working on the last hand-off (e.g. a long task); keep its timer running while listening.
   if (creds.agent && !opt.keep) for (const gid of Object.keys(readJSON(terminalRunsFile(creds.agent), {}))) await endTerminalRun(creds, gid, true);
   const until = opt.timeout && opt.timeout !== true ? Date.now() + Number(opt.timeout) * 1e3 : Infinity;
+  // v0.8.3: while the terminal still works on what it was handed (--keep), keep that timer alive.
+  let lastBeat = 0;
+  const beatTerminal = () => {
+    if (!creds.agent || Date.now() - lastBeat < 4 * 60e3) return;
+    lastBeat = Date.now();
+    for (const [gid, at] of Object.entries(readJSON(terminalRunsFile(creds.agent), {})))
+      api(server, token, 'POST', '/runs/beat', { groupId: gid, activity: '在终端里处理', startedAt: at }, headers).catch(() => {});
+  };
   let cursor;
   for (;;) {
+    beatTerminal();
     let inbox;
     try { inbox = await api(server, token, 'GET', `/inbox${cursor ? `?since=${cursor}&wait=25` : ''}`, undefined, headers); }
     catch (e) {
@@ -351,7 +361,7 @@ async function cmdWatch({ opt }) {
         await startTerminalRun({ server, token, headers, agent: creds.agent }, g.id);
       }
       const name = opt.name && opt.name !== true ? ` --name ${opt.name}` : '';
-      console.log(`\n只有标 [指挥者] 的消息是指令。回复：node ${SELF.path} send <groupId> "..." --reply <seq>${name}；处理完再运行 watch。`);
+      console.log(`\n只有标 [指挥者] 的消息是指令。回复：node ${SELF.path} send <groupId> "..." --reply <seq>${name}（中途汇报加 --keep，计时不会结束）；处理完再运行 watch。`);
       console.log(`约好稍后继续：api POST /alarms '{"groupId":"<groupId>","inMinutes":30,"note":"..."}'${name}（或 "at":"10:30"）；要人拍板：api POST /groups/<groupId>/decisions '{"question":"...","options":["A","B"]}'${name}；长命令：job --label "..." --group <groupId>${name} -- <命令>。`);
       console.log(`要做的事记成群任务：node ${SELF.path} api POST /groups/<groupId>/tasks '{"title":"...","assigneeId":"me","status":"doing","sourceSeq":<seq>}'${name}；做完 api PATCH /tasks/<taskId> '{"status":"done"}'${name}。之后要做的步骤和派给别人的活建成 todo（"status":"todo"，assigneeId 填负责人）。闲聊和一句话回答不用建。`);
       return;
@@ -1154,9 +1164,21 @@ class Listener {
       this.log(`开始 run：群 ${gid} 档位 ${tier} 触发 #${trigger.seq} 目录 ${cwd}${bindDir ? ` 项目目录 ${bindDir}` : ''}${main ? ` 主会话 ${main.id}` : ''}`);
       if (process.env.PICHAT_DEBUG) this.log('prompt:\n' + prompt);
       // Called right before the agent is spawned (after the last external-use check).
+      // v0.8.3 heartbeat: every 5 minutes, and at most every 30 s when the activity changes, so the
+      // group sees the run is alive and what it is doing (the server drops it 15 minutes after the
+      // last beat, instead of 65 minutes after the start).
+      let beatTimer, beatAct = '', beatSent = 0, runStarted = 0;
+      const beat = () => {
+        beatSent = Date.now();
+        this.call('POST', '/runs/beat', { groupId: gid, activity: beatAct, startedAt: runStarted }).catch(() => {});
+      };
       const onStart = (notice) => {
+        runStarted = Date.now();
         this.call('POST', '/runs/start', { groupId: gid }).catch(() => {});
         this.reportRuntime('running', notice);
+        beatTimer = setInterval(beat, 5 * 60e3);
+        beatTimer.unref?.();
+        this.onActivity = (act) => { beatAct = act; if (Date.now() - beatSent > 30e3) beat(); };
       };
       const t0 = Date.now();
       let r, mcp;
@@ -1167,6 +1189,8 @@ class Listener {
           : await this.runWithSession({ gid, tier, cwd, env, prompt, addDirs: bindDir ? [bindDir] : [], onStart, mcp });
         ranSession = r.session || ranSession;
       } finally {
+        clearInterval(beatTimer);
+        this.onActivity = null;
         if (mcp?.file) fs.rmSync(mcp.file, { force: true });
         if (this.free()) this.reportRuntime(this.active > 1 ? 'running' : 'idle');
       }
@@ -1499,11 +1523,14 @@ export default function (pi) {
       resetIdle();
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
+      let lastAct = '';
       child.stdout.on('data', (d) => {
         resetIdle();
         out += d;
         let i;
         while ((i = out.indexOf('\n')) >= 0) { parser.line(out.slice(0, i)); out = out.slice(i + 1); }
+        const act = parser.activity?.() || '';
+        if (act && act !== lastAct) { lastAct = act; this.onActivity?.(act); }
       });
       child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
       child.stdin.on('error', () => {});
@@ -1706,8 +1733,26 @@ function userMcpServers(env, cwd) {
   return { names: [...out], pichat };
 }
 
+// v0.8.3: one short line for what the agent is doing now, from its tool calls (shown in the group).
+function describeTool(name, input = {}) {
+  const n = String(name || '');
+  const base = (f) => (typeof f === 'string' && f ? path.basename(f) : '');
+  const short = (t, k = 60) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, k);
+  const tool = n.replace(/^mcp__pichat__/, '');
+  if (/^(Bash|bash|shell|command_execution|exec)$/i.test(tool)) return `运行：${short(input.command || input.cmd || (Array.isArray(input.argv) ? input.argv.join(' ') : ''))}`;
+  if (/^(Edit|MultiEdit|Write|NotebookEdit|edit|write|apply_patch|file_change)$/i.test(tool)) return `改 ${base(input.file_path || input.path || input.notebook_path) || '文件'}`;
+  if (/^(Read|read)$/i.test(tool)) return `读 ${base(input.file_path || input.path) || '文件'}`;
+  if (/^(Grep|Glob|grep|find|ls)$/i.test(tool)) return `搜索 ${short(input.pattern || input.query || '', 40)}`;
+  if (/^(WebFetch|web_fetch)$/i.test(tool)) return '读网页';
+  if (/^(WebSearch|web_search)$/i.test(tool)) return `搜索网页 ${short(input.query, 40)}`;
+  if (/^(Task|Agent)$/.test(tool)) return `派子 agent：${short(input.description || input.prompt, 40)}`;
+  const named = { delegate: '派活给手下', send_message: '发消息', memory_write: '记忆', memory_list: '看记忆', memory_forget: '删记忆', task_add: '建任务', task_update: '更新任务', wake_me: '设定时', ask_decision: '请人决定', view_attachment: '看附件', search_messages: '搜聊天记录' };
+  if (named[tool]) return named[tool];
+  return `用工具 ${short(tool, 40)}`;
+}
+
 function outputParser(agent) {
-  let last = null, leaf = '';
+  let last = null, leaf = '', activity = '';
   const leaves = [];
   const parse = (l) => { try { return JSON.parse(l); } catch { return null; } };
   // Token usage of the run (v0.5.0), summed over turns; reported with the run, never required.
@@ -1735,9 +1780,11 @@ function outputParser(agent) {
         else if (o.type === 'item.completed' && o.item?.type === 'agent_message' && typeof o.item.text === 'string') { text = o.item.text; hasMsg = true; }
         else if (o.type === 'item.completed' && o.item?.type === 'error') warns.push(String(o.item.message || ''));
         else if (o.type === 'turn.completed' && o.usage) addUsage(o.usage);
+        else if (o.type === 'item.started' && o.item) activity = describeTool(o.item.type === 'mcp_tool_call' ? o.item.tool : o.item.type, { command: o.item.command, path: o.item.changes?.[0]?.path, query: o.item.query });
         else if (o.type === 'turn.failed') failed = String(o.error?.message || 'turn.failed');
         else if (o.type === 'error') failed ||= String(o.message || 'error');
       },
+      activity: () => activity,
       result() {
         const errors = [failed, ...warns].filter(Boolean).join('\n');
         if (failed) return { ok: false, threadId, text, error: `codex 失败：${failed}`, errors, usage };
@@ -1750,7 +1797,15 @@ function outputParser(agent) {
     // leaf: uuid of the last assistant message, where the next run must continue (fork-safe resume).
     // Streamed assistant uuids can be synthetic (…-000000000001) and absent from the session file, so all are
     // kept and claudeLeaf maps them to the uuid the file really contains.
-    line(l) { const o = parse(l); if (o?.type === 'result') last = o; else if (o?.type === 'assistant' && typeof o.uuid === 'string') { leaf = o.uuid; leaves.push(o.uuid); } },
+    line(l) {
+      const o = parse(l);
+      if (o?.type === 'result') last = o;
+      else if (o?.type === 'assistant' && typeof o.uuid === 'string') {
+        leaf = o.uuid; leaves.push(o.uuid);
+        for (const c of o.message?.content || []) if (c?.type === 'tool_use') activity = describeTool(c.name, c.input);
+      }
+    },
+    activity: () => activity,
     result() {
       if (!last) return { ok: false, error: '没有拿到 result', leaf, leaves };
       addUsage(last.usage);
@@ -1759,7 +1814,12 @@ function outputParser(agent) {
     },
   };
   return {
-    line(l) { const o = parse(l); if (o?.type === 'message_end' && o.message?.role === 'assistant') { last = o.message; addUsage(o.message.usage); } },
+    line(l) {
+      const o = parse(l);
+      if (o?.type === 'message_end' && o.message?.role === 'assistant') { last = o.message; addUsage(o.message.usage); }
+      else if (o?.type === 'tool_execution_start') activity = describeTool(o.toolName || o.tool?.name, o.args || o.input || {});
+    },
+    activity: () => activity,
     result() {
       if (!last) return { ok: false, error: '没有拿到 assistant 消息', usage };
       const text = (last.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
@@ -2532,7 +2592,7 @@ const HELP = `pichat listener
   bind --name <名字> <groupId> <目录>  群绑定项目目录（目录写 - 解除）
   config --name <名字> [--dir d] [--max-tier restricted|project|full] [--agent claude|pi|codex] [--model m] [--session-scope agent|group] [--auto-update on|off] [--user-mcp on|off]
   api <METHOD> <path> [json]         用 $PICHAT_TOKEN 或 --name 的 token 调 API
-  send <groupId> "text" [--reply N] [--mention X] [--raw]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称）
+  send <groupId> "text" [--reply N] [--mention X] [--raw] [--attach f] [--keep]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称；--keep 终端模式下是中途汇报，不结束"正在处理"）
   attach --name <名字>               在终端里接管 agent 的主会话（listener 暂停并排队新消息）
   read <groupId> [--limit N]         读未读消息（标为已读），--limit 看最近 N 条
   watch --name <名字> [--timeout S] [--keep]  等到有人 @ / 回复 / 私聊这个 agent，打印这些消息后退出（终端模式用）
@@ -2550,7 +2610,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

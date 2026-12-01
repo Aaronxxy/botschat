@@ -24,7 +24,7 @@ interface OverviewAgent {
   state: AgentState
   model: string
   terminalOffline: boolean
-  working: { groupId: string; groupName: string; startedAt: number }[]
+  working: { groupId: string; groupName: string; startedAt: number; activity?: string | null; activityAt?: number | null }[]
   runs: Run[]
   tokensToday: number
   lastFailure: Run | null
@@ -61,13 +61,17 @@ function Doing({ a, now }: { a: OverviewAgent; now: number }) {
     return <span className="text-muted-foreground">listener 没有连上服务器{last ? `，上次运行 ${fmtTime(last.end)}` : ''}</span>
   }
   if (a.terminalOffline) return <span className="text-warning">终端模式，但终端没有在监听，@ 会排队</span>
-  if (a.working.length)
+  if (a.working.length) {
+    const w = a.working[0]
+    const stale = !!w.activityAt && now - w.activityAt > 10 * 60000
     return (
-      <span className="text-brand">
-        在「{a.working[0].groupName}」处理中 · {mins(now - a.working[0].startedAt)}
+      <span className={stale ? 'text-warning' : 'text-brand'}>
+        在「{w.groupName}」处理中 · {mins(now - w.startedAt)}
         {a.working.length > 1 && `（还有 ${a.working.length - 1} 个群）`}
+        {w.activity && (stale ? ` · ${mins(now - w.activityAt!)}没有新动作，可能卡住了` : ` · ${w.activity}`)}
       </span>
     )
+  }
   if (a.jobs.length) return <span>后台任务「{a.jobs[0].label}」运行中 · {mins(now - a.jobs[0].startedAt)}</span>
   const last = a.runs.at(-1)
   return <span className="text-muted-foreground">空闲{last ? `，上次运行 ${fmtTime(last.end)}` : '，今天还没运行过'}</span>

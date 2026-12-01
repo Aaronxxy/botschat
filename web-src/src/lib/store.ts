@@ -36,6 +36,8 @@ export interface State {
   chats: Record<string, ChatState>
   /** groupId -> agentId -> startedAt (ms). */
   working: Record<string, Record<string, number>>
+  /** Per group and agent: the latest heartbeat details (activity, via a bot), v0.8.3. */
+  workingInfo: Record<string, Record<string, Working>>
   agents: Agent[] | null
   /** A message to scroll to once its chat is open (desktop notification click). */
   focus: { gid: string; seq: number } | null
@@ -65,6 +67,7 @@ const initial = (): State => ({
   info: {},
   chats: {},
   working: {},
+  workingInfo: {},
   agents: null,
   focus: null,
   serverVersion: '',
@@ -149,19 +152,29 @@ export function patchMember(gid: string, pid: string, p: Partial<Member>) {
 
 // ---- working ----
 
-export function setWorking(gid: string, agentId: string, startedAt: number) {
+export function setWorking(gid: string, agentId: string, startedAt: number, info?: Working) {
   setState((s) => {
     const g = { ...s.working[gid] }
-    if (startedAt) g[agentId] = startedAt
-    else delete g[agentId]
-    return { working: { ...s.working, [gid]: g } }
+    const i = { ...s.workingInfo[gid] }
+    if (startedAt) {
+      g[agentId] = startedAt
+      if (info) i[agentId] = info
+    } else {
+      delete g[agentId]
+      delete i[agentId]
+    }
+    return { working: { ...s.working, [gid]: g }, workingInfo: { ...s.workingInfo, [gid]: i } }
   })
 }
 
 function replaceWorking(gid: string, list: Working[] | undefined) {
   const g: Record<string, number> = {}
-  for (const w of list ?? []) g[w.agentId] = w.startedAt
-  setState((s) => ({ working: { ...s.working, [gid]: g } }))
+  const i: Record<string, Working> = {}
+  for (const w of list ?? []) {
+    g[w.agentId] = w.startedAt
+    i[w.agentId] = w
+  }
+  setState((s) => ({ working: { ...s.working, [gid]: g }, workingInfo: { ...s.workingInfo, [gid]: i } }))
 }
 
 /** Agents running anywhere, from the group summaries plus live events. */

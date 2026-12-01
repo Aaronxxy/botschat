@@ -127,7 +127,7 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		for _, gid := range s.groupsOf(id) {
 			for _, w := range s.work.list(gid) {
 				if w["agentId"] == id {
-					working = append(working, obj{"groupId": gid, "groupName": gname(gid), "startedAt": w["startedAt"]})
+					working = append(working, obj{"groupId": gid, "groupName": gname(gid), "startedAt": w["startedAt"], "activity": w["activity"], "activityAt": w["activityAt"]})
 				}
 			}
 		}

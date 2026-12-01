@@ -122,7 +122,7 @@ func (s *Server) groupJSON(q querier, a *actor, gid string) (obj, error) {
 	}
 	rules, rulesDefault := s.groupRules(q, gid)
 	out := obj{"id": g.ID, "kind": g.Kind, "name": name, "topic": g.Topic, "ownerId": g.OwnerID, "lastSeq": g.LastSeq,
-		"myRole": myRole, "members": ms, "working": s.work.list(gid), "createdAt": g.CreatedAt, "openTasks": s.openTaskCount(q, gid),
+		"myRole": myRole, "members": ms, "working": s.workingList(gid), "createdAt": g.CreatedAt, "openTasks": s.openTaskCount(q, gid),
 		"limits": obj{"hopLimit": hop, "unlimitedHops": lim.unlimitedHops, "agentWakesPerHour": lim.wakes,
 			"agentWakesPerAgentHour": lim.perAgent, "default": lim.isDefault()},
 		"rules": rules, "rulesDefault": rulesDefault, "workOf": nullable(s.workspaceBot(q, gid))}
@@ -346,7 +346,7 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 			continue
 		}
 		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq, "workOf": nullable(s.workspaceBot(s.db.R, id)),
-			"unread": unread, "mentionsMe": ment, "working": s.work.ids(id), "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
+			"unread": unread, "mentionsMe": ment, "working": s.workingIDs(id), "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
 	}
 	rows.Close()
 	out := make([]obj, 0, len(list))

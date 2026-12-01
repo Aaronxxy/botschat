@@ -35,6 +35,13 @@ export interface Member {
 export interface Working {
   agentId: string
   startedAt: number
+  /** What it is doing now (from its tool calls, v0.8.3) and since when. */
+  activity?: string | null
+  activityAt?: number | null
+  /** A helper working in a bot's workspace, shown in the bot's group. */
+  name?: string
+  viaBot?: string
+  viaBotId?: string
 }
 
 export interface Group {

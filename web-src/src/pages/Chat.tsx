@@ -52,6 +52,7 @@ export function Chat({ gid }: { gid: string }) {
   const chat = useStore((s) => s.chats[gid])
   const summary = useStore((s) => s.groups.find((g) => g.id === gid))
   const working = useStore((s) => s.working[gid]) ?? EMPTY_WORKING
+  const workingInfo = useStore((s) => s.workingInfo[gid])
   const meId = me?.id ?? ''
 
   const [err, setErr] = useState('')
@@ -122,7 +123,8 @@ export function Chat({ gid }: { gid: string }) {
       .sort((a, b) => a[1] - b[1])
       .map(([id, startedAt]) => {
         const m = info?.members.find((x) => x.id === id)
-        return { id, name: m ? memberName(m) : 'agent', platform: m?.platform, startedAt }
+        const w = workingInfo?.[id]
+        return { id, name: m ? memberName(m) : w?.name || 'agent', platform: m?.platform, startedAt, activity: w?.activity, activityAt: w?.activityAt, viaBot: w?.viaBot }
       })
     // Attached agents with an unread message aimed at them here (@, @all, reply to them, DM):
     // the listener queues that wake until the terminal session ends.
@@ -142,7 +144,7 @@ export function Chat({ gid }: { gid: string }) {
       if (m.kind === 'agent' && !working[m.id] && agentStateOf(m) === 'attached' && (m.lastReadSeq || 0) < lastSeq && aimedAt(m.id, m.lastReadSeq || 0))
         rows.push({ id: m.id, name: memberName(m), platform: m.platform, startedAt: 0, attached: true, terminalOffline: !!m.terminalOffline })
     return rows
-  }, [working, info?.members, info?.kind, lastSeq, chat?.msgs])
+  }, [working, workingInfo, info?.members, info?.kind, lastSeq, chat?.msgs])
   const mentions = useMemo(() => mentionTargets(info?.members ?? [], meId), [info?.members, meId])
 
   // ---- send ----

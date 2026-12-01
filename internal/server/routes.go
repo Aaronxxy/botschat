@@ -76,6 +76,7 @@ func (s *Server) routes() {
 	h("POST "+p+"/run-tokens", agentTok, s.createRunToken)
 	h("DELETE "+p+"/run-tokens", runAny, s.deleteRunToken)
 	h("POST "+p+"/runs/start", agentTok|runAny, s.startRun)
+	h("POST "+p+"/runs/beat", agentTok|runAny, s.beatRun)
 	h("POST "+p+"/runs", agentTok|runAny, s.reportRun)
 	h("DELETE "+p+"/token", anyone, s.deleteToken)
 	h("PUT "+p+"/me/runtime", agentTok, s.putRuntime)

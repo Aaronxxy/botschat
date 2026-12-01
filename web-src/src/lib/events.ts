@@ -63,8 +63,8 @@ export function connectEvents() {
     refreshGroupsSoon()
   })
   on('groups', () => refreshGroupsSoon())
-  on<{ groupId: string; agentId: string; startedAt: number }>('working', ({ groupId, agentId, startedAt }) => {
-    if (groupId && agentId) setWorking(groupId, agentId, startedAt || 0)
+  on<import('./types').Working & { groupId: string }>('working', (w) => {
+    if (w.groupId && w.agentId) setWorking(w.groupId, w.agentId, w.startedAt || 0, w)
   })
   on<AgentEvent>('agent', (e) => {
     if (e.agentId && e.state) applyAgentEvent(e)

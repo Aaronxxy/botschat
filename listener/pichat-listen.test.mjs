@@ -123,3 +123,11 @@ test('bot prompt: soul, memories, helpers and workspace rules', async () => {
   const restricted = botBlocks(bot, { id: 'g_stock' }, 'n1', 'restricted', true).join('\n');
   assert.doesNotMatch(restricted, /delegate|memory_write/);
 });
+
+test('describeTool turns tool calls into a short activity line', async () => {
+  const { describeTool } = await import('./pichat-listen.mjs');
+  assert.equal(describeTool('Bash', { command: 'make build && go test ./...' }), '运行：make build && go test ./...');
+  assert.equal(describeTool('Edit', { file_path: '/a/b/bots.go' }), '改 bots.go');
+  assert.equal(describeTool('mcp__pichat__delegate', {}), '派活给手下');
+  assert.equal(describeTool('command_execution', { command: 'ls' }), '运行：ls');
+});

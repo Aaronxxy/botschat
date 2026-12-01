@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { SquareTerminal } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import LoadingState from '@/components/beautiful/loading-state'
@@ -13,7 +14,15 @@ export interface WorkingAgent {
   attached?: boolean
   /** ...and no `watch` listens in that terminal, so nothing will pick the @ up (v0.6.0). */
   terminalOffline?: boolean
+  /** What it is doing now and since when (v0.8.3 heartbeats). */
+  activity?: string | null
+  activityAt?: number | null
+  /** A helper working for this group's bot in the bot's workspace. */
+  viaBot?: string
 }
+
+// No new activity for this long while "running": probably stuck (or thinking very long).
+const STALE_MS = 10 * 60 * 1000
 
 /** Bottom-of-conversation row: avatar, pixel grid, "CC 正在处理…" and a live timer per running agent. */
 export function WorkingIndicator({ agents, layoutKey }: { agents: WorkingAgent[]; /** Changes when rows above change, so the row slides to its new spot. */ layoutKey?: number }) {
@@ -38,10 +47,28 @@ export function WorkingIndicator({ agents, layoutKey }: { agents: WorkingAgent[]
               {a.terminalOffline ? `${a.name} 的终端没有在监听，消息已排队` : `${a.name} 在终端模式，等终端处理`}
             </span>
           ) : (
-            <LoadingState label={`${a.name} 正在处理…`} startedAt={a.startedAt} />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <LoadingState label={a.viaBot ? `${a.viaBot} 的手下 ${a.name} 正在处理…` : `${a.name} 正在处理…`} startedAt={a.startedAt} />
+              {a.activity && <Activity a={a} />}
+            </div>
           )}
         </motion.div>
       ))}
     </div>
+  )
+}
+
+function Activity({ a }: { a: WorkingAgent }) {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(t)
+  }, [])
+  const stale = !!a.activityAt && now - a.activityAt > STALE_MS
+  const mins = a.activityAt ? Math.round((now - a.activityAt) / 60000) : 0
+  return (
+    <span className={`truncate text-[12px] ${stale ? 'text-warning' : 'text-muted-foreground'}`} title={a.activity ?? ''}>
+      {stale ? `${mins} 分钟没有新动作，可能卡住了 · 最后：${a.activity}` : a.activity}
+    </span>
   )
 }

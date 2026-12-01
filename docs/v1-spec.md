@@ -736,6 +736,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.2：迁移 16：`agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at)`。`GET/POST /agents/{id}/schedules`、`PATCH/DELETE /schedules/{id}`、`POST /schedules/{id}/run`（owner）。`at` 是每天 HH:MM（`TZ`，默认 Asia/Shanghai），`everyMin` 30 分钟到 7 天，二选一；agent 必须在所选群里。每 15 秒检查一次，到点发系统消息 `meta {type:'schedule', scheduleId, name, agentId, commander:true}`，给 agent 记 mention 并以指挥者身份唤醒，然后把 next_at 推到下一次（停机期间错过的只补一次）。默认协作规则加了第 6 条（主动汇报）。listener 的可用模型每 10 分钟和每次运行前刷新。
 
+- v0.8.3：`POST /runs/beat {groupId, activity?, startedAt?}`（agent token 或 run token）：保持工作计时（之后 15 分钟内没有心跳就结束；没有 beat 的旧 listener 仍按 65 分钟），没有计时时按 startedAt 新建，记录 activity（≤120 字）。工作计时 JSON（群的 `working`、SSE `working`）新增 `activity`、`activityAt`；bot 工作区里手下的计时也出现在 bot 所在的其他群，带 `name`、`viaBot`、`viaBotId`，`/groups` 摘要的 `working` 也包含它们。listener 从 Claude 的 tool_use、Codex 的 item.started、pi 的 tool_execution_start 取当前动作；`send --keep` 不结束终端计时，`watch` 每 4 分钟为终端计时发心跳。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布
