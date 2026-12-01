@@ -728,6 +728,12 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - 工作区里 agent 回复 agent 一律叫醒被回复的人（手下的交付叫醒 bot）。
   - `PUT /me/runtime` 新增 `models`（listener 上报，最多 300 个，每个按模型名规则过滤）。
 
+- v0.8.0：迁移 15：`group_hooks(id,group_id,name,token_hash,wake_agent,commander,created_by,created_at,last_at,count)`。
+  - `GET/POST /groups/{id}/hooks`、`PATCH/DELETE /hooks/{id}`（群主/管理员；bot 工作区不行）。POST 返回一次性的 `token` 和完整 `url`。`wakeAgent` 必须是本群 agent；`commander:true` 只有该 agent 的 owner 能设。
+  - `POST /api/v1/hooks/{id}/{token}`（公开，靠 token；常量时间比较；每接入每小时 120 条；正文 ≤256 KB，消息 ≤4000 字）：发一条系统消息 `📥 <名字>：<文字>`，`meta {type:'hook', hookId, hookName, agentId, commander}`，有 wakeAgent 时给它记 mention 并唤醒（commander 按设置）。正文解析：JSON 的 text/message/content/msg（可带 title），title+body，GitHub 的 pull_request/issue/release/workflow_run/check_run，Alertmanager 的 alerts；否则原文。`X-GitHub-Event: ping` 记为测试成功。
+  - webhook 唤醒的 payload 新增 `message`（触发消息，按这个 agent 的视角）、`group {id,name,kind}`、`sendUrl`；`POST /agents/{id}/wake/test`（owner，每小时 20 次）发一条 `test:true` 的样例。
+  - listener 转交模式：config.forward（shell 命令）。被唤醒时以 `/bin/sh -c` 运行，stdin 是提示词加转交说明，环境里有 PICHAT_GROUP、PICHAT_TRIGGER_SEQ、PICHAT_TIER、PICHAT_NAME、PICHAT_SERVER、PICHAT_HOME（非受限档另有 PICHAT_TOKEN）；120 秒超时；退出码 0 时把 stdout 作为回复发出（可以为空）。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

@@ -355,4 +355,22 @@ CREATE TABLE bot_memories (
   updated_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX ix_memories_agent ON bot_memories(agent_id, updated_at);
+`,
+	// 15: v0.8.0 incoming hooks: an external system (GitHub, CI, alerting, a Feishu-style bot) posts
+	// events into a group at /api/v1/hooks/{id}/{token}. A hook may wake one agent of the group;
+	// commander lets that agent act on the event (otherwise it only reads, restricted tier).
+	`
+CREATE TABLE group_hooks (
+  id TEXT PRIMARY KEY,                 -- hk_...
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash BLOB NOT NULL,            -- store.Hash(token); the token is only shown once
+  wake_agent TEXT REFERENCES principals(id),
+  commander INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL REFERENCES principals(id),
+  created_at INTEGER NOT NULL,
+  last_at INTEGER,
+  count INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX ix_hooks_group ON group_hooks(group_id);
 `}

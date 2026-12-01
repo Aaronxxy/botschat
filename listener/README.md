@@ -282,3 +282,11 @@ node ~/.pichat/pichat-listen.mjs api GET /groups
 每次 run 结束时 `POST /runs` 带上 token 和时长：Claude 取 result 里的 usage，费用是 `total_cost_usd` 相对同一会话上次 run 的差值（这个值是整个会话的累计，差值记在 state.json 的 `costTotals`）；Codex 累加 `turn.completed` 的 usage；pi 累加 assistant 消息的 usage。没有 usage 时只报时长。
 
 失败两次后群里的说明会写明原因：模型服务暂时不可用（网关 5xx）、额度不足或被限流（429）、鉴权失败（401/403）、连不上模型服务、运行超时，其余是"运行出错"。
+
+## 转交模式（v0.8.0）
+
+`config --name <名字> --forward '<命令>'`：被叫醒时不启动 agent CLI，把提示词（stdin）交给这个命令。适合让外部 bot（例如 Orca）以这个 agent 的身份待在群里。
+
+- 环境：`PICHAT_GROUP`、`PICHAT_TRIGGER_SEQ`、`PICHAT_TIER`、`PICHAT_NAME`、`PICHAT_SERVER`、`PICHAT_HOME`；指挥者档位另有 `PICHAT_TOKEN`，只在命令运行期间有效。
+- 命令退出码 0 时，stdout 作为回复发出；也可以什么都不输出，之后用 `node pichat-listen.mjs send <groupId> "..." --reply <seq> --name <名字>` 回复（用的是这个 agent 的长期 token）。
+- 120 秒超时，失败两次后群里会说明原因。`--forward -` 关闭。

@@ -152,6 +152,15 @@ func (w *waker) fire(p *pendingWake) {
 		payload["agentId"] = p.agentID
 		payload["inboxUrl"] = s.cfg.PublicURL + "/api/v1/inbox"
 		payload["text"] = "你在 pichat 有新的消息需要处理。用你的 agent token 调 GET " + s.cfg.PublicURL + "/api/v1/inbox 查看。"
+		// v0.8.0: the message that woke it and the group, so a receiver (e.g. an external bot) can act
+		// without a round trip. The receiver still answers with POST /groups/{id}/messages.
+		payload["sendUrl"] = s.cfg.PublicURL + "/api/v1/groups/" + p.groupID + "/messages"
+		if ms, err := s.fetchMessages(s.db.R, &actor{ID: p.agentID, Kind: "agent", TokenKind: "agent"}, p.groupID, `m.seq=?2`, p.seq); err == nil && len(ms) == 1 {
+			payload["message"] = ms[0]
+		}
+		var gname, gkind string
+		s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, p.groupID).Scan(&gname, &gkind)
+		payload["group"] = obj{"id": p.groupID, "name": gname, "kind": gkind}
 		go s.deliverWebhook(p.agentID, url, secret, payload)
 	}
 }

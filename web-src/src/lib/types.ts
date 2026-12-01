@@ -63,6 +63,8 @@ export interface Group {
   rulesDefault?: boolean
   /** Only for agent callers: who can command this agent in the group. */
   commanders?: { id: string; nick: string; kind: 'human' | 'agent' }[]
+  /** A bot's private workspace (v0.7.0): the bot's id. */
+  workOf?: string | null
 }
 
 export interface GroupSummary {

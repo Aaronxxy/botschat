@@ -903,7 +903,7 @@ function Grants({ a }: { a: Agent }) {
 
 const WAKE_HINT: Record<Agent['wake']['kind'], string> = {
   listener: '本机常驻的 pichat-listen 被 @ 时自动唤醒 agent。',
-  webhook: '被 @ 时向这个地址发 POST，请求带签名。',
+  webhook: '被 @ 时向这个地址发 POST（带签名），内容包括触发的消息、群和回复用的地址，外部 bot 收到后用 agent token 调回复地址即可。',
   none: '不主动唤醒，agent 自己定期查看。',
 }
 
@@ -957,6 +957,23 @@ function WakeEditor({ a }: { a: Agent }) {
         {(dirty || kind === 'webhook') && (
           <Button size="sm" variant={dirty ? 'default' : 'outline'} disabled={busy} onClick={save}>
             {kind === 'webhook' && !dirty ? '重新生成密钥' : '保存'}
+          </Button>
+        )}
+        {kind === 'webhook' && !dirty && a.wake?.kind === 'webhook' && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={busy}
+            onClick={async () => {
+              try {
+                const r = await api<{ ok: boolean; error?: string }>('POST', `/agents/${a.id}/wake/test`)
+                notify(r.ok ? '测试唤醒已送达' : `测试失败：${r.error}`, 6000)
+              } catch (e) {
+                fail(e)
+              }
+            }}
+          >
+            发测试
           </Button>
         )}
       </div>

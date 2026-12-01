@@ -11,6 +11,7 @@ import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
 import { RoleBadge } from '@/components/pichat/role-badge'
 import { useConfirm } from '@/components/pichat/confirm'
 import { InviteMembers } from '@/components/pichat/invite-members'
+import { GroupHooks } from '@/components/group/hooks'
 import { Field, Page, Section } from '@/components/pichat/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -124,6 +125,8 @@ export function GroupSettings({ gid }: { gid: string }) {
       )}
 
       {!isDm && info.rules !== undefined && <RulesForm key={`${info.rulesDefault}\n${info.rules}`} info={info} manage={manage} />}
+
+      {!isDm && manage && !info.workOf && <GroupHooks info={info} />}
 
       {!isDm && (
         <Section title="邀请成员">
