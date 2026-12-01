@@ -576,6 +576,30 @@ class Listener {
     if (process.stdout.isTTY) process.stdout.write(line);
   }
 
+  // Replies that couldn't be posted (v0.8.4), sent with the agent's own token once the server is
+  // reachable again; the opKey keeps a repeat from posting twice. Dropped after a day.
+  async flushOutbox() {
+    const box = this.state.outbox || {};
+    if (this.flushing || !Object.keys(box).length) return;
+    this.flushing = true;
+    try {
+      for (const [k, it] of Object.entries(box)) {
+        if (Date.now() - it.at > 864e5) { delete box[k]; continue; }
+        try {
+          await this.call('POST', `/groups/${it.gid}/messages`, it.body);
+          delete box[k];
+          this.log(`补发了群 ${it.gid} 的回复（${k}）`);
+        } catch (e) {
+          if (e.status && e.status < 500 && e.status !== 429) { delete box[k]; this.log(`补发群 ${it.gid} 的回复失败，放弃：${e.message}`); }
+          else break;
+        }
+      }
+    } finally {
+      this.flushing = false;
+      this.saveState();
+    }
+  }
+
   saveState() {
     for (const [k, t] of Object.entries(this.state.retries)) if (Date.now() - t > 864e5) delete this.state.retries[k];
     // Never overwrite a main session that `attach` recorded more recently.
@@ -748,6 +772,8 @@ class Listener {
     if (!t || this.updating || this.stopping) return;
     // Idle: no job running, no attach, no terminal process using the main session.
     if (this.active || this.attachLive() || this.extTimer) return;
+    // Never restart with a reply still waiting to be posted (v0.8.4): post it first.
+    if (Object.keys(this.state.outbox || {}).length) { this.flushOutbox(); return; }
     const wait = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY - Date.now();
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
@@ -816,6 +842,8 @@ class Listener {
     writeJSON(path.join(this.dir, 'listener.json'), { ...procId(process.pid), protocol: LISTENER_PROTOCOL, startedAt: Date.now() });
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => this.shutdown(`收到 ${sig}`, 0));
     setInterval(() => this.pollInbox('定时'), INBOX_EVERY).unref();
+    setInterval(() => this.flushOutbox(), 60e3).unref();
+    this.flushOutbox();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
     const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
       if (m.length && JSON.stringify(m) !== JSON.stringify(this.models)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
@@ -903,6 +931,7 @@ class Listener {
     try { data = JSON.parse(raw); } catch {}
     if (type === 'hello') {
       this.log('已连接');
+      this.flushOutbox();
       if (data.you?.runMaxMinutes > 0) this.runMaxMs = data.you.runMaxMinutes * 60e3;
       if (typeof data.you?.runModel === 'string') this.serverModel = data.you.runModel;
       if (typeof data.you?.runEffort === 'string') this.serverEffort = data.you.runEffort;
@@ -1234,16 +1263,26 @@ class Listener {
       if (r.ok && text) {
         const cps = Array.from(text);
         if (cps.length > MAX_TEXT) text = cps.slice(0, MAX_TEXT - 20).join('') + '\n…（回答过长，已截断）';
-        try {
-          await this.call('POST', `/groups/${gid}/messages`, {
-            text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `${wake?.wakeId || 'job'}:${lastSeq}`, ignoreNew: true,
-          }, await freshToken(tier));
-          detail += ' 已回复';
-        } catch (e) {
-          // The server's silent check (400 'silent'): the reply was a silent marker, not a failure.
-          if (e.data?.error?.code === 'silent') { this.log(`群 ${gid} 服务端判定为静默标记，不发送`); detail += ' 无回复'; }
-          else Object.assign(r, { ok: false, error: `发送回复失败：${e.message}` });
+        const body = { text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `${wake?.wakeId || 'job'}:${lastSeq}`, ignoreNew: true };
+        // v0.8.4: a network blip must not lose a finished reply. Retry in place (the opKey makes a
+        // repeat a no-op on the server); if the server stays unreachable, keep the reply in
+        // state.json and post it later instead of re-running the whole job.
+        let sent = false, lastErr;
+        for (const wait of [0, 2e3, 5e3, 15e3]) {
+          if (wait) await new Promise((res) => setTimeout(res, wait));
+          try { await this.call('POST', `/groups/${gid}/messages`, body, await freshToken(tier)); sent = true; break; }
+          catch (e) { lastErr = e; if (e.status && e.status < 500 && e.status !== 429) break; }
         }
+        if (sent) detail += ' 已回复';
+        else if (lastErr?.data?.error?.code === 'silent') { this.log(`群 ${gid} 服务端判定为静默标记，不发送`); detail += ' 无回复'; }
+        // A restricted run's reply must never be re-posted with the agent's own token (that token
+        // carries command authority the run didn't have): only commander tiers go to the outbox.
+        else if (!lastErr?.status && tier !== 'restricted') {
+          (this.state.outbox ||= {})[body.opKey] = { gid, body, at: Date.now() };
+          this.saveState();
+          this.log(`群 ${gid} 回复暂时发不出去（${lastErr?.message}），已存起来，连上后补发`);
+          detail += ' 回复待补发';
+        } else Object.assign(r, { ok: false, error: `发送回复失败：${lastErr?.message}` });
       } else if (r.ok) detail += ' 无回复';
       if (r.ok) {
         const g = this.groups.get(gid);
