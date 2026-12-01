@@ -134,11 +134,21 @@ export function MentionPill({ kind, children }: { kind: MentionKind; children: R
   )
 }
 
-const ExternalLink = ({ href, children }: ComponentProps<'a'>) => (
-  <a href={href} target="_blank" rel="noopener noreferrer nofollow">
-    {children}
-  </a>
-)
+// A path on some agent's machine ("/home/…/report.md", "~/x", "file://…"): agents often link their
+// local files, which the browser would open on this site and get a 404. Shown as text instead.
+const LOCAL_PATH = /^(?:file:|~\/|\/(?!api\/v1\/files\/|static\/|#))/i
+
+const ExternalLink = ({ href, children }: ComponentProps<'a'>) =>
+  href && LOCAL_PATH.test(href) ? (
+    <span title={`这是 agent 那台机器上的文件，网页上打不开：${href}`} className="rounded-[4px] bg-accent px-1 text-[0.92em]">
+      {children}
+      <span className="ml-1 text-[0.85em] text-muted-foreground">（本机文件）</span>
+    </span>
+  ) : (
+    <a href={href} target="_blank" rel="noopener noreferrer nofollow">
+      {children}
+    </a>
+  )
 
 const components = {
   a: ({ node: _node, ...p }) => <ExternalLink {...p} />,

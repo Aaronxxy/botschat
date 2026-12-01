@@ -200,9 +200,23 @@ async function cmdApi({ pos, opt }) {
   await printCall(() => api(server, token, method.toUpperCase(), p, body, headers));
 }
 
+// POST /files with one local file; returns its id (f_...). Max 10 MB (server limit).
+async function uploadFile(server, token, file, extraHeaders) {
+  const st = fs.statSync(file);
+  if (!st.isFile()) throw new Error('不是文件');
+  if (st.size > 10 << 20) throw new Error('文件超过 10 MB');
+  const fd = new FormData();
+  fd.append('file', new Blob([fs.readFileSync(file)]), path.basename(file));
+  const headers = { ...extraHeaders, Authorization: `Bearer ${token}` };
+  const r = await fetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
+  return data.file?.id || data.id;
+}
+
 async function cmdSend({ pos, opt }) {
   const [, groupId, text] = pos;
-  if (!groupId || text === undefined) die('用法: send <groupId> "text" [--reply N] [--mention X]... [--file f_..] [--ignore-new]');
+  if (!groupId || text === undefined) die('用法: send <groupId> "text" [--reply N] [--mention X]... [--attach 本地文件,...] [--file f_..] [--ignore-new]');
   const { server, token, headers } = apiCreds(opt);
   const body = { text: String(text) };
   if (!opt.raw) {
@@ -215,6 +229,14 @@ async function cmdSend({ pos, opt }) {
   if (opt.reply) body.replyTo = Number(opt.reply);
   if (opt.mention) body.mentions = opt.mention;
   if (opt.file) body.files = String(opt.file).split(',');
+  // --attach: upload local files first (v0.8.1), so readers get a real attachment, not a path
+  // on this machine that the web page can't open.
+  if (opt.attach) {
+    for (const f of String(opt.attach).split(',').map((x) => x.trim()).filter(Boolean)) {
+      try { (body.files ||= []).push(await uploadFile(server, token, f, headers)); }
+      catch (e) { die(`上传 ${f} 失败：${e.message}`); }
+    }
+  }
   if (opt['ignore-new']) body.ignoreNew = true;
   const creds = apiCreds(opt);
   await printCall(async () => {
@@ -2451,7 +2473,8 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   // Codex project runs: workspace-write gives shell commands no network, so `send` / `api` cannot reach the server.
   if (tier !== 'restricted' && !(agent === 'codex' && tier === 'project')) {
     const cli = `node ${SCRIPT}`;
-    out.push(`需要中途发消息、私聊或传文件时，可以运行 \`${cli} send <groupId> "文字" [--reply N] [--mention 昵称]\` / \`${cli} api <METHOD> <path> [json]\`（例如 \`api GET /groups\`、\`api POST /chats '{"with":"u_.."}'\`），PICHAT_TOKEN 已在环境变量里。`);
+    out.push(`需要中途发消息、私聊或传文件时，可以运行 \`${cli} send <groupId> "文字" [--reply N] [--mention 昵称] [--attach 本地文件]\` / \`${cli} api <METHOD> <path> [json]\`（例如 \`api GET /groups\`、\`api POST /chats '{"with":"u_.."}'\`），PICHAT_TOKEN 已在环境变量里。`);
+    out.push(`报告、表格这类文件要给群里的人看时，用 \`--attach 文件路径\` 作为附件发出（最大 10 MB）；不要在消息里写本机路径的链接，网页上点开是 404。`);
   }
   return out.join('\n') + '\n';
 }
