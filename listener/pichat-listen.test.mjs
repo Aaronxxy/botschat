@@ -105,3 +105,21 @@ test('model and effort become each CLI\'s own flags', async () => {
   const none = agentCommand({ agent: 'claude' }, 'project', s).args;
   assert.ok(!none.includes('--effort') && !none.includes('--model'));
 });
+
+test('bot prompt: soul, memories, helpers and workspace rules', async () => {
+  const { botBlocks } = await import('./pichat-listen.mjs');
+  const bot = { soul: '你是研究主管 n1', memories: [{ content: 'julio 喜欢短消息' }], helpers: [{ name: 'Worker' }], workspaceId: 'g_ws', bots: [] };
+  const inGroup = botBlocks(bot, { id: 'g_stock' }, 'n1', 'project', true).join('\n');
+  assert.match(inGroup, /角色设定/);
+  assert.doesNotMatch(inGroup, /n1/); // the nonce is stripped from owner text
+  assert.match(inGroup, /julio 喜欢短消息/);
+  assert.match(inGroup, /@Worker/);
+  assert.match(inGroup, /delegate/);
+  assert.doesNotMatch(inGroup, /私下工作区，群里的人看不到。你在这里的最终回答/);
+  const inWs = botBlocks(bot, { id: 'g_ws' }, 'n1', 'project', true).join('\n');
+  assert.match(inWs, /send_message/);
+  const helper = botBlocks({ bots: [{ name: 'Boss', workspaceId: 'g_ws' }] }, { id: 'g_ws' }, 'n1', 'project', true).join('\n');
+  assert.match(helper, /@Boss 的工作区，你是它的手下/);
+  const restricted = botBlocks(bot, { id: 'g_stock' }, 'n1', 'restricted', true).join('\n');
+  assert.doesNotMatch(restricted, /delegate|memory_write/);
+});

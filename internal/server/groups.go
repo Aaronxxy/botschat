@@ -125,7 +125,7 @@ func (s *Server) groupJSON(q querier, a *actor, gid string) (obj, error) {
 		"myRole": myRole, "members": ms, "working": s.work.list(gid), "createdAt": g.CreatedAt, "openTasks": s.openTaskCount(q, gid),
 		"limits": obj{"hopLimit": hop, "unlimitedHops": lim.unlimitedHops, "agentWakesPerHour": lim.wakes,
 			"agentWakesPerAgentHour": lim.perAgent, "default": lim.isDefault()},
-		"rules": rules, "rulesDefault": rulesDefault}
+		"rules": rules, "rulesDefault": rulesDefault, "workOf": nullable(s.workspaceBot(q, gid))}
 	if a.isAgent() {
 		out["commanders"] = s.commanders(q, a, gid, ms)
 	}
@@ -344,7 +344,7 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 		if !c.a.canGroup(id) {
 			continue
 		}
-		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq,
+		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq, "workOf": nullable(s.workspaceBot(s.db.R, id)),
 			"unread": unread, "mentionsMe": ment, "working": s.work.ids(id), "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
 	}
 	rows.Close()

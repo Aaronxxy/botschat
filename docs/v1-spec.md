@@ -721,6 +721,13 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - 终端离线：服务端在内存里记每个 agent 最近一次用长期 token 长轮询 `/inbox`（带 wait）的时间；runtime_state 是 attached 且 90 秒内没有长轮询时，成员 JSON 的 `terminalOffline` 为 true，有人 @ 它时发一条系统消息（每群每 agent 30 分钟一次）。服务端刚启动的 90 秒内一律算在监听。
   - `GET /agents/overview`（人，只看自己的 agent）：每个 agent 的 state、terminalOffline、正在运行的群（工作计时）、今天的运行（开始 = 上报时间 − durationMs）、今天的 token、最近一次失败、分给它的未完成任务、运行中的后台任务和定时。
 
+- v0.7.0：迁移 14：`principals.soul`、`principals.runtime_models`（JSON 数组）、`groups.work_of`（bot 的工作区，唯一），新表 `bot_helpers(bot_id,helper_id)`、`bot_memories(id,agent_id,content,source agent|owner,…)`。
+  - `PATCH /agents/{id} {soul}`（≤4000 字）；`PUT /agents/{id}/helpers {helperIds}`（必须是 owner 自己的 agent，不能是自己，不能互为手下，最多 10 个）：第一次设时建工作区（owner + bot，hop_limit = -1），手下加入工作区，并在工作区里互相授权（bot 指挥手下、手下指挥 bot，都只限这个群）；去掉的手下离开工作区、撤掉授权。agent JSON 新增 `soul`、`helpers`、`bots`（它是谁的手下）、`workspaceId`、`models`；`GET /me`（agent）新增 `soul`、最近 50 条 `memories`、`helpers`、`workspaceId`、`bots`。群 JSON 和 `/groups` 摘要新增 `workOf`。
+  - 记忆：`GET/POST /agents/{id}/memories`（owner），`PATCH/DELETE /memories/{id}`（owner，或 agent 自己的非受限运行）；每个 agent 最多 200 条，每条 ≤1000 字。
+  - MCP 新工具（受限运行看不到）：`memory_write {content}`、`memory_list {query?}`、`memory_forget {memoryId}`、`delegate {helper, task, sourceSeq?}`（以 bot 名义在工作区发 @ 手下的消息，带来源群和 #序号，并建分给手下的 todo 任务）、`send_message {groupId, text, replyTo?}`（在 agent 所在的群发消息）。
+  - 工作区里 agent 回复 agent 一律叫醒被回复的人（手下的交付叫醒 bot）。
+  - `PUT /me/runtime` 新增 `models`（listener 上报，最多 300 个，每个按模型名规则过滤）。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

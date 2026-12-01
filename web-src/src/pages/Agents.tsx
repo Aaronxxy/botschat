@@ -11,6 +11,7 @@ import {
 } from '@/components/motion/dropdown-menu'
 import { Collapsible, CollapsibleContent, CollapsibleIndicator, CollapsibleTrigger } from '@/components/motion/collapsible'
 import { Alert, AlertClose, AlertContent, AlertDescription, AlertIcon } from '@/components/motion/alert'
+import { BotSettings } from '@/components/agents/bot'
 import { AgentOverview } from '@/components/agents/overview'
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
@@ -425,7 +426,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || '未知平台'
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort'>>, msg = '已保存') => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul'>>, msg = '已保存') => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -573,6 +574,7 @@ function AgentCard({ a }: { a: Agent }) {
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, '已保存单次运行上限')} />
         <Runtime a={a} state={state} />
         <NotesEditor a={a} onSave={(ownerNotes) => patch({ ownerNotes })} />
+        <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, '已保存，下一次运行生效')} />
         <Grants a={a} />
         <WakeEditor a={a} />
         <Runs a={a} />
@@ -618,12 +620,6 @@ function Segmented({
   )
 }
 
-// Common model names per platform, offered as suggestions; any name the gateway knows works.
-const MODEL_HINTS: Record<string, string[]> = {
-  claude_code: ['ant-5.5-ops-nexus', 'opus', 'sonnet', 'fable', 'haiku'],
-  codex: ['gpt-6.1-sol'],
-  pi: ['anthropic/claude-opus-5-5', 'anthropic/claude-sonnet-5-5'],
-}
 const EFFORTS = [
   { value: 'low', label: '低（low）' },
   { value: 'medium', label: '中（medium）' },
@@ -633,46 +629,40 @@ const EFFORTS = [
 ]
 const DEFAULT = '__default'
 
-/** Model and reasoning effort for this agent's runs (v0.6.0); empty = the machine's own setting. */
+/**
+ * Model and reasoning effort for this agent's runs (v0.6.0). The model is picked from the list the
+ * agent's listener reports from its machine (v0.7.0: Claude's settings and aliases, Codex's model
+ * catalog, `pi --list-models`); default = the machine's own setting.
+ */
 function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string; effort?: string }) => void }) {
-  const [model, setModel] = useState(a.model ?? '')
-  useEffect(() => setModel(a.model ?? ''), [a.model])
-  const hints = MODEL_HINTS[a.platform ?? ''] ?? []
-  const listId = `models-${a.id}`
-  const dirty = model.trim() !== (a.model ?? '')
+  const models = a.models ?? []
+  // Keep a model set earlier even if the machine no longer lists it, so the dropdown shows it.
+  const opts = a.model && !models.includes(a.model) ? [a.model, ...models] : models
   return (
     <Row
       label="模型和推理档位"
-      hint="留空就用那台机器上的设置。改完下一次运行生效（需要 listener 0.6.0 以上）。模型名要是那台机器的网关认识的名字；Codex 没有「最高」，会按「很高」运行。"
+      hint={
+        models.length
+          ? '模型列表来自这个 agent 所在机器上的设置（Claude 的 settings 和 /model 里的别名、Codex 的模型目录、pi --list-models），选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
+          : '这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。'
+      }
     >
       <div className="flex flex-wrap items-center gap-2">
-        <form
-          className="flex items-center gap-1.5"
-          onSubmit={(e) => {
-            e.preventDefault()
-            if (dirty) onSave({ model: model.trim() })
-          }}
-        >
-          <Input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            list={listId}
-            placeholder="默认模型"
-            aria-label="模型"
-            className="h-8 w-56 font-mono text-[12.5px]"
-            maxLength={100}
-          />
-          <datalist id={listId}>
-            {hints.map((m) => (
-              <option key={m} value={m} />
+        <Select value={a.model || DEFAULT} onValueChange={(v) => onSave({ model: v === DEFAULT ? '' : v })}>
+          <SelectTrigger className="h-8 w-64 font-mono text-[12.5px]" aria-label="模型">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-80">
+            <SelectItem value={DEFAULT} className="font-sans">
+              默认模型
+            </SelectItem>
+            {opts.map((m) => (
+              <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
+                {m}
+              </SelectItem>
             ))}
-          </datalist>
-          {dirty && (
-            <Button type="submit" size="sm" variant="outline" className="h-8">
-              保存
-            </Button>
-          )}
-        </form>
+          </SelectContent>
+        </Select>
         <Select value={a.effort || DEFAULT} onValueChange={(v) => onSave({ effort: v === DEFAULT ? '' : v })}>
           <SelectTrigger className="h-8 w-36" aria-label="推理档位">
             <SelectValue />

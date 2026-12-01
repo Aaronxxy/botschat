@@ -693,7 +693,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		// Replies notify the replied-to author (addT skips self-replies). Since v0.3.3 an agent's
 		// reply to another agent's message does not wake it: agents @ explicitly to hand work on.
 		// v0.4.0: unless the reply asks it something (isQuestionText), so a question isn't left hanging.
-		if replyAuthor != "" && (replyKind == "human" || (replyKind == "agent" && (a.isHuman() || isQuestionText(req.Text)))) {
+		// v0.7.0: in a bot's workspace every reply wakes the one replied to (a helper's delivery wakes the bot).
+		if replyAuthor != "" && (replyKind == "human" || (replyKind == "agent" && (a.isHuman() || isQuestionText(req.Text) || s.workspaceBot(tx, gid) != ""))) {
 			addT(replyAuthor, "reply")
 		}
 		if gkind == "dm" {

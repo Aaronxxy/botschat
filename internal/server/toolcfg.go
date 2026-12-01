@@ -17,7 +17,7 @@ import (
 
 // builtinTools are the server's own MCP tools, in tools/list order (all read-only except
 // task_add / task_update, which only write pichat's own task records).
-var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision"}
+var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message"}
 
 var builtinDesc = map[string]string{
 	"view_attachment": "查看群消息里的附件（图片、文本文件等）",
@@ -29,6 +29,11 @@ var builtinDesc = map[string]string{
 	"task_update":     "更新群任务的状态、备注和负责人",
 	"wake_me":         "agent 定时叫醒自己（最早 10 分钟后，每个 agent 最多 5 个）",
 	"ask_decision":    "agent 请人在几个选项里做决定，答案回到群里并叫醒它",
+	"memory_write":    "bot 记下一条长期记忆（存在服务器上，每次运行都放进提示词）",
+	"memory_list":     "bot 查看自己的长期记忆",
+	"memory_forget":   "bot 删除一条长期记忆",
+	"delegate":        "bot 把活派给自己的手下（在私下工作区里做）",
+	"send_message":    "agent 在它所在的某个群里发消息（bot 把结论发回原来的群）",
 }
 
 func isBuiltin(name string) bool {

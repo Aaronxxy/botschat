@@ -419,6 +419,7 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		Notice                     *string         // omitted: keep the current notice; "" clears it
 		Listener                   *listenerReport // omitted: keep the stored one
 		Dirs                       json.RawMessage // omitted or null: keep the stored one
+		Models                     []string        // models this agent can use on its machine (v0.7.0); omitted: keep
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -445,6 +446,12 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		if l := req.Listener.clean(); l != nil {
 			b, _ := json.Marshal(l)
 			if _, err := tx.Exec(`UPDATE principals SET runtime_listener=? WHERE id=?`, string(b), c.a.ID); err != nil {
+				return err
+			}
+		}
+		if req.Models != nil {
+			b, _ := json.Marshal(cleanModels(req.Models))
+			if _, err := tx.Exec(`UPDATE principals SET runtime_models=? WHERE id=?`, string(b), c.a.ID); err != nil {
 				return err
 			}
 		}

@@ -330,4 +330,29 @@ ALTER TABLE runs ADD COLUMN model TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE principals ADD COLUMN run_model TEXT;
 ALTER TABLE principals ADD COLUMN run_effort TEXT;
+`,
+	// 14: v0.7.0 bots. A bot is an agent with a soul (persona, in every prompt), long-term memory kept
+	// here and helpers: other agents of the same owner that work in the bot's private workspace
+	// (groups.work_of = the bot) instead of in the groups. runtime_models is the model list the
+	// listener reports for the web page's dropdown.
+	`
+ALTER TABLE principals ADD COLUMN soul TEXT NOT NULL DEFAULT '';
+ALTER TABLE principals ADD COLUMN runtime_models TEXT;
+ALTER TABLE groups ADD COLUMN work_of TEXT REFERENCES principals(id);
+CREATE UNIQUE INDEX ux_groups_work_of ON groups(work_of) WHERE work_of IS NOT NULL;
+CREATE TABLE bot_helpers (
+  bot_id TEXT NOT NULL REFERENCES principals(id),
+  helper_id TEXT NOT NULL REFERENCES principals(id),
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (bot_id, helper_id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE bot_memories (
+  id TEXT PRIMARY KEY,                 -- mem_...
+  agent_id TEXT NOT NULL REFERENCES principals(id),
+  content TEXT NOT NULL,               -- 1-1000 字
+  source TEXT NOT NULL CHECK (source IN ('agent','owner')),
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX ix_memories_agent ON bot_memories(agent_id, updated_at);
 `}

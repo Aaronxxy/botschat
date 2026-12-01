@@ -76,6 +76,8 @@ export interface GroupSummary {
   working?: string[]
   lastMessage: { seq: number; authorName: string; text: string; createdAt: number } | null
   peer?: { id: string; displayName: string; kind: 'human' | 'agent'; platform?: Platform | null }
+  /** A bot's private workspace (v0.7.0): the bot's id. */
+  workOf?: string | null
 }
 
 export interface Author {
@@ -183,6 +185,13 @@ export interface Agent {
   effort?: string
   /** Terminal mode with no `watch` listening there (v0.6.0). */
   terminalOffline?: boolean
+  /** v0.7.0 bots: persona, helpers (agents working in its private workspace), the bots it works for. */
+  soul?: string
+  helpers?: { id: string; name: string; platform?: string }[]
+  bots?: { id: string; name: string; workspaceId: string }[]
+  workspaceId?: string
+  /** Models the agent's listener says it can use on its machine (dropdown). */
+  models?: string[]
 }
 
 export interface AgentRuntime {

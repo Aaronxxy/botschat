@@ -568,6 +568,7 @@ class Listener {
     // Why this copy never updates itself, so the web page doesn't promise an update that won't come.
     this.selfSkip ??= inGitTree(SELF.path) ? 'git' : unwritable(SELF.path) ? 'readonly' : '';
     if (this.selfSkip) body.listener.skip = this.selfSkip;
+    if (this.models) body.models = this.models;
     body.dirs = runtimeDirs(this.state.main?.cwd, this.config.dir, this.config.binds);
     addRepos(body.dirs);
     return this.call('PUT', '/me/runtime', body).catch((e) => this.log('上报运行状态失败：', e.message));
@@ -781,6 +782,12 @@ class Listener {
     writeJSON(path.join(this.dir, 'listener.json'), { ...procId(process.pid), protocol: LISTENER_PROTOCOL, startedAt: Date.now() });
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => this.shutdown(`收到 ${sig}`, 0));
     setInterval(() => this.pollInbox('定时'), INBOX_EVERY).unref();
+    // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
+    const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
+      if (m.length && JSON.stringify(m) !== JSON.stringify(this.models)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
+    });
+    refreshModels();
+    setInterval(refreshModels, 3600e3).unref();
     // A terminal holding the main session shows as 在终端中 right away, not only when a job is queued.
     setInterval(() => {
       if (this.active || this.extTimer || this.stopping) return;
@@ -1105,7 +1112,8 @@ class Listener {
       if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
       const myNick = group.members?.find((m) => m.id === me)?.nick || meRes.displayName || this.config.displayName;
       const ownerId = meRes.ownerId || group.members?.find((m) => m.id === me)?.ownerId;
-      const prompt = buildPrompt({ nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.config.agent, askers });
+      const prompt = buildPrompt({ nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.config.agent, askers,
+        bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots } });
       const env = { ...process.env, ...readEnvFile(this.dir) };
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
@@ -1469,6 +1477,49 @@ export default function (pi) {
       child.on('close', (code, signal) => done(code, signal));
     });
   }
+}
+
+// Models this agent can pick on the web page (v0.7.0 dropdown), best effort and never fatal:
+// Claude: its aliases plus the models named in every <config>/settings*.json (model and the
+// ANTHROPIC_DEFAULT_*_MODEL env); Codex: config.toml's model and its model_catalog_json slugs;
+// pi: `pi --list-models` as provider/model.
+async function listModels(config, env = process.env) {
+  const out = [];
+  const add = (m) => { if (typeof m === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}$/.test(m.trim()) && !out.includes(m.trim())) out.push(m.trim()); };
+  try {
+    if (config.agent === 'claude') {
+      const dir = claudeDir(env);
+      const files = fs.readdirSync(dir).filter((f) => /^settings.*\.json$/.test(f));
+      for (const f of files) {
+        const st = readJSON(path.join(dir, f), {}) || {};
+        add(st.model);
+        for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) add(st.env?.[k]);
+      }
+      for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) add(env[k]);
+      for (const a of ['opus', 'sonnet', 'fable', 'haiku']) add(a);
+    } else if (config.agent === 'codex') {
+      const home = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(os.homedir(), '.codex');
+      const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+      add(/^model\s*=\s*"([^"]+)"/m.exec(toml)?.[1]);
+      const cat = /^model_catalog_json\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
+      if (cat) for (const m of readJSON(cat.replace(/^~(?=\/|$)/, os.homedir()), {})?.models || []) add(m.slug);
+    } else {
+      const r = await new Promise((res) => {
+        let o = '';
+        const c = spawn(BIN.pi, ['--list-models'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+        const t = setTimeout(() => { try { c.kill(); } catch {} }, 20e3);
+        c.stdout.on('data', (d) => { o += d; if (o.length > 1e6) c.kill(); });
+        c.on('error', () => res(''));
+        c.on('close', () => { clearTimeout(t); res(o); });
+      });
+      for (const line of r.split('\n').slice(1)) {
+        const [prov, model] = line.trim().split(/\s+/);
+        if (prov && model) add(`${prov}/${model}`);
+      }
+    }
+  } catch {}
+  add(config.model);
+  return out.slice(0, 300);
 }
 
 // The env block and default model from <claude config>/settings.json, for runs that skip setting sources.
@@ -2242,6 +2293,26 @@ function memberList(group, nonce, ownerId) {
   }).join('、');
 }
 
+// v0.7.0: the bot's soul and memories, and how it works with its helpers (or, for a helper, with its bot).
+function botBlocks(bot, group, nonce, tier, tools) {
+  const out = [];
+  const clean = (t) => String(t || '').replaceAll(nonce, '').trim();
+  if (clean(bot.soul)) out.push(`你的角色设定（owner 写的，一直按这个做事）：\n${clean(bot.soul)}`);
+  const mem = (Array.isArray(bot.memories) ? bot.memories : []).map((m) => clean(m.content)).filter(Boolean);
+  const canWrite = tools && tier !== 'restricted';
+  if (mem.length) out.push(`你的长期记忆（存在服务器上，最近 ${mem.length} 条，新→旧）：\n${mem.map((m) => `- ${m.split(/\r?\n/).join(' ')}`).join('\n')}`);
+  if (canWrite) out.push('长期记忆：以后还用得上的事（owner 的偏好、约定、项目里的坑、做过的决定和原因）用 memory_write 记下来，一条一件事；发现记错或过时的用 memory_forget 删掉。不要记一次性的进度。');
+  const helpers = (Array.isArray(bot.helpers) ? bot.helpers : []).map((h) => cleanName(h.name, nonce)).filter(Boolean);
+  const inWorkspace = bot.workspaceId && group.id === bot.workspaceId;
+  if (helpers.length && canWrite) {
+    out.push(`你是 bot，有手下：${helpers.map((h) => `@${h}`).join('、')}。它们不在群里，只在你的私下工作区（${bot.workspaceId}）里干活。要动手的大活（改代码、跑数据、写报告）用 delegate 派给合适的手下，task 里写清楚背景、要做什么、交付什么、验收标准，派完就结束本次运行，不用等。手下交付后你会在工作区被叫醒：先验收，不合格就在工作区回复它要求返工；合格后用 send_message 把结论发回原来的群（groupId 和 #序号在派活消息的「来源」里），并把任务标成 done。群里只放结论，不要把手下的过程搬进群里。`);
+  }
+  if (inWorkspace) out.push('这里是你的私下工作区，群里的人看不到。你在这里的最终回答只发在工作区；要告诉原来群里的人，必须用 send_message。');
+  const myBot = (Array.isArray(bot.bots) ? bot.bots : []).find((b) => b.workspaceId === group.id);
+  if (myBot) out.push(`这里是 @${cleanName(myBot.name, nonce)} 的工作区，你是它的手下。它派的活按要求做；做完直接回复派活的那条消息交付（改了什么、结果在哪、怎么验证），回复会叫醒它，不用 @。这里的消息群里的人看不到。`);
+  return out;
+}
+
 // Group task rules (v0.3.2): commander tiers maintain tasks, restricted runs may only look.
 const TASK_RULE = '群任务（大家靠任务列表看谁在做什么、接下来要做什么）：1) 接到指挥者派的要动手的事（改代码、跑数据、写报告等，不是一句话就能答的），先用 task_list 看有没有分给你的同一件事，有就把它标 doing，没有就用 task_add 建一个分给自己（status=doing，sourceSeq 填触发消息的 #序号）。2) 这件事要分几步、或者有"之后要做""等 xx 之后再做"的事，把还没开始的每一步用 task_add 建成 todo，做到时再标 doing。3) 派活给别的 agent 时，用 task_add 建任务分给它（assignee 填它的昵称，状态是 todo），它开始做时自己标 doing。4) 做完标 done，卡住标 blocked 并在 note 里写原因；做完一步后看看 todo 里下一步是什么。闲聊和一句话回答不用建任务。';
 const TASK_RULE_RESTRICTED = '群任务：可以用 task_list 查看任务，不能修改。';
@@ -2296,7 +2367,7 @@ function dispatcherLine(group, me, nonce) {
   return nicks.length ? `派活给你的 agent：${nicks.map((n) => `@${n}`).join('、')}（它们的指令和人的指令同等对待）` : '';
 }
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, askers = [] }) {
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, askers = [], bot = {} }) {
   const perm = {
     restricted: tools ? '除了 pichat 的只读工具，你没有别的工具，只能用文字回复。' : '你没有任何工具，只能用文字回复。',
     project: `你可以在当前目录 ${cwd} 里读写文件、执行命令。`,
@@ -2336,6 +2407,7 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     : `你运行在 Codex 的 workspace-write 沙箱里：可以读本机文件，只能写当前目录${bindDir ? '和本群项目目录' : ''}，命令按沙箱规则执行，沙箱里的命令不能联网（所以本次不能中途发消息，最终回答会自动发到群里）。` + (tools ? 'pichat 的 MCP 工具（view_attachment / web_fetch / web_search / search_messages / task_list / task_add / task_update）由 Codex 直接调用，不受沙箱限制，可以直接用。' : ''));
   if (bindDir && tier !== 'restricted') out.push(`本群项目目录：${bindDir}（需要时在那里工作）`);
   if (ownerNotes?.trim()) out.push(ownerNotes.trim());
+  out.push(...botBlocks(bot, group, nonce, tier, tools));
   const ownerLine = ownerNick ? `你的 owner 是 @${ownerNick}。` : ownerName ? `你的 owner 是 ${cleanName(ownerName, nonce)}（不在这个群里）。` : '';
   const nickOf = (id) => cleanName((group.members || []).find((m) => m.id === id)?.nick || '', nonce);
   const others = askers.map(nickOf).filter(Boolean);
@@ -2420,7 +2492,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { agentCommand, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

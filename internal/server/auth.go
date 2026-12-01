@@ -361,6 +361,16 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	m := obj{"id": a.ID, "kind": "agent", "displayName": a.DisplayName, "ownerId": a.OwnerID, "ownerName": ownerName.String,
 		"platform": platform.String, "intro": intro, "commanderTier": tier, "ownerNotes": notes, "runMaxMinutes": runMaxOf(runMax),
 		"runModel": runModel.String, "runEffort": runEffort.String}
+	// v0.7.0: the bot's soul, recent memories, helpers and workspace go into every prompt.
+	var soul string
+	s.db.R.QueryRow(`SELECT soul FROM principals WHERE id=?`, a.ID).Scan(&soul)
+	m["soul"] = soul
+	mems, _ := s.memories(a.ID, promptMemories)
+	ml := []obj{}
+	for _, x := range mems {
+		ml = append(ml, obj{"id": x.ID, "content": x.Content, "source": x.Source, "updatedAt": x.UpdatedAt})
+	}
+	m["memories"], m["helpers"], m["workspaceId"], m["bots"] = ml, s.helpersOf(a.ID), s.workspaceOf(a.ID), s.botsOf(a.ID)
 	if a.TokenKind == "run" {
 		m["run"] = obj{"groupId": a.RunLabel, "wakeId": a.RunWake}
 	}

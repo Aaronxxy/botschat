@@ -56,7 +56,8 @@ export function Sidebar({ className }: { className?: string }) {
     if (!k) return groups
     return groups.filter((g) => g.name.toLowerCase().includes(k) || g.topic.toLowerCase().includes(k))
   }, [groups, q])
-  const rooms = filtered.filter((g) => g.kind === 'group')
+  const rooms = filtered.filter((g) => g.kind === 'group' && !g.workOf)
+  const workspaces = filtered.filter((g) => g.kind === 'group' && !!g.workOf)
   const dms = filtered.filter((g) => g.kind === 'dm')
   const agents = useStore((s) => s.agents)
   const busyAgents = useMemo(() => workingAgentIds({ working }), [working])
@@ -144,6 +145,7 @@ export function Sidebar({ className }: { className?: string }) {
           <>
             {groups.length === 0 && <p className="px-3 pt-6 text-[13px] text-muted-foreground">还没有群。点右上角 + 建一个。</p>}
             <ListSection title="群聊" items={rooms} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} onAdd={() => setCreating(true)} />
+            <ListSection title="bot 工作区" items={workspaces} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} />
             <ListSection
               title="私聊"
               items={dms}
