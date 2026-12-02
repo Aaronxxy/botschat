@@ -131,3 +131,16 @@ test('describeTool turns tool calls into a short activity line', async () => {
   assert.equal(describeTool('mcp__pichat__delegate', {}), '派活给手下');
   assert.equal(describeTool('command_execution', { command: 'ls' }), '运行：ls');
 });
+
+test('a full context window is recognized for every agent type', async () => {
+  const { CONTEXT_FULL, failReason } = await import('./pichat-listen.mjs');
+  for (const e of [
+    "codex 失败：Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+    'result error_during_execution Prompt is too long',
+    'stopReason error 400 context_length_exceeded: maximum context length is 200000 tokens',
+  ]) {
+    assert.ok(CONTEXT_FULL.test(e), e);
+    assert.match(failReason(e), /上下文满了/);
+  }
+  assert.ok(!CONTEXT_FULL.test('ERROR: unexpected status 503 Service Unavailable'));
+});

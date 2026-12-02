@@ -21,7 +21,7 @@ import { copy, fmtSize, fmtTime } from '@/lib/format'
 import { MarkdownText, type MentionTarget, type SeqRefOptions } from '@/lib/markdown'
 import type { FileRef, Member, Message as Msg, Via } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { INLINE_IMG, RECALL_MS, snippet, type Pending } from './util'
+import { INLINE_IMG, isLongText, RECALL_MS, snippet, type Pending } from './util'
 
 export interface MessageItemProps {
   m: Msg
@@ -195,9 +195,7 @@ function Readers({ readers, className }: { readers: Member[]; className?: string
 }
 
 // v0.8.2: long messages (more than 15 lines or about 900 characters) start folded to a few lines.
-const LONG_LINES = 15
-const LONG_CHARS = 900
-const isLong = (t: string) => t.split('\n').length > LONG_LINES || t.length > LONG_CHARS
+const isLong = isLongText
 
 function Collapsible({ long, dark, children }: { long: boolean; dark?: boolean; children: ReactNode }) {
   const [open, setOpen] = useState(false)
@@ -217,7 +215,7 @@ function Collapsible({ long, dark, children }: { long: boolean; dark?: boolean; 
         aria-expanded={open}
         className={cn('mt-1 text-[12.5px] font-medium hover:underline', dark ? 'text-primary-foreground/80' : 'text-brand')}
       >
-        {open ? '收起' : '展开全文'}
+        {open ? '收起这条' : '展开全文'}
       </button>
     </div>
   )

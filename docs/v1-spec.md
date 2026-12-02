@@ -742,6 +742,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.5 / v0.8.6（v0.8.5 未发布，内容在 v0.8.6）：迁移 17：`principals.default_sched`、`agent_schedules.skip_idle`。配对时和服务端启动时（补旧 agent），每个 agent 一次性得到 `整理记忆`（02:00，skip_idle=1，放在和 owner 的私聊里，私聊按需创建）；删掉后不再补。skip_idle 的任务到点时，如果这个 agent 自上次（或创建以来）没有"已回复"的运行，就只推进时间、不发消息。`POST /agents/{id}/schedules` 和 PATCH 的 groupId 可以写 `owner-dm`；agent JSON 新增 `scheduleGroups`（私聊在前，然后是它的群和工作区）。`POST /chats` 在复用已有私聊前也检查对方是否被停用。
 
+- v0.8.7：listener 识别上下文窗口已满（context window / context_window_exceeded / context_length_exceeded / prompt is too long 等），对已经开始过的会话换成新会话并重跑一次，在回复前加一句说明；failReason 报"会话上下文满了"。网页：长消息（超过 15 行或 900 字）后面的消息不再和它合并显示。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

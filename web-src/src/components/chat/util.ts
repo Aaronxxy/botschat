@@ -5,6 +5,8 @@ import { notify } from '@/lib/store'
 import type { FileRef, Group, Member, Message, SendResult } from '@/lib/types'
 
 export const RECALL_MS = 2 * 60 * 1000
+/** Messages longer than this start folded (message-item) and end a run of grouped messages. */
+export const isLongText = (t: string) => t.split('\n').length > 15 || t.length > 900
 export const GROUP_GAP_MS = 5 * 60 * 1000
 export const MAX_FILES = 8
 export const MAX_FILE_SIZE = 10 * 1024 * 1024
@@ -83,7 +85,10 @@ export function buildRows(msgs: Message[], firstUnread: number | null, keyOf: (s
       m.createdAt - prev.createdAt < GROUP_GAP_MS &&
       !m.replyTo &&
       // A different agent session starts a new run, so its provenance line shows.
-      viaKey(prev) === viaKey(m)
+      viaKey(prev) === viaKey(m) &&
+      // After a long (foldable) message the next one gets its own header, or its text reads as the
+      // rest of the long one, right under its 「收起」 (v0.8.7).
+      !isLongText(prev.text)
     rows.push({ type: 'msg', key: keyOf(m.seq), m, grouped })
     prev = m
   }

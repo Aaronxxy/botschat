@@ -1235,6 +1235,7 @@ class Listener {
       }
       const secs = Math.round((Date.now() - t0) / 1000);
       let text = normalizeMentions((r.text || '').trim(), group.members || [], { ownerId });
+      if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话上下文满了，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, model: this.runConfig().model } : { durationMs: Date.now() - t0 };
       // Claude's total_cost_usd counts the whole resumed session, not this run: report the change
@@ -1438,11 +1439,25 @@ export default function (pi) {
     if (u) { this.waitExternal(u); return { deferred: u, session: s.id }; }
     if (plan.apply) plan.apply();
     onStart(plan.notice);
-    let r;
+    let r, contextReset = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
       const { cmd, args } = agentCommand(this.runConfig(), tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
       r = await this.spawnAgent(cmd, args, cwd, env, prompt);
+      // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
+      // same way every time, so start a fresh one (any agent type) and run the job again; what came
+      // before survives in the agent's long-term memory and the group's tasks and messages.
+      if (!r.ok && !contextReset && s.started && CONTEXT_FULL.test(`${r.error}\n${r.stderr}`)) {
+        contextReset = true;
+        const old = s.id;
+        Object.assign(s, { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, setAt: Date.now() });
+        delete s.leaf;
+        plan.resumeAt = undefined;
+        this.log(`会话 ${old} 的上下文满了，换成新会话 ${s.id} 重跑`);
+        if (isMain) this.reportRuntime('running', `会话 ${old.slice(0, 8)} 的上下文满了，已自动换成新会话 ${s.id.slice(0, 8)}`);
+        this.saveState();
+        continue;
+      }
       if (this.config.agent === 'codex') {
         // The thread id is only known once Codex has started the session (thread.started).
         if (r.threadId && r.threadId !== s.id) {
@@ -1475,6 +1490,7 @@ export default function (pi) {
       } else break;
       this.saveState();
     }
+    if (contextReset) r.contextReset = true;
     // Codex: a session exists only once Codex reported its thread id.
     s.started = this.config.agent === 'codex' ? s.started || !!r.threadId : true;
     s.lastUsedAt = Date.now();
@@ -1652,8 +1668,12 @@ function applyClaudeGateway(env, config) {
 }
 
 // A short, path-free reason for the group when a run keeps failing; details go to the owner via /runs.
+// The model's context window is full (the session grew too long): a fresh session is the fix.
+const CONTEXT_FULL = /context[ _]window|context_window_exceeded|context_length_exceeded|maximum context length|prompt is too long|input is too long|too many tokens/i;
+
 function failReason(err) {
   const e = String(err || '');
+  if (CONTEXT_FULL.test(e)) return '会话上下文满了（会话太长），已经自动换了新会话，再 @ 我一次就行';
   if (/Not logged in|\/login/i.test(e)) return '模型未登录（这台机器的网关配置没有生效）';
   if (/unrecognized_model|model.*not (found|exist|support)/i.test(e)) return '模型名不被网关识别';
   if (/超过 \d+ 分钟|没有输出/.test(e)) return '运行超时（长任务请用 job 命令放到后台跑，或让 owner 在「我的 agent」里调高单次运行上限）';
@@ -2649,7 +2669,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
