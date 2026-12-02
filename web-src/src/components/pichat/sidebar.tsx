@@ -58,7 +58,9 @@ export function Sidebar({ className }: { className?: string }) {
   }, [groups, q])
   const rooms = filtered.filter((g) => g.kind === 'group' && !g.workOf)
   const workspaces = filtered.filter((g) => g.kind === 'group' && !!g.workOf)
-  const dms = filtered.filter((g) => g.kind === 'dm')
+  // Every agent has a DM with its owner since v0.8.5 (for schedules): empty ones stay out of the list
+  // until something is said there, unless it is the open chat.
+  const dms = filtered.filter((g) => g.kind === 'dm' && (g.lastSeq > 0 || g.id === current))
   const agents = useStore((s) => s.agents)
   const busyAgents = useMemo(() => workingAgentIds({ working }), [working])
   const isWorking = (g: GroupSummary) =>

@@ -155,10 +155,12 @@ function AgentGroups({ agents }: { agents: Agent[] }) {
   )
 }
 
-const COLLAPSED_KEY = 'pichat.agentGroups.collapsed'
-const readCollapsed = (): string[] => {
+// v0.8.9: machine sections start collapsed (with many agents the page got very long); the ones
+// the user opened are remembered.
+const OPEN_KEY = 'pichat.agentGroups.open'
+const readOpen = (): string[] => {
   try {
-    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || '[]')
+    const v = JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
   } catch {
     return []
@@ -174,11 +176,11 @@ function MachineSection({
   forceOpen: boolean
   rename?: (key: string, name: string) => Promise<boolean>
 }) {
-  const [open, setOpenState] = useState(() => !readCollapsed().includes(m.key))
+  const [open, setOpenState] = useState(() => readOpen().includes(m.key))
   const setOpen = (o: boolean) => {
     setOpenState(o)
-    const rest = readCollapsed().filter((k) => k !== m.key)
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(o ? rest : [...rest, m.key].slice(-100)))
+    const rest = readOpen().filter((k) => k !== m.key)
+    localStorage.setItem(OPEN_KEY, JSON.stringify(o ? [...rest, m.key].slice(-100) : rest))
   }
   const [editing, setEditing] = useState(false)
   const flat = m.projects.length === 1 && !m.projects[0].key

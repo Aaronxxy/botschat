@@ -279,6 +279,55 @@ function BotTree({ o, now }: { o: Overview; now: number }) {
   )
 }
 
+// v0.8.9: with many agents the list got very long. Agents that need a look (working, stuck,
+// failed today, terminal offline, running a job) stay on top; idle and offline ones fold into one line.
+function needsLook(a: OverviewAgent, now: number) {
+  if (a.working.length || a.jobs.length || a.terminalOffline) return true
+  const lf = a.lastFailure
+  return !!lf && now - lf.end < 6 * 3600e3
+}
+
+function NowSection({ o, now }: { o: Overview; now: number }) {
+  const [showRest, setShowRest] = useState(false)
+  const busy = o.agents.filter((a) => needsLook(a, now))
+  const rest = o.agents.filter((a) => !needsLook(a, now))
+  const offline = rest.filter((a) => a.state === 'offline').length
+  return (
+    <Section title={`现在在做什么${busy.length ? `（${busy.length} 个在忙或要看一下）` : ''}`}>
+      {busy.length > 0 ? (
+        <ul className="mt-1 flex flex-col">
+          {busy.map((a) => (
+            <AgentRow key={a.id} a={a} now={now} />
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-[12.5px] text-muted-foreground">现在没有 agent 在干活，也没有卡住或失败的。</p>
+      )}
+      {rest.length > 0 && (
+        <div className="mt-1">
+          <button
+            type="button"
+            onClick={() => setShowRest((v) => !v)}
+            aria-expanded={showRest}
+            className="flex items-center gap-1 rounded-chip px-1 py-1 text-[12.5px] text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRight className={cn('size-3.5 transition-transform', showRest && 'rotate-90')} />
+            {rest.length} 个空闲{offline ? `（其中 ${offline} 个离线）` : ''}：{rest.slice(0, 6).map((a) => a.name).join('、')}
+            {rest.length > 6 ? ' …' : ''}
+          </button>
+          {showRest && (
+            <ul className="flex flex-col">
+              {rest.map((a) => (
+                <AgentRow key={a.id} a={a} now={now} />
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Section>
+  )
+}
+
 /** Top of 「我的 agent」: what every agent is doing now, and today's runs as a timeline (v0.6.0). */
 export function AgentOverview() {
   const [o, setO] = useState<Overview | null>(null)
@@ -314,13 +363,7 @@ export function AgentOverview() {
   if (!o.agents.length) return null
   return (
     <>
-      <Section title="现在在做什么">
-        <ul className="mt-1 flex flex-col">
-          {o.agents.map((a) => (
-            <AgentRow key={a.id} a={a} now={now} />
-          ))}
-        </ul>
-      </Section>
+      <NowSection o={o} now={now} />
       <BotTree o={o} now={now} />
       <Section title="今天的时间线">
         <div className="mt-2">

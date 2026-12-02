@@ -34,6 +34,8 @@ export interface MessageItemProps {
   pending?: Pending
   /** Last message of a run from one author: carries the read receipt. */
   lastInRun?: boolean
+  /** The newest message of the chat: a long one starts unfolded (v0.8.9). */
+  newest?: boolean
   /** Clickable "#12" references in the text. */
   seqRefs?: SeqRefOptions
   /** Touch devices: the "⋯" button opens the action sheet (a long press stays native text selection). */
@@ -197,8 +199,8 @@ function Readers({ readers, className }: { readers: Member[]; className?: string
 // v0.8.2: long messages (more than 15 lines or about 900 characters) start folded to a few lines.
 const isLong = isLongText
 
-function Collapsible({ long, dark, children }: { long: boolean; dark?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(false)
+function Collapsible({ long, dark, defaultOpen, children }: { long: boolean; dark?: boolean; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(!!defaultOpen)
   if (!long) return <>{children}</>
   return (
     <div className="relative">
@@ -231,6 +233,7 @@ export const MessageItem = memo(function MessageItem({
   animate,
   pending,
   lastInRun,
+  newest,
   seqRefs,
   onActions,
   onReply,
@@ -326,7 +329,7 @@ export const MessageItem = memo(function MessageItem({
     ) : null
 
   const text = m.text ? (
-    <Collapsible long={isLong(m.text)} dark={mine}>
+    <Collapsible long={isLong(m.text)} dark={mine} defaultOpen={!!newest}>
       <MarkdownText
         text={m.text}
         mentions={mentions}

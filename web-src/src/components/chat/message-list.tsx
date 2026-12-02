@@ -234,6 +234,7 @@ function Rows({
             quoted={m.replyTo ? (bySeq.get(m.replyTo) ?? chat.quotes[m.replyTo]) : undefined}
             animate={m.seq > (baseline.current ?? 0) && !keys.has(m.seq)}
             lastInRun={!(rows[i + 1]?.type === 'msg' && (rows[i + 1] as { grouped: boolean }).grouped)}
+            newest={!rows.slice(i + 1).some((x) => x.type === 'msg')}
             seqRefs={seqRefs}
             onActions={onActions}
             onReply={onReply}
