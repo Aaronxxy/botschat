@@ -740,7 +740,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.4：listener 发回复失败时按 0/2/5/15 秒重试（同一 opKey）；仍是网络错误且档位不是 restricted 时，把消息体存进 state.json 的 `outbox`，在 SSE hello、每 60 秒和自动更新前补发（用 agent 长期 token，opKey 去重，4xx 放弃，超过一天丢弃），有待补发时不自动更新。
 
-- v0.8.5：迁移 17：`principals.default_sched`、`agent_schedules.skip_idle`。配对时和服务端启动时（补旧 agent），每个 agent 一次性得到 `整理记忆`（02:00，skip_idle=1，放在和 owner 的私聊里，私聊按需创建）；删掉后不再补。skip_idle 的任务到点时，如果这个 agent 自上次（或创建以来）没有"已回复"的运行，就只推进时间、不发消息。`POST /agents/{id}/schedules` 和 PATCH 的 groupId 可以写 `owner-dm`；agent JSON 新增 `scheduleGroups`（私聊在前，然后是它的群和工作区）。`POST /chats` 在复用已有私聊前也检查对方是否被停用。
+- v0.8.5 / v0.8.6（v0.8.5 未发布，内容在 v0.8.6）：迁移 17：`principals.default_sched`、`agent_schedules.skip_idle`。配对时和服务端启动时（补旧 agent），每个 agent 一次性得到 `整理记忆`（02:00，skip_idle=1，放在和 owner 的私聊里，私聊按需创建）；删掉后不再补。skip_idle 的任务到点时，如果这个 agent 自上次（或创建以来）没有"已回复"的运行，就只推进时间、不发消息。`POST /agents/{id}/schedules` 和 PATCH 的 groupId 可以写 `owner-dm`；agent JSON 新增 `scheduleGroups`（私聊在前，然后是它的群和工作区）。`POST /chats` 在复用已有私聊前也检查对方是否被停用。
 
 ## 12. 版本与更新
 

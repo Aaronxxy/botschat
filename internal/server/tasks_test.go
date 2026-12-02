@@ -154,10 +154,17 @@ func TestTasksFiltersAndGlobal(t *testing.T) {
 	g1 := alice.group("g1", bob)
 	g2 := bob.group("g2", alice)
 	g3 := carol.group("g3")
+	// Lists order by status, then newest change: space the creations so equal timestamps (same
+	// millisecond, then a random id tie-break) can't make the expected order flaky.
+	tick := func() { time.Sleep(3 * time.Millisecond) }
 	a1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "a1", "assigneeId": alice.id}))
+	tick()
 	b1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "b1", "assigneeId": bob.id, "status": "blocked"}))
+	tick()
 	u1 := taskOf(bob.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "u1"}))
+	tick()
 	a2 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"title": "a2", "assigneeId": alice.id, "status": "done"}))
+	tick()
 	a3 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"title": "a3", "assigneeId": alice.id, "status": "doing"}))
 	carol.ok("POST", "/groups/"+g3+"/tasks", map[string]any{"title": "c", "assigneeId": carol.id})
 	id := func(m map[string]any) string { return m["id"].(string) }
