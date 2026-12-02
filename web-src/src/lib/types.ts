@@ -201,6 +201,8 @@ export interface Agent {
   workspaceId?: string
   /** Models the agent's listener says it can use on its machine (dropdown). */
   models?: string[]
+  /** Where its schedules may run (v0.8.5): "owner-dm" first, then its groups and workspaces. */
+  scheduleGroups?: { id: string; name: string; kind: 'group' | 'dm'; workOf?: string }[]
 }
 
 export interface AgentRuntime {

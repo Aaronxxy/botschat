@@ -53,7 +53,12 @@ func TestSchedules(t *testing.T) {
 	if rt := a1.ok("POST", "/run-tokens", map[string]any{"groupId": gid}); rt["commander"] != true {
 		t.Fatalf("not commander: %v", rt)
 	}
-	got := alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any)[0].(map[string]any)
+	var got map[string]any
+	for _, x := range alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any) {
+		if x.(map[string]any)["id"] == sc["id"] {
+			got = x.(map[string]any)
+		}
+	}
 	if got["lastAt"] == nil || got["nextAt"].(float64) <= float64(now()) {
 		t.Fatalf("after fire: %v", got)
 	}
@@ -64,7 +69,50 @@ func TestSchedules(t *testing.T) {
 		t.Fatal("run now didn't post")
 	}
 	alice.ok("DELETE", "/schedules/"+sc["id"].(string), nil)
-	if l := alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any); len(l) != 0 {
-		t.Fatalf("not deleted: %v", l)
+	for _, x := range alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any) {
+		if x.(map[string]any)["id"] == sc["id"] {
+			t.Fatal("not deleted")
+		}
+	}
+}
+
+// Every paired agent gets the nightly memory tidy in its owner DM, once (v0.8.5).
+func TestDefaultTidySchedule(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	a1 := e.agent(alice, "Helper", "") // in no group at all
+	l := alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any)
+	if len(l) != 1 || l[0].(map[string]any)["name"] != defaultTidyName || l[0].(map[string]any)["at"] != "02:00" || l[0].(map[string]any)["groupName"] != "私聊" {
+		t.Fatalf("default: %v", l)
+	}
+	sc := l[0].(map[string]any)
+	// The owner DM is offered as a place, and works for an agent that is in no group.
+	ag := alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
+	if gs := ag["scheduleGroups"].([]any); gs[0].(map[string]any)["id"] != ownerDMKey {
+		t.Fatalf("schedule groups: %v", gs)
+	}
+	alice.ok("POST", "/agents/"+a1.id+"/schedules", map[string]any{"groupId": ownerDMKey, "name": "早报", "prompt": "汇报", "at": "09:00"})
+	// Idle since it was set up: firing skips without a message.
+	e.s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=?`, now()-1000, sc["id"])
+	dm := sc["groupId"].(string)
+	before := alice.ok("GET", "/groups/"+dm, nil)["group"].(map[string]any)["lastSeq"]
+	e.s.fireSchedules()
+	if alice.ok("GET", "/groups/"+dm, nil)["group"].(map[string]any)["lastSeq"] != before {
+		t.Fatal("idle tidy still fired")
+	}
+	// After a real run it fires.
+	a1.ok("POST", "/runs", map[string]any{"groupId": dm, "ok": true, "detail": "claude project 9s 已回复"})
+	e.s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=?`, now()-1000, sc["id"])
+	e.s.fireSchedules()
+	if lm := lastMessage(t, alice, dm); !strings.Contains(lm["text"].(string), "整理记忆") {
+		t.Fatalf("tidy not fired: %v", lm)
+	}
+	// Deleting it is final: a restart's backfill doesn't add it again.
+	alice.ok("DELETE", "/schedules/"+sc["id"].(string), nil)
+	e.s.backfillDefaultSchedules()
+	for _, x := range alice.ok("GET", "/agents/"+a1.id+"/schedules", nil)["schedules"].([]any) {
+		if x.(map[string]any)["name"] == defaultTidyName {
+			t.Fatal("tidy came back")
+		}
 	}
 }

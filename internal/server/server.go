@@ -238,6 +238,7 @@ func (s *Server) Run(ctx context.Context) error {
 	s.checkFilesDir()
 	go s.cleanupLoop(ctx)
 	go s.opsLoop(ctx)
+	go s.backfillDefaultSchedules()
 	srv := &http.Server{Addr: s.cfg.Listen, Handler: s.mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 120 * time.Second}
 	s.httpSrv = srv
 	s.startUpdates(ctx)

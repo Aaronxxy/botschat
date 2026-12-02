@@ -831,12 +831,14 @@ func (s *Server) openChat(c *ctx) (any, error) {
 	key := strings.Join(ids, "|")
 	var gid string
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		if tx.QueryRow(`SELECT id FROM groups WHERE dm_key=?`, key).Scan(&gid) == nil {
-			return nil
-		}
+		// Checked before reusing an existing DM too: since v0.8.5 every agent has a DM with its
+		// owner from the start, and a disabled agent must not be reachable through it.
 		var disabled int
 		if err := tx.QueryRow(`SELECT disabled FROM principals WHERE id=? AND deleted_at IS NULL`, req.With).Scan(&disabled); err != nil || disabled != 0 {
 			return errf(404, "not_found", "没有这个人")
+		}
+		if tx.QueryRow(`SELECT id FROM groups WHERE dm_key=?`, key).Scan(&gid) == nil {
+			return nil
 		}
 		ok, err := s.canDM(tx, c.a, req.With)
 		if err != nil {

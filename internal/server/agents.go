@@ -136,6 +136,10 @@ func (s *Server) pair(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// v0.8.5: every new agent gets the nightly memory tidy (in its owner DM).
+	if err := s.ensureDefaultSchedule(aid); err != nil {
+		s.log.Error("default schedule", "agent", aid, "err", err)
+	}
 	res := obj{"token": tok, "agent": obj{"id": aid, "displayName": dn, "ownerName": ownerName}}
 	if gid != "" {
 		res["groupId"] = gid
@@ -190,7 +194,8 @@ func (s *Server) agentJSON(id string) (obj, error) {
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
 		"model": runModel.String, "effort": runEffort.String,
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),
-		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id)}, nil
+		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id),
+		"scheduleGroups": s.scheduleGroups(id)}, nil
 }
 
 func (s *Server) grants(agentID string) ([]obj, error) {

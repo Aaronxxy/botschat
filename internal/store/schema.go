@@ -392,4 +392,11 @@ CREATE TABLE agent_schedules (
   created_at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX ix_schedules_next ON agent_schedules(enabled, next_at);
+`,
+	// 17: v0.8.5 the default nightly memory tidy every agent gets once (default_sched: set when it
+	// was created, so deleting it doesn't bring it back); skip_idle skips a firing when the agent
+	// hasn't run since the last one.
+	`
+ALTER TABLE principals ADD COLUMN default_sched INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_schedules ADD COLUMN skip_idle INTEGER NOT NULL DEFAULT 0;
 `}

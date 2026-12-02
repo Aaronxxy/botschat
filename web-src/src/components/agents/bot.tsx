@@ -262,7 +262,8 @@ const TIDY = {
 
 /** Recurring tasks the owner sets for the agent (v0.8.2): daily at HH:MM or every N minutes. */
 function Schedules({ a }: { a: Agent }) {
-  const groups = useStore((s) => s.groups).filter((g) => !g.workOf)
+  // Where it can run: its owner DM, its groups and workspaces (from the server, v0.8.5).
+  const places = a.scheduleGroups ?? [{ id: 'owner-dm', name: '和 owner 的私聊', kind: 'dm' as const }]
   const [list, setList] = useState<Schedule[] | null>(null)
   const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string } | null>(null)
   const load = () => api<{ schedules: Schedule[] }>('GET', `/agents/${a.id}/schedules`).then((r) => setList(r.schedules ?? []), () => setList([]))
@@ -281,7 +282,7 @@ function Schedules({ a }: { a: Agent }) {
     }
   }
   const startNew = (preset?: typeof TIDY) =>
-    setDraft({ name: preset?.name ?? '', prompt: preset?.prompt ?? '', mode: 'at', at: preset?.at ?? '09:00', every: 60, groupId: a.workspaceId || groups[0]?.id || '' })
+    setDraft({ name: preset?.name ?? '', prompt: preset?.prompt ?? '', mode: 'at', at: preset?.at ?? '09:00', every: 60, groupId: a.workspaceId || 'owner-dm' })
   const save = async () => {
     if (!draft) return
     const body = { name: draft.name, prompt: draft.prompt, groupId: draft.groupId, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
@@ -289,7 +290,7 @@ function Schedules({ a }: { a: Agent }) {
   }
   const when = (x: Schedule) => (x.at ? `每天 ${x.at}` : `每 ${x.everyMin! >= 60 ? `${x.everyMin! / 60} 小时` : `${x.everyMin} 分钟`}`)
   return (
-    <Block label="定时任务" hint="到点时在选定的群里给它发一条任务并叫醒它，相当于你亲自派活。最短间隔 30 分钟。常用：每晚整理记忆。">
+    <Block label="定时任务" hint="到点时在选定的地方给它发一条任务并叫醒它，相当于你亲自派活。最短间隔 30 分钟。每个 agent 默认都有「整理记忆」（每天 02:00，在和你的私聊里，只整理 pichat 群里发生的事；那天没干活就跳过，不花 token），不需要可以暂停或删掉。">
       {list && list.length > 0 && (
         <ul className="flex flex-col gap-1.5">
           {list.map((x) => (
@@ -373,16 +374,15 @@ function Schedules({ a }: { a: Agent }) {
                 <SelectValue placeholder="选一个群" />
               </SelectTrigger>
               <SelectContent>
-                {a.workspaceId && <SelectItem value={a.workspaceId}>它的工作区</SelectItem>}
-                {groups.map((g) => (
+                {places.map((g) => (
                   <SelectItem key={g.id} value={g.id}>
-                    {g.kind === 'dm' ? '私聊' : g.name}
+                    {g.name}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
-          <p className="text-[11.5px] text-muted-foreground">要选它所在的群；任务消息和它的回复都会出现在那个群。整理记忆这类后台活建议选它的工作区或你和它的私聊。</p>
+          <p className="text-[11.5px] text-muted-foreground">任务消息和它的回复都会出现在选的地方。只在工作区干活、不在群里的手下，选「和 owner 的私聊」。整理记忆这类后台活也建议放在私聊或工作区。</p>
           <div className="flex gap-1.5">
             <Button size="sm" onClick={save} disabled={!draft.name.trim() || !draft.prompt.trim() || !draft.groupId}>
               保存

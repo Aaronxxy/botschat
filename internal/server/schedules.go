@@ -161,6 +161,11 @@ func (s *Server) postSchedule(c *ctx) (any, error) {
 		return nil, err
 	}
 	gid := strings.TrimSpace(deref(r.GroupID))
+	if gid == ownerDMKey || gid == "" {
+		if gid, err = s.ensureOwnerDM(agent); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.checkScheduleGroup(agent, gid); err != nil {
 		return nil, err
 	}
@@ -227,6 +232,11 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 	gid := cur["groupId"].(string)
 	if r.GroupID != nil {
 		gid = strings.TrimSpace(*r.GroupID)
+		if gid == ownerDMKey {
+			if gid, err = s.ensureOwnerDM(agent); err != nil {
+				return nil, err
+			}
+		}
 		if err := s.checkScheduleGroup(agent, gid); err != nil {
 			return nil, err
 		}
@@ -280,10 +290,25 @@ func (s *Server) fireSchedules() {
 func (s *Server) fireSchedule(id string, advance bool) error {
 	var agent, gid, name, prompt string
 	var at sql.NullString
-	var every sql.NullInt64
-	if err := s.db.R.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min FROM agent_schedules WHERE id=?`, id).
-		Scan(&agent, &gid, &name, &prompt, &at, &every); err != nil {
+	var every, lastAt, created sql.NullInt64
+	var skipIdle int
+	if err := s.db.R.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at FROM agent_schedules WHERE id=?`, id).
+		Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created); err != nil {
 		return err
+	}
+	// skip_idle (the default memory tidy): nothing happened since the last firing, so nothing to
+	// tidy; just move on to the next time without waking the agent (no tokens spent).
+	if advance && skipIdle != 0 {
+		since := created.Int64
+		if lastAt.Valid {
+			since = lastAt.Int64
+		}
+		var ran int
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM runs WHERE agent_id=? AND created_at>? AND detail NOT LIKE '%无回复%'`, agent, since).Scan(&ran)
+		if ran == 0 {
+			_, err := s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=? AND next_at<=?`, s.nextFire(at.String, int(every.Int64), time.Now()), id, now())
+			return err
+		}
 	}
 	var seq int64
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
@@ -318,4 +343,118 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		s.wk.schedule(agent, gid, "mention", seq, 0, true)
 	}
 	return nil
+}
+
+// ---- v0.8.5: owner DM as a home for schedules, and the default nightly memory tidy ----
+
+// ownerDMKey is the special groupId the web page sends for "the private chat with its owner".
+const ownerDMKey = "owner-dm"
+
+// ensureOwnerDM returns the DM between agent and its owner, creating it if needed: every agent has
+// one, so schedules work for helpers that are in no group.
+func (s *Server) ensureOwnerDM(agent string) (string, error) {
+	var owner string
+	if err := s.db.R.QueryRow(`SELECT COALESCE(owner_id,'') FROM principals WHERE id=? AND kind='agent'`, agent).Scan(&owner); err != nil || owner == "" {
+		return "", errf(404, "not_found", "没有这个 agent")
+	}
+	ids := []string{agent, owner}
+	if ids[0] > ids[1] {
+		ids[0], ids[1] = ids[1], ids[0]
+	}
+	key := ids[0] + "|" + ids[1]
+	var gid string
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		if tx.QueryRow(`SELECT id FROM groups WHERE dm_key=?`, key).Scan(&gid) == nil {
+			return nil
+		}
+		gid = store.NewID("g_")
+		if _, err := tx.Exec(`INSERT INTO groups(id,kind,dm_key,created_at) VALUES(?,?,?,?)`, gid, "dm", key, now()); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if _, err := s.addMember(tx, after, gid, id, "member"); err != nil {
+				return err
+			}
+		}
+		*after = append(*after, func() { s.hub.sendHumans(owner, encodeEvent(0, "groups", obj{})) })
+		return nil
+	})
+	return gid, err
+}
+
+const defaultTidyName = "整理记忆"
+
+// defaultTidyPrompt: about what happened in pichat. Bots with their own memory (an external bot in
+// forward mode) keep that; this is only about the groups.
+const defaultTidyPrompt = `每晚整理你在 pichat 的长期记忆（只管群里的事；你自己平台上的记忆不归这里管）：
+1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
+2. 把新定下的规矩、决定和原因、owner 和群里人的偏好、踩过的坑，用 memory_write 各记成一条。
+3. 用 memory_list 看全部记忆：重复的合并成一条（先写新的，再用 memory_forget 删旧的），过时或记错的删掉。
+4. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
+
+// ensureDefaultSchedule gives agent the nightly memory tidy (02:00, in its owner DM) once.
+func (s *Server) ensureDefaultSchedule(agent string) error {
+	var done int
+	if err := s.db.R.QueryRow(`SELECT default_sched FROM principals WHERE id=? AND kind='agent' AND deleted_at IS NULL`, agent).Scan(&done); err != nil || done != 0 {
+		return nil
+	}
+	gid, err := s.ensureOwnerDM(agent)
+	if err != nil {
+		return err
+	}
+	return s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		var n int
+		tx.QueryRow(`SELECT COUNT(*) FROM agent_schedules WHERE agent_id=? AND name=?`, agent, defaultTidyName).Scan(&n)
+		if n == 0 {
+			if _, err := tx.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,next_at,created_at,skip_idle) VALUES(?,?,?,?,?,?,?,?,1)`,
+				store.NewID("sc_"), agent, gid, defaultTidyName, defaultTidyPrompt, "02:00", s.nextFire("02:00", 0, time.Now()), now()); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE principals SET default_sched=1 WHERE id=?`, agent)
+		return err
+	})
+}
+
+// backfillDefaultSchedules runs once at start for agents created before v0.8.5.
+func (s *Server) backfillDefaultSchedules() {
+	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM principals WHERE kind='agent' AND deleted_at IS NULL AND default_sched=0 AND owner_id IS NOT NULL`))
+	if err != nil {
+		s.log.Error("backfill schedules", "err", err)
+		return
+	}
+	for _, id := range ids {
+		if err := s.ensureDefaultSchedule(id); err != nil {
+			s.log.Error("default schedule", "agent", id, "err", err)
+		}
+	}
+}
+
+// scheduleGroups: where agent's schedules may run, for the web page's picker.
+func (s *Server) scheduleGroups(agent string) []obj {
+	out := []obj{{"id": ownerDMKey, "name": "和 owner 的私聊", "kind": "dm"}}
+	rows, err := s.db.R.Query(`SELECT g.id,g.kind,COALESCE(g.name,''),COALESCE(g.work_of,'') FROM members m JOIN groups g ON g.id=m.group_id
+		WHERE m.principal_id=? ORDER BY g.work_of IS NULL, g.created_at`, agent)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, kind, name, workOf string
+		rows.Scan(&id, &kind, &name, &workOf)
+		if kind == "dm" {
+			continue // the owner DM is the first entry; DMs with others aren't a place for schedules
+		}
+		o := obj{"id": id, "kind": kind, "name": name}
+		if workOf != "" {
+			o["workOf"] = workOf
+			if workOf == agent {
+				o["name"] = "它的工作区"
+			} else {
+				o["name"] = name + "（工作区）"
+			}
+		}
+		out = append(out, o)
+	}
+	return out
 }
