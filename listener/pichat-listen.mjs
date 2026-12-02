@@ -623,6 +623,7 @@ class Listener {
     if (this.scope === 'agent' && this.state.main?.id && (this.state.main.started || this.config.agent !== 'codex')) body.session = this.state.main.id;
     if (notice !== undefined) body.notice = notice;
     body.listener = { sha256: SELF.sha256.slice(0, 12), version: SELF.version, autoUpdate: autoUpdateOn(this.config) };
+    if (this.config.forward) body.listener.forward = /\borca\b/i.test(this.config.forward) ? 'orca' : 'other';
     // Why this copy never updates itself, so the web page doesn't promise an update that won't come.
     this.selfSkip ??= inGitTree(SELF.path) ? 'git' : unwritable(SELF.path) ? 'readonly' : '';
     if (this.selfSkip) body.listener.skip = this.selfSkip;
@@ -933,6 +934,7 @@ class Listener {
       this.log('已连接');
       this.flushOutbox();
       if (data.you?.runMaxMinutes > 0) this.runMaxMs = data.you.runMaxMinutes * 60e3;
+      if (typeof data.you?.contextMax === 'number') this.contextMax = data.you.contextMax;
       if (typeof data.you?.runModel === 'string') this.serverModel = data.you.runModel;
       if (typeof data.you?.runEffort === 'string') this.serverEffort = data.you.runEffort;
       if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle');
@@ -953,6 +955,7 @@ class Listener {
     else if (type === 'replaced') this.shutdown('同一 agent 的另一个 listener 已连接，本进程退出', 0);
     else if (type === 'resync') this.pollInbox('resync');
     else if (type === 'config') {
+      if (typeof data.contextMax === 'number') { this.contextMax = data.contextMax; this.log(`上下文上限改为 ${data.contextMax > 0 ? Math.round(data.contextMax / 1000) + 'K' : '不限'}`); }
       if (data.runMaxMinutes > 0) {
         this.runMaxMs = data.runMaxMinutes * 60e3;
         this.log(`单次运行上限改为 ${data.runMaxMinutes} 分钟（下一次 run 生效）`);
@@ -1047,7 +1050,8 @@ class Listener {
           if (this.active === 0) this.clearRunning();
           if (this.active === 0 && this.resetPending) {
             this.resetPending = false;
-            this.newMain('owner 重置');
+            this.newMain(this.resetWhy || 'owner 重置');
+            this.resetWhy = '';
             if (this.free()) this.reportRuntime('idle');
           }
           if (g.pending || g.retries.length) this.schedule(gid, g);
@@ -1238,6 +1242,19 @@ class Listener {
       if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话上下文满了，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, model: this.runConfig().model } : { durationMs: Date.now() - t0 };
+      if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
+      if (r.context > 0) usage.contextTokens = r.context;
+      // v0.8.8: start the next run in a fresh session when this one has outgrown the owner's limit,
+      // or after the nightly memory tidy (which wrote a handoff memory first). Only after a finished
+      // run, never in the middle of one.
+      const limit = this.contextMax ?? meRes.contextMax ?? 200000;
+      const overLimit = r.ok && limit > 0 && r.context > limit;
+      const tidy = r.ok && trigger.kind === 'system' && trigger.meta?.resetAfter;
+      if (main && (overLimit || tidy) && !this.config.forward) {
+        this.resetPending = true;
+        this.resetWhy = overLimit ? `上下文 ${Math.round(r.context / 1000)}K 超过上限` : '每晚整理记忆后';
+        this.log(overLimit ? `上下文 ${Math.round(r.context / 1000)}K 超过上限 ${Math.round(limit / 1000)}K，下一次运行换新会话` : '整理记忆做完了，下一次运行换新会话');
+      }
       // Claude's total_cost_usd counts the whole resumed session, not this run: report the change
       // since the last run of the same session, and nothing when there is no earlier total.
       if (this.config.agent === 'claude' && usage.costUsd) {
@@ -1603,7 +1620,7 @@ export default function (pi) {
         // Background processes the agent started may still hold the pipes: keep draining
         // (so they never block on a full pipe) but discard the output.
         for (const st of [child.stdout, child.stderr]) { st.removeAllListeners('data'); st.on('data', () => {}); }
-        resolve({ ok, usage: res.usage, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
+        resolve({ ok, usage: res.usage, context: res.context, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
       };
       child.on('error', (e) => done(null, null, e));
       // 'close' waits for every pipe holder (e.g. a dev server the agent started); 'exit' plus a
@@ -1811,7 +1828,9 @@ function describeTool(name, input = {}) {
 }
 
 function outputParser(agent) {
-  let last = null, leaf = '', activity = '';
+  let last = null, leaf = '', activity = '', context = 0;
+  // v0.8.8: context = what the model read on the latest call (input + cache tokens): the session's size.
+  const ctxOf = (u) => (u ? num(u.input_tokens ?? u.input) + num(u.cache_read_input_tokens ?? u.cacheRead ?? u.cached_input_tokens) + num(u.cache_creation_input_tokens ?? u.cacheWrite) : 0);
   const leaves = [];
   const parse = (l) => { try { return JSON.parse(l); } catch { return null; } };
   // Token usage of the run (v0.5.0), summed over turns; reported with the run, never required.
@@ -1838,7 +1857,7 @@ function outputParser(agent) {
         if (o.type === 'thread.started' && typeof o.thread_id === 'string') threadId = o.thread_id;
         else if (o.type === 'item.completed' && o.item?.type === 'agent_message' && typeof o.item.text === 'string') { text = o.item.text; hasMsg = true; }
         else if (o.type === 'item.completed' && o.item?.type === 'error') warns.push(String(o.item.message || ''));
-        else if (o.type === 'turn.completed' && o.usage) addUsage(o.usage);
+        else if (o.type === 'turn.completed' && o.usage) { addUsage(o.usage); context = num(o.usage.input_tokens) || context; }
         else if (o.type === 'item.started' && o.item) activity = describeTool(o.item.type === 'mcp_tool_call' ? o.item.tool : o.item.type, { command: o.item.command, path: o.item.changes?.[0]?.path, query: o.item.query });
         else if (o.type === 'turn.failed') failed = String(o.error?.message || 'turn.failed');
         else if (o.type === 'error') failed ||= String(o.message || 'error');
@@ -1848,7 +1867,7 @@ function outputParser(agent) {
         const errors = [failed, ...warns].filter(Boolean).join('\n');
         if (failed) return { ok: false, threadId, text, error: `codex 失败：${failed}`, errors, usage };
         if (!hasMsg) return { ok: false, threadId, error: '没有拿到 agent_message', errors, usage };
-        return { ok: true, threadId, text, errors, usage };
+        return { ok: true, threadId, text, errors, usage, context };
       },
     };
   }
@@ -1861,6 +1880,8 @@ function outputParser(agent) {
       if (o?.type === 'result') last = o;
       else if (o?.type === 'assistant' && typeof o.uuid === 'string') {
         leaf = o.uuid; leaves.push(o.uuid);
+        const c = ctxOf(o.message?.usage);
+        if (c) context = c;
         for (const c of o.message?.content || []) if (c?.type === 'tool_use') activity = describeTool(c.name, c.input);
       }
     },
@@ -1869,13 +1890,13 @@ function outputParser(agent) {
       if (!last) return { ok: false, error: '没有拿到 result', leaf, leaves };
       addUsage(last.usage);
       usage.costUsd = num(last.total_cost_usd) || usage.costUsd;
-      return { usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
+      return { context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
     },
   };
   return {
     line(l) {
       const o = parse(l);
-      if (o?.type === 'message_end' && o.message?.role === 'assistant') { last = o.message; addUsage(o.message.usage); }
+      if (o?.type === 'message_end' && o.message?.role === 'assistant') { last = o.message; addUsage(o.message.usage); context = ctxOf(o.message.usage) || context; }
       else if (o?.type === 'tool_execution_start') activity = describeTool(o.toolName || o.tool?.name, o.args || o.input || {});
     },
     activity: () => activity,
@@ -1883,7 +1904,7 @@ function outputParser(agent) {
       if (!last) return { ok: false, error: '没有拿到 assistant 消息', usage };
       const text = (last.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
       const bad = ['error', 'aborted'].includes(last.stopReason);
-      return { ok: !bad, text, usage, error: bad ? `stopReason ${last.stopReason} ${last.errorMessage || ''}` : '' };
+      return { ok: !bad, text, usage, context, error: bad ? `stopReason ${last.stopReason} ${last.errorMessage || ''}` : '' };
     },
   };
 }
@@ -2118,6 +2139,29 @@ function forkInfo(tree, leaf) {
 // counter, e.g. …-000000000001) and writes only the real uuid to the file, so match on that
 // prefix. Without a usable file: the newest assistant on the file's latest branch (our run).
 // Returns { leaf, sig } (sig: the file as parsed, lets the next run skip an unchanged file).
+// v0.8.8: the session's context size = what the model read on its latest call, from the last
+// assistant entry of the session file (Claude's stream-json gives zeros per message and only a
+// whole-run total). Reads just the file's tail.
+function claudeContext(env, id) {
+  const f = findSessionFile(env, 'claude', id);
+  if (!f) return 0;
+  let fd;
+  try {
+    fd = fs.openSync(f, 'r');
+    const size = fs.fstatSync(fd).size, n = Math.min(size, 512 << 10), buf = Buffer.alloc(n);
+    fs.readSync(fd, buf, 0, n, size - n);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"assistant"')) continue;
+      let o; try { o = JSON.parse(lines[i]); } catch { continue; }
+      const u = o?.type === 'assistant' && o.message?.usage;
+      const t = u ? (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0) : 0;
+      if (t > 0) return t;
+    }
+  } catch {} finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+  return 0;
+}
+
 async function claudeLeaf(env, id, leaves = []) {
   if (!leaves.length) return {};
   const f = findSessionFile(env, 'claude', id);
@@ -2669,7 +2713,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { claudeContext, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

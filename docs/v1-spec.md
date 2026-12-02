@@ -744,6 +744,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.7：listener 识别上下文窗口已满（context window / context_window_exceeded / context_length_exceeded / prompt is too long 等），对已经开始过的会话换成新会话并重跑一次，在回复前加一句说明；failReason 报"会话上下文满了"。网页：长消息（超过 15 行或 900 字）后面的消息不再和它合并显示。
 
+- v0.8.8：迁移 18：`principals.context_max`（NULL = 20 万，-1 = 不限）、`context_tokens`、`context_at`。`PATCH /agents/{id} {contextMax}`（5 万到 200 万，-1 不限，0 恢复默认），通过 SSE `config {contextMax}` 推给 listener；`GET /me` 和 agent JSON 新增 `contextMax`；agent JSON、overview 新增 `contextTokens`。`POST /runs` 新增 `contextTokens`（本次运行最后一次模型调用读入的 token 数，Claude 取会话文件最后一条 assistant 的 usage）。listener：运行成功后上下文超过上限，或者触发消息是带 `meta.resetAfter` 的定时任务（默认整理记忆），就在这次运行结束后换主会话；转交模式不换。listener 上报 `listener.forward = orca | other`。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

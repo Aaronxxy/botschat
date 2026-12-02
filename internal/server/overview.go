@@ -108,6 +108,11 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		eff := s.effectiveState(id, state)
 		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "model": model.String,
 			"terminalOffline": eff == "attached" && !s.watching(id)}
+		cm, ct, _ := s.contextInfo(id)
+		a["contextMax"], a["contextTokens"] = cm, ct
+		if l := s.loadRuntime(id).Listener; l != nil {
+			a["forward"] = l.Forward
+		}
 
 		// Running now: the groups whose working timer is on.
 		working := []obj{}
@@ -202,4 +207,40 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 func (s *Server) groupsOf(id string) []string {
 	ids, _ := scanStrings(s.db.R.Query(`SELECT group_id FROM members WHERE principal_id=?`, id))
 	return ids
+}
+
+// ---- context limit (v0.8.8) ----
+
+const defaultContextMax = 200000
+
+// contextInfo: the agent's limit (-1 = none) and the size its listener last reported.
+func (s *Server) contextInfo(id string) (int, int64, any) {
+	var max, at sql.NullInt64
+	var tokens int64
+	s.db.R.QueryRow(`SELECT context_max,context_tokens,context_at FROM principals WHERE id=?`, id).Scan(&max, &tokens, &at)
+	m := defaultContextMax
+	if max.Valid && max.Int64 != 0 {
+		m = int(max.Int64)
+	}
+	var a any
+	if at.Valid {
+		a = at.Int64
+	}
+	return m, tokens, a
+}
+
+func (s *Server) setContextMax(id string, v int) error {
+	if v != 0 && v != -1 && (v < 50000 || v > 2000000) {
+		return badRequest("上下文上限 5 万到 200 万 token，-1 不限，0 恢复默认 20 万")
+	}
+	var val any
+	if v != 0 {
+		val = v
+	}
+	if _, err := s.db.W.Exec(`UPDATE principals SET context_max=? WHERE id=?`, val, id); err != nil {
+		return err
+	}
+	m, _, _ := s.contextInfo(id)
+	s.hub.send(id, encodeEvent(0, "config", obj{"contextMax": m}))
+	return nil
 }

@@ -399,4 +399,12 @@ CREATE INDEX ix_schedules_next ON agent_schedules(enabled, next_at);
 	`
 ALTER TABLE principals ADD COLUMN default_sched INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_schedules ADD COLUMN skip_idle INTEGER NOT NULL DEFAULT 0;
+`,
+	// 18: v0.8.8 context limits. context_max: the owner's limit on the agent's session context in
+	// tokens (NULL = default 200000, -1 = no limit); context_tokens / context_at: the size the
+	// listener last reported (how much the model read on the run's last call).
+	`
+ALTER TABLE principals ADD COLUMN context_max INTEGER;
+ALTER TABLE principals ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE principals ADD COLUMN context_at INTEGER;
 `}

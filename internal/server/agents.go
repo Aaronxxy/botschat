@@ -189,13 +189,16 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
+	out := obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
 		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
 		"model": runModel.String, "effort": runEffort.String,
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),
 		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id),
-		"scheduleGroups": s.scheduleGroups(id)}, nil
+		"scheduleGroups": s.scheduleGroups(id)}
+	cm, ct, cat := s.contextInfo(id)
+	out["contextMax"], out["contextTokens"], out["contextAt"] = cm, ct, cat
+	return out, nil
 }
 
 func (s *Server) grants(agentID string) ([]obj, error) {
@@ -240,6 +243,7 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 		DisplayName, CommanderTier, OwnerNotes *string
 		Disabled                               *bool
 		RunMaxMinutes                          *int    `json:"runMaxMinutes"`
+		ContextMax                             *int    `json:"contextMax"`
 		Model                                  *string `json:"model"`
 		Effort                                 *string `json:"effort"`
 		Soul                                   *string `json:"soul"`
@@ -294,6 +298,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 			return nil, err
 		}
 		s.hub.send(id, encodeEvent(0, "config", obj{"runMaxMinutes": runMaxOf(sql.NullInt64{Int64: int64(v), Valid: v != 0})}))
+	}
+	if req.ContextMax != nil {
+		if err := s.setContextMax(id, *req.ContextMax); err != nil {
+			return nil, err
+		}
 	}
 	if req.Soul != nil {
 		if err := s.setSoul(id, *req.Soul); err != nil {
@@ -540,6 +549,8 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		CostUSD      float64 `json:"costUsd"`
 		DurationMs   int64   `json:"durationMs"`
 		Model        string  `json:"model"`
+		// v0.8.8: how much context the model read on the run's last call (the session's size).
+		ContextTokens int64 `json:"contextTokens"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -553,6 +564,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	_, err := s.db.W.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
 		clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64))
+	if req.ContextTokens > 0 {
+		s.db.W.Exec(`UPDATE principals SET context_tokens=?, context_at=? WHERE id=?`, min(req.ContextTokens, int64(1e8)), now(), c.a.ID)
+	}
 	s.finishRun(req.GroupID, c.a.ID)
 	return obj{}, err
 }

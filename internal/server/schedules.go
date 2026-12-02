@@ -330,7 +330,8 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		}
 		text := fmt.Sprintf("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
 		var err error
-		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true}, agent)
+		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
+		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": name == defaultTidyName}, agent)
 		return err
 	})
 	if err != nil {
@@ -390,7 +391,8 @@ const defaultTidyPrompt = `每晚整理你在 pichat 的长期记忆（只管群
 1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
 2. 把新定下的规矩、决定和原因、owner 和群里人的偏好、踩过的坑，用 memory_write 各记成一条。
 3. 用 memory_list 看全部记忆：重复的合并成一条（先写新的，再用 memory_forget 删旧的），过时或记错的删掉。
-4. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
+4. 最后写一条交接记忆（memory_write，以「交接：」开头）：手上在做什么、做到哪一步、下一步是什么、要注意什么。做完这次整理后会换成新会话，明天靠这条接上。
+5. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
 
 // ensureDefaultSchedule gives agent the nightly memory tidy (02:00, in its owner DM) once.
 func (s *Server) ensureDefaultSchedule(agent string) error {

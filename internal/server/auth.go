@@ -371,6 +371,7 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 		ml = append(ml, obj{"id": x.ID, "content": x.Content, "source": x.Source, "updatedAt": x.UpdatedAt})
 	}
 	m["memories"], m["helpers"], m["workspaceId"], m["bots"] = ml, s.helpersOf(a.ID), s.workspaceOf(a.ID), s.botsOf(a.ID)
+	m["contextMax"], _, _ = s.contextInfo(a.ID)
 	if a.TokenKind == "run" {
 		m["run"] = obj{"groupId": a.RunLabel, "wakeId": a.RunWake}
 	}

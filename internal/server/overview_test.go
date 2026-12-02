@@ -100,3 +100,38 @@ func TestOverview(t *testing.T) {
 		t.Fatalf("agent overview: %d", r.status)
 	}
 }
+
+func TestContextLimit(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	a1 := e.agent(alice, "A1", gid)
+	ag := alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
+	if ag["contextMax"].(float64) != defaultContextMax || ag["contextTokens"].(float64) != 0 {
+		t.Fatalf("default: %v %v", ag["contextMax"], ag["contextTokens"])
+	}
+	if r := alice.do("PATCH", "/agents/"+a1.id, map[string]any{"contextMax": 1000}); r.status != 400 {
+		t.Fatalf("too small: %d", r.status)
+	}
+	if v := alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"contextMax": 400000})["agent"].(map[string]any)["contextMax"].(float64); v != 400000 {
+		t.Fatalf("set: %v", v)
+	}
+	if v := a1.ok("GET", "/me", nil)["contextMax"].(float64); v != 400000 {
+		t.Fatalf("me: %v", v)
+	}
+	if v := alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"contextMax": -1})["agent"].(map[string]any)["contextMax"].(float64); v != -1 {
+		t.Fatalf("unlimited: %v", v)
+	}
+	// The run report carries the session's size; the overview shows it.
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "contextTokens": 123456})
+	ov := alice.ok("GET", "/agents/overview", nil)["agents"].([]any)[0].(map[string]any)
+	if ov["contextTokens"].(float64) != 123456 {
+		t.Fatalf("overview: %v", ov)
+	}
+	// Forward mode is reported by the listener and shown.
+	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "listener": map[string]any{"sha256": "x", "version": "0.8.8", "forward": "orca"}})
+	ag = alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
+	if ag["runtime"].(map[string]any)["listener"].(map[string]any)["forward"] != "orca" {
+		t.Fatalf("forward: %v", ag["runtime"])
+	}
+}

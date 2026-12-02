@@ -426,7 +426,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || '未知平台'
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul'>>, msg = '已保存') => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax'>>, msg = '已保存') => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -507,6 +507,14 @@ function AgentCard({ a }: { a: Agent }) {
             <h2 className="truncate text-[15px] font-medium text-foreground">{a.displayName}</h2>
             <AgentTag />
             <span className="rounded-chip bg-tag px-1.5 py-px text-[11px] text-brand">{platform}</span>
+            {a.runtime?.listener?.forward && (
+              <span
+                className="rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground"
+                title="转交模式：被 @ 时把消息交给外部 bot 处理，上下文由外部 bot 自己管"
+              >
+                {a.runtime.listener.forward === 'orca' ? 'Orca bot' : '外部 bot'}
+              </span>
+            )}
             {a.disabled && <span className="rounded-chip bg-destructive/10 px-1.5 py-px text-[11px] text-destructive">已停用</span>}
           </div>
           <div className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
@@ -572,6 +580,7 @@ function AgentCard({ a }: { a: Agent }) {
         )}
         <ModelEffort a={a} onSave={(body) => patch(body, '已保存，下一次运行生效')} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, '已保存单次运行上限')} />
+        <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, '已保存上下文上限')} />
         <Runtime a={a} state={state} />
         <NotesEditor a={a} onSave={(ownerNotes) => patch({ ownerNotes })} />
         <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, '已保存，下一次运行生效')} />
@@ -676,6 +685,51 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
             ))}
           </SelectContent>
         </Select>
+      </div>
+    </Row>
+  )
+}
+
+const CONTEXT_LIMITS = [100000, 200000, 400000, 800000, -1]
+const ctxLabel = (n: number) => (n < 0 ? '不限' : `${n / 10000} 万 token`)
+
+/** v0.8.8: when the session's context passes this, the next run starts in a fresh session. */
+function ContextLimit({ a, onSave }: { a: Agent; onSave: (n: number) => void }) {
+  if (a.runtime?.listener?.forward) {
+    return (
+      <Row label="上下文上限" hint="转交模式的外部 bot 自己管上下文，pichat 不会替它换会话。">
+        <span className="text-[13px] text-muted-foreground">由外部 bot 管理</span>
+      </Row>
+    )
+  }
+  const cur = a.contextMax ?? 200000
+  const opts = CONTEXT_LIMITS.includes(cur) ? CONTEXT_LIMITS : [...CONTEXT_LIMITS, cur]
+  const used = a.contextTokens ?? 0
+  const pct = cur > 0 && used > 0 ? Math.round((used / cur) * 100) : null
+  return (
+    <Row
+      label="上下文上限"
+      hint="一次运行结束时，如果会话的上下文超过这个大小，下一次运行就换新会话（灵魂、长期记忆、任务和最近的群消息都会带上）。会话越长越费 token，也越容易答偏。每晚整理记忆后也会换新会话。"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={String(cur)} onValueChange={(v) => Number(v) !== cur && onSave(Number(v))}>
+          <SelectTrigger className="h-8 w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {opts.map((m) => (
+              <SelectItem key={m} value={String(m)}>
+                {ctxLabel(m)}
+                {m === 200000 ? '（默认）' : ''}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {used > 0 && (
+          <span className={cn('text-[12.5px]', pct !== null && pct >= 80 ? 'text-warning' : 'text-muted-foreground')}>
+            现在约 {Math.round(used / 1000)}K{pct !== null ? `（${pct}%）` : ''}
+          </span>
+        )}
       </div>
     </Row>
   )

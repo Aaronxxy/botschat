@@ -275,7 +275,10 @@ type listenerReport struct {
 	Version    string `json:"version"`
 	AutoUpdate bool   `json:"autoUpdate"`
 	Skip       string `json:"skip,omitempty"` // why the listener won't update itself: git (work tree) | readonly
-	latest     bool
+	// Forward: the listener hands wakes to an external bot (v0.8.0 forward mode); "orca" when the
+	// command is Orca's, "other" otherwise (v0.8.8, shown as a tag).
+	Forward string `json:"forward,omitempty"`
+	latest  bool
 }
 
 // clean bounds the reported fields.
@@ -292,7 +295,11 @@ func (l *listenerReport) clean() *listenerReport {
 	if skip != "git" && skip != "readonly" {
 		skip = ""
 	}
-	return &listenerReport{Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip}
+	fwd := l.Forward
+	if fwd != "orca" && fwd != "other" {
+		fwd = ""
+	}
+	return &listenerReport{Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip, Forward: fwd}
 }
 
 func (s *Server) loadRuntime(id string) runtimeInfo {
@@ -363,7 +370,8 @@ func (r runtimeInfo) listenerJSON() any {
 	if r.Listener == nil {
 		return nil
 	}
-	return obj{"sha256": r.Listener.Sha256, "version": r.Listener.Version, "autoUpdate": r.Listener.AutoUpdate, "skip": nullable(r.Listener.Skip), "latest": r.Listener.latest}
+	return obj{"sha256": r.Listener.Sha256, "version": r.Listener.Version, "autoUpdate": r.Listener.AutoUpdate, "skip": nullable(r.Listener.Skip), "latest": r.Listener.latest,
+		"forward": nullable(r.Listener.Forward)}
 }
 
 // broadcastAgent pushes the agent's runtime to its owner and the human members of its groups.

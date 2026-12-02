@@ -24,6 +24,9 @@ interface OverviewAgent {
   state: AgentState
   model: string
   terminalOffline: boolean
+  contextMax?: number
+  contextTokens?: number
+  forward?: string
   working: { groupId: string; groupName: string; startedAt: number; activity?: string | null; activityAt?: number | null }[]
   runs: Run[]
   tokensToday: number
@@ -95,8 +98,14 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">{a.name}</span>
             <AgentStateChip state={a.working.length ? 'running' : a.state} terminal={a.state === 'attached'} terminalOffline={a.terminalOffline} />
+            {a.forward && <span className="shrink-0 rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground">{a.forward === 'orca' ? 'Orca bot' : '外部 bot'}</span>}
             <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums max-sm:basis-full sm:ml-auto">
               今天 {a.runs.length} 次{failed ? `，失败 ${failed}` : ''} · {num(a.tokensToday)} token
+              {!a.forward && !!a.contextTokens && (
+                <span className={a.contextMax && a.contextMax > 0 && a.contextTokens >= a.contextMax * 0.8 ? 'text-warning' : ''}>
+                  {' '}· 上下文 {Math.round(a.contextTokens / 1000)}K{a.contextMax && a.contextMax > 0 ? `/${Math.round(a.contextMax / 1000)}K` : ''}
+                </span>
+              )}
             </span>
           </div>
           <div className="truncate text-[12.5px]">
