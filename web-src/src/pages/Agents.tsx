@@ -643,7 +643,7 @@ const DEFAULT = '__default'
 /**
  * Model and reasoning effort for this agent's runs (v0.6.0). The model is picked from the list the
  * agent's listener reports from its machine (v0.7.0: Claude's settings and aliases, Codex's model
- * catalog, `pi --list-models`); default = the machine's own setting.
+ * catalog, the gateway's /models, `pi --list-models`); default = the machine's own setting.
  */
 function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string; effort?: string }) => void }) {
   const models = a.models ?? []
@@ -654,7 +654,7 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
       label="模型和推理档位"
       hint={
         models.length
-          ? '模型列表来自这个 agent 所在机器上的设置（Claude 的 settings 和 /model 里的别名、Codex 的模型目录、pi --list-models），选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
+          ? '模型列表来自这个 agent 所在机器上的网关和设置（网关的模型列表、Claude 的 settings 和 /model 里的别名、Codex 的模型目录、pi --list-models），选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
           : '这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。'
       }
     >

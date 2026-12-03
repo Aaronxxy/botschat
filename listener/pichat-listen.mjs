@@ -1652,12 +1652,27 @@ async function listModels(config, env = process.env) {
       }
       for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) add(env[k]);
       for (const a of ['opus', 'sonnet', 'fable', 'haiku']) add(a);
+      // v0.8.10: and every model the gateway itself offers (its /v1/models), not only the configured names.
+      const genv = { ...env };
+      applyClaudeGateway(genv, {});
+      const key = genv.ANTHROPIC_AUTH_TOKEN || genv.ANTHROPIC_API_KEY;
+      const base = (genv.ANTHROPIC_BASE_URL || (key ? 'https://api.anthropic.com' : '')).replace(/\/+$/, '');
+      if (base && key) for (const m of await gatewayModels(base + '/v1/models', { 'x-api-key': key, Authorization: `Bearer ${key}`, 'anthropic-version': '2023-06-01' })) add(m);
     } else if (config.agent === 'codex') {
       const home = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(os.homedir(), '.codex');
       const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
       add(/^model\s*=\s*"([^"]+)"/m.exec(toml)?.[1]);
       const cat = /^model_catalog_json\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
       if (cat) for (const m of readJSON(cat.replace(/^~(?=\/|$)/, os.homedir()), {})?.models || []) add(m.slug);
+      // v0.8.10: the provider's own model list (model_catalog_url, or base_url + /models).
+      const prov = /^model_provider\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
+      const sec = prov ? tomlSection(toml, `model_providers.${prov}`) : null;
+      if (sec?.base_url || sec?.model_catalog_url) {
+        const auth = readJSON(path.join(home, 'auth.json'), {}) || {};
+        const key = sec.experimental_bearer_token || (sec.env_key && env[sec.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY;
+        const url = sec.model_catalog_url || sec.base_url.replace(/\/+$/, '') + '/models';
+        for (const m of await gatewayModels(url, key ? { Authorization: `Bearer ${key}` } : {})) add(m);
+      }
     } else {
       const r = await new Promise((res) => {
         let o = '';
@@ -1675,6 +1690,42 @@ async function listModels(config, env = process.env) {
   } catch {}
   add(config.model);
   return out.slice(0, 300);
+}
+
+// Model ids a gateway lists: OpenAI/Anthropic {data:[{id}]} (following has_more pages) or a Codex
+// catalog {models:[{slug}]}. Failures just mean no extra models.
+async function gatewayModels(url, headers) {
+  const out = [];
+  let after = '';
+  for (let page = 0; page < 5; page++) {
+    let j;
+    try {
+      const u = new URL(url);
+      if (/\/v1\/models$/.test(u.pathname) && !u.searchParams.has('limit')) u.searchParams.set('limit', '1000');
+      if (after) u.searchParams.set('after_id', after);
+      const res = await fetch(u, { headers, signal: AbortSignal.timeout(10e3) });
+      if (!res.ok) break;
+      j = await res.json();
+    } catch { break; }
+    for (const m of j?.data || []) if (typeof m?.id === 'string') out.push(m.id);
+    for (const m of j?.models || []) if (typeof m?.slug === 'string') out.push(m.slug);
+    if (!j?.has_more || !j.last_id || j.last_id === after) break;
+    after = j.last_id;
+  }
+  return out;
+}
+
+// Plain string keys of one [section] of a TOML file (enough for Codex's provider blocks).
+function tomlSection(toml, name) {
+  const out = {};
+  let on = false, found = false;
+  for (const line of toml.split('\n')) {
+    const h = /^\s*\[([^\]]+)\]\s*$/.exec(line);
+    if (h) { on = h[1].trim() === name; found ||= on; continue; }
+    const kv = on && /^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"/.exec(line);
+    if (kv) out[kv[1]] = kv[2];
+  }
+  return found ? out : null;
 }
 
 // The env block and default model from <claude config>/settings.json, for runs that skip setting sources.
@@ -2713,7 +2764,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { claudeContext, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { claudeContext, gatewayModels, tomlSection, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

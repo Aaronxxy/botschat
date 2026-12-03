@@ -746,6 +746,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.8：迁移 18：`principals.context_max`（NULL = 20 万，-1 = 不限）、`context_tokens`、`context_at`。`PATCH /agents/{id} {contextMax}`（5 万到 200 万，-1 不限，0 恢复默认），通过 SSE `config {contextMax}` 推给 listener；`GET /me` 和 agent JSON 新增 `contextMax`；agent JSON、overview 新增 `contextTokens`。`POST /runs` 新增 `contextTokens`（本次运行最后一次模型调用读入的 token 数，Claude 取会话文件最后一条 assistant 的 usage）。listener：运行成功后上下文超过上限，或者触发消息是带 `meta.resetAfter` 的定时任务（默认整理记忆），就在这次运行结束后换主会话；转交模式不换。listener 上报 `listener.forward = orca | other`。
 
+- v0.8.10：listener 上报的模型列表除了本机配置里的名字，还会问网关要：Claude 用 settings.json 的 env（ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY）请求 `GET /v1/models?limit=1000`，按 has_more / last_id 翻页；Codex 用 `model_provider` 对应的 `[model_providers.<名>]` 的 `model_catalog_url`，没有就用 `base_url + /models`，密钥取 experimental_bearer_token、env_key 指向的环境变量或 auth.json 的 OPENAI_API_KEY。请求失败就只用配置里的名字。每 10 分钟和每次运行前刷新。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

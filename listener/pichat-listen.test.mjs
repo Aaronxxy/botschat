@@ -144,3 +144,31 @@ test('a full context window is recognized for every agent type', async () => {
   }
   assert.ok(!CONTEXT_FULL.test('ERROR: unexpected status 503 Service Unavailable'));
 });
+
+test('model list includes what the gateway offers', async () => {
+  const { gatewayModels, tomlSection, listModels } = await import('./pichat-listen.mjs');
+  const http = await import('node:http');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    res.setHeader('Content-Type', 'application/json');
+    if (!/Bearer k1/.test(req.headers.authorization || '')) { res.statusCode = 401; return res.end('{}'); }
+    if (u.searchParams.get('after_id') === 'b') return res.end(JSON.stringify({ data: [{ id: 'grok-4.7' }], has_more: false }));
+    res.end(JSON.stringify({ data: [{ id: 'a' }, { id: 'b' }], has_more: true, last_id: 'b' }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    assert.deepEqual(await gatewayModels(base + '/v1/models', { Authorization: 'Bearer k1' }), ['a', 'b', 'grok-4.7']);
+    assert.deepEqual(await gatewayModels(base + '/v1/models', { Authorization: 'Bearer no' }), []);
+    assert.deepEqual(tomlSection('model = "x"\n[a.b]\nbase_url = "u"\n[c]\nbase_url = "v"\n', 'a.b'), { base_url: 'u' });
+    assert.equal(tomlSection('[c]\n', 'a.b'), null);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lm-'));
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'k1', ANTHROPIC_MODEL: 'cfg-model' } }));
+    const ms = await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir });
+    for (const m of ['cfg-model', 'opus', 'grok-4.7']) assert.ok(ms.includes(m), m);
+    fs.writeFileSync(path.join(dir, 'config.toml'), `model = "gpt-x"\nmodel_provider = "hub"\n[model_providers.hub]\nbase_url = "${base}/v1"\nenv_key = "HUB_KEY"\n`);
+    const cs = await listModels({ agent: 'codex' }, { CODEX_HOME: dir, HUB_KEY: 'k1' });
+    for (const m of ['gpt-x', 'a', 'grok-4.7']) assert.ok(cs.includes(m), m);
+  } finally { srv.close(); }
+});
