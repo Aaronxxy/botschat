@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -556,5 +557,90 @@ func TestCapSnapshot(t *testing.T) {
 	body := got[:strings.LastIndex(got, "\n…")]
 	if len(body) > maxSnapshotBytes || !strings.HasSuffix(body, "卡住了") {
 		t.Fatalf("not cut on a line: %d bytes, ends %q", len(body), body[len(body)-20:])
+	}
+}
+
+func TestRatingsAndContextDefaults(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	gid := alice.group("g", bob)
+	a1 := e.agent(alice, "A1", gid)
+	msg := a1.send(gid, map[string]any{"text": "做完了", "ignoreNew": true})["message"].(map[string]any)
+	seq := int(msg["seq"].(float64))
+	path := fmt.Sprintf("/groups/%s/messages/%d/rating", gid, seq)
+	if r := a1.do("PUT", path, map[string]any{"value": 1}); r.status != 403 {
+		t.Fatalf("agent rated: %d", r.status)
+	}
+	if r := alice.do("PUT", path, map[string]any{"value": 2}); r.status != 400 {
+		t.Fatalf("bad value: %d", r.status)
+	}
+	alice.ok("PUT", path, map[string]any{"value": 1})
+	got := bob.ok("PUT", path, map[string]any{"value": -1})["rating"].(map[string]any)
+	if got["up"].(float64) != 1 || got["down"].(float64) != 1 {
+		t.Fatalf("rating: %v", got)
+	}
+	last := lastMessage(t, alice, gid)
+	if r := last["rating"].(map[string]any); r["mine"].(float64) != 1 || r["up"].(float64) != 1 {
+		t.Fatalf("message rating: %v", last)
+	}
+	human := alice.send(gid, map[string]any{"text": "人说的", "ignoreNew": true})["message"].(map[string]any)
+	if r := bob.do("PUT", fmt.Sprintf("/groups/%s/messages/%d/rating", gid, int(human["seq"].(float64))), map[string]any{"value": 1}); r.status != 400 {
+		t.Fatalf("rated a person's message: %d", r.status)
+	}
+
+	// The run reports its reply and window; a DeepSeek agent's default limit follows its window.
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "x", "model": "deepseek-v4.1-flash", "contextTokens": 90000, "contextWindow": 1000000, "replySeq": seq})
+	var ctx, reply int64
+	e.s.db.R.QueryRow(`SELECT context_tokens,reply_seq FROM runs WHERE agent_id=? ORDER BY id DESC LIMIT 1`, a1.id).Scan(&ctx, &reply)
+	if ctx != 90000 || reply != int64(seq) {
+		t.Fatalf("run row: %d %d", ctx, reply)
+	}
+	if m := a1.ok("GET", "/me", nil)["contextMax"].(float64); m != 800000 {
+		t.Fatalf("deepseek default limit: %v", m)
+	}
+	alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"contextMax": 300000})
+	if m := a1.ok("GET", "/me", nil)["contextMax"].(float64); m != 300000 {
+		t.Fatalf("owner's limit must win: %v", m)
+	}
+	// A Claude agent keeps 200K even with a large window.
+	a2 := e.agent(alice, "A2", gid)
+	a2.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "x", "model": "claude-sonnet-5-5", "contextWindow": 1000000})
+	if m := a2.ok("GET", "/me", nil)["contextMax"].(float64); m != 200000 {
+		t.Fatalf("claude default limit: %v", m)
+	}
+}
+
+func TestContextQuality(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	a1 := e.agent(alice, "A1", gid)
+	post := func(ctx int, ok bool, detail string) int {
+		seq := 0
+		if ok && !strings.Contains(detail, "无回复") {
+			seq = int(a1.send(gid, map[string]any{"text": "答复", "ignoreNew": true})["message"].(map[string]any)["seq"].(float64))
+		}
+		a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": ok, "detail": detail, "contextTokens": ctx, "replySeq": seq})
+		return seq
+	}
+	good := post(30000, true, "已回复")
+	post(30000, true, "无回复")
+	bad := post(500000, true, "已回复")
+	post(500000, false, "失败")
+	alice.ok("PUT", fmt.Sprintf("/groups/%s/messages/%d/rating", gid, good), map[string]any{"value": 1})
+	alice.ok("PUT", fmt.Sprintf("/groups/%s/messages/%d/rating", gid, bad), map[string]any{"value": -1})
+	if r := e.human("bob").do("GET", "/agents/"+a1.id+"/quality", nil); r.status != 404 {
+		t.Fatalf("someone else read it: %d", r.status)
+	}
+	bs := alice.ok("GET", "/agents/"+a1.id+"/quality", nil)["buckets"].([]any)
+	if len(bs) != 2 {
+		t.Fatalf("buckets: %v", bs)
+	}
+	small, big := bs[0].(map[string]any), bs[1].(map[string]any)
+	if small["to"].(float64) != 50000 || small["runs"].(float64) != 2 || small["silent"].(float64) != 1 || small["up"].(float64) != 1 {
+		t.Fatalf("small: %v", small)
+	}
+	if big["from"].(float64) != 400000 || big["runs"].(float64) != 2 || big["failed"].(float64) != 1 || big["down"].(float64) != 1 {
+		t.Fatalf("big: %v", big)
 	}
 }

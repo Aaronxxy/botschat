@@ -1334,6 +1334,8 @@ class Listener {
       if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
       if (r.context > 0) usage.contextTokens = r.context;
       if (r.promptInfo) Object.assign(usage, r.promptInfo);
+      if (r.contextWindow > 0) usage.contextWindow = r.contextWindow;
+      let replySeq = 0;
       // v0.8.8: start the next run in a fresh session when this one has outgrown the owner's limit,
       // or after the nightly memory tidy (which wrote a handoff memory first). Only after a finished
       // run, never in the middle of one.
@@ -1376,9 +1378,10 @@ class Listener {
         // repeat a no-op on the server); if the server stays unreachable, keep the reply in
         // state.json and post it later instead of re-running the whole job.
         let sent = false, lastErr;
+        replySeq = 0;
         for (const wait of [0, 2e3, 5e3, 15e3]) {
           if (wait) await new Promise((res) => setTimeout(res, wait));
-          try { await this.call('POST', `/groups/${gid}/messages`, body, await freshToken(tier)); sent = true; break; }
+          try { const res = await this.call('POST', `/groups/${gid}/messages`, body, await freshToken(tier)); sent = true; replySeq = res?.message?.seq || 0; break; }
           catch (e) { lastErr = e; if (e.status && e.status < 500 && e.status !== 429) break; }
         }
         if (sent) detail += ' 已回复';
@@ -1417,6 +1420,7 @@ class Listener {
           } catch (e) { this.log('发送失败说明出错：', e.message); }
         }
       }
+      if (replySeq) usage.replySeq = replySeq;
       await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage }).catch((e) => this.log('上报 run 失败：', e.message));
     } finally { await revoke(); }
   }
@@ -1724,7 +1728,7 @@ export default function (pi) {
         // Background processes the agent started may still hold the pipes: keep draining
         // (so they never block on a full pipe) but discard the output.
         for (const st of [child.stdout, child.stderr]) { st.removeAllListeners('data'); st.on('data', () => {}); }
-        resolve({ ok, usage: res.usage, context: res.context, model: res.model, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
+        resolve({ ok, usage: res.usage, context: res.context, model: res.model, contextWindow: res.contextWindow, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
       };
       child.on('error', (e) => done(null, null, e));
       // 'close' waits for every pipe holder (e.g. a dev server the agent started); 'exit' plus a
@@ -2104,7 +2108,9 @@ function outputParser(agent) {
       addUsage(last.usage);
       usage.costUsd = num(last.total_cost_usd) || usage.costUsd;
       model ||= Object.keys(last.modelUsage || {})[0] || '';
-      return { model, context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
+      // v1.0.0: the model's context window, as Claude Code itself counts it.
+      const win = Math.max(0, ...Object.values(last.modelUsage || {}).map((u) => num(u?.contextWindow)));
+      return { model, contextWindow: win, context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
     },
   };
   return {

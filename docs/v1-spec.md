@@ -800,6 +800,13 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - listener：`--attach` 一个 .md / .markdown 时，先上传它用相对路径引用的本地图片（png、jpg、gif、webp、svg，10 MB 以内），把链接改成 `/api/v1/files/<id>`，再上传改过的 Markdown。
   - 网页：Markdown 里相对路径的图片显示为「没有一起上传」；文件预览里的表格每格最小宽度约 5.5 个字，超宽时在表格内横向滚动。
 
+- v1.0.0：迁移 26：`runs.context_tokens`、`runs.reply_seq`、`principals.context_window`、`message_ratings(group_id, seq, rater_id, value ±1, at)`。
+  - `POST /runs` 新增 `contextTokens`（写进这次运行的记录）、`replySeq`（这次运行发的消息）、`contextWindow`（模型窗口，8000～1 亿时写进 principals）。listener 从 Claude 的 result.modelUsage[*].contextWindow 取窗口。
+  - 默认上下文上限：owner 没设时，如果 agent 最近一次运行的模型名含 deepseek 且上报的窗口超过 20 万，取窗口的 80%，否则 20 万。
+  - `PUT /groups/{id}/messages/{seq}/rating {value: 1 | -1 | 0}`：只有人能打分，只能给 agent 的消息打分，0 是取消。消息 JSON 有分数时带 `rating {up, down, mine}`。
+  - `GET /agents/{id}/quality?days=14`（owner）：按 runs.context_tokens 分档（5 万、10 万、20 万、40 万、80 万），每档返回 runs、failed、silent（无回复）、up、down。
+  - team_report 的结果超过 8 KB 时在最后一个换行处截断并加说明。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

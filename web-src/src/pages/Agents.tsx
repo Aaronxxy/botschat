@@ -791,7 +791,71 @@ function ContextLimit({ a, onSave }: { a: Agent; onSave: (n: number) => void }) 
           </span>
         )}
       </div>
+      <ContextQuality id={a.id} />
     </Row>
+  )
+}
+
+interface QualityBucket {
+  from: number
+  to: number
+  runs: number
+  failed: number
+  silent: number
+  up: number
+  down: number
+}
+
+const k = (n: number) => (n >= 1e6 ? `${n / 1e6}M` : `${n / 1000}K`)
+
+/**
+ * v1.0.0: how this agent does at each session size over the last 14 days (failures, runs that posted
+ * nothing, people's 👍 / 👎), to pick a limit by quality first and cost second.
+ */
+function ContextQuality({ id }: { id: string }) {
+  const [rows, setRows] = useState<QualityBucket[] | null>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (open && rows === null) api<{ buckets: QualityBucket[] }>('GET', `/agents/${id}/quality?days=14`).then((r) => setRows(r.buckets ?? []), () => setRows([]))
+  }, [open, id, rows])
+  const pct = (n: number, d: number) => (d ? `${Math.round((n / d) * 100)}%` : '–')
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="w-fit text-[12.5px] text-brand hover:underline">
+        {open ? '收起' : '看不同上下文大小下的表现'}
+      </button>
+      {open &&
+        (rows === null ? null : rows.length === 0 ? (
+          <p className="text-[12px] text-muted-foreground">还没有数据：listener 更新到 1.0.0 后开始记录，过几天再来看。给它的回答点 👍 / 👎 能让数据更准。</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="text-[12px] tabular-nums">
+              <thead className="text-muted-foreground">
+                <tr>
+                  {['上下文', '运行', '失败', '没回复', '👍', '👎'].map((h) => (
+                    <th key={h} className="px-2 py-1 text-left font-normal">
+                      {h}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.from} className="border-t border-border">
+                    <td className="px-2 py-1 whitespace-nowrap">{r.to < 0 ? `${k(r.from)} 以上` : `${k(r.from)}–${k(r.to)}`}</td>
+                    <td className="px-2 py-1">{r.runs}</td>
+                    <td className="px-2 py-1">{pct(r.failed, r.runs)}</td>
+                    <td className="px-2 py-1">{pct(r.silent, r.runs)}</td>
+                    <td className="px-2 py-1">{r.up || ''}</td>
+                    <td className={cn('px-2 py-1', r.down > r.up && 'text-destructive')}>{r.down || ''}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="mt-1 text-[11.5px] text-muted-foreground">最近 14 天。哪一档开始失败多、👎 多，就把上限设在它前面。</p>
+          </div>
+        ))}
+    </div>
   )
 }
 

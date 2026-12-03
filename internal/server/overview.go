@@ -236,6 +236,10 @@ func (s *Server) contextInfo(id string) (int, int64, any) {
 	m := defaultContextMax
 	if max.Valid && max.Int64 != 0 {
 		m = int(max.Int64)
+	} else if w := s.largeWindow(id); w > 0 {
+		// v1.0.0: a model with a big, cheap window (DeepSeek) keeps its session until it is nearly
+		// full; the owner's own limit always wins.
+		m = w * 8 / 10
 	}
 	var a any
 	if at.Valid {
@@ -258,4 +262,16 @@ func (s *Server) setContextMax(id string, v int) error {
 	m, _, _ := s.contextInfo(id)
 	s.hub.send(id, encodeEvent(0, "config", obj{"contextMax": m}))
 	return nil
+}
+
+// largeWindow: the model window to use for the default limit, or 0 to keep defaultContextMax.
+// Only DeepSeek models, by the model the agent's latest run reported (v1.0.0).
+func (s *Server) largeWindow(id string) int {
+	var w int
+	var model string
+	s.db.R.QueryRow(`SELECT p.context_window,COALESCE((SELECT model FROM runs WHERE agent_id=p.id AND model<>'' ORDER BY id DESC LIMIT 1),'') FROM principals p WHERE p.id=?`, id).Scan(&w, &model)
+	if w <= defaultContextMax || !strings.Contains(strings.ToLower(model), "deepseek") {
+		return 0
+	}
+	return w
 }

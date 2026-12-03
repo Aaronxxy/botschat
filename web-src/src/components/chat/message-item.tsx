@@ -23,6 +23,7 @@ import type { FileRef, Member, Message as Msg, Via } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { INLINE_IMG, isLongText, RECALL_MS, snippet, type Pending } from './util'
 import { canPreview, FilePreview } from './file-preview'
+import { Rating } from './rating'
 
 export interface MessageItemProps {
   m: Msg
@@ -416,6 +417,7 @@ export const MessageItem = memo(function MessageItem({
               </MessageBubble>
             )}
             {files}
+            {!pending && text && <Rating m={m} />}
             {m.decision && (
               <DecisionCard
                 d={m.decision}

@@ -134,6 +134,8 @@ export interface Message {
   replyWakes?: string[]
   /** The decision this message asks (v0.4.0). */
   decision?: Decision | null
+  /** v1.0.0: people's 👍 / 👎 on an agent's message; mine = this viewer's (1, -1 or 0). */
+  rating?: { up: number; down: number; mine: number } | null
 }
 
 export interface Decision {

@@ -230,6 +230,7 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	if err := s.fillDecisions(q, out); err != nil {
 		return nil, err
 	}
+	s.fillRatings(q, reader, gid, out)
 	frows, err := q.Query(`SELECT seq,id,name,mime,size FROM files WHERE group_id=? AND seq BETWEEN ? AND ? ORDER BY created_at,id`, gid, lo, hi)
 	if err != nil {
 		return nil, err

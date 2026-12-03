@@ -478,4 +478,21 @@ CREATE INDEX ix_agent_events ON agent_events(agent_id, at);
 	// since a person last spoke (0 = no limit). Boss and direct report are never limited.
 	`
 ALTER TABLE orgs ADD COLUMN peer_limit INTEGER NOT NULL DEFAULT 6;
+`,
+	// 26: v1.0.0 quality per context size. runs.context_tokens: the session's size on the run's last
+	// call; runs.reply_seq: the message the run posted (so a 👍 / 👎 on it rates the run);
+	// principals.context_window: the model's window the listener last reported. message_ratings: a
+	// person's 👍 (1) or 👎 (-1) on an agent's message.
+	`
+ALTER TABLE runs ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN reply_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE principals ADD COLUMN context_window INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE message_ratings (
+  group_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  rater_id TEXT NOT NULL,
+  value INTEGER NOT NULL CHECK (value IN (1, -1)),
+  at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, seq, rater_id)
+) STRICT;
 `}
