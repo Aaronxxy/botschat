@@ -407,7 +407,7 @@ func (s *Server) broadcastAgent(id string) {
 }
 
 func (s *Server) agentSessions(id string) ([]obj, error) {
-	rows, err := s.db.R.Query(`SELECT session,COALESCE(host,''),started_at FROM agent_sessions WHERE agent_id=? ORDER BY started_at DESC, id DESC LIMIT 20`, id)
+	rows, err := s.db.R.Query(`SELECT session,COALESCE(host,''),started_at FROM agent_sessions WHERE agent_id=? ORDER BY started_at DESC, id DESC LIMIT 5`, id)
 	if err != nil {
 		return nil, err
 	}

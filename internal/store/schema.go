@@ -407,4 +407,9 @@ ALTER TABLE agent_schedules ADD COLUMN skip_idle INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE principals ADD COLUMN context_max INTEGER;
 ALTER TABLE principals ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE principals ADD COLUMN context_at INTEGER;
+`,
+	// 19: v0.8.14 the provider a run went to (the default provider's name or the one picked with the
+	// model), shown with the model and tokens when a recent run is opened.
+	`
+ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT '';
 `}

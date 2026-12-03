@@ -1242,7 +1242,10 @@ class Listener {
       let text = normalizeMentions((r.text || '').trim(), group.members || [], { ownerId });
       if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话上下文满了，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
-      const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, model: this.runConfig().model } : { durationMs: Date.now() - t0 };
+      // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
+      const picked = splitModel(this.runConfig().model);
+      const ran = { model: r.model || picked.model, provider: picked.provider || this.models?.provider || '' };
+      const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, ...ran } : { durationMs: Date.now() - t0, ...ran };
       if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
       if (r.context > 0) usage.contextTokens = r.context;
       // v0.8.8: start the next run in a fresh session when this one has outgrown the owner's limit,
@@ -1621,7 +1624,7 @@ export default function (pi) {
         // Background processes the agent started may still hold the pipes: keep draining
         // (so they never block on a full pipe) but discard the output.
         for (const st of [child.stdout, child.stderr]) { st.removeAllListeners('data'); st.on('data', () => {}); }
-        resolve({ ok, usage: res.usage, context: res.context, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
+        resolve({ ok, usage: res.usage, context: res.context, model: res.model, text: res.text, threadId: res.threadId, leaf: res.leaf, leaves: res.leaves, subtype: res.subtype, error: ok ? '' : `${error} ${stderr.trim().split('\n').slice(-3).join(' | ')}`.trim().slice(0, 600), stderr: stderr + '\n' + (res.errors || '') });
       };
       child.on('error', (e) => done(null, null, e));
       // 'close' waits for every pipe holder (e.g. a dev server the agent started); 'exit' plus a
@@ -1937,7 +1940,7 @@ function describeTool(name, input = {}) {
 }
 
 function outputParser(agent) {
-  let last = null, leaf = '', activity = '', context = 0;
+  let last = null, leaf = '', activity = '', context = 0, model = '';
   // v0.8.8: context = what the model read on the latest call (input + cache tokens): the session's size.
   const ctxOf = (u) => (u ? num(u.input_tokens ?? u.input) + num(u.cache_read_input_tokens ?? u.cacheRead ?? u.cached_input_tokens) + num(u.cache_creation_input_tokens ?? u.cacheWrite) : 0);
   const leaves = [];
@@ -1989,6 +1992,7 @@ function outputParser(agent) {
       if (o?.type === 'result') last = o;
       else if (o?.type === 'assistant' && typeof o.uuid === 'string') {
         leaf = o.uuid; leaves.push(o.uuid);
+        if (typeof o.message?.model === 'string' && o.message.model !== '<synthetic>') model = o.message.model;
         const c = ctxOf(o.message?.usage);
         if (c) context = c;
         for (const c of o.message?.content || []) if (c?.type === 'tool_use') activity = describeTool(c.name, c.input);
@@ -1999,7 +2003,8 @@ function outputParser(agent) {
       if (!last) return { ok: false, error: '没有拿到 result', leaf, leaves };
       addUsage(last.usage);
       usage.costUsd = num(last.total_cost_usd) || usage.costUsd;
-      return { context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
+      model ||= Object.keys(last.modelUsage || {})[0] || '';
+      return { model, context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
     },
   };
   return {
@@ -2013,7 +2018,7 @@ function outputParser(agent) {
       if (!last) return { ok: false, error: '没有拿到 assistant 消息', usage };
       const text = (last.content || []).filter((c) => c.type === 'text').map((c) => c.text).join('\n');
       const bad = ['error', 'aborted'].includes(last.stopReason);
-      return { ok: !bad, text, usage, context, error: bad ? `stopReason ${last.stopReason} ${last.errorMessage || ''}` : '' };
+      return { ok: !bad, text, usage, context, model: typeof last.model === 'string' ? last.model : '', error: bad ? `stopReason ${last.stopReason} ${last.errorMessage || ''}` : '' };
     },
   };
 }

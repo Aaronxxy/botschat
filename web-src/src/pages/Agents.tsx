@@ -1166,7 +1166,7 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
       </div>
       {sessions.length > 0 && (
         <div className="flex flex-col gap-1">
-          <span className="text-[12.5px] text-muted-foreground">会话历史</span>
+          <span className="text-[12.5px] text-muted-foreground">会话历史（最近 5 个）</span>
           <ul className="flex flex-col divide-y divide-border rounded-control border border-border">
             {sessions.map((x) => (
               <li key={x.session + x.startedAt} className="flex items-center gap-2 px-3 py-1.5 text-[12.5px]">
@@ -1272,6 +1272,11 @@ function ListenerVersion({ l, name }: { l: NonNullable<NonNullable<Agent['runtim
   )
 }
 
+const tok = (n?: number) => {
+  const v = n ?? 0
+  return v >= 1e8 ? `${(v / 1e8).toFixed(1)} 亿` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : String(Math.round(v))
+}
+
 function Runs({ a }: { a: Agent }) {
   const groups = useStore((s) => s.groups)
   const runs = a.recentRuns ?? []
@@ -1280,14 +1285,26 @@ function Runs({ a }: { a: Agent }) {
     label: groups.find((g) => g.id === r.groupId)?.name || r.groupId || '（无群）',
     amount: fmtTime(r.createdAt),
     status: r.ok ? 'done' : 'failed',
-    details: (r.detail || (r.ok ? '完成' : '失败'))
-      .split('\n')
-      .filter(Boolean)
-      .slice(0, 8)
-      .map((line) => ({ label: line, meta: '' })),
+    details: [
+      // v0.8.14: which provider and model the run went to, and how many tokens it used.
+      ...(r.model || r.provider ? [{ label: `${r.provider ? `${r.provider} · ` : ''}${r.model || '默认模型'}`, meta: '模型' }] : []),
+      ...(r.inputTokens || r.outputTokens || r.cacheTokens
+        ? [
+            {
+              label: `输入 ${tok(r.inputTokens)} · 输出 ${tok(r.outputTokens)} · 缓存 ${tok(r.cacheTokens)}`,
+              meta: r.costUsd ? `$${r.costUsd.toFixed(r.costUsd < 1 ? 3 : 2)}` : 'token',
+            },
+          ]
+        : []),
+      ...(r.detail || (r.ok ? '完成' : '失败'))
+        .split('\n')
+        .filter(Boolean)
+        .slice(0, 8)
+        .map((line) => ({ label: line, meta: '' })),
+    ],
   }))
   return (
-    <Row label={`最近运行${runs.length ? `（${runs.length}）` : ''}`}>
+    <Row label={`最近运行${runs.length ? `（${runs.length}）` : ''}`} hint="点开一条可以看它用的 provider、模型和 token。">
       {rows.length ? (
         <TaskRows variant="List" rows={rows} labels={{ completed: '完成', failed: '失败' }} className="max-w-none" />
       ) : (

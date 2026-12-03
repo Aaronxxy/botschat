@@ -752,6 +752,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.13：listener 上报 `listener.provider`：默认 provider 的名字（Claude：网关地址和密钥与 settings.json 相同的 settings.<名字>.json 的名字，没有就取 ANTHROPIC_BASE_URL 主机名里的名字；Codex：当前 model_provider）。和默认 provider 网关、密钥相同的 settings 文件或 Codex provider 不再作为另一个 provider 上报。agent JSON 的 `runtime.listener.provider` 透传，网页下拉框用它作默认组的标题。
 
+- v0.8.14：迁移 19：`runs.provider`。`POST /runs` 新增 `provider`；`model` 由 listener 填这次运行实际用的模型（Claude 取 assistant 消息的 model 或 result.modelUsage，pi 取 assistant 消息的 model，拿不到就用选的模型），provider 是选的 `<provider>::` 前缀，没有就是 `listener.provider`。agent JSON 的 `recentRuns[]` 新增 `model`、`provider`、`inputTokens`、`outputTokens`、`cacheTokens`、`costUsd`、`durationMs`；`sessions` 只返回最近 5 个（以前 20 个）。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

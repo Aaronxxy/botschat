@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,25 @@ func TestContextLimit(t *testing.T) {
 	ag = alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
 	if ag["runtime"].(map[string]any)["listener"].(map[string]any)["forward"] != "orca" {
 		t.Fatalf("forward: %v", ag["runtime"])
+	}
+
+	// v0.8.14: a recent run shows its provider, model and tokens; the listener names its default provider.
+	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "listener": map[string]any{"sha256": "x", "version": "0.8.14", "provider": "tokenhub"}})
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "claude full 9s", "model": "grok-4.7", "provider": "xiaojukeji", "inputTokens": 10, "outputTokens": 20, "cacheTokens": 30})
+	ag = alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
+	run := ag["recentRuns"].([]any)[0].(map[string]any)
+	if run["model"] != "grok-4.7" || run["provider"] != "xiaojukeji" || run["outputTokens"].(float64) != 20 || run["cacheTokens"].(float64) != 30 {
+		t.Fatalf("run: %v", run)
+	}
+	if ag["runtime"].(map[string]any)["listener"].(map[string]any)["provider"] != "tokenhub" {
+		t.Fatalf("provider: %v", ag["runtime"])
+	}
+	// Session history keeps the latest 5.
+	for i := 0; i < 7; i++ {
+		a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "session": fmt.Sprintf("00000000-0000-4000-8000-00000000000%d", i)})
+	}
+	ag = alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
+	if n := len(ag["sessions"].([]any)); n != 5 {
+		t.Fatalf("sessions: %d", n)
 	}
 }

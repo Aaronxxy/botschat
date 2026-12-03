@@ -184,7 +184,20 @@ export interface Agent {
   lastSeenAt?: number | null
   wake: { kind: 'listener' | 'webhook' | 'none'; url: string; failStreak: number; lastError: string }
   grants: Grant[]
-  recentRuns: { groupId: string; ok: boolean; detail: string; createdAt: number }[]
+  recentRuns: {
+    groupId: string
+    ok: boolean
+    detail: string
+    createdAt: number
+    /** v0.8.14: what the run used and read (older runs: empty / 0). */
+    model?: string
+    provider?: string
+    inputTokens?: number
+    outputTokens?: number
+    cacheTokens?: number
+    costUsd?: number
+    durationMs?: number
+  }[]
   runtime?: AgentRuntime | null
   sessions?: { session: string; host?: string | null; startedAt: number }[]
   /** Longest single run before the listener stops it (v0.4.0; default 60). */
