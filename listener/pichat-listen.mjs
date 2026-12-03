@@ -1652,7 +1652,7 @@ async function listModels(config, env = process.env) {
       }
       for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) add(env[k]);
       for (const a of ['opus', 'sonnet', 'fable', 'haiku']) add(a);
-      // v0.8.10: and every model the gateway itself offers (its /v1/models), not only the configured names.
+      // v0.8.11: and every model the gateway itself offers (its /v1/models), not only the configured names.
       const genv = { ...env };
       applyClaudeGateway(genv, {});
       const key = genv.ANTHROPIC_AUTH_TOKEN || genv.ANTHROPIC_API_KEY;
@@ -1664,7 +1664,7 @@ async function listModels(config, env = process.env) {
       add(/^model\s*=\s*"([^"]+)"/m.exec(toml)?.[1]);
       const cat = /^model_catalog_json\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
       if (cat) for (const m of readJSON(cat.replace(/^~(?=\/|$)/, os.homedir()), {})?.models || []) add(m.slug);
-      // v0.8.10: the provider's own model list (model_catalog_url, or base_url + /models).
+      // v0.8.11: the provider's own model list (model_catalog_url, or base_url + /models).
       const prov = /^model_provider\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
       const sec = prov ? tomlSection(toml, `model_providers.${prov}`) : null;
       if (sec?.base_url || sec?.model_catalog_url) {
