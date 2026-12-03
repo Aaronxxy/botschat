@@ -207,3 +207,19 @@ test('models of other providers: listed as provider::model and run on that provi
     for (const m of ['g', 'a-1', 'hub::b-1']) assert.ok(cs.includes(m), m);
   } finally { srv.close(); }
 });
+
+test('the default provider gets a name, and a settings file with the same gateway is not a second provider', async () => {
+  const { listModels } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ln-'));
+  const gw = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/', ANTHROPIC_AUTH_TOKEN: 'k' };
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: gw }));
+  fs.writeFileSync(path.join(dir, 'settings.tokenhub.json'), JSON.stringify({ model: 'm1', env: gw }));
+  fs.writeFileSync(path.join(dir, 'settings.other.json'), JSON.stringify({ model: 'm2', env: { ...gw, ANTHROPIC_AUTH_TOKEN: 'k2' } }));
+  const ms = await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir });
+  assert.equal(ms.provider, 'tokenhub');
+  assert.ok(ms.includes('other::m2') && !ms.some((m) => m.startsWith('tokenhub::')), ms.join());
+  fs.rmSync(path.join(dir, 'settings.tokenhub.json'));
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ...gw, ANTHROPIC_BASE_URL: 'https://tokenhubapi.com.cn' } }));
+  assert.equal((await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir })).provider, 'tokenhubapi');
+});

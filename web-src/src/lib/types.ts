@@ -218,7 +218,7 @@ export interface AgentRuntime {
   notice?: string | null
   noticeAt?: number | null
   /** Listener script the listener reported; latest: same as the one this server serves. */
-  listener?: { sha256: string; version: string; autoUpdate: boolean; skip?: 'git' | 'readonly' | null; latest: boolean; forward?: 'orca' | 'other' | null } | null
+  listener?: { sha256: string; version: string; autoUpdate: boolean; skip?: 'git' | 'readonly' | null; latest: boolean; forward?: 'orca' | 'other' | null; provider?: string | null } | null
   /** Owner only: working directories the listener reported (absent on older listeners). */
   dirs?: RuntimeDirs | null
 }

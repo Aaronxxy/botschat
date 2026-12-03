@@ -278,7 +278,10 @@ type listenerReport struct {
 	// Forward: the listener hands wakes to an external bot (v0.8.0 forward mode); "orca" when the
 	// command is Orca's, "other" otherwise (v0.8.8, shown as a tag).
 	Forward string `json:"forward,omitempty"`
-	latest  bool
+	// Provider: the name of the machine's default model provider, the heading of the plain model
+	// names in the dropdown (v0.8.13; other providers' models come as "<provider>::<model>").
+	Provider string `json:"provider,omitempty"`
+	latest   bool
 }
 
 // clean bounds the reported fields.
@@ -299,7 +302,7 @@ func (l *listenerReport) clean() *listenerReport {
 	if fwd != "orca" && fwd != "other" {
 		fwd = ""
 	}
-	return &listenerReport{Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip, Forward: fwd}
+	return &listenerReport{Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip, Forward: fwd, Provider: cleanLabel(l.Provider, 32)}
 }
 
 func (s *Server) loadRuntime(id string) runtimeInfo {
@@ -371,7 +374,7 @@ func (r runtimeInfo) listenerJSON() any {
 		return nil
 	}
 	return obj{"sha256": r.Listener.Sha256, "version": r.Listener.Version, "autoUpdate": r.Listener.AutoUpdate, "skip": nullable(r.Listener.Skip), "latest": r.Listener.latest,
-		"forward": nullable(r.Listener.Forward)}
+		"forward": nullable(r.Listener.Forward), "provider": nullable(r.Listener.Provider)}
 }
 
 // broadcastAgent pushes the agent's runtime to its owner and the human members of its groups.

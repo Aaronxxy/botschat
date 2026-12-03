@@ -1,5 +1,11 @@
 # 更新记录
 
+## v0.8.13
+
+- 模型下拉框里默认的那组不再写「默认 provider」，改成显示它的名字，比如「tokenhub（默认）」。名字取同目录下网关和密钥都一样的 settings.<名字>.json；没有这样的文件就取网关地址里的名字（tokenhubapi.com.cn 显示 tokenhubapi）。Codex 显示 config.toml 里当前 model_provider 的名字。
+- 和默认 provider 网关、密钥都一样的 settings 文件（比如和 settings.json 相同的 settings.tokenhub.json）不再单独列成一组，以前同一批模型会出现两遍。
+- listener 会自动更新。
+
 ## v0.8.12
 
 - 模型下拉框按 provider 分组，选哪个 provider 的模型，就用那个 provider 的地址和密钥运行。

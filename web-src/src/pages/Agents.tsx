@@ -666,7 +666,7 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
       label="模型和推理档位"
       hint={
         models.length
-          ? '模型列表来自这个 agent 所在机器上的网关和设置，按 provider 分组：「默认 provider」是 Claude 的 settings.json 或 Codex 当前的 model_provider；其他组来自同目录的 settings.<名字>.json 或 config.toml 里别的 [model_providers.<名字>]，选了就用那个 provider 的地址和密钥跑。选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
+          ? '模型列表来自这个 agent 所在机器上的网关和设置，按 provider 分组：标「（默认）」的一组是 Claude 的 settings.json 或 Codex 当前的 model_provider；其他组来自同目录的 settings.<名字>.json 或 config.toml 里别的 [model_providers.<名字>]，选了就用那个 provider 的地址和密钥跑。选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
           : '这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。'
       }
     >
@@ -682,7 +682,7 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
             </SelectItem>
             {groupByProvider(opts).map(([prov, ms]) => (
               <SelectGroup key={prov || DEFAULT}>
-                <SelectLabel className="font-sans text-[12px] text-muted-foreground">{prov || '默认 provider'}</SelectLabel>
+                <SelectLabel className="font-sans text-[12px] text-muted-foreground">{prov || `${a.runtime?.listener?.provider || '本机默认'}（默认）`}</SelectLabel>
                 {ms.map((m) => (
                   <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
                     {prov ? m.slice(prov.length + PROVIDER_SEP.length) : m}

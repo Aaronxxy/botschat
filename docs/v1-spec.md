@@ -750,6 +750,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.12：多 provider。listener 上报的模型里，默认 provider（Claude 的 settings.json、Codex 当前的 model_provider）的模型照旧是裸名字；其他 provider 的写成 `<provider>::<model>`：Claude 是同配置目录下带 `env.ANTHROPIC_BASE_URL` 的 `settings.<provider>.json`（不含 settings.local.json），列出它的 model、env 里的模型名和网关 /v1/models；Codex 是 config.toml 里其他 `[model_providers.<provider>]`，列出它的模型目录。owner 选的 runModel 带 `::` 时，Claude 运行加 `--settings <配置目录>/settings.<provider>.json --model <model>`（restricted 档也从这个文件取网关 env），Codex 加 `-c model_provider="<provider>" -m <model>`。服务端不变（模型名本来就允许 `:`）。网页下拉框按 provider 分组显示。
 
+- v0.8.13：listener 上报 `listener.provider`：默认 provider 的名字（Claude：网关地址和密钥与 settings.json 相同的 settings.<名字>.json 的名字，没有就取 ANTHROPIC_BASE_URL 主机名里的名字；Codex：当前 model_provider）。和默认 provider 网关、密钥相同的 settings 文件或 Codex provider 不再作为另一个 provider 上报。agent JSON 的 `runtime.listener.provider` 透传，网页下拉框用它作默认组的标题。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

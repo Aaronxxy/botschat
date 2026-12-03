@@ -623,6 +623,7 @@ class Listener {
     if (this.scope === 'agent' && this.state.main?.id && (this.state.main.started || this.config.agent !== 'codex')) body.session = this.state.main.id;
     if (notice !== undefined) body.notice = notice;
     body.listener = { sha256: SELF.sha256.slice(0, 12), version: SELF.version, autoUpdate: autoUpdateOn(this.config) };
+    if (this.models?.provider) body.listener.provider = this.models.provider;
     if (this.config.forward) body.listener.forward = /\borca\b/i.test(this.config.forward) ? 'orca' : 'other';
     // Why this copy never updates itself, so the web page doesn't promise an update that won't come.
     this.selfSkip ??= inGitTree(SELF.path) ? 'git' : unwritable(SELF.path) ? 'readonly' : '';
@@ -847,7 +848,7 @@ class Listener {
     this.flushOutbox();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
     const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
-      if (m.length && JSON.stringify(m) !== JSON.stringify(this.models)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
+      if (m.length && (JSON.stringify(m) !== JSON.stringify(this.models) || m.provider !== this.models?.provider)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
     });
     refreshModels();
     // Every 10 minutes (v0.8.2: an hour was too slow after the owner changed models), and before runs.
@@ -1655,11 +1656,15 @@ async function listModels(config, env = process.env) {
       const genv = { ...env };
       applyClaudeGateway(genv, {});
       for (const m of await claudeGatewayModels(genv)) add(m);
+      const same = (e) => e.ANTHROPIC_BASE_URL === genv.ANTHROPIC_BASE_URL && (e.ANTHROPIC_AUTH_TOKEN || e.ANTHROPIC_API_KEY) === (genv.ANTHROPIC_AUTH_TOKEN || genv.ANTHROPIC_API_KEY);
+      out.provider = providerLabel(genv.ANTHROPIC_BASE_URL);
       for (const f of fs.readdirSync(dir).sort()) {
         const name = /^settings\.([A-Za-z0-9_-]{1,32})\.json$/.exec(f)?.[1];
         if (!name || name === 'local') continue;
         const ps = readJSON(path.join(dir, f), {}) || {};
         if (typeof ps.env?.ANTHROPIC_BASE_URL !== 'string') continue;
+        // The same gateway and key as the default: not another provider, only its name (v0.8.13).
+        if (same(ps.env)) { out.provider = name; continue; }
         const pm = (m) => typeof m === 'string' && m.trim() && add(name + PROVIDER_SEP + m.trim());
         pm(ps.model);
         for (const k of CLAUDE_MODEL_KEYS) pm(ps.env[k]);
@@ -1674,6 +1679,7 @@ async function listModels(config, env = process.env) {
       // v0.8.11: the provider's own model list (model_catalog_url, or base_url + /models).
       const prov = /^model_provider\s*=\s*"([^"]+)"/m.exec(toml)?.[1];
       const sec = prov ? tomlSection(toml, `model_providers.${prov}`) : null;
+      out.provider = prov || 'openai';
       if (sec?.base_url || sec?.model_catalog_url) {
         const auth = readJSON(path.join(home, 'auth.json'), {}) || {};
         const key = sec.experimental_bearer_token || (sec.env_key && env[sec.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY;
@@ -1687,6 +1693,8 @@ async function listModels(config, env = process.env) {
         const ps = tomlSection(toml, `model_providers.${name}`);
         if (!ps?.base_url && !ps?.model_catalog_url) continue;
         const key = ps.experimental_bearer_token || (ps.env_key && env[ps.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY;
+        const defKey = sec && (sec.experimental_bearer_token || (sec.env_key && env[sec.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY);
+        if (sec && ps.base_url === sec.base_url && key === defKey) continue;
         const url = ps.model_catalog_url || ps.base_url.replace(/\/+$/, '') + '/models';
         for (const m of await gatewayModels(url, key ? { Authorization: `Bearer ${key}` } : {})) add(name + PROVIDER_SEP + m);
       }
@@ -1706,7 +1714,17 @@ async function listModels(config, env = process.env) {
     }
   } catch {}
   add(config.model);
-  return out.slice(0, 300);
+  const list = out.slice(0, 300);
+  list.provider = out.provider || '';
+  return list;
+}
+
+// A short name for a gateway from its address: https://tokenhubapi.com.cn -> tokenhubapi.
+function providerLabel(url) {
+  try {
+    const parts = new URL(url).hostname.split('.').filter((p) => !/^(www|api|llm|llm-proxy|intra|com|cn|net|org|io|ai|xin)$/.test(p));
+    return (parts.at(-1) || new URL(url).hostname).slice(0, 32);
+  } catch { return url ? '' : 'anthropic'; }
 }
 
 const CLAUDE_MODEL_KEYS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'];
