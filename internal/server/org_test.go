@@ -266,8 +266,15 @@ func TestOrgsStrict(t *testing.T) {
 	if !woke(send(dev, "Lead")) || !woke(send(lead, "Dev")) {
 		t.Fatal("boss and direct report should wake each other")
 	}
-	if r := send(dev, "QA"); woke(r) || notWokenReasons(r)[qa.id] != "org" {
-		t.Fatalf("peer woke: %v", r)
+	// v0.9.8: peers (same boss) wake each other.
+	if !woke(send(dev, "QA")) {
+		t.Fatal("peers should wake each other")
+	}
+	// A cousin (different boss, same organisation) is still blocked.
+	cousin := e.agent(alice, "Cousin", gid)
+	alice.ok("PUT", "/agents/"+cousin.id+"/org", map[string]any{"bossId": ceo.id})
+	if r := send(dev, "Cousin"); woke(r) || notWokenReasons(r)[cousin.id] != "org" {
+		t.Fatalf("cousin woke: %v", r)
 	}
 	if r := send(dev, "CEO"); woke(r) {
 		t.Fatalf("skip-level woke: %v", r)
@@ -283,9 +290,9 @@ func TestOrgsStrict(t *testing.T) {
 	}
 	// The group was told why.
 	var n int
-	e.s.db.R.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND kind='system' AND body LIKE '按组织架构，Dev 的 @ 没有叫醒 QA%'`, gid).Scan(&n)
+	e.s.db.R.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND kind='system' AND body LIKE '按组织架构，Dev 的 @ 没有叫醒 Cousin%'`, gid).Scan(&n)
 	if n != 1 {
-		t.Fatalf("notices for Dev→QA: %d", n)
+		t.Fatalf("notices for Dev→Cousin: %d", n)
 	}
 
 	// Strict off: anyone in it may wake anyone.
@@ -398,6 +405,36 @@ func TestPingPongLimit(t *testing.T) {
 	alice.send(gid, map[string]any{"text": "继续", "ignoreNew": true})
 	if r := send(a, "B"); len(r["woken"].([]any)) != 1 {
 		t.Fatalf("not reset after a person spoke: %v", r)
+	}
+	// Boss and direct report are never limited.
+	alice.send(gid, map[string]any{"text": "再来", "ignoreNew": true})
+	for i := 0; i < 10; i++ {
+		var r map[string]any
+		if i%2 == 0 {
+			r = send(a, "Boss")
+		} else {
+			r = boss.send(gid, map[string]any{"text": "@A 再看一下", "ignoreNew": true})
+		}
+		if len(r["woken"].([]any)) != 1 {
+			t.Fatalf("boss/report limited at round %d: %v", i, notWokenReasons(r))
+		}
+	}
+	// The organisation sets the peer limit; 0 = none.
+	alice.ok("PATCH", "/orgs/"+org["id"].(string), map[string]any{"peerLimit": 0})
+	alice.send(gid, map[string]any{"text": "不限了", "ignoreNew": true})
+	for i := 0; i < 10; i++ {
+		var r map[string]any
+		if i%2 == 0 {
+			r = send(a, "B")
+		} else {
+			r = send(b, "A")
+		}
+		if len(r["woken"].([]any)) != 1 {
+			t.Fatalf("peer limit 0 still limits at round %d", i)
+		}
+	}
+	if r := alice.do("PATCH", "/orgs/"+org["id"].(string), map[string]any{"peerLimit": 101}); r.status != 400 {
+		t.Fatalf("bad peer limit: %d", r.status)
 	}
 }
 

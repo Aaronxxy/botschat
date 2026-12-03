@@ -85,3 +85,35 @@ func TestUploadReadOnlyFilesDir(t *testing.T) {
 		t.Fatalf("upload after chmod back: %d %v", st, body)
 	}
 }
+
+// v0.9.8: report charts are SVG; they are stored as image/svg+xml and served inline, still sandboxed.
+func TestUploadSVG(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	var buf bytes.Buffer
+	buf.WriteString("--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"nav.svg\"\r\n\r\n")
+	buf.WriteString(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>`)
+	buf.WriteString("\r\n--X--\r\n")
+	req, _ := http.NewRequest("POST", e.ts.URL+"/api/v1/files", &buf)
+	req.Header.Set("Content-Type", "multipart/form-data; boundary=X")
+	resp, err := alice.hc.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	json.NewDecoder(resp.Body).Decode(&body)
+	resp.Body.Close()
+	f, _ := body["file"].(map[string]any)
+	if resp.StatusCode != 200 || f["mime"] != "image/svg+xml" {
+		t.Fatalf("upload: %d %v", resp.StatusCode, body)
+	}
+	r2, err := alice.hc.Get(e.ts.URL + "/api/v1/files/" + f["id"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r2.Body.Close()
+	h := r2.Header
+	if !strings.HasPrefix(h.Get("Content-Disposition"), "inline") || h.Get("Content-Type") != "image/svg+xml" || !strings.Contains(h.Get("Content-Security-Policy"), "sandbox") || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("headers: %v", h)
+	}
+}

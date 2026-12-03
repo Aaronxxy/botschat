@@ -155,6 +155,13 @@ const components = {
   img: ({ src, alt }) => {
     const s = typeof src === 'string' ? src : ''
     if (LOCAL_SRC.test(s)) return <img src={s} alt={alt ?? ''} loading="lazy" />
+    // A relative path ("assets/nav.svg"): the picture stayed on the agent's machine (v0.9.8).
+    if (s && !/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith('/'))
+      return (
+        <span title={`图片还在 agent 的机器上，没有一起上传：${s}`} className="rounded-[4px] bg-accent px-1 text-[0.92em] text-muted-foreground">
+          [图片：{alt || s}，没有一起上传]
+        </span>
+      )
     return <ExternalLink href={s}>[图片：{alt || s}]</ExternalLink>
   },
   mention: ({ kind, children }: { kind: MentionKind; children: ReactNode }) => <MentionPill kind={kind}>{children}</MentionPill>,

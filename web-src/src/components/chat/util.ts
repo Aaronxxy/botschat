@@ -10,7 +10,7 @@ export const isLongText = (t: string) => t.split('\n').length > 15 || t.length >
 export const GROUP_GAP_MS = 5 * 60 * 1000
 export const MAX_FILES = 8
 export const MAX_FILE_SIZE = 10 * 1024 * 1024
-export const INLINE_IMG = /^image\/(png|jpeg|gif|webp)$/
+export const INLINE_IMG = /^image\/(png|jpeg|gif|webp|svg\+xml)$/
 
 export const isCoarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches
 

@@ -269,6 +269,11 @@
 .md th, .md td { border: 1px solid var(--border); padding: 0.3em 0.6em; text-align: left; }
 .md hr { border: 0; border-top: 1px solid var(--border); margin: 0.8em 0; }
 .md img { max-width: min(100%, 360px); max-height: 320px; border-radius: var(--radius-card); }
+/* v0.9.8 file preview: wide report tables scroll sideways instead of squeezing every cell into a sliver. */
+.md-file table { max-width: 100%; }
+.md-file th, .md-file td { min-width: 5.5em; max-width: 26em; vertical-align: top; }
+.md-file th { white-space: nowrap; background: var(--muted); }
+.md-file img { max-width: 100%; max-height: none; }
 .md-on-dark code, .md-on-dark pre { background: color-mix(in srgb, var(--bubble-me-foreground) 12%, transparent); border-color: transparent; }
 .md-on-dark a { color: inherit; }
 

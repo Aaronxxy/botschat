@@ -312,3 +312,19 @@ test('shared skills install as pichat-<name>/SKILL.md, only when changed', async
   assert.ok(!fs.existsSync(path.join(dir, 'x')));
   assert.deepEqual(skillDirs({ PI_CODING_AGENT_DIR: path.join(dir, 'nopi') }, 'pi'), []);
 });
+
+test('a Markdown attachment uploads its local images and links to them', async () => {
+  const { mdWithUploadedImages } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'md-'));
+  fs.mkdirSync(path.join(dir, 'assets'));
+  fs.writeFileSync(path.join(dir, 'assets', 'nav.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+  fs.writeFileSync(path.join(dir, 'r.md'), '# 报告\n![净值](assets/nav.svg)\n![again](assets/nav.svg "t")\n![web](https://x.com/a.png)\n![gone](assets/missing.png)\n');
+  const ups = [];
+  const md = await mdWithUploadedImages(path.join(dir, 'r.md'), async (f) => { ups.push(f); return 'f_abc'; });
+  assert.equal(ups.length, 1);
+  assert.ok(md.includes('![净值](/api/v1/files/f_abc)') && md.includes('![again](/api/v1/files/f_abc "t")'), md);
+  assert.ok(md.includes('https://x.com/a.png') && md.includes('assets/missing.png'), md);
+  fs.writeFileSync(path.join(dir, 'plain.md'), '# 没有图\n');
+  assert.equal(await mdWithUploadedImages(path.join(dir, 'plain.md'), async () => 'x'), null);
+});

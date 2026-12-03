@@ -94,10 +94,12 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 		}
 		// v0.9.5: two agents of an organisation waking each other over and over: stop and ask a boss.
 		// Agents outside any organisation keep the group's own relay limits.
-		if author.isAgent() && m.kind == "agent" && s.orgOf(author.ID) != "" && s.orgOf(t.id) != "" && s.pingPong(gid, author.ID, t.id) > maxPingPong {
-			skip("ping_pong")
-			s.pingPongStop(gid, author.ID, t.id)
-			continue
+		if author.isAgent() && m.kind == "agent" && s.orgOf(author.ID) != "" && s.orgOf(t.id) != "" {
+			if lim := s.pingPongLimit(author.ID, t.id); lim > 0 && s.pingPong(gid, author.ID, t.id) > lim {
+				skip("ping_pong")
+				s.pingPongStop(gid, author.ID, t.id, lim)
+				continue
+			}
 		}
 		// v0.9.3: reporting lines of a strict organisation.
 		if author.isAgent() {

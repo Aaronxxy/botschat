@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -18,7 +19,8 @@ import (
 
 const maxFile = 10 << 20
 
-var inlineMime = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+// image/svg+xml (v0.9.8): served with nosniff and a sandbox CSP, so a script inside never runs.
+var inlineMime = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/svg+xml": true}
 
 func rejectedMime(m string) bool {
 	return strings.HasPrefix(m, "audio/") || strings.HasPrefix(m, "video/") || m == "application/zip" ||
@@ -82,6 +84,10 @@ func (s *Server) upload(c *ctx) (any, error) {
 		mt := http.DetectContentType(head)
 		if base, _, err := mime.ParseMediaType(mt); err == nil {
 			mt = base
+		}
+		// SVG sniffs as text/xml or text/plain; reports embed SVG charts (v0.9.8).
+		if strings.HasSuffix(strings.ToLower(name), ".svg") && (strings.HasPrefix(mt, "text/") || mt == "application/xml") && bytes.Contains(bytes.ToLower(head), []byte("<svg")) {
+			mt = "image/svg+xml"
 		}
 		if rejectedMime(mt) {
 			return nil, badRequest("不支持压缩包和音视频文件（%s）", mt)

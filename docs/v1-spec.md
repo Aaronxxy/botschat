@@ -794,6 +794,12 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.9.7：网页对文本类附件（mime 为 text/* 或含 json/xml/yaml/csv，或扩展名是常见文本和代码格式，且不超过 2 MB）不再直接下载，而是用 `GET /files/{id}` 取回文本在弹窗里显示：.md 用聊天同一套安全 Markdown 渲染（不支持原始 HTML），.json 重新排版，.csv / .tsv 解析成表格（最多 500 行），其余等宽显示，最多 40 万字。服务端不变。
 
+- v0.9.8：迁移 25：`orgs.peer_limit`（默认 6，0 = 不限）。
+  - 唤醒：同一组织且 strict 时，放行上级、直接下属和同一个上级下面的同事（peers），其余记 notWoken `org`。来回上限只对非上下级的两个 agent 生效：上下级之间不限；同组织取 orgs.peer_limit，其余默认 6。`PATCH /orgs/{id}` 接受 `peerLimit`（0～100）。
+  - 上传：文件名以 .svg 结尾、嗅探为 text/* 或 application/xml 且开头含 `<svg` 的，存为 image/svg+xml，并按 inline 返回（仍带 nosniff 和 `default-src 'none'; sandbox`）。
+  - listener：`--attach` 一个 .md / .markdown 时，先上传它用相对路径引用的本地图片（png、jpg、gif、webp、svg，10 MB 以内），把链接改成 `/api/v1/files/<id>`，再上传改过的 Markdown。
+  - 网页：Markdown 里相对路径的图片显示为「没有一起上传」；文件预览里的表格每格最小宽度约 5.5 个字，超宽时在表格内横向滚动。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

@@ -473,4 +473,9 @@ CREATE TABLE agent_events (
   at INTEGER NOT NULL
 ) STRICT;
 CREATE INDEX ix_agent_events ON agent_events(agent_id, at);
+`,
+	// 25: v0.9.8 orgs.peer_limit: how many times two agents with the same boss may wake each other
+	// since a person last spoke (0 = no limit). Boss and direct report are never limited.
+	`
+ALTER TABLE orgs ADD COLUMN peer_limit INTEGER NOT NULL DEFAULT 6;
 `}

@@ -41,7 +41,7 @@ function parseTable(text: string, sep: string): string[][] {
 
 function Body({ f, text }: { f: FileRef; text: string }) {
   const e = ext(f.name)
-  if (e === 'md' || e === 'markdown') return <MarkdownText text={text} className="text-[14px]" />
+  if (e === 'md' || e === 'markdown') return <MarkdownText text={text} className="md-file text-[14px]" />
   if (e === 'json') {
     try {
       text = JSON.stringify(JSON.parse(text), null, 2)

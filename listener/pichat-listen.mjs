@@ -201,12 +201,41 @@ async function cmdApi({ pos, opt }) {
 }
 
 // POST /files with one local file; returns its id (f_...). Max 10 MB (server limit).
+// v0.9.8: a Markdown report's pictures (![x](assets/nav.svg)) are files next to it; upload them
+// too and point the links at the uploads, so the report shows its charts on the web page.
+const MD_IMG = /(!\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g;
+async function mdWithUploadedImages(file, upload) {
+  const text = fs.readFileSync(file, 'utf8');
+  const done = new Map();
+  let out = '', last = 0;
+  for (const m of text.matchAll(MD_IMG)) {
+    const src = m[2];
+    if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('#')) continue;
+    const abs = path.resolve(path.dirname(file), decodeURIComponent(src));
+    const st = fs.statSync(abs, { throwIfNoEntry: false });
+    if (!st?.isFile() || st.size > 10 << 20 || !/\.(png|jpe?g|gif|webp|svg)$/i.test(abs)) continue;
+    if (!done.has(abs)) {
+      try { done.set(abs, await upload(abs)); } catch { done.set(abs, ''); }
+    }
+    const id = done.get(abs);
+    if (!id) continue;
+    out += text.slice(last, m.index) + m[1] + `/api/v1/files/${id}` + m[3];
+    last = m.index + m[0].length;
+  }
+  return done.size ? out + text.slice(last) : null;
+}
+
 async function uploadFile(server, token, file, extraHeaders) {
   const st = fs.statSync(file);
   if (!st.isFile()) throw new Error('不是文件');
   if (st.size > 10 << 20) throw new Error('文件超过 10 MB');
+  let content = fs.readFileSync(file);
+  if (/\.(md|markdown)$/i.test(file)) {
+    const md = await mdWithUploadedImages(file, (img) => uploadFile(server, token, img, extraHeaders));
+    if (md !== null) content = Buffer.from(md, 'utf8');
+  }
   const fd = new FormData();
-  fd.append('file', new Blob([fs.readFileSync(file)]), path.basename(file));
+  fd.append('file', new Blob([content]), path.basename(file));
   const headers = { ...extraHeaders, Authorization: `Bearer ${token}` };
   const r = await fetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
   const data = await r.json().catch(() => ({}));
@@ -3019,7 +3048,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

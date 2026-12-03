@@ -26,16 +26,16 @@ const (
 
 func (s *Server) orgJSON(id string) (obj, error) {
 	var owner, name, goal string
-	var strict, highOwner int
+	var strict, highOwner, peerLimit int
 	var created int64
-	if err := s.db.R.QueryRow(`SELECT owner_id,name,goal,strict,created_at,high_owner FROM orgs WHERE id=?`, id).Scan(&owner, &name, &goal, &strict, &created, &highOwner); err != nil {
+	if err := s.db.R.QueryRow(`SELECT owner_id,name,goal,strict,created_at,high_owner,peer_limit FROM orgs WHERE id=?`, id).Scan(&owner, &name, &goal, &strict, &created, &highOwner, &peerLimit); err != nil {
 		return nil, notFoundIf(err)
 	}
 	ids, _ := scanStrings(s.db.R.Query(`SELECT id FROM principals WHERE org_id=? AND deleted_at IS NULL ORDER BY created_at`, id))
 	if ids == nil {
 		ids = []string{} // JSON [] not null: the page reads .length
 	}
-	return obj{"id": id, "name": name, "goal": goal, "strict": strict != 0, "highOwner": highOwner != 0, "createdAt": created, "agentIds": ids}, nil
+	return obj{"id": id, "name": name, "goal": goal, "strict": strict != 0, "highOwner": highOwner != 0, "peerLimit": peerLimit, "createdAt": created, "agentIds": ids}, nil
 }
 
 func (s *Server) getOrgs(c *ctx) (any, error) {
@@ -60,6 +60,8 @@ type orgReq struct {
 	Strict *bool   `json:"strict"`
 	// HighOwner (v0.9.5): a high-risk task needs the owner's approval before an agent closes it.
 	HighOwner *bool `json:"highOwner"`
+	// PeerLimit (v0.9.8): rounds two peers may wake each other; 0 = no limit.
+	PeerLimit *int `json:"peerLimit"`
 }
 
 func cleanOrg(r orgReq) (name, goal *string, err error) {
@@ -147,6 +149,12 @@ func (s *Server) patchOrg(c *ctx) (any, error) {
 	if r.HighOwner != nil {
 		s.db.W.Exec(`UPDATE orgs SET high_owner=? WHERE id=?`, b2i(*r.HighOwner), id)
 	}
+	if r.PeerLimit != nil {
+		if *r.PeerLimit < 0 || *r.PeerLimit > 100 {
+			return nil, badRequest("同级来回次数 0 到 100（0 = 不限）")
+		}
+		s.db.W.Exec(`UPDATE orgs SET peer_limit=? WHERE id=?`, *r.PeerLimit, id)
+	}
 	o, err := s.orgJSON(id)
 	return obj{"org": o}, err
 }
@@ -203,7 +211,8 @@ func (s *Server) orgBlocks(author, target string) string {
 	_, _, aStrict := s.orgBrief(ao)
 	_, _, tStrict := s.orgBrief(to)
 	if ao == to {
-		if !aStrict || s.bossOf(author) == target || s.bossOf(target) == author {
+		// v0.9.8: boss, direct report, or a peer (same boss) may be woken; peers have a round limit.
+		if !aStrict || s.bossOf(author) == target || s.bossOf(target) == author || s.peers(author, target) {
 			return ""
 		}
 		return "same"
@@ -235,7 +244,7 @@ func (s *Server) orgBlockNotice(gid, author, target, why string) {
 	}
 	var text string
 	if why == "same" {
-		text = fmt.Sprintf("按组织架构，%s 的 @ 没有叫醒 %s：agent 只能叫醒自己的上级和直接下属。这件事请交给 %s 协调；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
+		text = fmt.Sprintf("按组织架构，%s 的 @ 没有叫醒 %s：agent 只能叫醒自己的上级、直接下属和同一个上级下面的同事。这件事请交给 %s 协调；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
 	} else {
 		text = fmt.Sprintf("按组织架构，%s 的 @ 没有叫醒 %s：两人不在同一个组织，跨组织只有负责人之间能互相叫醒。请交给 %s 处理；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
 	}
@@ -265,9 +274,30 @@ func (s *Server) highNeedsOwner(assignee, closer string) bool {
 
 // ---- back-and-forth limit (v0.9.5) ----
 
-// maxPingPong: since the last message from a person, two agents may wake each other this many
-// times in a group; after that the next @ between them doesn't wake, and the boss is asked.
+// maxPingPong: the default peer_limit. Since the last message from a person, two agents may wake
+// each other this many times in a group; then the next @ between them doesn't wake, and a boss is
+// asked. v0.9.8: boss and direct report are never limited; the organisation sets the number.
 const maxPingPong = 6
+
+// peers: two different agents with the same boss.
+func (s *Server) peers(a, b string) bool {
+	ba := s.bossOf(a)
+	return a != b && ba != "" && ba == s.bossOf(b)
+}
+
+// pingPongLimit: how many rounds a and b may wake each other (0 = no limit).
+func (s *Server) pingPongLimit(a, b string) int {
+	if s.bossOf(a) == b || s.bossOf(b) == a {
+		return 0
+	}
+	org := s.orgOf(a)
+	if org == "" || org != s.orgOf(b) {
+		return maxPingPong
+	}
+	n := maxPingPong
+	s.db.R.QueryRow(`SELECT peer_limit FROM orgs WHERE id=?`, org).Scan(&n)
+	return n
+}
 
 func (s *Server) pingPong(gid, a, b string) int {
 	var since int64
@@ -280,7 +310,7 @@ func (s *Server) pingPong(gid, a, b string) int {
 }
 
 // pingPongStop tells the group (once per pair per 30 minutes) and wakes a boss of either side to decide.
-func (s *Server) pingPongStop(gid, a, b string) {
+func (s *Server) pingPongStop(gid, a, b string, limit int) {
 	key := "pp|" + gid + "|" + min(a, b) + "|" + max(a, b)
 	s.hopMu.Lock()
 	if last, ok := s.agentNotice[key]; ok && time.Since(last) < agentNoticeEvery {
@@ -302,7 +332,7 @@ func (s *Server) pingPongStop(gid, a, b string) {
 		}
 	}
 	an, bn := s.principalName(s.db.R, gid, a), s.principalName(s.db.R, gid, b)
-	text := fmt.Sprintf("%s 和 %s 已经来回 %d 次了，自动停下，不再互相叫醒。", an, bn, maxPingPong)
+	text := fmt.Sprintf("%s 和 %s 已经来回 %d 次了，自动停下，不再互相叫醒。", an, bn, limit)
 	if boss != "" {
 		text += fmt.Sprintf("@%s 请看一下：是方案有问题、要求不清楚，还是可以先这样收尾。", s.principalName(s.db.R, gid, boss))
 	} else {
