@@ -748,6 +748,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.10 / v0.8.11（v0.8.10 未发布，内容在 v0.8.11）：listener 上报的模型列表除了本机配置里的名字，还会问网关要：Claude 用 settings.json 的 env（ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN / ANTHROPIC_API_KEY）请求 `GET /v1/models?limit=1000`，按 has_more / last_id 翻页；Codex 用 `model_provider` 对应的 `[model_providers.<名>]` 的 `model_catalog_url`，没有就用 `base_url + /models`，密钥取 experimental_bearer_token、env_key 指向的环境变量或 auth.json 的 OPENAI_API_KEY。请求失败就只用配置里的名字。每 10 分钟和每次运行前刷新。
 
+- v0.8.12：多 provider。listener 上报的模型里，默认 provider（Claude 的 settings.json、Codex 当前的 model_provider）的模型照旧是裸名字；其他 provider 的写成 `<provider>::<model>`：Claude 是同配置目录下带 `env.ANTHROPIC_BASE_URL` 的 `settings.<provider>.json`（不含 settings.local.json），列出它的 model、env 里的模型名和网关 /v1/models；Codex 是 config.toml 里其他 `[model_providers.<provider>]`，列出它的模型目录。owner 选的 runModel 带 `::` 时，Claude 运行加 `--settings <配置目录>/settings.<provider>.json --model <model>`（restricted 档也从这个文件取网关 env），Codex 加 `-c model_provider="<provider>" -m <model>`。服务端不变（模型名本来就允许 `:`）。网页下拉框按 provider 分组显示。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

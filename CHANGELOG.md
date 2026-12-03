@@ -1,5 +1,13 @@
 # 更新记录
 
+## v0.8.12
+
+- 模型下拉框按 provider 分组，选哪个 provider 的模型，就用那个 provider 的地址和密钥运行。
+  - Claude：`settings.json` 是「默认 provider」；同目录下其他带网关地址的 `settings.<名字>.json`（比如 `settings.tokenhub.json`、`settings.xiaojukeji.json`）各算一个 provider，列出它网关上的全部模型。选了以后，运行时加 `--settings settings.<名字>.json`。
+  - Codex：`config.toml` 里当前的 `model_provider` 是默认，其他 `[model_providers.<名字>]` 各算一个，选了以后运行时加 `-c model_provider="<名字>"`。
+  - 以前别的 settings 文件里的模型名混在一个列表里，选了也会发到默认网关，常常报「模型名不被网关识别」。
+  - listener 会自动更新。
+
 ## v0.8.11
 
 （v0.8.10 的发布失败了，没有发出去，内容都在 v0.8.11 里。）

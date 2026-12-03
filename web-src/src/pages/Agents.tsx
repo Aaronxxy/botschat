@@ -21,7 +21,7 @@ import { Empty, Field, Page, Section } from '@/components/pichat/page'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
@@ -640,6 +640,18 @@ const EFFORTS = [
 ]
 const DEFAULT = '__default'
 
+// v0.8.12: models of a provider other than the machine's default come as "<provider>::<model>".
+const PROVIDER_SEP = '::'
+function groupByProvider(models: string[]): [string, string[]][] {
+  const groups = new Map<string, string[]>([['', []]])
+  for (const m of models) {
+    const i = m.indexOf(PROVIDER_SEP)
+    const p = i > 0 ? m.slice(0, i) : ''
+    groups.set(p, [...(groups.get(p) ?? []), m])
+  }
+  return [...groups].filter(([, ms]) => ms.length > 0)
+}
+
 /**
  * Model and reasoning effort for this agent's runs (v0.6.0). The model is picked from the list the
  * agent's listener reports from its machine (v0.7.0: Claude's settings and aliases, Codex's model
@@ -654,23 +666,29 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
       label="模型和推理档位"
       hint={
         models.length
-          ? '模型列表来自这个 agent 所在机器上的网关和设置（网关的模型列表、Claude 的 settings 和 /model 里的别名、Codex 的模型目录、pi --list-models），选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
+          ? '模型列表来自这个 agent 所在机器上的网关和设置，按 provider 分组：「默认 provider」是 Claude 的 settings.json 或 Codex 当前的 model_provider；其他组来自同目录的 settings.<名字>.json 或 config.toml 里别的 [model_providers.<名字>]，选了就用那个 provider 的地址和密钥跑。选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
           : '这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。'
       }
     >
       <div className="flex flex-wrap items-center gap-2">
         <Select value={a.model || DEFAULT} onValueChange={(v) => onSave({ model: v === DEFAULT ? '' : v })}>
-          <SelectTrigger className="h-8 w-64 font-mono text-[12.5px]" aria-label="模型">
-            <SelectValue />
+          <SelectTrigger className="h-8 w-72 font-mono text-[12.5px]" aria-label="模型">
+            {/* Items show the bare model name under their provider's heading; the trigger shows both. */}
+            <SelectValue>{a.model ? a.model.replace(PROVIDER_SEP, ' · ') : '默认模型'}</SelectValue>
           </SelectTrigger>
           <SelectContent className="max-h-80">
             <SelectItem value={DEFAULT} className="font-sans">
               默认模型
             </SelectItem>
-            {opts.map((m) => (
-              <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
-                {m}
-              </SelectItem>
+            {groupByProvider(opts).map(([prov, ms]) => (
+              <SelectGroup key={prov || DEFAULT}>
+                <SelectLabel className="font-sans text-[12px] text-muted-foreground">{prov || '默认 provider'}</SelectLabel>
+                {ms.map((m) => (
+                  <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
+                    {prov ? m.slice(prov.length + PROVIDER_SEP.length) : m}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             ))}
           </SelectContent>
         </Select>

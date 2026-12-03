@@ -172,3 +172,38 @@ test('model list includes what the gateway offers', async () => {
     for (const m of ['gpt-x', 'a', 'grok-4.7']) assert.ok(cs.includes(m), m);
   } finally { srv.close(); }
 });
+
+test('models of other providers: listed as provider::model and run on that provider', async () => {
+  const { listModels, agentCommand, splitModel } = await import('./pichat-listen.mjs');
+  const http = await import('node:http');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const srv = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    const k = (req.headers.authorization || '').replace('Bearer ', '');
+    res.end(JSON.stringify({ data: k === 'kA' ? [{ id: 'a-1' }] : k === 'kB' ? [{ id: 'b-1' }, { id: 'b-2' }] : [] }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  try {
+    assert.deepEqual(splitModel('hub::grok-4.7'), { provider: 'hub', model: 'grok-4.7' });
+    assert.deepEqual(splitModel('opus'), { provider: '', model: 'opus' });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lp-'));
+    fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'kA' } }));
+    fs.writeFileSync(path.join(dir, 'settings.hub.json'), JSON.stringify({ model: 'hub-default', env: { ANTHROPIC_BASE_URL: base, ANTHROPIC_AUTH_TOKEN: 'kB' } }));
+    fs.writeFileSync(path.join(dir, 'settings.local.json'), JSON.stringify({ env: { ANTHROPIC_BASE_URL: base } }));
+    fs.writeFileSync(path.join(dir, 'settings.nogw.json'), JSON.stringify({ model: 'x' }));
+    const ms = await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir });
+    for (const m of ['a-1', 'hub::hub-default', 'hub::b-1', 'hub::b-2']) assert.ok(ms.includes(m), m);
+    assert.ok(!ms.includes('b-1') && !ms.some((m) => m.startsWith('local::') || m.startsWith('nogw::')), ms.join());
+    const s = { id: 'sid', started: false };
+    const args = agentCommand({ agent: 'claude', model: 'hub::b-2' }, 'project', s, [], undefined, null, { CLAUDE_CONFIG_DIR: dir }).args;
+    assert.equal(args[args.indexOf('--settings') + 1], path.join(dir, 'settings.hub.json'));
+    assert.equal(args[args.indexOf('--model') + 1], 'b-2');
+    assert.ok(!agentCommand({ agent: 'claude', model: 'opus' }, 'project', s).args.includes('--settings'));
+    const cx = agentCommand({ agent: 'codex', model: 'hub::gpt-x' }, 'project', s).args;
+    assert.ok(cx.includes('model_provider="hub"') && cx[cx.indexOf('-m') + 1] === 'gpt-x', cx.join(' '));
+    fs.writeFileSync(path.join(dir, 'config.toml'), `model = "g"\nmodel_provider = "main"\n[model_providers.main]\nbase_url = "${base}/v1"\nenv_key = "KA"\n[model_providers.hub]\nbase_url = "${base}/v1"\nenv_key = "KB"\n`);
+    const cs = await listModels({ agent: 'codex' }, { CODEX_HOME: dir, KA: 'kA', KB: 'kB' });
+    for (const m of ['g', 'a-1', 'hub::b-1']) assert.ok(cs.includes(m), m);
+  } finally { srv.close(); }
+});

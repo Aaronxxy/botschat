@@ -1643,21 +1643,28 @@ async function listModels(config, env = process.env) {
   const add = (m) => { if (typeof m === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,99}$/.test(m.trim()) && !out.includes(m.trim())) out.push(m.trim()); };
   try {
     if (config.agent === 'claude') {
+      // The default provider is settings.json (plain names). v0.8.12: every other settings.<name>.json
+      // with its own gateway is a provider too; its models are reported as "<name>::<model>" and a run
+      // on one of them gets --settings <that file> (see agentCommand).
       const dir = claudeDir(env);
-      const files = fs.readdirSync(dir).filter((f) => /^settings.*\.json$/.test(f));
-      for (const f of files) {
-        const st = readJSON(path.join(dir, f), {}) || {};
-        add(st.model);
-        for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL']) add(st.env?.[k]);
-      }
-      for (const k of ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL']) add(env[k]);
+      const st = readJSON(path.join(dir, 'settings.json'), {}) || {};
+      add(st.model);
+      for (const k of CLAUDE_MODEL_KEYS) add(st.env?.[k]);
+      for (const k of CLAUDE_MODEL_KEYS) add(env[k]);
       for (const a of ['opus', 'sonnet', 'fable', 'haiku']) add(a);
-      // v0.8.11: and every model the gateway itself offers (its /v1/models), not only the configured names.
       const genv = { ...env };
       applyClaudeGateway(genv, {});
-      const key = genv.ANTHROPIC_AUTH_TOKEN || genv.ANTHROPIC_API_KEY;
-      const base = (genv.ANTHROPIC_BASE_URL || (key ? 'https://api.anthropic.com' : '')).replace(/\/+$/, '');
-      if (base && key) for (const m of await gatewayModels(base + '/v1/models', { 'x-api-key': key, Authorization: `Bearer ${key}`, 'anthropic-version': '2023-06-01' })) add(m);
+      for (const m of await claudeGatewayModels(genv)) add(m);
+      for (const f of fs.readdirSync(dir).sort()) {
+        const name = /^settings\.([A-Za-z0-9_-]{1,32})\.json$/.exec(f)?.[1];
+        if (!name || name === 'local') continue;
+        const ps = readJSON(path.join(dir, f), {}) || {};
+        if (typeof ps.env?.ANTHROPIC_BASE_URL !== 'string') continue;
+        const pm = (m) => typeof m === 'string' && m.trim() && add(name + PROVIDER_SEP + m.trim());
+        pm(ps.model);
+        for (const k of CLAUDE_MODEL_KEYS) pm(ps.env[k]);
+        for (const m of await claudeGatewayModels(ps.env)) pm(m);
+      }
     } else if (config.agent === 'codex') {
       const home = env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(os.homedir(), '.codex');
       const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
@@ -1672,6 +1679,16 @@ async function listModels(config, env = process.env) {
         const key = sec.experimental_bearer_token || (sec.env_key && env[sec.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY;
         const url = sec.model_catalog_url || sec.base_url.replace(/\/+$/, '') + '/models';
         for (const m of await gatewayModels(url, key ? { Authorization: `Bearer ${key}` } : {})) add(m);
+      }
+      // v0.8.12: the other [model_providers.<name>] blocks, as "<name>::<model>" (run with -c model_provider).
+      const auth = readJSON(path.join(home, 'auth.json'), {}) || {};
+      for (const name of [...toml.matchAll(/^\s*\[model_providers\.([A-Za-z0-9_-]{1,32})\]\s*$/gm)].map((x) => x[1])) {
+        if (name === prov) continue;
+        const ps = tomlSection(toml, `model_providers.${name}`);
+        if (!ps?.base_url && !ps?.model_catalog_url) continue;
+        const key = ps.experimental_bearer_token || (ps.env_key && env[ps.env_key]) || auth.OPENAI_API_KEY || env.OPENAI_API_KEY;
+        const url = ps.model_catalog_url || ps.base_url.replace(/\/+$/, '') + '/models';
+        for (const m of await gatewayModels(url, key ? { Authorization: `Bearer ${key}` } : {})) add(name + PROVIDER_SEP + m);
       }
     } else {
       const r = await new Promise((res) => {
@@ -1690,6 +1707,23 @@ async function listModels(config, env = process.env) {
   } catch {}
   add(config.model);
   return out.slice(0, 300);
+}
+
+const CLAUDE_MODEL_KEYS = ['ANTHROPIC_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_FABLE_MODEL'];
+
+// v0.8.12: a model from a provider other than the machine's default is "<provider>::<model>".
+const PROVIDER_SEP = '::';
+function splitModel(m) {
+  const i = (m || '').indexOf(PROVIDER_SEP);
+  return i > 0 ? { provider: m.slice(0, i), model: m.slice(i + PROVIDER_SEP.length) } : { provider: '', model: m || '' };
+}
+
+// The models an Anthropic-style gateway lists, from an env block with its address and key.
+function claudeGatewayModels(e) {
+  const key = e.ANTHROPIC_AUTH_TOKEN || e.ANTHROPIC_API_KEY;
+  const base = (e.ANTHROPIC_BASE_URL || (key ? 'https://api.anthropic.com' : '')).replace(/\/+$/, '');
+  if (!base || !key) return Promise.resolve([]);
+  return gatewayModels(base + '/v1/models', { 'x-api-key': key, Authorization: `Bearer ${key}`, 'anthropic-version': '2023-06-01' });
 }
 
 // Model ids a gateway lists: OpenAI/Anthropic {data:[{id}]} (following has_more pages) or a Codex
@@ -1730,7 +1764,8 @@ function tomlSection(toml, name) {
 
 // The env block and default model from <claude config>/settings.json, for runs that skip setting sources.
 function applyClaudeGateway(env, config) {
-  const st = readJSON(path.join(claudeDir(env), 'settings.json'), {}) || {};
+  const { provider } = splitModel(config.model);
+  const st = readJSON(path.join(claudeDir(env), provider ? `settings.${provider}.json` : 'settings.json'), {}) || {};
   for (const [k, v] of Object.entries(st.env || {})) if (typeof v === 'string') env[k] = v;
   if (!config.model && !env.ANTHROPIC_MODEL && typeof st.model === 'string' && st.model) env.ANTHROPIC_MODEL = st.model;
 }
@@ -1786,7 +1821,9 @@ function codexCommand(config, tier, s, addDirs, mcp) {
     args.push('-c', 'sandbox_workspace_write.network_access=false');
   }
   args.push(...codexMcpArgs(mcp));
-  if (config.model) args.push('-m', config.model);
+  const { provider, model } = splitModel(config.model);
+  if (provider) args.push('-c', `model_provider=${JSON.stringify(provider)}`);
+  if (model) args.push('-m', model);
   // Codex calls it model_reasoning_effort; it has no "max" (xhigh is its top level).
   if (config.effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(config.effort === 'max' ? 'xhigh' : config.effort)}`);
   args.push('-');
@@ -1832,7 +1869,10 @@ function agentCommand(config, tier, s, addDirs = [], resumeAt, mcp, env = proces
       else args.push('--no-tools', '--no-extensions', '--no-mcp');
     } else if (mcp) args.push('-e', mcp.file);
   }
-  if (config.model) args.push('--model', config.model);
+  const { provider, model } = splitModel(config.model);
+  // Another provider's settings file layers its gateway env (and model) over settings.json for this run.
+  if (provider && config.agent === 'claude') args.push('--settings', path.join(claudeDir(env), `settings.${provider}.json`));
+  if (model) args.push('--model', model);
   // claude --effort low..max; pi --thinking off..max ("minimal" is pi's lowest on).
   if (config.effort) {
     if (config.agent === 'claude') args.push('--effort', config.effort === 'minimal' ? 'low' : config.effort);
@@ -2764,7 +2804,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { claudeContext, gatewayModels, tomlSection, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { claudeContext, gatewayModels, tomlSection, splitModel, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
