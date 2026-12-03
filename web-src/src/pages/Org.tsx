@@ -41,6 +41,8 @@ export interface OrgUnit {
   name: string
   goal: string
   strict: boolean
+  /** v0.9.5: a high-risk task needs the owner's approval before an agent closes it. */
+  highOwner?: boolean
   agentIds: string[]
 }
 
@@ -213,6 +215,14 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
           <Switch checked={o.strict} onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { strict: on }), on ? '已打开汇报关系限制' : '已关闭汇报关系限制')} aria-label={`${o.name} 的汇报关系限制`} />
           按汇报关系限制 @
         </label>
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title="开着时，agent 要先用 ask_decision 请你批准，你回复后才能把高风险任务标成完成">
+          <Switch
+            checked={o.highOwner !== false}
+            onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { highOwner: on }), on ? '高风险任务要你批准' : '高风险任务不用你批准')}
+            aria-label={`${o.name} 的高风险任务要我批准`}
+          />
+          高风险任务要我批准
+        </label>
         <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)}>
           <Pencil />
           改名字和目标
@@ -241,6 +251,81 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
         </Button>
       </div>
     </div>
+  )
+}
+
+interface SharedSkill {
+  name: string
+  title: string
+  description: string
+  body: string
+  custom: boolean
+  default: string
+}
+
+/** v0.9.5: the working methods every agent gets as a skill (installed by the listener), editable. */
+function Skills() {
+  const [list, setList] = useState<SharedSkill[] | null>(null)
+  const [open, setOpen] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  useEffect(() => {
+    api<{ skills: SharedSkill[] }>('GET', '/skills').then((r) => setList(r.skills ?? []), () => setList([]))
+  }, [])
+  const save = async (name: string, body: string, ok: string) => {
+    try {
+      const r = await api<{ skills: SharedSkill[] }>('PUT', `/skills/${name}`, { body })
+      setList(r.skills ?? [])
+      setOpen(null)
+      notify(ok)
+    } catch (e) {
+      fail(e)
+    }
+  }
+  if (!list?.length) return null
+  return (
+    <Section
+      title="共享 skill"
+      description="所有 agent 都会装上这几个做事方法（Claude Code、Codex，以及有 skill 目录的 pi），需要时自己加载，不占每次运行的提示词。改了以后一小时内同步到各台电脑。"
+    >
+      <ul className="flex flex-col gap-1.5">
+        {list.map((sk) => (
+          <li key={sk.name} className="flex flex-col gap-1.5 rounded-control border border-border bg-card px-3 py-2 text-[13px]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-foreground">{sk.title}</span>
+              {sk.custom && <span className="rounded-chip bg-tag px-1.5 text-[11px] leading-5 text-brand">已修改</span>}
+              <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{sk.description}</span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7"
+                onClick={() => {
+                  setOpen(open === sk.name ? null : sk.name)
+                  setDraft(sk.body)
+                }}
+              >
+                <Pencil />
+                {open === sk.name ? '收起' : '查看和修改'}
+              </Button>
+            </div>
+            {open === sk.name && (
+              <div className="flex flex-col gap-2 animate-fade-in">
+                <Textarea rows={14} maxLength={8000} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={`${sk.title} 的内容`} className="bg-background font-mono text-[12.5px]" />
+                <div className="flex gap-1.5">
+                  <Button size="sm" onClick={() => save(sk.name, draft, '已保存，一小时内同步到各台电脑')} disabled={!draft.trim()}>
+                    保存
+                  </Button>
+                  {sk.custom && (
+                    <Button size="sm" variant="ghost" onClick={() => save(sk.name, '', '已恢复默认')}>
+                      恢复默认
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Section>
   )
 }
 
@@ -313,6 +398,7 @@ export function Org() {
           {tree(loose)}
         </Section>
       )}
+      <Skills />
       <Section title="新建组织" description="比如「pichat 开发」「stock 项目」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。">
         <form
           className="flex gap-2"

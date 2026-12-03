@@ -499,6 +499,7 @@ type decisionReq struct {
 	Options  []string `json:"options"`
 	To       string   `json:"to"` // person to decide: nick or id; default the agent's owner
 	Refs     []int64  `json:"refs"`
+	TaskID   string   `json:"taskId"` // v0.9.5: the task this decision approves
 }
 
 func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
@@ -543,6 +544,14 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	if in == 0 {
 		return nil, badRequest("要做决定的人不在这个群里")
 	}
+	taskID := strings.TrimSpace(r.TaskID)
+	if taskID != "" {
+		var n int
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id=? AND group_id=?`, taskID, gid).Scan(&n)
+		if n == 0 {
+			return nil, badRequest("这个群里没有任务 %s", taskID)
+		}
+	}
 	var open int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM decisions WHERE agent_id=? AND status='open'`, a.ID).Scan(&open)
 	if open >= maxOpenDecisions {
@@ -570,8 +579,8 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	seq := res["message"].(obj)["seq"].(int64)
 	id := store.NewID("d_")
 	optJSON, _ := json.Marshal(opts)
-	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		id, gid, seq, a.ID, to, q, string(optJSON), now()); err != nil {
+	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id) VALUES(?,?,?,?,?,?,?,?,?)`,
+		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID)); err != nil {
 		return nil, err
 	}
 	s.emitDecision(gid, id)
@@ -818,7 +827,7 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 	for _, r := range args.Refs {
 		refs = append(refs, int64(r))
 	}
-	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs})
+	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID})
 	if err != nil {
 		return toolErrFrom(err)
 	}

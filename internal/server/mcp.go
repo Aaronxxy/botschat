@@ -118,6 +118,7 @@ func (s *Server) builtinToolDefs() []obj {
 				"assignee":  obj{"type": "string", "description": "负责人：群昵称或 id；默认你自己；none 表示不分配"},
 				"status":    obj{"type": "string", "enum": taskStatuses, "description": "默认：分给自己时 doing，否则 todo"},
 				"sourceSeq": obj{"type": "integer", "description": "来源消息的序号"},
+				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": "风险：low 文案/样式/文档，自动检查通过就算完成；medium 普通功能，上级验收一次；high 交易/数据/权限/全局机制，上级验收并可能要 owner 批准"},
 				"groupId":   obj{"type": "string", "description": "群 id。run token 可不填，默认本群"}},
 				"required": []string{"title"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
@@ -128,7 +129,9 @@ func (s *Server) builtinToolDefs() []obj {
 				"status":   obj{"type": "string", "enum": taskStatuses},
 				"note":     obj{"type": "string", "description": "要追加的备注（replace:true 时是新的完整备注）"},
 				"replace":  obj{"type": "boolean", "description": "true：用 note 替换整段备注"},
-				"assignee": obj{"type": "string", "description": "新负责人：群昵称或 id；none 取消分配"}},
+				"assignee": obj{"type": "string", "description": "新负责人：群昵称或 id；none 取消分配"},
+				"risk":     obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": "改风险等级"},
+				"review":   obj{"type": "string", "enum": []string{"pass", "reject"}, "description": "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定"}},
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": "定时叫醒自己",
@@ -148,6 +151,7 @@ func (s *Server) builtinToolDefs() []obj {
 				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": "2 到 6 个选项，每个最多 100 字；推荐的放第一个"},
 				"to":       obj{"type": "string", "description": "谁来决定：群里人类的昵称或 id；默认你的 owner"},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": "相关消息的序号"},
+				"taskId":   obj{"type": "string", "description": "这个决定批准的任务（t_...）。高风险任务要 owner 批准时填它，owner 回复后才能标 done"},
 				"groupId":  obj{"type": "string", "description": "群 id。run token 可不填，默认本群"}},
 				"required": []string{"question", "options"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
@@ -174,7 +178,8 @@ func (s *Server) builtinToolDefs() []obj {
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"helper":    obj{"type": "string", "description": "手下的昵称或 id"},
 				"task":      obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）"},
-				"sourceSeq": obj{"type": "integer", "description": "这件事来自原来群里哪条消息的 #序号"}},
+				"sourceSeq": obj{"type": "integer", "description": "这件事来自原来群里哪条消息的 #序号"},
+				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": "风险等级，决定验收流程：low 自动检查通过就算完成，medium 你验收一次，high 你验收并可能要 owner 批准"}},
 				"required": []string{"helper", "task"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "send_message", "title": "在某个群里发消息",
@@ -391,7 +396,9 @@ type toolArgs struct {
 	Content  string  `json:"content"`
 	MemoryID string  `json:"memoryId"`
 	Helper   string  `json:"helper"`
-	Hours    flexInt `json:"hours"` // team_report
+	Hours    flexInt `json:"hours"`  // team_report
+	Risk     string  `json:"risk"`   // v0.9.5 task_add / task_update / delegate
+	Review   string  `json:"review"` // task_update: pass | reject
 	Task     string  `json:"task"`
 	Text     string  `json:"text"`
 	ReplyTo  flexInt `json:"replyTo"`

@@ -781,6 +781,12 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - `DELETE /decisions/{id}` 也允许被问的人（askTo）撤销，以前只有 agent 自己和它的 owner。
   - listener：newMain 把被换下来的主会话记进 state.json 的 `retired [{id, agent, at}]`；启动 1 分钟后和之后每 6 小时检查一次，超过 7 天、不是当前主会话、没有进程在用、7 天内没被写过的，删掉它的会话文件（Claude：<projects>/*/<id>.jsonl 和 <id>/；pi：<sessions>/*/*_<id>.jsonl；Codex：sessions/YYYY/MM/DD/rollout-*-<id>.jsonl）。id 必须是 UUID。第一次运行时从 listen.log（和 .1）里的「新建主会话」行找回旧版 listener 换下来的会话。
 
+- v0.9.5：迁移 23：`tasks.risk`（low / medium / high / ''）、`tasks.review_rounds`、`decisions.task_id`、`orgs.high_owner`（默认 1）、`owner_skills(owner_id, name, body, updated_at)`。
+  - 提示词：buildPrompt 的 `seen`（块 key → 文本哈希）：工具和任务规则（按档位）、长期说明、灵魂、组织、长期记忆和记忆规则这几块，哈希和会话里已有的一样就不发，并加一句说明。listener 在 state.json 的 `promptSeen {session, n, seen}` 里记主会话已有的块；只有确实接着用同一个已开始的主会话时才用精简版，失败的运行、换会话、转交模式都用全量；每 `PROMPT_FULL_EVERY`（10）次发一次全量。
+  - 任务：`POST /groups/{id}/tasks` 和 task_add 接受 `risk`；`PATCH /tasks/{id}` 和 task_update 接受 `risk`、`review`（pass = done；reject = doing 并 review_rounds+1，第 3 次变 blocked，发系统消息并叫醒负责人的上级）。上级可以审核直接下属的任务（只能给结论和备注）。agent 把 risk=high 的任务标 done 时，如果负责人（否则操作者）所在组织 high_owner 开着（不在组织里视为开着），需要已有一个 task_id 指向它的、已回复的决定，否则返回 409。`ask_decision` / `POST /groups/{id}/decisions` 接受 `taskId`。
+  - 来回上限：双方都在组织里的两个 agent，从群里最后一条人的消息起，互相的 @ 和回复超过 6 次时不再唤醒（notWoken `ping_pong`），发系统提示并叫醒其中一方的上级（同一对 30 分钟一次）。
+  - 共享 skill：`GET /skills`（owner）、`PUT /skills/{name} {body}`（空 = 恢复默认）、`GET /me/skills`（agent，返回它 owner 的）。内置 self-check、review、independent-check。listener 启动 5 秒后和之后每小时，把它们写成 `<skills 目录>/pichat-<name>/SKILL.md`（Claude：<config>/skills；Codex：<CODEX_HOME>/skills；pi：<agent dir>/skills，存在时），内容没变不写，只动 pichat-* 目录。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

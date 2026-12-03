@@ -22,7 +22,13 @@ export interface Task {
   createdAt: number
   updatedAt: number
   doneAt: number | null
+  /** v0.9.5: '' when not set. */
+  risk: '' | 'low' | 'medium' | 'high'
+  /** Times a reviewer sent it back (the 3rd stops it). */
+  reviewRounds: number
 }
+
+export const RISK_LABEL = { low: '低风险', medium: '中风险', high: '高风险' } as const
 
 export const TASK_STATUSES: TaskStatus[] = ['doing', 'blocked', 'todo', 'done']
 export const OPEN_STATUSES: TaskStatus[] = ['doing', 'blocked', 'todo']
@@ -69,6 +75,8 @@ export function normalizeTask(raw: unknown): Task | null {
     createdAt: num(r.createdAt),
     updatedAt: num(r.updatedAt) || num(r.createdAt),
     doneAt: num(r.doneAt) || null,
+    risk: r.risk === 'low' || r.risk === 'medium' || r.risk === 'high' ? r.risk : '',
+    reviewRounds: num(r.reviewRounds),
   }
 }
 

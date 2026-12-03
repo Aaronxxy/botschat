@@ -442,4 +442,21 @@ CREATE TABLE orgs (
 ) STRICT;
 CREATE INDEX ix_orgs_owner ON orgs(owner_id);
 ALTER TABLE principals ADD COLUMN org_id TEXT;
+`,
+	// 23: v0.9.5 review limits. tasks.risk: low | medium | high ('' = not set); review_rounds: how
+	// many times a reviewer sent it back (3 stops it). decisions.task_id: the task a decision approves
+	// (a high-risk task needs one answered before an agent may close it, when the organisation's
+	// high_owner is on).
+	`
+ALTER TABLE tasks ADD COLUMN risk TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN review_rounds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE decisions ADD COLUMN task_id TEXT;
+ALTER TABLE orgs ADD COLUMN high_owner INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE owner_skills (
+  owner_id TEXT NOT NULL REFERENCES principals(id),
+  name TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (owner_id, name)
+) STRICT;
 `}

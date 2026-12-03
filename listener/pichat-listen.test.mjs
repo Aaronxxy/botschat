@@ -273,3 +273,42 @@ test('retired session files: exact matches only, recovered from the log', async 
   assert.equal(r[0].at, Date.parse('2026-11-22T01:00:00.000Z'));
   assert.deepEqual(retiredFromLog(log, id).map((x) => x.id), []);
 });
+
+test('stable prompt blocks are sent once per session, changed ones again', () => {
+  const group = { id: 'g_1', name: 'x', kind: 'group', members: [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'u_o', nick: 'julio', kind: 'user' }] };
+  const trigger = { seq: 3, author: { id: 'u_o', name: 'julio', kind: 'user' } };
+  const msgs = [{ seq: 3, kind: 'text', text: '@me 看下', author: trigger.author, createdAt: Date.now(), new: true }];
+  const bot = { soul: '说话简洁', memories: [{ content: '记一条' }], org: { title: 'CEO', duty: '管方向', boss: null, reports: [] } };
+  const base = { nonce: 'abcd', group, msgs, trigger, tier: 'full', cwd: '/tmp', myNick: 'me', me: 'a_me', ownerId: 'u_o', tools: true, agent: 'claude', ownerNotes: '项目在 /w', bot };
+  const seen = {};
+  const first = buildPrompt({ ...base, seen });
+  for (const want of ['说话简洁', '记一条', '管方向', '项目在 /w', '群任务']) assert.ok(first.includes(want), want);
+  const second = buildPrompt({ ...base, seen: { ...seen } });
+  for (const gone of ['说话简洁', '记一条', '管方向', '项目在 /w', '群任务']) assert.ok(!second.includes(gone), gone);
+  for (const kept of ['信任规则', '@me 看下', '群成员', '和你在本会话前面看到的一样']) assert.ok(second.includes(kept), kept);
+  assert.ok(second.length < first.length);
+  // A changed soul comes back; the rest stays out.
+  const third = buildPrompt({ ...base, bot: { ...bot, soul: '说话更简洁' }, seen: { ...seen } });
+  assert.ok(third.includes('说话更简洁') && !third.includes('记一条'), third);
+  // No seen: everything, no note (older callers, forward mode).
+  const plain = buildPrompt(base);
+  assert.ok(plain.includes('说话简洁') && !plain.includes('和你在本会话前面看到的一样'));
+});
+
+test('shared skills install as pichat-<name>/SKILL.md, only when changed', async () => {
+  const { installSkills, skillDirs } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-'));
+  const [d] = skillDirs({ CLAUDE_CONFIG_DIR: dir }, 'claude');
+  assert.equal(d, path.join(dir, 'skills'));
+  fs.mkdirSync(path.join(d, 'mine'), { recursive: true });
+  fs.writeFileSync(path.join(d, 'mine', 'SKILL.md'), 'keep');
+  const list = [{ name: 'review', title: '审核规则', description: '审核时用', body: '# 审核\n只报会出错的问题' }, { name: '../x', body: 'bad' }];
+  assert.equal(installSkills([d], list), 1);
+  const f = fs.readFileSync(path.join(d, 'pichat-review', 'SKILL.md'), 'utf8');
+  assert.ok(f.startsWith('---\nname: pichat-review\ndescription: "审核时用"\n---') && f.includes('只报会出错的问题'), f);
+  assert.equal(installSkills([d], list), 0);
+  assert.equal(fs.readFileSync(path.join(d, 'mine', 'SKILL.md'), 'utf8'), 'keep');
+  assert.ok(!fs.existsSync(path.join(dir, 'x')));
+  assert.deepEqual(skillDirs({ PI_CODING_AGENT_DIR: path.join(dir, 'nopi') }, 'pi'), []);
+});

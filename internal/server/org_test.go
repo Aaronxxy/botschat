@@ -303,3 +303,135 @@ func TestOrgsStrict(t *testing.T) {
 		t.Fatal("orgs list")
 	}
 }
+
+func TestReviewLimits(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	lead := e.agent(alice, "Lead", gid)
+	dev := e.agent(alice, "Dev", gid)
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
+
+	// Review: reject twice goes back to doing; the 3rd reject stops it (blocked) and tells the group.
+	task := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "修回测", "assigneeId": dev.id, "status": "doing", "risk": "medium"})["task"].(map[string]any)
+	id := task["id"].(string)
+	if task["risk"] != "medium" {
+		t.Fatalf("risk: %v", task)
+	}
+	for i := 1; i <= 3; i++ {
+		txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": id, "review": "reject", "note": "测试没过"})
+		if isErr {
+			t.Fatalf("reject %d: %s", i, txt)
+		}
+	}
+	got := alice.ok("GET", "/groups/"+gid+"/tasks", nil)["tasks"].([]any)[0].(map[string]any)
+	if got["status"] != "blocked" || got["reviewRounds"].(float64) != 3 || !strings.Contains(got["note"].(string), "第 3 轮审核未通过") {
+		t.Fatalf("after 3 rejects: %v", got)
+	}
+	var n int
+	e.s.db.R.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND body LIKE '%3 轮审核没通过，自动停下%'`, gid).Scan(&n)
+	if n != 1 {
+		t.Fatalf("stop notices: %d", n)
+	}
+	if txt, isErr := botTool(t, e, dev.token, "task_update", map[string]any{"taskId": id, "review": "reject"}); !isErr {
+		t.Fatalf("assignee rejected its own task: %s", txt)
+	}
+
+	// High risk: an agent can't close it until a decision about it is answered (org switch on by default).
+	hi := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "改实盘下单", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
+	if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": hi["id"], "review": "pass"}); !isErr || !strings.Contains(txt, "owner 批准") {
+		t.Fatalf("high risk closed without approval: %s", txt)
+	}
+	d := lead.ok("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "批准上线？", "options": []string{"批准", "不批准"}, "taskId": hi["id"]})["decision"].(map[string]any)
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0})
+	if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": hi["id"], "review": "pass"}); isErr {
+		t.Fatalf("approved high risk not closed: %s", txt)
+	}
+	// With the organisation's switch off, high risk closes without asking.
+	org := alice.ok("POST", "/orgs", map[string]any{"name": "o"})["org"].(map[string]any)
+	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"orgId": org["id"]})
+	alice.ok("PATCH", "/orgs/"+org["id"].(string), map[string]any{"highOwner": false})
+	hi2 := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "改权限", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
+	if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": hi2["id"], "review": "pass"}); isErr {
+		t.Fatalf("switch off still asks: %s", txt)
+	}
+}
+
+func TestPingPongLimit(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	boss := e.agent(alice, "Boss", gid)
+	a := e.agent(alice, "A", gid)
+	b := e.agent(alice, "B", gid)
+	org := alice.ok("POST", "/orgs", map[string]any{"name": "o", "strict": false})["org"].(map[string]any)
+	alice.ok("PUT", "/agents/"+boss.id+"/org", map[string]any{"orgId": org["id"]})
+	alice.ok("PUT", "/agents/"+a.id+"/org", map[string]any{"bossId": boss.id})
+	alice.ok("PUT", "/agents/"+b.id+"/org", map[string]any{"bossId": boss.id})
+	alice.send(gid, map[string]any{"text": "开始", "ignoreNew": true})
+	send := func(from *client, to string) map[string]any {
+		return from.send(gid, map[string]any{"text": "@" + to + " 再看一下", "ignoreNew": true})
+	}
+	woke := 0
+	for i := 0; i < 8; i++ {
+		var r map[string]any
+		if i%2 == 0 {
+			r = send(a, "B")
+		} else {
+			r = send(b, "A")
+		}
+		if len(r["woken"].([]any)) == 1 {
+			woke++
+		} else if why := notWokenReasons(r); why[a.id] != "ping_pong" && why[b.id] != "ping_pong" {
+			t.Fatalf("round %d: %v", i, why)
+		}
+	}
+	if woke != maxPingPong {
+		t.Fatalf("woke %d times, want %d", woke, maxPingPong)
+	}
+	var n int
+	e.s.db.R.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND body LIKE '%来回 6 次了，自动停下%'`, gid).Scan(&n)
+	if n != 1 {
+		t.Fatalf("notices: %d", n)
+	}
+	// A person speaking resets the count.
+	alice.send(gid, map[string]any{"text": "继续", "ignoreNew": true})
+	if r := send(a, "B"); len(r["woken"].([]any)) != 1 {
+		t.Fatalf("not reset after a person spoke: %v", r)
+	}
+}
+
+func TestSharedSkills(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	gid := alice.group("g")
+	a1 := e.agent(alice, "A1", gid)
+	names := func(c *client, path string) map[string]map[string]any {
+		out := map[string]map[string]any{}
+		for _, x := range c.ok("GET", path, nil)["skills"].([]any) {
+			m := x.(map[string]any)
+			out[m["name"].(string)] = m
+		}
+		return out
+	}
+	got := names(a1, "/me/skills")
+	for _, n := range []string{"self-check", "review", "independent-check"} {
+		if got[n] == nil || got[n]["custom"] != false || !strings.Contains(got[n]["body"].(string), "#") {
+			t.Fatalf("default %s: %v", n, got[n])
+		}
+	}
+	alice.ok("PUT", "/skills/review", map[string]any{"body": "# 我的审核规则\n只报 bug"})
+	if r := names(a1, "/me/skills")["review"]; r["custom"] != true || r["body"] != "# 我的审核规则\n只报 bug" {
+		t.Fatalf("custom: %v", r)
+	}
+	if r := names(bob, "/skills")["review"]; r["custom"] != false {
+		t.Fatalf("another owner sees alice's skill: %v", r)
+	}
+	if r := alice.do("PUT", "/skills/nope", map[string]any{"body": "x"}); r.status != 404 {
+		t.Fatalf("unknown skill: %d", r.status)
+	}
+	alice.ok("PUT", "/skills/review", map[string]any{"body": ""})
+	if r := names(a1, "/me/skills")["review"]; r["custom"] != false {
+		t.Fatalf("reset: %v", r)
+	}
+}

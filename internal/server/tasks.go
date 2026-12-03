@@ -114,12 +114,14 @@ type taskRow struct {
 	UpdatedBy, UpdatedByName               string
 	CreatedAt, UpdatedAt                   int64
 	DoneAt                                 sql.NullInt64
+	Risk                                   string // v0.9.5: low | medium | high | ''
+	Rounds                                 int    // times a reviewer sent it back
 }
 
 const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status,
 	COALESCE(t.assignee_id,''),COALESCE(ma.nick,pa.display_name,''),COALESCE(pa.kind,''),t.source_seq,
 	t.created_by,COALESCE(mc.nick,pc.display_name,''),t.updated_by,COALESCE(mu.nick,pu.display_name,''),
-	t.created_at,t.updated_at,t.done_at
+	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds
 	FROM tasks t JOIN groups g ON g.id=t.group_id
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
@@ -138,7 +140,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var t taskRow
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -171,7 +173,8 @@ func (t *taskRow) json() obj {
 	}
 	return obj{"id": t.ID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
-		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done}
+		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
+		"risk": t.Risk, "reviewRounds": t.Rounds}
 }
 
 // tasksJSON renders tasks for viewer: a dm's groupName is the other member's display name.
@@ -252,7 +255,10 @@ type newTask struct {
 	Title, Note, Status string
 	Assignee            *string // nil: unassigned; else id / nick / "me"
 	SourceSeq           int64
+	Risk                string // v0.9.5: low | medium | high | ''
 }
+
+func validRisk(r string) bool { return r == "" || r == "low" || r == "medium" || r == "high" }
 
 func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 	if taskReadOnly(a) {
@@ -268,6 +274,9 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 	}
 	if in.Status != "" && !validStatus(in.Status) {
 		return nil, badRequest("status 只能是 todo、doing、blocked 或 done")
+	}
+	if !validRisk(in.Risk) {
+		return nil, badRequest("risk 只能是 low、medium 或 high")
 	}
 	if !a.isHuman() && !s.rl.allow("tool:task:"+a.ID, taskWritesPerHr, time.Hour) {
 		return nil, errf(429, "rate_limited", "改任务太频繁了：每个 agent 每小时最多 %d 次", taskWritesPerHr)
@@ -302,8 +311,8 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 			done = t
 		}
 		id := store.NewID("t_")
-		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, assignee, src, a.ID, t, a.ID, t, done); err != nil {
+		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, assignee, src, a.ID, t, a.ID, t, done, in.Risk); err != nil {
 			return err
 		}
 		row, err := s.loadTask(tx, id)
@@ -325,7 +334,12 @@ type taskPatch struct {
 	Assignee            *string // with SetAssignee: nil unassigns
 	// NoteAppend appends Note as a timestamped line instead of replacing the note.
 	NoteAppend bool
+	Risk       *string
+	// Review (v0.9.5): "pass" closes the task, "reject" sends it back (the 3rd time stops it).
+	Review string
 }
+
+const maxReviewRounds = 3
 
 // canEditTask: humans edit any task of their group; agents only their own, unassigned, or created by them.
 func canEditTask(a *actor, t *taskRow) bool {
@@ -355,20 +369,77 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 	if p.Status != nil && !validStatus(*p.Status) {
 		return nil, badRequest("status 只能是 todo、doing、blocked 或 done")
 	}
+	if p.Risk != nil && !validRisk(*p.Risk) {
+		return nil, badRequest("risk 只能是 low、medium 或 high")
+	}
+	if p.Review != "" && p.Review != "pass" && p.Review != "reject" {
+		return nil, badRequest("review 只能是 pass（通过）或 reject（打回）")
+	}
 	if !a.isHuman() && !s.rl.allow("tool:task:"+a.ID, taskWritesPerHr, time.Hour) {
 		return nil, errf(429, "rate_limited", "改任务太频繁了：每个 agent 每小时最多 %d 次", taskWritesPerHr)
 	}
 	var res obj
+	var stopped *taskRow
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
 		t, err := s.loadTask(tx, id)
 		if err != nil {
 			return err
 		}
+		// v0.9.5 review: pass = done; reject = back to doing, and the 3rd time it stops (blocked).
+		switch p.Review {
+		case "pass":
+			st := "done"
+			p.Status = &st
+		case "reject":
+			if a.ID == t.AssigneeID {
+				return badRequest("不能打回分给自己的任务")
+			}
+			st := "doing"
+			if t.Rounds+1 >= maxReviewRounds {
+				st = "blocked"
+			}
+			p.Status = &st
+			why := ""
+			if p.Note != nil {
+				why = "：" + note
+			}
+			n := fmt.Sprintf("第 %d 轮审核未通过%s", t.Rounds+1, why)
+			if st == "blocked" {
+				n += fmt.Sprintf("。已经 %d 轮没通过，停下：不要再按原方案改，重新考虑实现方案，或者交给上级决定", maxReviewRounds)
+			}
+			note, p.NoteAppend = n, true
+			p.Note = &note
+			if _, err := tx.Exec(`UPDATE tasks SET review_rounds=review_rounds+1 WHERE id=?`, id); err != nil {
+				return err
+			}
+			if st == "blocked" {
+				stopped = t
+			}
+		}
+		// High-risk work an agent closes needs the owner's answer first, when its organisation says so.
+		if p.Status != nil && *p.Status == "done" && t.Status != "done" && a.isAgent() {
+			risk := t.Risk
+			if p.Risk != nil {
+				risk = *p.Risk
+			}
+			if risk == "high" && s.highNeedsOwner(t.AssigneeID, a.ID) {
+				var ok int
+				tx.QueryRow(`SELECT COUNT(*) FROM decisions WHERE task_id=? AND status='answered'`, id).Scan(&ok)
+				if ok == 0 {
+					return errf(409, "conflict", "这是高风险任务，按组织设置要 owner 批准：先用 ask_decision（带上 taskId）请 owner 批准，owner 回复后再标 done")
+				}
+			}
+		}
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
-		if !canEditTask(a, t) {
-			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务")
+		// v0.9.5: a boss reviews (passes or sends back) its direct report's task.
+		reviewer := p.Review != "" && t.AssigneeID != "" && s.bossOf(t.AssigneeID) == a.ID
+		if !canEditTask(a, t) && !reviewer {
+			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务（上级可以审核直接下属的任务）")
+		}
+		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil) {
+			return errf(403, "forbidden", "审核下属的任务时只能给结论和备注")
 		}
 		sets, args := []string{}, []any{}
 		if p.Title != nil {
@@ -392,6 +463,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 				}
 			}
 			sets, args = append(sets, "note=?"), append(args, note)
+		}
+		if p.Risk != nil {
+			sets, args = append(sets, "risk=?"), append(args, *p.Risk)
 		}
 		if p.SetAssignee {
 			var v any
@@ -427,7 +501,44 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		res = s.tasksJSON(tx, a.ID, []taskRow{*t})[0]
 		return nil
 	})
+	if err == nil && stopped != nil {
+		s.reviewStopped(stopped)
+	}
 	return res, err
+}
+
+// reviewStopped: a task failed review maxReviewRounds times. The group is told, and the boss of
+// whoever does it is woken to decide (rethink, split or drop) instead of another round.
+func (s *Server) reviewStopped(t *taskRow) {
+	boss := ""
+	if t.AssigneeID != "" {
+		boss = s.bossOf(t.AssigneeID)
+	}
+	var in int
+	if boss != "" {
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, t.GroupID, boss).Scan(&in)
+	}
+	text := fmt.Sprintf("任务「%s」已经 %d 轮审核没通过，自动停下（标为卡住）。不要再按原方案来回改了：", t.Title, maxReviewRounds)
+	forAgent := ""
+	if in > 0 {
+		forAgent = boss
+		text += fmt.Sprintf("@%s 请决定是换方案、拆小，还是砍掉。", s.principalName(s.db.R, t.GroupID, boss))
+	} else {
+		text += "请负责人的上级或 owner 决定是换方案、拆小，还是砍掉。"
+	}
+	var seq int64
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var err error
+		seq, err = s.systemMessageFor(tx, after, t.GroupID, text, obj{"type": "review_stop", "taskId": t.ID, "agentId": nullable(forAgent), "commander": forAgent != ""}, forAgent)
+		return err
+	})
+	if err != nil {
+		s.log.Error("review stop notice", "err", err)
+		return
+	}
+	if forAgent != "" {
+		s.wk.schedule(forAgent, t.GroupID, "mention", seq, 0, true)
+	}
 }
 
 // ---- HTTP ----
@@ -511,6 +622,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 		AssigneeID *string `json:"assigneeId"`
 		Status     string  `json:"status"`
 		SourceSeq  int64   `json:"sourceSeq"`
+		Risk       string  `json:"risk"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -518,7 +630,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 	if req.AssigneeID != nil && *req.AssigneeID == "" {
 		req.AssigneeID = nil
 	}
-	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq})
+	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk})
 	if err != nil {
 		return nil, err
 	}
@@ -552,6 +664,17 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	}
 	if p.Status, err = str("status"); err != nil {
 		return nil, err
+	}
+	if p.Risk, err = str("risk"); err != nil {
+		return nil, err
+	}
+	if rv, err := str("review"); err != nil {
+		return nil, err
+	} else if rv != nil {
+		p.Review = *rv
+		if p.Note != nil {
+			p.NoteAppend = true
+		}
 	}
 	if _, ok := raw["assigneeId"]; ok {
 		p.SetAssignee = true
@@ -671,6 +794,12 @@ func fmtTaskLine(b *strings.Builder, t obj) {
 	if src := t["sourceSeq"]; src != nil {
 		fmt.Fprintf(b, "｜来自 #%v", src)
 	}
+	if r, _ := t["risk"].(string); r != "" {
+		fmt.Fprintf(b, "｜风险 %s", map[string]string{"low": "低", "medium": "中", "high": "高"}[r])
+	}
+	if n, _ := t["reviewRounds"].(int); n > 0 {
+		fmt.Fprintf(b, "｜已打回 %d 轮", n)
+	}
 	fmt.Fprintf(b, "｜更新 %s", time.UnixMilli(t["updatedAt"].(int64)).Format("01-02 15:04"))
 	if n, _ := t["note"].(string); n != "" {
 		b.WriteString("\n    备注：" + strings.ReplaceAll(n, "\n", "\n    "))
@@ -760,7 +889,7 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 			}
 		}
 	}
-	t, err := s.createTask(a, gid, newTask{Title: args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq)})
+	t, err := s.createTask(a, gid, newTask{Title: args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk)})
 	if err != nil {
 		return toolErrFrom(err)
 	}
@@ -795,8 +924,12 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 			}
 		}
 	}
-	if p.Status == nil && p.Note == nil && !p.SetAssignee {
-		return toolErr("没有要改的内容：给 status、note 或 assignee")
+	if r := strings.TrimSpace(args.Risk); r != "" {
+		p.Risk = &r
+	}
+	p.Review = strings.TrimSpace(args.Review)
+	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" {
+		return toolErr("没有要改的内容：给 status、note、assignee、risk 或 review")
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
 	t, err := s.updateTask(a, id, p)

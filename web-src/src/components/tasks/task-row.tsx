@@ -17,7 +17,7 @@ import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { memberName } from '@/components/chat/util'
 import { fmtShort, fmtTime } from '@/lib/format'
 import { fail, updateTask } from '@/lib/store'
-import { STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } from '@/lib/tasks'
+import { RISK_LABEL, STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } from '@/lib/tasks'
 import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -119,6 +119,21 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             )}
           >
             <span className="min-w-0 flex-1">{task.title}</span>
+            {task.risk && (
+              <span
+                className={cn(
+                  'mt-0.5 shrink-0 rounded-chip px-1 text-[11px] leading-4 no-underline',
+                  task.risk === 'high' ? 'bg-destructive/10 text-destructive' : task.risk === 'medium' ? 'bg-warning/15 text-warning' : 'bg-accent text-muted-foreground',
+                )}
+              >
+                {RISK_LABEL[task.risk]}
+              </span>
+            )}
+            {task.reviewRounds > 0 && (
+              <span className="mt-0.5 shrink-0 text-[11px] leading-4 text-muted-foreground" title="审核没通过的次数，第 3 次会自动停下">
+                打回 {task.reviewRounds}
+              </span>
+            )}
             {task.note &&
               (open ? (
                 <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />

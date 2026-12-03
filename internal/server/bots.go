@@ -416,7 +416,12 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 			origin += fmt.Sprintf("#%d", args.SourceSeq)
 		}
 	}
-	text := "@" + nick + " " + task + "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。"
+	riskLine := map[string]string{
+		"low":    "\n风险：低。自查通过（测试和自动检查都过）就直接交付，不用等验收。",
+		"medium": "\n风险：中。交付时附自检结果，会验收一次。",
+		"high":   "\n风险：高。先说方案再动手；交付时附完整自检和影响范围，会逐项验收。",
+	}[strings.TrimSpace(args.Risk)]
+	text := "@" + nick + " " + task + riskLine + "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。"
 	if origin != "" {
 		text += "\n来源：" + origin
 	}
@@ -436,7 +441,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	tasks := ""
 	// The bot's run token is scoped to the origin group; tasks in the workspace are created as the bot itself.
 	if t, err := s.createTask(&actor{ID: a.ID, Kind: "agent", OwnerID: a.OwnerID, DisplayName: a.DisplayName, TokenKind: "agent"}, ws,
-		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq}); err == nil {
+		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk)}); err == nil {
 		tasks = "，任务 " + fmt.Sprint(t["id"])
 	}
 	return toolText(fmt.Sprintf("已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",

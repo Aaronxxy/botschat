@@ -25,16 +25,16 @@ const (
 
 func (s *Server) orgJSON(id string) (obj, error) {
 	var owner, name, goal string
-	var strict int
+	var strict, highOwner int
 	var created int64
-	if err := s.db.R.QueryRow(`SELECT owner_id,name,goal,strict,created_at FROM orgs WHERE id=?`, id).Scan(&owner, &name, &goal, &strict, &created); err != nil {
+	if err := s.db.R.QueryRow(`SELECT owner_id,name,goal,strict,created_at,high_owner FROM orgs WHERE id=?`, id).Scan(&owner, &name, &goal, &strict, &created, &highOwner); err != nil {
 		return nil, notFoundIf(err)
 	}
 	ids, _ := scanStrings(s.db.R.Query(`SELECT id FROM principals WHERE org_id=? AND deleted_at IS NULL ORDER BY created_at`, id))
 	if ids == nil {
 		ids = []string{} // JSON [] not null: the page reads .length
 	}
-	return obj{"id": id, "name": name, "goal": goal, "strict": strict != 0, "createdAt": created, "agentIds": ids}, nil
+	return obj{"id": id, "name": name, "goal": goal, "strict": strict != 0, "highOwner": highOwner != 0, "createdAt": created, "agentIds": ids}, nil
 }
 
 func (s *Server) getOrgs(c *ctx) (any, error) {
@@ -57,6 +57,8 @@ type orgReq struct {
 	Name   *string `json:"name"`
 	Goal   *string `json:"goal"`
 	Strict *bool   `json:"strict"`
+	// HighOwner (v0.9.5): a high-risk task needs the owner's approval before an agent closes it.
+	HighOwner *bool `json:"highOwner"`
 }
 
 func cleanOrg(r orgReq) (name, goal *string, err error) {
@@ -140,6 +142,9 @@ func (s *Server) patchOrg(c *ctx) (any, error) {
 	}
 	if r.Strict != nil {
 		s.db.W.Exec(`UPDATE orgs SET strict=? WHERE id=?`, b2i(*r.Strict), id)
+	}
+	if r.HighOwner != nil {
+		s.db.W.Exec(`UPDATE orgs SET high_owner=? WHERE id=?`, b2i(*r.HighOwner), id)
 	}
 	o, err := s.orgJSON(id)
 	return obj{"org": o}, err
@@ -234,5 +239,83 @@ func (s *Server) orgBlockNotice(gid, author, target, why string) {
 	}
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error { return s.systemMessage(tx, after, gid, text) }); err != nil {
 		s.log.Error("org notice", "err", err)
+	}
+}
+
+// highNeedsOwner: whether a high-risk task of these agents needs the owner's approval to close:
+// on when the organisation of the assignee (or else of the closing agent) has high_owner on.
+// Agents outside any organisation: on.
+func (s *Server) highNeedsOwner(assignee, closer string) bool {
+	org := ""
+	if assignee != "" {
+		org = s.orgOf(assignee)
+	}
+	if org == "" {
+		org = s.orgOf(closer)
+	}
+	if org == "" {
+		return true
+	}
+	var on int
+	s.db.R.QueryRow(`SELECT high_owner FROM orgs WHERE id=?`, org).Scan(&on)
+	return on != 0
+}
+
+// ---- back-and-forth limit (v0.9.5) ----
+
+// maxPingPong: since the last message from a person, two agents may wake each other this many
+// times in a group; after that the next @ between them doesn't wake, and the boss is asked.
+const maxPingPong = 6
+
+func (s *Server) pingPong(gid, a, b string) int {
+	var since int64
+	s.db.R.QueryRow(`SELECT COALESCE(MAX(x.seq),0) FROM messages x JOIN principals p ON p.id=x.author_id WHERE x.group_id=? AND p.kind='human'`, gid).Scan(&since)
+	var n int
+	s.db.R.QueryRow(`SELECT COUNT(*) FROM mentions t JOIN messages x ON x.group_id=t.group_id AND x.seq=t.seq
+		WHERE t.group_id=? AND t.seq>? AND t.reason IN ('mention','reply') AND ((x.author_id=? AND t.target_id=?) OR (x.author_id=? AND t.target_id=?))`,
+		gid, since, a, b, b, a).Scan(&n)
+	return n
+}
+
+// pingPongStop tells the group (once per pair per 30 minutes) and wakes a boss of either side to decide.
+func (s *Server) pingPongStop(gid, a, b string) {
+	key := "pp|" + gid + "|" + min(a, b) + "|" + max(a, b)
+	s.hopMu.Lock()
+	if last, ok := s.agentNotice[key]; ok && time.Since(last) < agentNoticeEvery {
+		s.hopMu.Unlock()
+		return
+	}
+	s.agentNotice[key] = time.Now()
+	s.hopMu.Unlock()
+	boss := ""
+	for _, x := range []string{s.bossOf(a), s.bossOf(b)} {
+		if x == "" || x == a || x == b {
+			continue
+		}
+		var in int
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, x).Scan(&in)
+		if in > 0 {
+			boss = x
+			break
+		}
+	}
+	an, bn := s.principalName(s.db.R, gid, a), s.principalName(s.db.R, gid, b)
+	text := fmt.Sprintf("%s 和 %s 已经来回 %d 次了，自动停下，不再互相叫醒。", an, bn, maxPingPong)
+	if boss != "" {
+		text += fmt.Sprintf("@%s 请看一下：是方案有问题、要求不清楚，还是可以先这样收尾。", s.principalName(s.db.R, gid, boss))
+	} else {
+		text += "需要人来决定下一步；人 @ 它们之后会重新计数。"
+	}
+	var seq int64
+	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var err error
+		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "ping_pong", "agentId": nullable(boss), "commander": boss != ""}, boss)
+		return err
+	}); err != nil {
+		s.log.Error("ping-pong notice", "err", err)
+		return
+	}
+	if boss != "" {
+		s.wk.schedule(boss, gid, "mention", seq, 0, true)
 	}
 }
