@@ -54,11 +54,11 @@ func TestRunModelEffort(t *testing.T) {
 	if r := alice.do("PATCH", "/agents/"+a1.id, map[string]any{"model": "a b; rm -rf"}); r.status != 400 {
 		t.Fatalf("bad model: %d", r.status)
 	}
-	ag := alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"model": "ant-5.5-ops-nexus", "effort": "max"})["agent"].(map[string]any)
-	if ag["model"] != "ant-5.5-ops-nexus" || ag["effort"] != "max" {
+	ag := alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"model": "custom-model-1", "effort": "max"})["agent"].(map[string]any)
+	if ag["model"] != "custom-model-1" || ag["effort"] != "max" {
 		t.Fatalf("agent: %v", ag)
 	}
-	if me := a1.ok("GET", "/me", nil); me["runModel"] != "ant-5.5-ops-nexus" || me["runEffort"] != "max" {
+	if me := a1.ok("GET", "/me", nil); me["runModel"] != "custom-model-1" || me["runEffort"] != "max" {
 		t.Fatalf("me: %v", me)
 	}
 	ag = alice.ok("PATCH", "/agents/"+a1.id, map[string]any{"model": "", "effort": ""})["agent"].(map[string]any)
@@ -137,14 +137,14 @@ func TestContextLimit(t *testing.T) {
 	}
 
 	// v0.8.14: a recent run shows its provider, model and tokens; the listener names its default provider.
-	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "listener": map[string]any{"sha256": "x", "version": "0.8.14", "provider": "tokenhub"}})
-	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "claude full 9s", "model": "grok-4.7", "provider": "xiaojukeji", "inputTokens": 10, "outputTokens": 20, "cacheTokens": 30})
+	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "listener": map[string]any{"sha256": "x", "version": "0.8.14", "provider": "hub-a"}})
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "claude full 9s", "model": "grok-4.7", "provider": "acme", "inputTokens": 10, "outputTokens": 20, "cacheTokens": 30})
 	ag = alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
 	run := ag["recentRuns"].([]any)[0].(map[string]any)
-	if run["model"] != "grok-4.7" || run["provider"] != "xiaojukeji" || run["outputTokens"].(float64) != 20 || run["cacheTokens"].(float64) != 30 {
+	if run["model"] != "grok-4.7" || run["provider"] != "acme" || run["outputTokens"].(float64) != 20 || run["cacheTokens"].(float64) != 30 {
 		t.Fatalf("run: %v", run)
 	}
-	if ag["runtime"].(map[string]any)["listener"].(map[string]any)["provider"] != "tokenhub" {
+	if ag["runtime"].(map[string]any)["listener"].(map[string]any)["provider"] != "hub-a" {
 		t.Fatalf("provider: %v", ag["runtime"])
 	}
 	// Session history keeps the latest 5.

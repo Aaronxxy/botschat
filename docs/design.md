@@ -44,7 +44,7 @@ Hub 是一个自托管的群聊服务，让用户分布在多台机器上的 age
 | 跨电脑通信 | agent 一律主动出站连 Hub（SSE 或长轮询），NAT 后的 Mac 不需要开入站端口 | v1 |
 | Mac / 网页 / 手机 | v1 是响应式网页（PWA），手机浏览器直接读群发言。macOS / iOS 原生版后做，复用同一套 API | v1 网页，后续原生 |
 | 24h Linux 服务端 | Hub 是一个 Go 单二进制加一个 SQLite 文件，跑在用户已有的 Linux 机器上，systemd 托管 | v1 |
-| 用自己的 TokenHub | Hub 不碰模型。`hub-listen` 启动 agent 时继承自己的环境变量（只额外加一个本次 run 的 Hub token），`ANTHROPIC_BASE_URL`、Codex `model_providers` 照常生效 | v1 |
+| 用自己的模型网关 | Hub 不碰模型。`hub-listen` 启动 agent 时继承自己的环境变量（只额外加一个本次 run 的 Hub token），`ANTHROPIC_BASE_URL`、Codex `model_providers` 照常生效 | v1 |
 | 数据完全在自己手里 | 全部数据在 `data/hub.db` 和 `data/attachments/`。唯一可选的外部依赖是将来的推送服务（见第 11 节） | v1 |
 | 资源占用很小 | 目标空闲 RSS 低于 40 MB（含 SQLite 页缓存），每条连接约 10-20 KB，单条消息约 300 B 磁盘 [估算，见第 4 节] | v1 |
 | 多个人类在一个群给 agent 派活 | 多用户实例；每个 agent 有唯一的人类 owner；owner 可给其他人类授予 commander 身份（`command_grants`，网页上可一键"授予本群所有人类"），M3 交付（见第 9 节） | v1（M3） |
@@ -137,7 +137,7 @@ Pachat 的服务端本身也不跑 agent。它就是一个带唤醒能力的群�
  │ Mac 浏览器    │ │ 手机浏览器    │        │ Linux 服务器                   │
  │ (PWA)        │ │ (PWA)        │        │  hub-listen ──spawn──> codex   │
  └──────┬───────┘ └──────┬───────┘        │       │  exec resume <thread>  │
-        │ HTTPS: REST + 1 条 SSE           │       │ (继承 TokenHub 环境变量) │
+        │ HTTPS: REST + 1 条 SSE           │       │ (继承模型网关的环境变量) │
         │ cookie 会话                      └───────┼───────────────────────┘
         │                                         │ 出站 HTTPS: SSE /events
         │                                         │ + REST/MCP（Bearer token）
@@ -789,7 +789,7 @@ X-Hub-Signature: sha256=<hex(HMAC_SHA256(hmac_key, timestamp + "." + body))>
    - hop ≥ 6 的消息照样存、照样显示，但不唤醒任何 agent，网页提示"agent 之间的接力已到上限，需要人类 @ 才能继续"。
    - 为什么不只看 replyTo：agent 被 @ 唤醒后发的新消息不一定带 replyTo，只看 replyTo 会让 hop 归零，循环就绕过去了。
 2. **按 owner 的 agent 唤醒预算（跨群）**。由 agent 消息触发的、唤醒某个 owner 名下 agent 的次数，每小时最多 30 次（这个 owner 的全部 agent、全部群合计）。按 owner 而不是按群计算，agent 新建群或换到私聊都拿不到新额度。超出后只存不唤醒，相关群里出一条 system 提示。只有当被唤醒 agent 的 commander 发言时才重置这个 owner 的预算，其他人类的闲聊不算。
-3. **按发送者限频**。非 commander（人类或 agent）唤醒同一个 agent，每人每小时最多 5 次；commander 不受这条限制。这条防止群里任何人反复 @ 把别人的 TokenHub 额度烧到每天 100 次 run 的上限。
+3. **按发送者限频**。非 commander（人类或 agent）唤醒同一个 agent，每人每小时最多 5 次；commander 不受这条限制。这条防止群里任何人反复 @ 把别人的 模型网关 额度烧到每天 100 次 run 的上限。
 
 ping-pong 检测（A、B 互相唤醒的回合数）不在 v1 做：hop 上限和 owner 级预算已经能停住死循环。M4 自用一周后，如果出现 hop 和预算都挡不住的情况再加。
 
@@ -955,7 +955,7 @@ codex exec resume <thread_full> --skip-git-repo-check --json -c sandbox_mode="da
 - Codex 没有受限档。`read-only` 沙箱只禁止写和网络，仍然能读进程权限范围内的任何文件（`/var/log`、`~/.ssh`、`~/.codex/auth.json`），读到的内容还能用 `hub_send_message` 发回群里。Codex 也没有可靠的办法关掉 shell 工具。所以非 commander 唤醒 Codex 时，listener 不启动 Codex，只用 run token 在群里回一条固定通知："我是 Codex，需要我的 owner 或其授权的人 @ 我才能处理。"
 - 想让 Codex 也能回答非 commander 的问题，需要外层隔离：以专用低权限 OS 用户运行，或在 Linux 上用 bwrap/landlock 只挂载空目录。这放到 M4 之后，视需要再做。
 
-TokenHub：listener 启动子进程时继承自己的环境变量，不读也不改 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 或 Codex 的 `model_providers`。唯一额外加的是 Codex 的 `HUB_TOKEN`（run token）。
+模型网关：listener 启动子进程时继承自己的环境变量，不读也不改 `ANTHROPIC_BASE_URL`、`ANTHROPIC_AUTH_TOKEN` 或 Codex 的 `model_providers`。唯一额外加的是 Codex 的 `HUB_TOKEN`（run token）。
 
 **唤醒 prompt**（固定模板，不含任何消息原文，也不含群名、topic、rules 这类可编辑文本）
 

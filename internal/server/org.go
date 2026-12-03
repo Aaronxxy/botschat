@@ -174,7 +174,26 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 		}
 	}
 	fmt.Fprintf(&b, "\n合计 %d token。任务以看板为准；完成的只算这段时间里标 done 的。", tokens)
-	return toolText(b.String())
+	return toolText(capSnapshot(b.String(), maxSnapshotBytes))
+}
+
+// maxSnapshotBytes (v1.0.0): a progress snapshot for a boss stays small, so checking on the team
+// doesn't fill its context; it can ask about one agent or a shorter window for more.
+const maxSnapshotBytes = 8 << 10
+
+// capSnapshot keeps the first max bytes on a line boundary and says what was left out.
+func capSnapshot(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := strings.LastIndex(s[:max], "\n")
+	if cut <= 0 {
+		cut = max
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+	}
+	return s[:cut] + fmt.Sprintf("\n…（报告超过 %d KB，后面省略了；要看更多，把 hours 调小）", max>>10)
 }
 
 // ---- the org chart (v0.9.1): one boss per agent, a title and duties, set on the org page ----

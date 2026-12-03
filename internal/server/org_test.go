@@ -94,12 +94,12 @@ func TestScheduleModel(t *testing.T) {
 	if r := alice.do("POST", "/agents/"+a1.id+"/schedules", map[string]any{"groupId": gid, "name": "复盘", "prompt": "x", "at": "21:00", "model": "a b"}); r.status != 400 {
 		t.Fatalf("bad model: %d", r.status)
 	}
-	sc := alice.ok("POST", "/agents/"+a1.id+"/schedules", map[string]any{"groupId": gid, "name": "复盘", "prompt": "x", "at": "21:00", "model": "xiaojukeji::ant-5.5-ops-nexus"})["schedule"].(map[string]any)
-	if sc["model"] != "xiaojukeji::ant-5.5-ops-nexus" {
+	sc := alice.ok("POST", "/agents/"+a1.id+"/schedules", map[string]any{"groupId": gid, "name": "复盘", "prompt": "x", "at": "21:00", "model": "acme::custom-model-1"})["schedule"].(map[string]any)
+	if sc["model"] != "acme::custom-model-1" {
 		t.Fatalf("schedule: %v", sc)
 	}
 	alice.ok("POST", "/schedules/"+sc["id"].(string)+"/run", nil)
-	if m := lastMessage(t, alice, gid)["meta"].(map[string]any); m["runModel"] != "xiaojukeji::ant-5.5-ops-nexus" {
+	if m := lastMessage(t, alice, gid)["meta"].(map[string]any); m["runModel"] != "acme::custom-model-1" {
 		t.Fatalf("meta: %v", m)
 	}
 	sc = alice.ok("PATCH", "/schedules/"+sc["id"].(string), map[string]any{"model": ""})["schedule"].(map[string]any)
@@ -208,12 +208,12 @@ func TestWorkspaceFollowsRename(t *testing.T) {
 	e := newEnv(t)
 	alice := e.human("alice")
 	gid := alice.group("g")
-	ceo := e.agent(alice, "stock-opus", gid)
+	ceo := e.agent(alice, "opus-1", gid)
 	lead := e.agent(alice, "Lead", gid)
 	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"bossId": ceo.id})
 	ws := alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)["workspaceId"].(string)
 	name := func() string { return alice.ok("GET", "/groups/"+ws, nil)["group"].(map[string]any)["name"].(string) }
-	if name() != "stock-opus 的工作区" {
+	if name() != "opus-1 的工作区" {
 		t.Fatalf("name: %s", name())
 	}
 	alice.ok("PATCH", "/agents/"+ceo.id, map[string]any{"displayName": "CEO"})
@@ -238,7 +238,7 @@ func TestOrgsStrict(t *testing.T) {
 	qa := e.agent(alice, "QA", gid)
 	pm := e.agent(alice, "PM", gid) // head of another organisation
 
-	stock := alice.ok("POST", "/orgs", map[string]any{"name": "stock 项目", "goal": "稳定盈利"})["org"].(map[string]any)
+	stock := alice.ok("POST", "/orgs", map[string]any{"name": "量化研究", "goal": "稳定盈利"})["org"].(map[string]any)
 	if stock["strict"] != true {
 		t.Fatalf("strict should default on: %v", stock)
 	}
@@ -255,7 +255,7 @@ func TestOrgsStrict(t *testing.T) {
 	alice.ok("PUT", "/agents/"+qa.id+"/org", map[string]any{"bossId": lead.id})
 	alice.ok("PUT", "/agents/"+pm.id+"/org", map[string]any{"orgId": dev2["id"]})
 	// Joining a boss means joining its organisation.
-	if dev.ok("GET", "/me", nil)["org"].(map[string]any)["org"].(map[string]any)["name"] != "stock 项目" {
+	if dev.ok("GET", "/me", nil)["org"].(map[string]any)["org"].(map[string]any)["name"] != "量化研究" {
 		t.Fatal("dev not in its boss's organisation")
 	}
 
@@ -540,5 +540,21 @@ func TestCheckup(t *testing.T) {
 	}
 	if c = find(lead.id); c["delegated"].(float64) != 1 || len(c["warnings"].([]any)) != 0 {
 		t.Fatalf("after delegating: %v", c)
+	}
+}
+
+func TestCapSnapshot(t *testing.T) {
+	short := "一行\n两行"
+	if capSnapshot(short, maxSnapshotBytes) != short {
+		t.Fatal("short snapshot changed")
+	}
+	long := strings.Repeat("任务：修回测脚本，卡住了\n", 1000)
+	got := capSnapshot(long, maxSnapshotBytes)
+	if !strings.Contains(got, "超过 8 KB") {
+		t.Fatalf("no note: %q", got[len(got)-80:])
+	}
+	body := got[:strings.LastIndex(got, "\n…")]
+	if len(body) > maxSnapshotBytes || !strings.HasSuffix(body, "卡住了") {
+		t.Fatalf("not cut on a line: %d bytes, ends %q", len(body), body[len(body)-20:])
 	}
 }

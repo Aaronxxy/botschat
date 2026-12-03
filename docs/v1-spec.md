@@ -599,7 +599,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - project 档的 shell 命令在 workspace-write 沙箱里不能联网，prompt 不提示 `send` / `api`（它们连不上服务端），只靠最终回答回复；full 档照常提示。
 - 不做分叉检测和修复：Codex 的会话文件（`~/.codex/sessions/YYYY/MM/DD/rollout-<时间>-<thread_id>.jsonl`）不是可以从指定位置继续的树，listener 不解析它。
 
-`--model` 在 config 里设置时追加 `--model <m>`（Codex 是 `-m <m>`）。子进程继承 listener 的环境变量（TokenHub 的 `ANTHROPIC_BASE_URL` 等照常生效），project/full 档额外加 `PICHAT_TOKEN=<run token>`、`PICHAT_SERVER=<url>`、`PICHAT_GROUP=<groupId>`。
+`--model` 在 config 里设置时追加 `--model <m>`（Codex 是 `-m <m>`）。子进程继承 listener 的环境变量（模型网关 的 `ANTHROPIC_BASE_URL` 等照常生效），project/full 档额外加 `PICHAT_TOKEN=<run token>`、`PICHAT_SERVER=<url>`、`PICHAT_GROUP=<groupId>`。
 
 ### 8.5 install
 

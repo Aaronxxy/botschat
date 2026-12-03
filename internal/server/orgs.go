@@ -1,7 +1,7 @@
 package server
 
 // v0.9.3 named organisations. An owner groups agents (from any machine) into organisations such as
-// "pichat 开发" and "stock 项目". Inside one, reporting lines (bot_helpers) decide who may wake whom
+// "产品开发" and "量化研究". Inside one, reporting lines (bot_helpers) decide who may wake whom
 // when strict is on (the default): an agent's @ wakes only its boss and its direct reports; across
 // organisations only the heads (agents with no boss) wake each other. People are never limited.
 // The message is always posted; a blocked @ just doesn't wake, and the group is told why.

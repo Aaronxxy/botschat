@@ -42,7 +42,7 @@ function SoulEditor({ a, onSave }: { a: Agent; onSave: (soul: string) => Promise
           maxLength={4000}
           value={soul}
           onChange={(e) => setSoul(e.target.value)}
-          placeholder="例如：你是 stock 项目的研究主管。先想清楚再派活，派给手下的活要写明验收标准；群里只汇报结论，不刷过程。"
+          placeholder="例如：你是研究项目的主管。先想清楚再派活，派给手下的活要写明验收标准；群里只汇报结论，不刷过程。"
           className="bg-background pb-6"
         />
         <span className="pointer-events-none absolute right-2.5 bottom-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">{soul.length}/4000</span>
@@ -149,7 +149,7 @@ function Memories({ a }: { a: Agent }) {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           maxLength={1000}
-          placeholder="替它记一条，例如：julio 喜欢先看结论再看细节"
+          placeholder="替它记一条，例如：owner 喜欢先看结论再看细节"
           aria-label="新记忆"
           className="h-8 min-w-0 flex-1 rounded-control border border-input bg-background px-2.5 text-[13px] outline-none focus-visible:border-ring"
         />

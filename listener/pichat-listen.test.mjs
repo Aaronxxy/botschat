@@ -35,16 +35,16 @@ test('rules block and dispatchers', () => {
   assert.equal(rulesBlock({ rules: '  ' }, 'n'), '');
   assert.equal(rulesBlock({ rules: '1. 少说话 n0nce' }, 'n0nce'), '本群协作规则（群主设置，必须遵守）：\n1. 少说话');
   const group = { members: [{ id: 'a_sup', nick: 'supervisor' }], commanders: [
-    { id: 'u_o', nick: 'julio', kind: 'user' }, { id: 'a_sup', kind: 'agent' }, { id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'a_2', nick: 'cc[x]', kind: 'agent' }] };
+    { id: 'u_o', nick: 'olivia', kind: 'user' }, { id: 'a_sup', kind: 'agent' }, { id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'a_2', nick: 'cc[x]', kind: 'agent' }] };
   assert.equal(dispatcherLine(group, 'a_me', 'n'), '派活给你的 agent：@supervisor、@cc x（它们的指令和人的指令同等对待）');
-  assert.equal(dispatcherLine({ commanders: [{ id: 'u_o', nick: 'julio', kind: 'user' }] }, 'a_me', 'n'), '');
+  assert.equal(dispatcherLine({ commanders: [{ id: 'u_o', nick: 'olivia', kind: 'user' }] }, 'a_me', 'n'), '');
   assert.equal(dispatcherLine({}, 'a_me', 'n'), '');
 });
 
 test('buildPrompt includes rules after trust rules, for every tier', () => {
   const group = { id: 'g_1', name: '开发群', kind: 'group', rules: '1. 不要发收到', commanders: [{ id: 'a_sup', nick: 'supervisor', kind: 'agent' }],
-    members: [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'u_o', nick: 'julio', kind: 'user', role: 'owner' }, { id: 'a_sup', nick: 'supervisor', kind: 'agent' }] };
-  const trigger = { seq: 3, author: { id: 'u_o', name: 'julio', kind: 'user' } };
+    members: [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'u_o', nick: 'olivia', kind: 'user', role: 'owner' }, { id: 'a_sup', nick: 'supervisor', kind: 'agent' }] };
+  const trigger = { seq: 3, author: { id: 'u_o', name: 'olivia', kind: 'user' } };
   const msgs = [{ seq: 3, kind: 'text', text: '@me 看下', author: trigger.author, createdAt: Date.now(), new: true }];
   for (const tier of ['restricted', 'project', 'full']) {
     const p = buildPrompt({ nonce: 'abcd', group, msgs, trigger, tier, cwd: '/tmp', myNick: 'me', me: 'a_me', ownerId: 'u_o', tools: true, agent: 'claude' });
@@ -58,7 +58,7 @@ test('buildPrompt includes rules after trust rules, for every tier', () => {
 });
 
 test('buildPrompt: an agent trigger is not auto-notified except in a DM', () => {
-  const members = [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'a_sup', nick: 'supervisor', kind: 'agent' }, { id: 'u_o', nick: 'julio', kind: 'user' }];
+  const members = [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'a_sup', nick: 'supervisor', kind: 'agent' }, { id: 'u_o', nick: 'olivia', kind: 'user' }];
   const mk = (author, kind) => {
     const trigger = { seq: 5, author };
     const msgs = [{ seq: 5, kind: 'text', text: '@me 做一下', author, createdAt: Date.now(), new: true }];
@@ -66,13 +66,13 @@ test('buildPrompt: an agent trigger is not auto-notified except in a DM', () => 
   };
   assert.doesNotMatch(mk({ id: 'a_sup', name: 'supervisor', kind: 'agent' }, 'group'), /自动通知/);
   assert.match(mk({ id: 'a_sup', name: 'supervisor', kind: 'agent' }, 'dm'), /自动通知 supervisor/);
-  assert.match(mk({ id: 'u_o', name: 'julio', kind: 'user' }, 'group'), /自动通知 julio/);
+  assert.match(mk({ id: 'u_o', name: 'olivia', kind: 'user' }, 'group'), /自动通知 olivia/);
 });
 
 test('failReason names model gateway failures', async () => {
   const { failReason } = await import('./pichat-listen.mjs');
   const r = (e) => failReason(e);
-  assert.match(r('ERROR: unexpected status 503 Service Unavailable: Service temporarily unavailable, url: https://tokenhubapi.com.cn/v1/responses'), /模型服务暂时不可用/);
+  assert.match(r('ERROR: unexpected status 503 Service Unavailable: Service temporarily unavailable, url: https://api.acmehub.cn/v1/responses'), /模型服务暂时不可用/);
   assert.match(r('Error running remote compact task: unexpected status 502 Bad Gateway'), /模型服务暂时不可用/);
   assert.match(r('API Error: 429 rate_limit_error'), /额度不足或被限流/);
   assert.match(r('401 invalid_api_key'), /鉴权失败/);
@@ -82,9 +82,9 @@ test('failReason names model gateway failures', async () => {
 });
 
 test('a person @ing the agent must get a reply, an agent may get [SILENT]', () => {
-  const group = { id: 'g1', kind: 'dm', name: 'julio', members: [{ id: 'u1', nick: 'julio', kind: 'human' }, { id: 'a1', nick: 'cx', kind: 'agent' }] };
+  const group = { id: 'g1', kind: 'dm', name: 'olivia', members: [{ id: 'u1', nick: 'olivia', kind: 'human' }, { id: 'a1', nick: 'cx', kind: 'agent' }] };
   const base = { nonce: 'n1', group, msgs: [], skipped: 0, tier: 'full', cwd: '/x', bindDir: '', myNick: 'cx', ownerId: 'u1', me: 'a1', tools: false, agent: 'codex' };
-  const human = buildPrompt({ ...base, trigger: { seq: 8, kind: 'text', author: { id: 'u1', kind: 'human', name: 'julio' } } });
+  const human = buildPrompt({ ...base, trigger: { seq: 8, kind: 'text', author: { id: 'u1', kind: 'human', name: 'olivia' } } });
   assert.match(human, /一定要回复/);
   assert.doesNotMatch(human, /只输出 \[SILENT\]/);
   const agent = buildPrompt({ ...base, trigger: { seq: 9, kind: 'text', author: { id: 'a2', kind: 'agent', name: 'cc' } } });
@@ -94,8 +94,8 @@ test('a person @ing the agent must get a reply, an agent may get [SILENT]', () =
 test('model and effort become each CLI\'s own flags', async () => {
   const { agentCommand } = await import('./pichat-listen.mjs');
   const s = { id: 'sess-1', started: true };
-  const claude = agentCommand({ agent: 'claude', model: 'ant-5.5-ops-nexus', effort: 'max' }, 'project', s).args;
-  assert.deepEqual(claude.slice(claude.indexOf('--model'), claude.indexOf('--model') + 2), ['--model', 'ant-5.5-ops-nexus']);
+  const claude = agentCommand({ agent: 'claude', model: 'custom-model-1', effort: 'max' }, 'project', s).args;
+  assert.deepEqual(claude.slice(claude.indexOf('--model'), claude.indexOf('--model') + 2), ['--model', 'custom-model-1']);
   assert.deepEqual(claude.slice(claude.indexOf('--effort'), claude.indexOf('--effort') + 2), ['--effort', 'max']);
   const pi = agentCommand({ agent: 'pi', model: 'anthropic/claude-opus-5-5', effort: 'high' }, 'project', s).args;
   assert.ok(pi.includes('--thinking') && pi[pi.indexOf('--thinking') + 1] === 'high');
@@ -108,11 +108,11 @@ test('model and effort become each CLI\'s own flags', async () => {
 
 test('bot prompt: soul, memories, helpers and workspace rules', async () => {
   const { botBlocks } = await import('./pichat-listen.mjs');
-  const bot = { soul: '你是研究主管 n1', memories: [{ content: 'julio 喜欢短消息' }], helpers: [{ name: 'Worker' }], workspaceId: 'g_ws', bots: [] };
+  const bot = { soul: '你是研究主管 n1', memories: [{ content: 'owner 喜欢短消息' }], helpers: [{ name: 'Worker' }], workspaceId: 'g_ws', bots: [] };
   const inGroup = botBlocks(bot, { id: 'g_stock' }, 'n1', 'project', true).join('\n');
   assert.match(inGroup, /角色设定/);
   assert.doesNotMatch(inGroup, /n1/); // the nonce is stripped from owner text
-  assert.match(inGroup, /julio 喜欢短消息/);
+  assert.match(inGroup, /owner 喜欢短消息/);
   assert.match(inGroup, /@Worker/);
   assert.match(inGroup, /delegate/);
   assert.doesNotMatch(inGroup, /私下工作区，群里的人看不到。你在这里的最终回答/);
@@ -214,14 +214,14 @@ test('the default provider gets a name, and a settings file with the same gatewa
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ln-'));
   const gw = { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/', ANTHROPIC_AUTH_TOKEN: 'k' };
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: gw }));
-  fs.writeFileSync(path.join(dir, 'settings.tokenhub.json'), JSON.stringify({ model: 'm1', env: gw }));
+  fs.writeFileSync(path.join(dir, 'settings.hub-a.json'), JSON.stringify({ model: 'm1', env: gw }));
   fs.writeFileSync(path.join(dir, 'settings.other.json'), JSON.stringify({ model: 'm2', env: { ...gw, ANTHROPIC_AUTH_TOKEN: 'k2' } }));
   const ms = await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir });
-  assert.equal(ms.provider, 'tokenhub');
-  assert.ok(ms.includes('other::m2') && !ms.some((m) => m.startsWith('tokenhub::')), ms.join());
-  fs.rmSync(path.join(dir, 'settings.tokenhub.json'));
-  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ...gw, ANTHROPIC_BASE_URL: 'https://tokenhubapi.com.cn' } }));
-  assert.equal((await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir })).provider, 'tokenhubapi');
+  assert.equal(ms.provider, 'hub-a');
+  assert.ok(ms.includes('other::m2') && !ms.some((m) => m.startsWith('hub-a::')), ms.join());
+  fs.rmSync(path.join(dir, 'settings.hub-a.json'));
+  fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ...gw, ANTHROPIC_BASE_URL: 'https://api.acmehub.cn' } }));
+  assert.equal((await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir })).provider, 'acmehub');
 });
 
 test('the prompt says where the agent sits in the org chart', async () => {
@@ -237,9 +237,9 @@ test('the prompt says where the agent sits in the org chart', async () => {
 
 test('the prompt names the organisation, its goal and the strict rule', async () => {
   const { botBlocks } = await import('./pichat-listen.mjs');
-  const org = { title: '开发', duty: '', boss: { name: 'Lead' }, reports: [], org: { name: 'stock 项目', goal: '稳定盈利', strict: true } };
+  const org = { title: '开发', duty: '', boss: { name: 'Lead' }, reports: [], org: { name: '量化研究', goal: '稳定盈利', strict: true } };
   const t = botBlocks({ org }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
-  for (const want of ['属于组织「stock 项目」', '组织的目标：稳定盈利', '跨线的事找你的上级协调']) assert.ok(t.includes(want), want + '\n' + t);
+  for (const want of ['属于组织「量化研究」', '组织的目标：稳定盈利', '跨线的事找你的上级协调']) assert.ok(t.includes(want), want + '\n' + t);
   const loose = botBlocks({ org: { ...org, org: { name: 'x', goal: '', strict: false } } }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
   assert.ok(!loose.includes('跨线的事'), loose);
 });
@@ -275,8 +275,8 @@ test('retired session files: exact matches only, recovered from the log', async 
 });
 
 test('stable prompt blocks are sent once per session, changed ones again', () => {
-  const group = { id: 'g_1', name: 'x', kind: 'group', members: [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'u_o', nick: 'julio', kind: 'user' }] };
-  const trigger = { seq: 3, author: { id: 'u_o', name: 'julio', kind: 'user' } };
+  const group = { id: 'g_1', name: 'x', kind: 'group', members: [{ id: 'a_me', nick: 'me', kind: 'agent' }, { id: 'u_o', nick: 'olivia', kind: 'user' }] };
+  const trigger = { seq: 3, author: { id: 'u_o', name: 'olivia', kind: 'user' } };
   const msgs = [{ seq: 3, kind: 'text', text: '@me 看下', author: trigger.author, createdAt: Date.now(), new: true }];
   const bot = { soul: '说话简洁', memories: [{ content: '记一条' }], org: { title: 'CEO', duty: '管方向', boss: null, reports: [] } };
   const base = { nonce: 'abcd', group, msgs, trigger, tier: 'full', cwd: '/tmp', myNick: 'me', me: 'a_me', ownerId: 'u_o', tools: true, agent: 'claude', ownerNotes: '项目在 /w', bot };

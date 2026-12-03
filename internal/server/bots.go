@@ -381,7 +381,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	ws := s.workspaceOf(a.ID)
 	helpers := s.helpersOf(a.ID)
 	if ws == "" || len(helpers) == 0 {
-		return toolErr("你还没有手下：owner 要先在「我的 agent」里给你设手下")
+		return toolErr("你还没有下属：owner 要先在「组织架构」里把别的 agent 设成你的下属")
 	}
 	who := strings.TrimPrefix(strings.TrimSpace(args.Helper), "@")
 	var helper obj

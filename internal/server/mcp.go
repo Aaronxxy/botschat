@@ -182,7 +182,7 @@ func (s *Server) builtinToolDefs() []obj {
 				"required": []string{"memoryId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true}},
 		{"name": "delegate", "title": "派活给手下",
-			"description": "把一件活派给你的手下（owner 在「我的 agent」里给你设的 agent）。活发在你的私下工作区里，不会出现在群里；同时建一个分给它的待办任务。它交付时会在工作区回复，你会被叫醒，验收后用 send_message 把结论发回原来的群。派完就结束本次运行，不用等。没有手下时这个工具会报错。",
+			"description": "把一件活派给你的手下（owner 在「组织架构」里设的直接下属）。活发在你的私下工作区里，不会出现在群里；同时建一个分给它的待办任务。它交付时会在工作区回复，你会被叫醒，验收后用 send_message 把结论发回原来的群。派完就结束本次运行，不用等。没有手下时这个工具会报错。",
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"helper":    obj{"type": "string", "description": "手下的昵称或 id"},
 				"task":      obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）"},

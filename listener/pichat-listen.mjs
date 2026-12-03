@@ -1822,7 +1822,7 @@ async function listModels(config, env = process.env) {
   return list;
 }
 
-// A short name for a gateway from its address: https://tokenhubapi.com.cn -> tokenhubapi.
+// A short name for a gateway from its address: https://api.acmehub.cn -> acmehub.
 function providerLabel(url) {
   try {
     const parts = new URL(url).hostname.split('.').filter((p) => !/^(www|api|llm|llm-proxy|intra|com|cn|net|org|io|ai|xin)$/.test(p));

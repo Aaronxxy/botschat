@@ -453,7 +453,7 @@ export function Org() {
         </Section>
       )}
       <Skills />
-      <Section title="新建组织" description="比如「pichat 开发」「stock 项目」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。">
+      <Section title="新建组织" description="比如「产品开发」「量化研究」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。">
         <form
           className="flex gap-2"
           onSubmit={(e) => {

@@ -40,7 +40,7 @@ func TestSoulAndMemories(t *testing.T) {
 		t.Fatalf("long soul: %d", r.status)
 	}
 	alice.ok("PATCH", "/agents/"+bot.id, map[string]any{"soul": "你是量化研究主管，先想清楚再派活。"})
-	alice.ok("POST", "/agents/"+bot.id+"/memories", map[string]any{"content": "julio 不喜欢长消息"})
+	alice.ok("POST", "/agents/"+bot.id+"/memories", map[string]any{"content": "owner 不喜欢长消息"})
 	me := bot.ok("GET", "/me", nil)
 	if me["soul"] != "你是量化研究主管，先想清楚再派活。" || len(me["memories"].([]any)) != 1 {
 		t.Fatalf("me: %v", me)
@@ -79,7 +79,7 @@ func TestSoulAndMemories(t *testing.T) {
 	if r := bob.do("DELETE", "/memories/"+mid, nil); r.status != 404 {
 		t.Fatalf("bob deletes: %d", r.status)
 	}
-	alice.ok("PATCH", "/memories/"+mid, map[string]any{"content": "julio 喜欢短消息"})
+	alice.ok("PATCH", "/memories/"+mid, map[string]any{"content": "owner 喜欢短消息"})
 	alice.ok("DELETE", "/memories/"+mid, nil)
 	if r := bob.do("GET", "/agents/"+bot.id+"/memories", nil); r.status != 404 {
 		t.Fatalf("bob lists: %d", r.status)
@@ -117,7 +117,7 @@ func TestBotDelegation(t *testing.T) {
 		t.Fatalf("bob sees the workspace: %d", r.status)
 	}
 
-	// julio asks the bot in the group; the bot delegates.
+	// the owner asks the bot in the group; the bot delegates.
 	alice.send(gid, map[string]any{"text": "@Boss 跑一下回测"})
 	rt := commanderRun(t, e, bot, gid)
 	txt, isErr := botTool(t, e, rt, "delegate", map[string]any{"helper": "Worker", "task": "跑 2018-2024 的回测，交付 csv 路径", "sourceSeq": 3})
@@ -192,9 +192,9 @@ func TestReportedModels(t *testing.T) {
 	e := newEnv(t)
 	alice := e.human("alice")
 	a1 := e.agent(alice, "A1", "")
-	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "models": []string{"ant-5.5-ops-nexus", "opus", "opus", "bad model;", ""}})
+	a1.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "models": []string{"custom-model-1", "opus", "opus", "bad model;", ""}})
 	ag := alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)
-	if m := strs(ag["models"]); len(m) != 2 || m[0] != "ant-5.5-ops-nexus" || m[1] != "opus" {
+	if m := strs(ag["models"]); len(m) != 2 || m[0] != "custom-model-1" || m[1] != "opus" {
 		t.Fatalf("models: %v", ag["models"])
 	}
 	// Omitting models keeps the stored list.

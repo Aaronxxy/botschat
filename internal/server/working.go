@@ -154,7 +154,7 @@ func (w *working) stop() {
 
 // broadcastWorking pushes a `working` event to the human members of gid (startedAt 0 = finished),
 // with the current activity. Work in a bot's workspace is also shown in the bot's other groups
-// ("stock-opus 的手下 stock-cc 正在处理", v0.8.3).
+// ("Lead 的手下 Dev 正在处理", v0.8.3).
 func (s *Server) broadcastWorking(gid, agent string, startedAt int64) {
 	data := obj{"groupId": gid, "agentId": agent, "startedAt": startedAt}
 	if e, ok := s.work.get(gid, agent); ok && startedAt > 0 {
