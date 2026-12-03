@@ -526,6 +526,13 @@ export function applyDecisionEvent(e: { groupId?: string; decision?: Decision })
   })
 }
 
+/** v0.9.4: drop a decision that no longer matters (the person asked, or the agent's owner). */
+export async function cancelDecision(d: Decision) {
+  const r = await api<{ decision: Decision }>('DELETE', `/decisions/${d.id}`)
+  applyDecisionEvent({ groupId: d.groupId, decision: r.decision })
+  return r.decision
+}
+
 export async function answerDecision(d: Decision, option: number | null, text = '') {
   const r = await api<{ decision: Decision }>('POST', `/decisions/${d.id}/answer`, option === null ? { text } : { option, text })
   applyDecisionEvent({ groupId: d.groupId, decision: r.decision })

@@ -777,6 +777,10 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - 唤醒：作者是 agent，双方都在组织里时，同一组织且 strict：只放行上级和直接下属；不同组织（任一方 strict）：只放行双方都没有上级的情况。其余记为 notWoken `org`，并在群里发系统提示（同一对 30 分钟一次）。被拦下的 @ 不计入目标的 inbox mentionsMe / repliesToMe。
   - agent 的 `GET /me` 的 `org` 新增 `org {name, goal, strict}`；agent JSON 和 overview 新增 `orgId`，overview 新增 `host`。
 
+- v0.9.4：
+  - `DELETE /decisions/{id}` 也允许被问的人（askTo）撤销，以前只有 agent 自己和它的 owner。
+  - listener：newMain 把被换下来的主会话记进 state.json 的 `retired [{id, agent, at}]`；启动 1 分钟后和之后每 6 小时检查一次，超过 7 天、不是当前主会话、没有进程在用、7 天内没被写过的，删掉它的会话文件（Claude：<projects>/*/<id>.jsonl 和 <id>/；pi：<sessions>/*/*_<id>.jsonl；Codex：sessions/YYYY/MM/DD/rollout-*-<id>.jsonl）。id 必须是 UUID。第一次运行时从 listen.log（和 .1）里的「新建主会话」行找回旧版 listener 换下来的会话。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

@@ -213,6 +213,25 @@ func TestDecisions(t *testing.T) {
 	if r := bob.do("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0}); r.status != 403 {
 		t.Fatalf("bob answers: %d", r.status)
 	}
+	// v0.9.4: the person asked may drop a decision that no longer matters, even when the agent is
+	// someone else's; other people may not.
+	b1 := e.agent(bob, "B1", gid)
+	stale := b1.ok("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "过时的问题", "options": []string{"x", "y"}, "to": "alice"})["decision"].(map[string]any)
+	if stale["askTo"].(map[string]any)["id"] != alice.id {
+		t.Fatalf("stale askTo: %v", stale)
+	}
+	carol := e.human("carol")
+	if r := carol.do("DELETE", "/decisions/"+stale["id"].(string), nil); r.status != 403 && r.status != 404 {
+		t.Fatalf("carol cancels: %d", r.status)
+	}
+	if got := alice.ok("DELETE", "/decisions/"+stale["id"].(string), nil)["decision"].(map[string]any); got["status"] != "canceled" {
+		t.Fatalf("alice cancel: %v", got)
+	}
+	for _, x := range alice.ok("GET", "/decisions", nil)["decisions"].([]any) {
+		if x.(map[string]any)["id"] == stale["id"] {
+			t.Fatal("canceled decision still in the open list")
+		}
+	}
 	if r := alice.do("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 5}); r.status != 400 {
 		t.Fatalf("bad option: %d", r.status)
 	}

@@ -766,7 +766,9 @@ func (s *Server) cancelDecision(c *ctx) (any, error) {
 	gid := d["groupId"].(string)
 	ok := c.a.ID == agent && opsAllowed(c.a) == nil && c.a.canGroup(gid)
 	if !ok && c.a.isHuman() {
-		ok = s.ownAgent(s.db.R, c.a, agent) == nil
+		// The agent's owner, or (v0.9.4) the person it was asked of: a decision that no longer
+		// matters must not stay in their 待决定 list for ever.
+		ok = s.ownAgent(s.db.R, c.a, agent) == nil || d["askTo"].(obj)["id"] == c.a.ID
 	}
 	if !ok {
 		return nil, errForbidden()

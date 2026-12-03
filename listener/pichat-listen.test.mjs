@@ -243,3 +243,33 @@ test('the prompt names the organisation, its goal and the strict rule', async ()
   const loose = botBlocks({ org: { ...org, org: { name: 'x', goal: '', strict: false } } }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
   assert.ok(!loose.includes('跨线的事'), loose);
 });
+
+test('retired session files: exact matches only, recovered from the log', async () => {
+  const { sessionFiles, retiredFromLog } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-'));
+  const id = '11111111-2222-4333-8444-555555555555', other = '11111111-2222-4333-8444-666666666666';
+  const proj = path.join(dir, 'projects', '-home-x-work');
+  fs.mkdirSync(path.join(proj, id, 'subagents'), { recursive: true });
+  for (const f of [`${id}.jsonl`, `${other}.jsonl`, `${id}.jsonl.bak`]) fs.writeFileSync(path.join(proj, f), '{}');
+  const got = sessionFiles({ CLAUDE_CONFIG_DIR: dir }, 'claude', id).map((f) => path.basename(f)).sort();
+  assert.deepEqual(got, [id, `${id}.jsonl`]);
+  assert.deepEqual(sessionFiles({ CLAUDE_CONFIG_DIR: dir }, 'claude', '../../etc'), []);
+  const cx = path.join(dir, 'codex', 'sessions', '2026', '12', '01');
+  fs.mkdirSync(cx, { recursive: true });
+  fs.writeFileSync(path.join(cx, `rollout-2026-12-01T10-00-00-${id}.jsonl`), '{}');
+  fs.writeFileSync(path.join(cx, `rollout-2026-12-01T10-00-00-${other}.jsonl`), '{}');
+  assert.equal(sessionFiles({ CODEX_HOME: path.join(dir, 'codex') }, 'codex', id).length, 1);
+
+  const log = path.join(dir, 'listen.log');
+  fs.writeFileSync(log, [
+    `2026-11-20T01:00:00.000Z 新建主会话 ${id}（owner 重置），目录 /w`,
+    '2026-11-21T01:00:00.000Z run 完成',
+    `2026-11-22T01:00:00.000Z 新建主会话 ${other}（上下文超过上限），目录 /w`,
+  ].join('\n'));
+  const r = retiredFromLog(log, other);
+  assert.equal(r.length, 1);
+  assert.equal(r[0].id, id);
+  assert.equal(r[0].at, Date.parse('2026-11-22T01:00:00.000Z'));
+  assert.deepEqual(retiredFromLog(log, id).map((x) => x.id), []);
+});

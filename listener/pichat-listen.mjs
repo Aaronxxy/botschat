@@ -660,12 +660,43 @@ class Listener {
 
   newMain(why) {
     const old = this.state.main;
+    // v0.9.4: remember the session it replaces; its files are deleted after RETIRED_KEEP_MS.
+    if (old?.id && old.started !== false) (this.state.retired ||= []).push({ id: old.id, agent: old.agent || this.config.agent, at: Date.now() });
     const cwd = fixedCwd(this.dir, this.config, old);
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const s = this.state.main = { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, cwd, agent: this.config.agent, setAt: Date.now() };
     this.log(`新建主会话 ${s.id}（${why}），目录 ${cwd}`);
     this.saveState();
     return s;
+  }
+
+  // Sessions this listener started and later replaced: kept RETIRED_KEEP_MS for looking back or
+  // taking over in a terminal, then their files go. Never the current main, one in use by a
+  // process, or one written to within the keep time (someone resumed it). Older listeners didn't
+  // record retirements: they are recovered once from this listener's own log.
+  cleanRetired() {
+    try {
+      if (this.scope !== 'agent') return;
+      this.syncMain();
+      if (!this.state.retiredFromLog) {
+        this.state.retired = [...(this.state.retired || []), ...retiredFromLog(this.logFile, this.state.main?.id)];
+        this.state.retiredFromLog = true;
+      }
+      const env = this.agentEnv(), keep = [];
+      let removed = 0, bytes = 0;
+      for (const r of this.state.retired || []) {
+        if (!SESSION_ID.test(r.id || '') || r.id === this.state.main?.id) continue;
+        if (Date.now() - r.at < RETIRED_KEEP_MS || sessionUsers(r.id, env, [process.pid]).length) { keep.push(r); continue; }
+        const files = sessionFiles(env, r.agent || this.config.agent, r.id);
+        if (files.some((f) => Date.now() - (fs.statSync(f, { throwIfNoEntry: false })?.mtimeMs || 0) < RETIRED_KEEP_MS)) { keep.push({ ...r, at: Date.now() }); continue; }
+        for (const f of files) {
+          try { bytes += fs.statSync(f).isDirectory() ? 0 : fs.statSync(f).size; fs.rmSync(f, { recursive: true, force: true }); removed++; } catch (e) { this.log(`删除旧会话文件失败 ${f}：${e.message}`); }
+        }
+      }
+      this.state.retired = keep;
+      this.saveState();
+      if (removed) this.log(`清理了超过 7 天的旧会话：${removed} 个文件，${Math.round(bytes / 1048576)} MB`);
+    } catch (e) { this.log('清理旧会话失败：', e.message); }
   }
 
   attachLive() { return lockAlive(path.join(this.dir, 'attach.lock')); }
@@ -846,6 +877,9 @@ class Listener {
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => this.shutdown(`收到 ${sig}`, 0));
     setInterval(() => this.pollInbox('定时'), INBOX_EVERY).unref();
     setInterval(() => this.flushOutbox(), 60e3).unref();
+    // v0.9.4: delete the files of main sessions this listener retired more than 7 days ago.
+    setTimeout(() => this.cleanRetired(), 60e3).unref();
+    setInterval(() => this.cleanRetired(), 6 * 3600e3).unref();
     this.flushOutbox();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
     const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
@@ -2170,6 +2204,46 @@ const piDir = (env) => (env.PI_CODING_AGENT_DIR ? path.resolve(env.PI_CODING_AGE
 
 // Claude: <config>/projects/<cwd slug>/<id>.jsonl. pi: <agent dir>/sessions/<cwd slug>/<time>_<id>.jsonl.
 // If several match, the most recently written wins.
+const RETIRED_KEEP_MS = 7 * 864e5;
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Every file and folder a session id owns: Claude's <projects>/<dir>/<id>.jsonl and its <id>/
+// folder (subagents, tool results), pi's <sessions>/<dir>/*_<id>.jsonl, Codex's
+// <CODEX_HOME>/sessions/YYYY/MM/DD/rollout-*-<id>.jsonl. Only exact matches of a UUID.
+function sessionFiles(env, agent, id) {
+  if (!SESSION_ID.test(id)) return [];
+  const out = [];
+  const ls = (d) => { try { return fs.readdirSync(d, { withFileTypes: true }); } catch { return []; } };
+  if (agent === 'codex') {
+    const root = path.join(env.CODEX_HOME ? path.resolve(env.CODEX_HOME) : path.join(os.homedir(), '.codex'), 'sessions');
+    for (const y of ls(root)) for (const m of ls(path.join(root, y.name))) for (const d of ls(path.join(root, y.name, m.name)))
+      for (const f of ls(path.join(root, y.name, m.name, d.name))) if (f.name.endsWith(`-${id}.jsonl`)) out.push(path.join(root, y.name, m.name, d.name, f.name));
+    return out;
+  }
+  const root = agent === 'claude' ? path.join(claudeDir(env), 'projects') : path.join(piDir(env), 'sessions');
+  for (const d of ls(root)) {
+    if (!d.isDirectory()) continue;
+    for (const f of ls(path.join(root, d.name))) {
+      if (agent === 'claude' ? f.name === `${id}.jsonl` || (f.isDirectory() && f.name === id) : f.name.endsWith(`_${id}.jsonl`)) out.push(path.join(root, d.name, f.name));
+    }
+  }
+  return out;
+}
+
+// Main sessions an older listener retired, from its own log: every 新建主会话 <id> except the
+// current one, retired when the next one was made.
+function retiredFromLog(logFile, current) {
+  const made = [];
+  for (const f of [logFile + '.1', logFile]) {
+    let text = '';
+    try { text = fs.readFileSync(f, 'utf8'); } catch { continue; }
+    for (const m of text.matchAll(/^(\S+) 新建主会话 ([0-9a-f-]{36})/gm)) made.push({ at: Date.parse(m[1]), id: m[2] });
+  }
+  const out = [];
+  for (let i = 0; i < made.length - 1; i++) if (made[i].id !== current && Number.isFinite(made[i + 1].at)) out.push({ id: made[i].id, at: made[i + 1].at });
+  return out;
+}
+
 function findSessionFile(env, agent, id) {
   const root = agent === 'claude' ? path.join(claudeDir(env), 'projects') : path.join(piDir(env), 'sessions');
   let best = '', mtime = -1;
@@ -2857,7 +2931,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

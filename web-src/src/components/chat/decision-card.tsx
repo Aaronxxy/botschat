@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { Check, LoaderCircle } from 'lucide-react'
+import { Check, LoaderCircle, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { fmtTime } from '@/lib/format'
-import { answerDecision, fail, useStore } from '@/lib/store'
+import { answerDecision, cancelDecision, fail, notify, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -15,7 +15,21 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
   const [busy, setBusy] = useState<number | 'text' | null>(null)
   const [note, setNote] = useState('')
   const meId = useStore((s) => s.me?.id)
+  const myAgent = useStore((s) => (s.agents ?? []).some((a) => a.id === d.agent?.id))
   const open = d.status === 'open'
+  const canDrop = open && (d.askTo.id === meId || myAgent)
+  const drop = async () => {
+    if (busy !== null) return
+    setBusy('text')
+    try {
+      await cancelDecision(d)
+      notify('已撤掉这个决定')
+    } catch (e) {
+      fail(e)
+    } finally {
+      setBusy(null)
+    }
+  }
 
   const pick = async (i: number | null) => {
     if (busy !== null) return
@@ -45,6 +59,12 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
         <span>
           问 {d.askTo.id === meId ? '你' : d.askTo.name} · {fmtTime(d.createdAt)}
         </span>
+        {canDrop && (
+          <Button type="button" size="xs" variant="ghost" className="ml-auto text-muted-foreground" disabled={busy !== null} onClick={drop} title="已经不需要决定了：撤掉它，不会通知 agent">
+            <X />
+            不需要了
+          </Button>
+        )}
       </div>
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
