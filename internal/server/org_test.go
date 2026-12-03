@@ -134,3 +134,72 @@ func TestTeamReport(t *testing.T) {
 		t.Fatalf("report includes an agent outside the team:\n%s", txt)
 	}
 }
+
+func TestOrgChart(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	gid := alice.group("g")
+	ceo := e.agent(alice, "CEO", gid)
+	lead := e.agent(alice, "Lead", gid)
+	dev := e.agent(alice, "Dev", gid)
+	bobs := e.agent(bob, "BobAgent", "")
+
+	ag := alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"bossId": ceo.id, "title": "开发主管", "duty": "管开发"})["agent"].(map[string]any)
+	if ag["bossId"] != ceo.id || ag["orgTitle"] != "开发主管" || ag["orgDuty"] != "管开发" {
+		t.Fatalf("lead: %v", ag)
+	}
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id, "title": "开发"})
+	// No cycles, no self, only my own agents.
+	if r := alice.do("PUT", "/agents/"+ceo.id+"/org", map[string]any{"bossId": dev.id}); r.status != 400 {
+		t.Fatalf("cycle: %d", r.status)
+	}
+	if r := alice.do("PUT", "/agents/"+ceo.id+"/org", map[string]any{"bossId": ceo.id}); r.status != 400 {
+		t.Fatalf("self: %d", r.status)
+	}
+	if r := alice.do("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": bobs.id}); r.status != 400 {
+		t.Fatalf("someone else's agent: %d", r.status)
+	}
+	if r := alice.do("PUT", "/agents/"+lead.id+"/org", map[string]any{"title": strings.Repeat("长", 21)}); r.status != 400 {
+		t.Fatalf("long title: %d", r.status)
+	}
+
+	// The agent's /me says where it sits: boss with title, direct reports.
+	me := lead.ok("GET", "/me", nil)["org"].(map[string]any)
+	if me["title"] != "开发主管" || me["boss"].(map[string]any)["name"] != "CEO" {
+		t.Fatalf("org: %v", me)
+	}
+	if reps := me["reports"].([]any); len(reps) != 1 || reps[0].(map[string]any)["title"] != "开发" {
+		t.Fatalf("reports: %v", reps)
+	}
+
+	// Moving Dev to report to CEO directly leaves Lead's team and joins CEO's.
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": ceo.id})
+	if len(lead.ok("GET", "/me", nil)["org"].(map[string]any)["reports"].([]any)) != 0 {
+		t.Fatal("dev still under lead")
+	}
+	if n := len(ceo.ok("GET", "/me", nil)["org"].(map[string]any)["reports"].([]any)); n != 2 {
+		t.Fatalf("ceo reports: %d", n)
+	}
+	// Top level: no boss.
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": ""})
+	if dev.ok("GET", "/me", nil)["org"].(map[string]any)["boss"] != nil {
+		t.Fatal("dev still has a boss")
+	}
+}
+
+func TestOrgGrantsMarked(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	ceo := e.agent(alice, "CEO", gid)
+	lead := e.agent(alice, "Lead", gid)
+	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"bossId": ceo.id})
+	ag := alice.ok("GET", "/agents", nil)["agents"].([]any)
+	for _, x := range ag {
+		a := x.(map[string]any)
+		gs := a["grants"].([]any)
+		if len(gs) != 1 || gs[0].(map[string]any)["fromOrg"] != true {
+			t.Fatalf("%s grants: %v", a["displayName"], gs)
+		}
+	}
+}

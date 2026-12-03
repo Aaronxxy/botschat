@@ -46,6 +46,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/agents", human, s.listAgents)
 	h("GET "+p+"/agents/overview", human, s.agentsOverview)
 	h("PUT "+p+"/agents/{id}/helpers", human, s.putHelpers)
+	h("PUT "+p+"/agents/{id}/org", human, s.putOrg)
 	h("GET "+p+"/agents/{id}/schedules", human, s.getSchedules)
 	h("POST "+p+"/agents/{id}/schedules", human, s.postSchedule)
 	h("PATCH "+p+"/schedules/{id}", human, s.patchSchedule)

@@ -223,3 +223,14 @@ test('the default provider gets a name, and a settings file with the same gatewa
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ env: { ...gw, ANTHROPIC_BASE_URL: 'https://tokenhubapi.com.cn' } }));
   assert.equal((await listModels({ agent: 'claude' }, { CLAUDE_CONFIG_DIR: dir })).provider, 'tokenhubapi');
 });
+
+test('the prompt says where the agent sits in the org chart', async () => {
+  const { botBlocks } = await import('./pichat-listen.mjs');
+  const org = { title: '开发主管', duty: '管开发和巡检，交付要附测试结果', boss: { name: 'CEO', title: '总负责', workspaceId: 'g_ceo' },
+    reports: [{ name: '开发-主力', title: '开发', duty: '写代码' }, { name: '磁盘巡检', title: '', duty: '' }] };
+  const t = botBlocks({ org }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
+  for (const want of ['职位是「开发主管」', '你的职责：管开发和巡检', '你的上级是 @CEO（总负责）', 'g_ceo', '- @开发-主力（开发）：写代码', '- @磁盘巡检', '只派给这几个']) assert.ok(t.includes(want), want + '\n' + t);
+  const top = botBlocks({ org: { title: 'CEO', duty: '', boss: null, reports: [] } }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
+  assert.ok(top.includes('你没有上级，直接向 owner 汇报') && !top.includes('直接下属'), top);
+  assert.ok(!botBlocks({ org: { title: '', duty: '', boss: null, reports: [] } }, { id: 'g_x' }, 'n1', 'project', true).some((b) => b.includes('组织架构')));
+});

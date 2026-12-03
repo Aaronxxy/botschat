@@ -170,6 +170,8 @@ export interface Grant {
   userKind?: 'human' | 'agent' | ''
   groupName?: string
   createdAt?: number
+  /** v0.9.1: made by the org chart (a bot and its helper in the bot's workspace), not by hand. */
+  fromOrg?: boolean
 }
 
 export interface Agent {
@@ -220,6 +222,10 @@ export interface Agent {
   wakeBatchMin?: number
   /** v0.9.0: '' = anyone may wake it, 'chain' = people, the bots it works for and its helpers. */
   wakeFrom?: '' | 'chain'
+  /** v0.9.1 org chart: title, duties and the boss ('' = top level). */
+  orgTitle?: string
+  orgDuty?: string
+  bossId?: string
   contextTokens?: number
   contextAt?: number | null
   /** Where its schedules may run (v0.8.5): "owner-dm" first, then its groups and workspaces. */

@@ -202,6 +202,8 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	cm, ct, cat := s.contextInfo(id)
 	out["contextMax"], out["contextTokens"], out["contextAt"] = cm, ct, cat
 	out["wakeBatchMin"], out["wakeFrom"] = s.wakeRules(id)
+	out["orgTitle"], out["orgDuty"] = s.orgInfo(id)
+	out["bossId"] = s.bossOf(id)
 	return out, nil
 }
 
@@ -220,7 +222,12 @@ func (s *Server) grants(agentID string) ([]obj, error) {
 		if uid == "*" {
 			uk = "human"
 		}
-		out = append(out, obj{"userId": uid, "groupId": gid, "userName": un, "userKind": uk, "groupName": gn, "createdAt": at})
+		// v0.9.1: grants the org chart made (a bot and its helper in the bot's workspace) are listed
+		// apart, so the owner's own grants aren't mixed with them.
+		var org int
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_helpers h JOIN groups g ON g.work_of=h.bot_id WHERE g.id=? AND ((h.bot_id=? AND h.helper_id=?) OR (h.helper_id=? AND h.bot_id=?))`,
+			gid, uid, agentID, uid, agentID).Scan(&org)
+		out = append(out, obj{"userId": uid, "groupId": gid, "userName": un, "userKind": uk, "groupName": gn, "createdAt": at, "fromOrg": org > 0})
 	}
 	return out, rows.Err()
 }

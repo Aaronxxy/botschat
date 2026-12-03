@@ -1185,7 +1185,7 @@ class Listener {
       const myNick = group.members?.find((m) => m.id === me)?.nick || meRes.displayName || this.config.displayName;
       const ownerId = meRes.ownerId || group.members?.find((m) => m.id === me)?.ownerId;
       const prompt = buildPrompt({ nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.config.agent, askers,
-        bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots } });
+        bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org } });
       const env = { ...process.env, ...readEnvFile(this.dir) };
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
@@ -2634,6 +2634,8 @@ function botBlocks(bot, group, nonce, tier, tools) {
   const out = [];
   const clean = (t) => String(t || '').replaceAll(nonce, '').trim();
   if (clean(bot.soul)) out.push(`你的角色设定（owner 写的，一直按这个做事）：\n${clean(bot.soul)}`);
+  const org = orgBlock(bot.org, clean, nonce);
+  if (org) out.push(org);
   const mem = (Array.isArray(bot.memories) ? bot.memories : []).map((m) => clean(m.content)).filter(Boolean);
   const canWrite = tools && tier !== 'restricted';
   if (mem.length) out.push(`你的长期记忆（存在服务器上，最近 ${mem.length} 条，新→旧）：\n${mem.map((m) => `- ${m.split(/\r?\n/).join(' ')}`).join('\n')}`);
@@ -2647,6 +2649,28 @@ function botBlocks(bot, group, nonce, tier, tools) {
   const myBot = (Array.isArray(bot.bots) ? bot.bots : []).find((b) => b.workspaceId === group.id);
   if (myBot) out.push(`这里是 @${cleanName(myBot.name, nonce)} 的工作区，你是它的手下。它派的活按要求做；做完直接回复派活的那条消息交付（改了什么、结果在哪、怎么验证），回复会叫醒它，不用 @。这里的消息群里的人看不到。`);
   return out;
+}
+
+// v0.9.1: the agent's place in the owner's org chart: its title and duties, who it reports to and
+// who it can hand work to (its direct reports, through delegate).
+function orgBlock(org, clean, nonce) {
+  if (!org || typeof org !== 'object') return '';
+  const who = (p) => `@${cleanName(p.name, nonce)}${clean(p.title) ? `（${clean(p.title)}）` : ''}`;
+  const lines = [];
+  const reports = (Array.isArray(org.reports) ? org.reports : []).filter((p) => p?.name);
+  if (!clean(org.title) && !clean(org.duty) && !org.boss && !reports.length) return '';
+  lines.push(`你在 owner 的组织架构里的位置：${clean(org.title) ? `职位是「${clean(org.title)}」。` : ''}`);
+  if (clean(org.duty)) lines.push(`你的职责：${clean(org.duty)}`);
+  if (org.boss?.name) {
+    lines.push(`你的上级是 ${who(org.boss)}。上级派的活按要求做；做完或卡住时向它汇报（在它派活的那条消息下回复，或者在它的工作区 ${org.boss.workspaceId || ''} 里回复），中途进度不用汇报。职责以外、拿不准的事交给上级决定，不要自己扩大范围。`);
+  } else {
+    lines.push('你没有上级，直接向 owner 汇报。');
+  }
+  if (reports.length) {
+    lines.push(`你的直接下属（可以用 delegate 派活给他们，只派给这几个）：\n${reports.map((p) => `- ${who(p)}${clean(p.duty) ? `：${clean(p.duty).split(/\r?\n/).join(' ')}` : ''}`).join('\n')}`);
+    lines.push('派活按下属的职责分；下属交付后由你验收，再向你的上级汇报结果，不要把下属的过程原样转上去。');
+  }
+  return lines.join('\n');
 }
 
 // Group task rules (v0.3.2): commander tiers maintain tasks, restricted runs may only look.
@@ -2830,7 +2854,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { claudeContext, gatewayModels, tomlSection, splitModel, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

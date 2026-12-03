@@ -421,4 +421,10 @@ ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT '';
 ALTER TABLE agent_schedules ADD COLUMN run_model TEXT NOT NULL DEFAULT '';
 ALTER TABLE principals ADD COLUMN wake_batch_min INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE principals ADD COLUMN wake_from TEXT NOT NULL DEFAULT '';
+`,
+	// 21: v0.9.1 the agent's place in the organisation, set on the org page: a title (开发主管) and
+	// its duties. Who reports to whom stays in bot_helpers (an agent has at most one boss).
+	`
+ALTER TABLE principals ADD COLUMN org_title TEXT NOT NULL DEFAULT '';
+ALTER TABLE principals ADD COLUMN org_duty TEXT NOT NULL DEFAULT '';
 `}

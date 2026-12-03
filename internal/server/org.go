@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const maxWakeBatchMin = 120
@@ -174,4 +175,129 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 	}
 	fmt.Fprintf(&b, "\n合计 %d token。任务以看板为准；完成的只算这段时间里标 done 的。", tokens)
 	return toolText(b.String())
+}
+
+// ---- the org chart (v0.9.1): one boss per agent, a title and duties, set on the org page ----
+
+const (
+	maxOrgTitle = 20
+	maxOrgDuty  = 1000
+)
+
+// bossOf: the bot this agent works for ("" = none). An agent has at most one boss since v0.9.1.
+func (s *Server) bossOf(agent string) string {
+	var b string
+	s.db.R.QueryRow(`SELECT bot_id FROM bot_helpers WHERE helper_id=? ORDER BY created_at LIMIT 1`, agent).Scan(&b)
+	return b
+}
+
+func (s *Server) orgInfo(id string) (string, string) {
+	var title, duty string
+	s.db.R.QueryRow(`SELECT org_title,org_duty FROM principals WHERE id=?`, id).Scan(&title, &duty)
+	return title, duty
+}
+
+// PUT /agents/{id}/org {bossId?, title?, duty?}: move the agent under bossId ("" = top level) and
+// set its title and duties. Moving it keeps the boss's other helpers.
+func (s *Server) putOrg(c *ctx) (any, error) {
+	id := c.r.PathValue("id")
+	if err := s.ownAgent(s.db.R, c.a, id); err != nil {
+		return nil, err
+	}
+	var req struct {
+		BossID *string `json:"bossId"`
+		Title  *string `json:"title"`
+		Duty   *string `json:"duty"`
+	}
+	if err := c.decode(&req); err != nil {
+		return nil, err
+	}
+	if req.Title != nil {
+		t := strings.TrimSpace(*req.Title)
+		if utf8.RuneCountInString(t) > maxOrgTitle {
+			return nil, badRequest("职位最多 %d 字", maxOrgTitle)
+		}
+		if _, err := s.db.W.Exec(`UPDATE principals SET org_title=? WHERE id=?`, t, id); err != nil {
+			return nil, err
+		}
+	}
+	if req.Duty != nil {
+		d := strings.TrimSpace(*req.Duty)
+		if utf8.RuneCountInString(d) > maxOrgDuty {
+			return nil, badRequest("职责最多 %d 字", maxOrgDuty)
+		}
+		if _, err := s.db.W.Exec(`UPDATE principals SET org_duty=? WHERE id=?`, d, id); err != nil {
+			return nil, err
+		}
+	}
+	if req.BossID != nil {
+		boss := strings.TrimSpace(*req.BossID)
+		if boss == id {
+			return nil, badRequest("不能做自己的上级")
+		}
+		if boss != "" {
+			if err := s.ownAgent(s.db.R, c.a, boss); err != nil {
+				return nil, badRequest("上级必须是你自己的 agent")
+			}
+			// No cycles: the new boss must not be below this agent.
+			for _, x := range s.teamOf(id) {
+				if x == boss {
+					return nil, badRequest("%s 在它下面，不能做它的上级", s.principalName(s.db.R, "", boss))
+				}
+			}
+		}
+		if cur := s.bossOf(id); cur != boss {
+			// Leave every old boss (older data may have more than one), then join the new one.
+			olds, err := scanStrings(s.db.R.Query(`SELECT bot_id FROM bot_helpers WHERE helper_id=?`, id))
+			if err != nil {
+				return nil, err
+			}
+			for _, b := range olds {
+				if b == boss {
+					continue
+				}
+				hs, _ := scanStrings(s.db.R.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=? AND helper_id<>?`, b, id))
+				if err := s.setHelpers(c.a, b, hs); err != nil {
+					return nil, err
+				}
+			}
+			if boss != "" {
+				hs, _ := scanStrings(s.db.R.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=?`, boss))
+				hasIt := false
+				for _, h := range hs {
+					hasIt = hasIt || h == id
+				}
+				if !hasIt {
+					if err := s.setHelpers(c.a, boss, append(hs, id)); err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
+	}
+	a, err := s.agentJSON(id)
+	return obj{"agent": a}, err
+}
+
+// orgFor: what the agent's prompt says about its place: title, duties, boss and direct reports.
+func (s *Server) orgFor(id string) obj {
+	title, duty := s.orgInfo(id)
+	o := obj{"title": title, "duty": duty, "boss": nil, "reports": []obj{}}
+	person := func(x string) obj {
+		var name string
+		s.db.R.QueryRow(`SELECT display_name FROM principals WHERE id=?`, x).Scan(&name)
+		t, d := s.orgInfo(x)
+		return obj{"id": x, "name": name, "title": t, "duty": truncRunes(d, 200)}
+	}
+	if b := s.bossOf(id); b != "" {
+		bo := person(b)
+		bo["workspaceId"] = s.workspaceOf(b)
+		o["boss"] = bo
+	}
+	reps := []obj{}
+	for _, h := range s.helpersOf(id) {
+		reps = append(reps, person(h["id"].(string)))
+	}
+	o["reports"] = reps
+	return o
 }

@@ -234,53 +234,6 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
   )
 }
 
-/** Each bot with its helpers as a small tree, every card saying what it is doing now (v0.7.0). */
-function BotTree({ o, now }: { o: Overview; now: number }) {
-  const agents = useStore((s) => s.agents) ?? []
-  const byId = new Map(o.agents.map((a) => [a.id, a]))
-  const bots = agents.filter((a) => (a.helpers ?? []).length > 0)
-  if (!bots.length) return null
-  const Card = ({ id, lead }: { id: string; lead?: boolean }) => {
-    const a = byId.get(id)
-    if (!a) return null
-    return (
-      <div className={cn('flex min-w-0 items-center gap-2 rounded-control border bg-card px-2.5 py-1.5', lead ? 'border-brand/40' : 'border-border')}>
-        <PrincipalAvatar id={a.id} name={a.name} kind="agent" platform={a.platform} size="sm" working={a.working.length > 0} />
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate text-[12.5px] font-medium text-foreground">
-            {a.name}
-            {lead && <span className="ml-1.5 text-[11px] font-normal text-brand">bot</span>}
-          </span>
-          <span className="truncate text-[11.5px]">
-            <Doing a={a} now={now} />
-          </span>
-        </div>
-      </div>
-    )
-  }
-  return (
-    <Section title="派活关系">
-      <div className="mt-2 flex flex-col gap-4">
-        {bots.map((b) => (
-          <div key={b.id} className="flex flex-col gap-1.5">
-            <Card id={b.id} lead />
-            <div className="ml-4 flex flex-col gap-1.5 border-l border-border pl-4">
-              {(b.helpers ?? []).map((h) => (
-                <div key={h.id} className="relative before:absolute before:top-1/2 before:-left-4 before:h-px before:w-3.5 before:bg-border">
-                  <Card id={h.id} />
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-      <p className="mt-2 text-[11.5px] text-muted-foreground">bot 用 delegate 派活，手下在 bot 的工作区里干活，不进群。在下面展开某个 agent 设置手下。</p>
-    </Section>
-  )
-}
-
-// v0.8.9: with many agents the list got very long. Agents that need a look (working, stuck,
-// failed today, terminal offline, running a job) stay on top; idle and offline ones fold into one line.
 function needsLook(a: OverviewAgent, now: number) {
   if (a.working.length || a.jobs.length || a.terminalOffline) return true
   const lf = a.lastFailure
@@ -364,7 +317,6 @@ export function AgentOverview() {
   return (
     <>
       <NowSection o={o} now={now} />
-      <BotTree o={o} now={now} />
       <Section title="今天的时间线">
         <div className="mt-2">
           <Timeline o={o} now={now} />

@@ -222,21 +222,33 @@ func (s *Server) putHelpers(c *ctx) (any, error) {
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
+	if err := s.setHelpers(c.a, bot, req.HelperIDs); err != nil {
+		return nil, err
+	}
+	a, err := s.agentJSON(bot)
+	return obj{"agent": a}, err
+}
+
+// setHelpers makes helperIDs the bot's helpers (owner's agents only): the workspace is made on first
+// use, helpers join it and get the grants that let the bot command them there (only there).
+func (s *Server) setHelpers(owner *actor, bot string, helperIDs []string) error {
+	c := struct{ a *actor }{owner}
+	req := struct{ HelperIDs []string }{helperIDs}
 	if len(req.HelperIDs) > maxHelpers {
-		return nil, badRequest("一个 bot 最多 %d 个手下", maxHelpers)
+		return badRequest("一个 bot 最多 %d 个手下", maxHelpers)
 	}
 	want := map[string]bool{}
 	for _, h := range req.HelperIDs {
 		if h == bot {
-			return nil, badRequest("bot 不能是自己的手下")
+			return badRequest("bot 不能是自己的手下")
 		}
 		if err := s.ownAgent(s.db.R, c.a, h); err != nil {
-			return nil, badRequest("手下必须是你自己的 agent")
+			return badRequest("手下必须是你自己的 agent")
 		}
 		var isBot int
 		s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_helpers WHERE bot_id=? AND helper_id=?`, h, bot).Scan(&isBot)
 		if isBot > 0 {
-			return nil, badRequest("%s 已经把这个 bot 当手下了，不能互为手下", s.principalName(s.db.R, "", h))
+			return badRequest("%s 已经把这个 bot 当手下了，不能互为手下", s.principalName(s.db.R, "", h))
 		}
 		want[h] = true
 	}
@@ -299,11 +311,7 @@ func (s *Server) putHelpers(c *ctx) (any, error) {
 		*after = append(*after, func() { s.hub.sendHumans(c.a.ID, encodeEvent(0, "groups", obj{})) })
 		return nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	a, err := s.agentJSON(bot)
-	return obj{"agent": a}, err
+	return err
 }
 
 // workspaceBot: the bot whose workspace gid is ("" for ordinary groups).

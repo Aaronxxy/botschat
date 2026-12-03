@@ -762,6 +762,13 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - overview 新增 `helperIds`、`wakeBatchMin`、`wakeFrom`、`provider`；网页 `#/org` 用 helperIds 画上下级树。
   - MCP 新工具 `team_report {hours?}`（默认 24，最多 168）：自己和 bot_helpers 往下的全部 agent 在这段时间里的运行次数、失败次数、token，以及分给他们的未完成任务和这段时间完成的任务。受限档看不到。
 
+- v0.9.1：迁移 21：`principals.org_title`、`org_duty`。
+  - `PUT /agents/{id}/org {bossId?, title?, duty?}`（只能是自己的 agent；bossId 为 '' 表示没有上级；不能是自己或自己下面的 agent；职位最多 20 字，职责最多 1000 字）：离开原来的上级，加入新的上级，内部复用 setHelpers（工作区和互相的 grants 照旧）。
+  - agent JSON 和 overview 新增 `orgTitle`、`orgDuty`、`bossId`。
+  - agent 的 `GET /me` 新增 `org {title, duty, boss {id,name,title,duty,workspaceId}|null, reports [{id,name,title,duty}]}`，listener 把它写进提示词。
+  - grants 列表每条新增 `fromOrg`（bot 和它的手下在 bot 工作区里的互相授权），网页只列 fromOrg=false 的。
+  - `PUT /agents/{id}/helpers` 保留，供旧客户端使用。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
-import { Play, Plus, Trash2, X } from 'lucide-react'
+import { Play, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { navigate } from '@/lib/router'
-import { fail, loadAgents, notify, useStore } from '@/lib/store'
+import { fail, notify, useStore } from '@/lib/store'
 import type { Agent } from '@/lib/types'
 
 interface Memory {
@@ -162,80 +161,25 @@ function Memories({ a }: { a: Agent }) {
   )
 }
 
-/** The bot's helpers: the owner's other agents that work in the bot's private workspace (v0.7.0). */
-function Helpers({ a }: { a: Agent }) {
+/** v0.9.1: who it reports to and who reports to it; set on the org page (#/org), shown here. */
+function OrgLine({ a }: { a: Agent }) {
   const all = useStore((s) => s.agents) ?? []
-  const current = new Set((a.helpers ?? []).map((h) => h.id))
-  const [picking, setPicking] = useState(false)
-  const [sel, setSel] = useState<Set<string>>(current)
-  useEffect(() => setSel(new Set((a.helpers ?? []).map((h) => h.id))), [a.helpers])
-  // An agent can't be a helper of its own helper (no cycles).
-  const candidates = all.filter((x) => x.id !== a.id && !(x.helpers ?? []).some((h) => h.id === a.id))
-  const save = async () => {
-    try {
-      await api('PUT', `/agents/${a.id}/helpers`, { helperIds: [...sel] })
-      notify(sel.size ? '已设置手下' : '已取消全部手下')
-      setPicking(false)
-      await loadAgents()
-    } catch (e) {
-      fail(e)
-    }
-  }
+  const boss = all.find((x) => x.id === a.bossId)
   return (
-    <Block
-      label="手下"
-      hint="设了手下，它就是一个 bot：大活用 delegate 派给手下，手下在 bot 的私下工作区里干活，不进群；bot 验收后只把结论发回群里。"
-    >
-      <div className="flex flex-wrap items-center gap-1.5">
-        {(a.helpers ?? []).map((h) => (
-          <span key={h.id} className="inline-flex h-7 items-center rounded-chip bg-accent px-2 text-[12.5px] text-body">
-            {h.name}
-          </span>
-        ))}
-        {!a.helpers?.length && !picking && <span className="text-[12.5px] text-muted-foreground">还没有手下</span>}
-        {!picking && (
-          <Button size="sm" variant="outline" className="h-7" onClick={() => setPicking(true)}>
-            {a.helpers?.length ? '修改' : '设置手下'}
-          </Button>
-        )}
+    <Block label="组织架构">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-body">
+        {a.orgTitle && <span className="font-medium text-foreground">{a.orgTitle}</span>}
+        <span>上级：{boss ? boss.displayName : '无（直接向你汇报）'}</span>
+        <span>下属：{a.helpers?.length ? a.helpers.map((h) => h.name).join('、') : '无'}</span>
+        <a href="#/org" className="text-brand hover:underline">
+          去组织架构里改
+        </a>
         {a.workspaceId && (
           <Button size="sm" variant="ghost" className="h-7" onClick={() => navigate(`#/g/${a.workspaceId}`)}>
             打开工作区
           </Button>
         )}
       </div>
-      {picking && (
-        <div className="flex flex-col gap-1.5 rounded-control border border-border bg-background p-2 animate-fade-in">
-          {candidates.length === 0 && <p className="text-[12.5px] text-muted-foreground">没有可选的 agent，先接入别的 agent。</p>}
-          {candidates.map((x) => (
-            <label key={x.id} className="flex items-center gap-2 text-[13px] text-body">
-              <Checkbox
-                checked={sel.has(x.id)}
-                onCheckedChange={(on) =>
-                  setSel((s) => {
-                    const n = new Set(s)
-                    if (on) n.add(x.id)
-                    else n.delete(x.id)
-                    return n
-                  })
-                }
-              />
-              {x.displayName}
-              {x.bots?.length ? <span className="text-[11.5px] text-muted-foreground">（已是 {x.bots.map((b) => b.name).join('、')} 的手下）</span> : null}
-            </label>
-          ))}
-          <div className="flex gap-1.5 pt-1">
-            <Button size="sm" onClick={save}>
-              保存
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setPicking(false)}>
-              <X />
-              取消
-            </Button>
-          </div>
-        </div>
-      )}
-      {a.bots?.length ? <p className="text-[12.5px] text-muted-foreground">它是 {a.bots.map((b) => b.name).join('、')} 的手下。</p> : null}
     </Block>
   )
 }
@@ -469,7 +413,7 @@ export function BotSettings({ a, onSaveSoul }: { a: Agent; onSaveSoul: (soul: st
       <SoulEditor a={a} onSave={onSaveSoul} />
       <Memories a={a} />
       <Schedules a={a} />
-      <Helpers a={a} />
+      <OrgLine a={a} />
     </>
   )
 }

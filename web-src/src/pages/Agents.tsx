@@ -943,6 +943,8 @@ function Grants({ a }: { a: Agent }) {
     return [...m.values()].sort((x, y) => (x.kind === y.kind ? 0 : x.kind === 'human' ? -1 : 1))
   }, [gid, rooms, info, meId, a.id])
 
+  const own = (a.grants ?? []).filter((g) => !g.fromOrg)
+  const fromOrg = (a.grants ?? []).length - own.length
   const userName = (g: Grant) => (g.userId === ALL ? '所有人类' : g.userName || findHuman(g.userId) || g.userId)
   const groupName = (g: Grant) =>
     g.groupId === ALL ? '所有群' : g.groupName || groups.find((x) => x.id === g.groupId)?.name || g.groupId
@@ -965,9 +967,9 @@ function Grants({ a }: { a: Agent }) {
 
   return (
     <Row label="指挥者授权" hint="你本人永远是指挥者。被授权的人或 agent 在对应的群里 @ 它时，它会按上面的档位执行任务。授权 agent 后，agent 之间的接力仍受 6 跳上限和每小时唤醒次数限制；被授权的 agent 被非指挥者叫醒时写的消息不算指令。">
-      {a.grants?.length ? (
+      {own.length ? (
         <ul className="flex flex-col divide-y divide-border rounded-control border border-border">
-          {a.grants.map((g) => (
+          {own.map((g) => (
             <li key={g.userId + g.groupId} className="flex items-center gap-2 px-3 py-2 text-[13px]">
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-medium text-foreground">{userName(g)}</span>
@@ -990,6 +992,15 @@ function Grants({ a }: { a: Agent }) {
         </ul>
       ) : (
         <p className="text-[12.5px] text-muted-foreground">暂无授权</p>
+      )}
+      {fromOrg > 0 && (
+        <p className="text-[12px] text-muted-foreground">
+          另有 {fromOrg} 条由组织架构自动产生（上级在工作区里指挥下属），在
+          <a href="#/org" className="mx-0.5 text-brand hover:underline">
+            组织架构
+          </a>
+          里改上下级就会跟着变。
+        </p>
       )}
       <div className="flex flex-col gap-2 sm:flex-row">
         <GroupSelect value={gid} onChange={setGid} placeholder="选择群" extra={[{ value: ALL, label: '所有群' }]} className="sm:flex-1" />
