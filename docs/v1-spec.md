@@ -792,6 +792,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - `POST /runs` 新增 `promptMode`（full / lean）和 `promptChars`；recentRuns 返回它们。agent JSON 新增 `org`（和 agent 的 /me 一样）和 `memoryCount`。
   - 组织规则拦下 @ 时记一条 `agent_events(kind=org_blocked)`。overview 每个 agent 新增 `checkup {runs, silentRuns, delegated, doneToday, openTasks, rejectedRounds, orgBlocked, warnings[]}`（今天）。
 
+- v0.9.7：网页对文本类附件（mime 为 text/* 或含 json/xml/yaml/csv，或扩展名是常见文本和代码格式，且不超过 2 MB）不再直接下载，而是用 `GET /files/{id}` 取回文本在弹窗里显示：.md 用聊天同一套安全 Markdown 渲染（不支持原始 HTML），.json 重新排版，.csv / .tsv 解析成表格（最多 500 行），其余等宽显示，最多 40 万字。服务端不变。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

@@ -22,6 +22,7 @@ import { MarkdownText, type MentionTarget, type SeqRefOptions } from '@/lib/mark
 import type { FileRef, Member, Message as Msg, Via } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { INLINE_IMG, isLongText, RECALL_MS, snippet, type Pending } from './util'
+import { canPreview, FilePreview } from './file-preview'
 
 export interface MessageItemProps {
   m: Msg
@@ -86,6 +87,41 @@ function Action({ label, onClick, children, danger }: { label: string; onClick: 
   )
 }
 
+/** A non-image attachment: text-like ones open in an in-page preview (v0.9.7), the rest download. */
+function FileChip({ f }: { f: FileRef }) {
+  const [open, setOpen] = useState(false)
+  const preview = canPreview(f)
+  const inner = (
+    <>
+      <span className="grid size-8 shrink-0 place-items-center rounded-control bg-tag text-brand">
+        <FileText className="size-4" />
+      </span>
+      <span className="min-w-0 text-left">
+        <span className="block truncate text-[13px] font-medium text-foreground">{f.name}</span>
+        <span className="block text-[11.5px] text-muted-foreground">
+          {fmtSize(f.size)}
+          {preview ? ' · 点击查看' : ''}
+        </span>
+      </span>
+    </>
+  )
+  const cls = 'flex max-w-full items-center gap-2 rounded-card border border-border bg-card px-3 py-2 transition-colors hover:bg-accent'
+  if (!preview)
+    return (
+      <a href={fileUrl(f.id)} download={f.name} className={cls}>
+        {inner}
+      </a>
+    )
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className={cls} aria-label={`查看 ${f.name}`}>
+        {inner}
+      </button>
+      <FilePreview f={f} open={open} onOpenChange={setOpen} />
+    </>
+  )
+}
+
 function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
   const images = files.filter((f) => INLINE_IMG.test(f.mime))
   const others = files.filter((f) => !INLINE_IMG.test(f.mime))
@@ -101,20 +137,7 @@ function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
         </div>
       )}
       {others.map((f) => (
-        <a
-          key={f.id}
-          href={fileUrl(f.id)}
-          download={f.name}
-          className="flex max-w-full items-center gap-2 rounded-card border border-border bg-card px-3 py-2 transition-colors hover:bg-accent"
-        >
-          <span className="grid size-8 shrink-0 place-items-center rounded-control bg-tag text-brand">
-            <FileText className="size-4" />
-          </span>
-          <span className="min-w-0">
-            <span className="block truncate text-[13px] font-medium text-foreground">{f.name}</span>
-            <span className="block text-[11.5px] text-muted-foreground">{fmtSize(f.size)}</span>
-          </span>
-        </a>
+        <FileChip key={f.id} f={f} />
       ))}
     </div>
   )
