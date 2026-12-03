@@ -203,3 +203,27 @@ func TestOrgGrantsMarked(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceFollowsRename(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	ceo := e.agent(alice, "stock-opus", gid)
+	lead := e.agent(alice, "Lead", gid)
+	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"bossId": ceo.id})
+	ws := alice.ok("GET", "/agents", nil)["agents"].([]any)[0].(map[string]any)["workspaceId"].(string)
+	name := func() string { return alice.ok("GET", "/groups/"+ws, nil)["group"].(map[string]any)["name"].(string) }
+	if name() != "stock-opus 的工作区" {
+		t.Fatalf("name: %s", name())
+	}
+	alice.ok("PATCH", "/agents/"+ceo.id, map[string]any{"displayName": "CEO"})
+	if name() != "CEO 的工作区" {
+		t.Fatalf("after rename: %s", name())
+	}
+	// A workspace whose name was left behind (made before v0.9.2) is fixed at start.
+	e.s.db.W.Exec(`UPDATE groups SET name='old 的工作区' WHERE id=?`, ws)
+	e.s.renameWorkspaces()
+	if name() != "CEO 的工作区" {
+		t.Fatalf("after backfill: %s", name())
+	}
+}

@@ -148,7 +148,7 @@ export function Sidebar({ className }: { className?: string }) {
           <>
             {groups.length === 0 && <p className="px-3 pt-6 text-[13px] text-muted-foreground">还没有群。点右上角 + 建一个。</p>}
             <ListSection title="群聊" items={rooms} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} onAdd={() => setCreating(true)} />
-            <ListSection title="bot 工作区" items={workspaces} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} />
+            <ListSection title="工作区" items={workspaces} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} />
             <ListSection
               title="私聊"
               items={dms}

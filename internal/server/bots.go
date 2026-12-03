@@ -260,7 +260,7 @@ func (s *Server) setHelpers(owner *actor, bot string, helperIDs []string) error 
 		if ws == "" && len(want) > 0 {
 			ws = store.NewID("g_")
 			if _, err := tx.Exec(`INSERT INTO groups(id,kind,name,topic,owner_id,created_at,work_of) VALUES(?,?,?,?,?,?,?)`,
-				ws, "group", truncRunes(botName+" 的工作区", 64), "bot 和手下私下干活的地方：手下在这里接活、交付，bot 验收后把结论发回原来的群。", c.a.ID, now(), bot); err != nil {
+				ws, "group", workspaceName(botName), "上级和下属私下干活的地方：下属在这里接活、交付，上级验收后把结论发回原来的群。", c.a.ID, now(), bot); err != nil {
 				return err
 			}
 			if _, err := s.addMember(tx, after, ws, c.a.ID, "owner"); err != nil {

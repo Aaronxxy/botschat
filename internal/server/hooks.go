@@ -38,7 +38,7 @@ func (s *Server) hookManager(a *actor, gid string) error {
 		return errf(403, "forbidden", "只有群主和管理员能管理接入")
 	}
 	if s.workspaceBot(s.db.R, gid) != "" {
-		return badRequest("bot 工作区不能接入外部事件")
+		return badRequest("工作区不能接入外部事件")
 	}
 	return nil
 }

@@ -769,6 +769,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - grants 列表每条新增 `fromOrg`（bot 和它的手下在 bot 工作区里的互相授权），网页只列 fromOrg=false 的。
   - `PUT /agents/{id}/helpers` 保留，供旧客户端使用。
 
+- v0.9.2：工作区名字固定为「<agent 显示名> 的工作区」。agent 改名（PATCH /agents/{id} displayName）时在同一事务里改名并推送 group 变更；服务端启动时把名字对不上的工作区改过来。网页侧边栏分组名改为「工作区」。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

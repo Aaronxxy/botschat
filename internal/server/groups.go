@@ -279,8 +279,46 @@ func (s *Server) syncNicks(pid, dn string) error {
 			}
 			s.groupChanged(tx, after, gid)
 		}
+		// v0.9.2: its workspace is named after it, so it follows the rename.
+		var ws, wname string
+		tx.QueryRow(`SELECT id,name FROM groups WHERE work_of=?`, pid).Scan(&ws, &wname)
+		if want := workspaceName(dn); ws != "" && wname != want {
+			if _, err := tx.Exec(`UPDATE groups SET name=? WHERE id=?`, want, ws); err != nil {
+				return err
+			}
+			s.groupChanged(tx, after, ws)
+		}
 		return nil
 	})
+}
+
+func workspaceName(owner string) string { return truncRunes(owner+" 的工作区", 64) }
+
+// renameWorkspaces fixes workspaces made before v0.9.2 whose agent was renamed afterwards.
+func (s *Server) renameWorkspaces() {
+	rows, err := s.db.R.Query(`SELECT g.id,g.name,p.display_name FROM groups g JOIN principals p ON p.id=g.work_of`)
+	if err != nil {
+		return
+	}
+	type fix struct{ id, name string }
+	var fixes []fix
+	for rows.Next() {
+		var id, name, dn string
+		rows.Scan(&id, &name, &dn)
+		if want := workspaceName(dn); name != want {
+			fixes = append(fixes, fix{id, want})
+		}
+	}
+	rows.Close()
+	for _, f := range fixes {
+		s.tx(func(tx *sql.Tx, after *[]func()) error {
+			if _, err := tx.Exec(`UPDATE groups SET name=? WHERE id=?`, f.name, f.id); err != nil {
+				return err
+			}
+			s.groupChanged(tx, after, f.id)
+			return nil
+		})
+	}
 }
 
 // removeMember removes pid (and, for humans, their agents) from gid.
