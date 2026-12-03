@@ -771,6 +771,12 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.9.2：工作区名字固定为「<agent 显示名> 的工作区」。agent 改名（PATCH /agents/{id} displayName）时在同一事务里改名并推送 group 变更；服务端启动时把名字对不上的工作区改过来。网页侧边栏分组名改为「工作区」。
 
+- v0.9.3：迁移 22：`orgs(id, owner_id, name, goal, strict 默认 1, created_at)`、`principals.org_id`。
+  - `GET/POST /orgs`、`PATCH/DELETE /orgs/{id}`（只能是自己的；名字 1～30 字，目标最多 1000 字，最多 20 个）。删除组织时 agent 和上下级都保留，org_id 置空。
+  - `PUT /agents/{id}/org` 新增 `orgId`：只对没有上级的 agent 生效，它和它下面的 agent 一起进这个组织；有上级的 agent 总是跟上级同一个组织。
+  - 唤醒：作者是 agent，双方都在组织里时，同一组织且 strict：只放行上级和直接下属；不同组织（任一方 strict）：只放行双方都没有上级的情况。其余记为 notWoken `org`，并在群里发系统提示（同一对 30 分钟一次）。被拦下的 @ 不计入目标的 inbox mentionsMe / repliesToMe。
+  - agent 的 `GET /me` 的 `org` 新增 `org {name, goal, strict}`；agent JSON 和 overview 新增 `orgId`，overview 新增 `host`。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

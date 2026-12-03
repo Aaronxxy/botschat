@@ -119,6 +119,8 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		a["wakeBatchMin"], a["wakeFrom"] = s.wakeRules(id)
 		a["orgTitle"], a["orgDuty"] = s.orgInfo(id)
 		a["bossId"] = s.bossOf(id)
+		a["orgId"] = s.orgOf(id)
+		a["host"] = s.loadRuntime(id).Host
 		if l := s.loadRuntime(id).Listener; l != nil && l.Provider != "" {
 			a["provider"] = l.Provider
 		}

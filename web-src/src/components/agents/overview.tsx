@@ -19,6 +19,7 @@ interface Run {
 }
 interface OverviewAgent {
   id: string
+  orgId?: string
   name: string
   platform: string
   state: AgentState
@@ -234,6 +235,45 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
   )
 }
 
+/** v0.9.3: one collapsible timeline per organisation; agents outside any start collapsed. */
+function OrgTimelines({ o, now }: { o: Overview; now: number }) {
+  const [orgs, setOrgs] = useState<{ id: string; name: string }[] | null>(null)
+  useEffect(() => {
+    api<{ orgs: { id: string; name: string }[] }>('GET', '/orgs').then((r) => setOrgs(r.orgs ?? []), () => setOrgs([]))
+  }, [])
+  if (!orgs) return null
+  const known = new Set(orgs.map((x) => x.id))
+  const blocks = [
+    ...orgs.map((g) => ({ key: g.id, name: g.name, agents: o.agents.filter((a) => a.orgId === g.id), open: true })),
+    { key: 'none', name: orgs.length ? '不属于任何组织' : '全部 agent', agents: o.agents.filter((a) => !a.orgId || !known.has(a.orgId)), open: !orgs.length },
+  ].filter((b) => b.agents.length)
+  return (
+    <>
+      {blocks.map((b) => (
+        <TimelineBlock key={b.key} name={b.name} agents={b.agents} o={o} now={now} defaultOpen={b.open} />
+      ))}
+    </>
+  )
+}
+
+function TimelineBlock({ name, agents, o, now, defaultOpen }: { name: string; agents: OverviewAgent[]; o: Overview; now: number; defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen)
+  const runs = agents.reduce((n, a) => n + a.runs.length, 0)
+  const tokens = agents.reduce((n, a) => n + a.tokensToday, 0)
+  return (
+    <div className="flex flex-col gap-1.5">
+      <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="flex items-center gap-1.5 py-1 text-left text-[12.5px] text-body hover:text-foreground">
+        <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+        <span className="font-medium">{name}</span>
+        <span className="text-muted-foreground tabular-nums">
+          {agents.length} 个 agent · 今天 {runs} 次 · {num(tokens)} token
+        </span>
+      </button>
+      {open && <Timeline o={{ ...o, agents }} now={now} />}
+    </div>
+  )
+}
+
 function needsLook(a: OverviewAgent, now: number) {
   if (a.working.length || a.jobs.length || a.terminalOffline) return true
   const lf = a.lastFailure
@@ -318,8 +358,8 @@ export function AgentOverview() {
     <>
       <NowSection o={o} now={now} />
       <Section title="今天的时间线">
-        <div className="mt-2">
-          <Timeline o={o} now={now} />
+        <div className="mt-2 flex flex-col gap-1">
+          <OrgTimelines o={o} now={now} />
         </div>
         <p className="mt-2 text-[11.5px] text-muted-foreground">蓝色是一次运行，红色是失败，闪动的是正在运行，黄线是定时。终端模式下在终端里处理的消息不会画在这里。</p>
       </Section>

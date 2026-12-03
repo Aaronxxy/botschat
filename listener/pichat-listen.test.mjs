@@ -234,3 +234,12 @@ test('the prompt says where the agent sits in the org chart', async () => {
   assert.ok(top.includes('你没有上级，直接向 owner 汇报') && !top.includes('直接下属'), top);
   assert.ok(!botBlocks({ org: { title: '', duty: '', boss: null, reports: [] } }, { id: 'g_x' }, 'n1', 'project', true).some((b) => b.includes('组织架构')));
 });
+
+test('the prompt names the organisation, its goal and the strict rule', async () => {
+  const { botBlocks } = await import('./pichat-listen.mjs');
+  const org = { title: '开发', duty: '', boss: { name: 'Lead' }, reports: [], org: { name: 'stock 项目', goal: '稳定盈利', strict: true } };
+  const t = botBlocks({ org }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
+  for (const want of ['属于组织「stock 项目」', '组织的目标：稳定盈利', '跨线的事找你的上级协调']) assert.ok(t.includes(want), want + '\n' + t);
+  const loose = botBlocks({ org: { ...org, org: { name: 'x', goal: '', strict: false } } }, { id: 'g_x' }, 'n1', 'project', true).join('\n');
+  assert.ok(!loose.includes('跨线的事'), loose);
+});

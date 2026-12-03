@@ -427,4 +427,19 @@ ALTER TABLE principals ADD COLUMN wake_from TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE principals ADD COLUMN org_title TEXT NOT NULL DEFAULT '';
 ALTER TABLE principals ADD COLUMN org_duty TEXT NOT NULL DEFAULT '';
+`,
+	// 22: v0.9.3 named organisations (one owner, agents from any machine). strict: agents' @s wake
+	// only their boss and direct reports (across organisations: only between heads). An agent
+	// belongs to at most one; its boss's organisation is its own.
+	`
+CREATE TABLE orgs (
+  id TEXT PRIMARY KEY,
+  owner_id TEXT NOT NULL REFERENCES principals(id),
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  strict INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX ix_orgs_owner ON orgs(owner_id);
+ALTER TABLE principals ADD COLUMN org_id TEXT;
 `}

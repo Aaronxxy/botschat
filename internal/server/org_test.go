@@ -227,3 +227,79 @@ func TestWorkspaceFollowsRename(t *testing.T) {
 		t.Fatalf("after backfill: %s", name())
 	}
 }
+
+func TestOrgsStrict(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	ceo := e.agent(alice, "CEO", gid)
+	lead := e.agent(alice, "Lead", gid)
+	dev := e.agent(alice, "Dev", gid)
+	qa := e.agent(alice, "QA", gid)
+	pm := e.agent(alice, "PM", gid) // head of another organisation
+
+	stock := alice.ok("POST", "/orgs", map[string]any{"name": "stock 项目", "goal": "稳定盈利"})["org"].(map[string]any)
+	if stock["strict"] != true {
+		t.Fatalf("strict should default on: %v", stock)
+	}
+	dev2 := alice.ok("POST", "/orgs", map[string]any{"name": "pichat 开发"})["org"].(map[string]any)
+	if ids, ok := dev2["agentIds"].([]any); !ok || len(ids) != 0 {
+		t.Fatalf("an empty organisation must list agentIds as []: %v", dev2["agentIds"])
+	}
+	if r := alice.do("POST", "/orgs", map[string]any{"name": ""}); r.status != 400 {
+		t.Fatalf("empty name: %d", r.status)
+	}
+	alice.ok("PUT", "/agents/"+ceo.id+"/org", map[string]any{"orgId": stock["id"]})
+	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"bossId": ceo.id})
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
+	alice.ok("PUT", "/agents/"+qa.id+"/org", map[string]any{"bossId": lead.id})
+	alice.ok("PUT", "/agents/"+pm.id+"/org", map[string]any{"orgId": dev2["id"]})
+	// Joining a boss means joining its organisation.
+	if dev.ok("GET", "/me", nil)["org"].(map[string]any)["org"].(map[string]any)["name"] != "stock 项目" {
+		t.Fatal("dev not in its boss's organisation")
+	}
+
+	send := func(from *client, to string) map[string]any {
+		return from.send(gid, map[string]any{"text": "@" + to + " 看一下", "ignoreNew": true})
+	}
+	woke := func(r map[string]any) bool { return len(r["woken"].([]any)) == 1 }
+	if !woke(send(dev, "Lead")) || !woke(send(lead, "Dev")) {
+		t.Fatal("boss and direct report should wake each other")
+	}
+	if r := send(dev, "QA"); woke(r) || notWokenReasons(r)[qa.id] != "org" {
+		t.Fatalf("peer woke: %v", r)
+	}
+	if r := send(dev, "CEO"); woke(r) {
+		t.Fatalf("skip-level woke: %v", r)
+	}
+	if r := send(lead, "PM"); woke(r) {
+		t.Fatalf("cross-org non-head woke: %v", r)
+	}
+	if !woke(send(ceo, "PM")) {
+		t.Fatal("heads of two organisations should wake each other")
+	}
+	if !woke(alice.send(gid, map[string]any{"text": "@QA 你来", "ignoreNew": true})) {
+		t.Fatal("a person is never limited")
+	}
+	// The group was told why.
+	var n int
+	e.s.db.R.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND kind='system' AND body LIKE '按组织架构，Dev 的 @ 没有叫醒 QA%'`, gid).Scan(&n)
+	if n != 1 {
+		t.Fatalf("notices for Dev→QA: %d", n)
+	}
+
+	// Strict off: anyone in it may wake anyone.
+	alice.ok("PATCH", "/orgs/"+stock["id"].(string), map[string]any{"strict": false})
+	if !woke(send(dev, "CEO")) {
+		t.Fatal("strict off still blocks")
+	}
+	// Deleting the organisation keeps the agents and their reporting lines.
+	alice.ok("DELETE", "/orgs/"+stock["id"].(string), nil)
+	me := dev.ok("GET", "/me", nil)["org"].(map[string]any)
+	if me["org"] != nil || me["boss"].(map[string]any)["name"] != "Lead" {
+		t.Fatalf("after delete: %v", me)
+	}
+	if len(alice.ok("GET", "/orgs", nil)["orgs"].([]any)) != 1 {
+		t.Fatal("orgs list")
+	}
+}

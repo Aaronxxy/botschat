@@ -2658,8 +2658,10 @@ function orgBlock(org, clean, nonce) {
   const who = (p) => `@${cleanName(p.name, nonce)}${clean(p.title) ? `（${clean(p.title)}）` : ''}`;
   const lines = [];
   const reports = (Array.isArray(org.reports) ? org.reports : []).filter((p) => p?.name);
-  if (!clean(org.title) && !clean(org.duty) && !org.boss && !reports.length) return '';
-  lines.push(`你在 owner 的组织架构里的位置：${clean(org.title) ? `职位是「${clean(org.title)}」。` : ''}`);
+  const unit = org.org && typeof org.org === 'object' ? org.org : null;
+  if (!clean(org.title) && !clean(org.duty) && !org.boss && !reports.length && !unit) return '';
+  lines.push(`你在 owner 的组织架构里的位置：${unit ? `属于组织「${clean(unit.name)}」。` : ''}${clean(org.title) ? `职位是「${clean(org.title)}」。` : ''}`);
+  if (unit && clean(unit.goal)) lines.push(`组织的目标：${clean(unit.goal)}`);
   if (clean(org.duty)) lines.push(`你的职责：${clean(org.duty)}`);
   if (org.boss?.name) {
     lines.push(`你的上级是 ${who(org.boss)}。上级派的活按要求做；做完或卡住时向它汇报（在它派活的那条消息下回复，或者在它的工作区 ${org.boss.workspaceId || ''} 里回复），中途进度不用汇报。职责以外、拿不准的事交给上级决定，不要自己扩大范围。`);
@@ -2670,6 +2672,7 @@ function orgBlock(org, clean, nonce) {
     lines.push(`你的直接下属（可以用 delegate 派活给他们，只派给这几个）：\n${reports.map((p) => `- ${who(p)}${clean(p.duty) ? `：${clean(p.duty).split(/\r?\n/).join(' ')}` : ''}`).join('\n')}`);
     lines.push('派活按下属的职责分；下属交付后由你验收，再向你的上级汇报结果，不要把下属的过程原样转上去。');
   }
+  if (unit?.strict) lines.push('跨线的事找你的上级协调，不要直接 @ 别的线的人：按组织规则，你的 @ 只能叫醒你的上级和直接下属，@ 别人对方不会被叫醒。');
   return lines.join('\n');
 }
 

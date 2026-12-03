@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Network, Pencil } from 'lucide-react'
+import { Network, Pencil, Plus, Trash2 } from 'lucide-react'
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { Empty, Page, Section } from '@/components/pichat/page'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
 import { fail, loadAgents, notify } from '@/lib/store'
@@ -21,6 +22,8 @@ interface OrgAgent {
   provider?: string
   helperIds: string[]
   bossId?: string
+  orgId?: string
+  host?: string
   orgTitle?: string
   orgDuty?: string
   wakeBatchMin: number
@@ -31,17 +34,27 @@ interface OrgAgent {
 }
 
 const TOP = '__top'
+const NO_ORG = '__none'
+
+export interface OrgUnit {
+  id: string
+  name: string
+  goal: string
+  strict: boolean
+  agentIds: string[]
+}
 
 /** v0.9.1: pick the boss, title and duties of one agent; the boss list leaves out the agent and everyone below it. */
-function Editor({ a, all, below, onDone }: { a: OrgAgent; all: OrgAgent[]; below: Set<string>; onDone: () => void }) {
+function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[]; below: Set<string>; orgs: OrgUnit[]; onDone: () => void }) {
   const [boss, setBoss] = useState(a.bossId || TOP)
+  const [org, setOrg] = useState(a.orgId || NO_ORG)
   const [title, setTitle] = useState(a.orgTitle ?? '')
   const [duty, setDuty] = useState(a.orgDuty ?? '')
   const [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true)
     try {
-      await api('PUT', `/agents/${a.id}/org`, { bossId: boss === TOP ? '' : boss, title, duty })
+      await api('PUT', `/agents/${a.id}/org`, { bossId: boss === TOP ? '' : boss, title, duty, orgId: org === NO_ORG ? '' : org })
       notify('已保存')
       await loadAgents().catch(() => {})
       onDone()
@@ -71,6 +84,25 @@ function Editor({ a, all, below, onDone }: { a: OrgAgent; all: OrgAgent[]; below
               ))}
           </SelectContent>
         </Select>
+        {boss === TOP && orgs.length > 0 && (
+          <>
+            <span className="text-muted-foreground">组织</span>
+            <Select value={org} onValueChange={setOrg}>
+              <SelectTrigger className="h-8 w-40" aria-label="组织">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_ORG}>不属于任何组织</SelectItem>
+                {orgs.map((o) => (
+                  <SelectItem key={o.id} value={o.id}>
+                    {o.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </>
+        )}
+        {boss !== TOP && <span className="text-[12px] text-muted-foreground">跟上级在同一个组织</span>}
         <span className="text-muted-foreground">职位</span>
         <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={20} placeholder="例如 开发主管" aria-label="职位" className="h-8 w-40 bg-card" />
       </div>
@@ -97,7 +129,7 @@ function Editor({ a, all, below, onDone }: { a: OrgAgent; all: OrgAgent[]; below
 
 const num = (n: number) => (n >= 1e8 ? `${(n / 1e8).toFixed(1)} 亿` : n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : String(n))
 
-function Node({ a, byId, depth, seen, reload }: { a: OrgAgent; byId: Map<string, OrgAgent>; depth: number; seen: Set<string>; reload: () => void }) {
+function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<string, OrgAgent>; depth: number; seen: Set<string>; reload: () => void; orgs: OrgUnit[] }) {
   const kids = a.helperIds.map((id) => byId.get(id)).filter((x): x is OrgAgent => !!x && !seen.has(x.id))
   const next = new Set([...seen, a.id])
   const failed = a.runs.filter((r) => !r.ok).length
@@ -120,6 +152,7 @@ function Node({ a, byId, depth, seen, reload }: { a: OrgAgent; byId: Map<string,
           {a.name}
         </a>
         {a.orgTitle && <span className="rounded-chip bg-tag px-1.5 text-[11.5px] leading-5 text-brand">{a.orgTitle}</span>}
+        {a.host && <span className="text-[11.5px] text-muted-foreground">{a.host}</span>}
         <AgentStateChip state={a.state} />
         <span className="font-mono text-[12px] text-muted-foreground">
           {a.model ? a.model.replace('::', ' · ') : `${a.provider ? `${a.provider} · ` : ''}默认模型`}
@@ -142,6 +175,7 @@ function Node({ a, byId, depth, seen, reload }: { a: OrgAgent; byId: Map<string,
           a={a}
           all={[...byId.values()]}
           below={below}
+          orgs={orgs}
           onDone={() => {
             setEditing(false)
             reload()
@@ -151,7 +185,7 @@ function Node({ a, byId, depth, seen, reload }: { a: OrgAgent; byId: Map<string,
       {kids.length > 0 && (
         <ul className="ml-5 flex flex-col gap-1.5 border-l border-border pl-4">
           {kids.map((k) => (
-            <Node key={k.id} a={k} byId={byId} depth={depth + 1} seen={next} reload={reload} />
+            <Node key={k.id} a={k} byId={byId} depth={depth + 1} seen={next} reload={reload} orgs={orgs} />
           ))}
         </ul>
       )}
@@ -159,46 +193,141 @@ function Node({ a, byId, depth, seen, reload }: { a: OrgAgent; byId: Map<string,
   )
 }
 
-/** #/org: my agents as a reporting tree (a bot over its helpers), with model, runs and tokens today (v0.9.0). */
+function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
+  const [editing, setEditing] = useState(false)
+  const [name, setName] = useState(o.name)
+  const [goal, setGoal] = useState(o.goal)
+  const run = async (f: () => Promise<unknown>, ok: string) => {
+    try {
+      await f()
+      notify(ok)
+      onChange()
+    } catch (e) {
+      fail(e)
+    }
+  }
+  if (!editing)
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body">
+          <Switch checked={o.strict} onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { strict: on }), on ? '已打开汇报关系限制' : '已关闭汇报关系限制')} aria-label={`${o.name} 的汇报关系限制`} />
+          按汇报关系限制 @
+        </label>
+        <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)}>
+          <Pencil />
+          改名字和目标
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 text-muted-foreground hover:text-destructive"
+          onClick={() => confirm(`删除组织「${o.name}」？里面的 agent 和上下级都保留，只是不再属于这个组织。`) && run(() => api('DELETE', `/orgs/${o.id}`), '已删除组织')}
+        >
+          <Trash2 />
+          删除
+        </Button>
+      </div>
+    )
+  return (
+    <div className="flex flex-col gap-2 rounded-control border border-border bg-background p-2.5 animate-fade-in">
+      <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} aria-label="组织名" className="h-8 bg-card" />
+      <Textarea rows={2} maxLength={1000} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="组织的目标，会写进里面每个 agent 的提示词" aria-label="组织目标" className="bg-card text-[13px]" />
+      <div className="flex gap-1.5">
+        <Button size="sm" onClick={() => run(() => api('PATCH', `/orgs/${o.id}`, { name, goal }), '已保存').then(() => setEditing(false))}>
+          保存
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
+          取消
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/** #/org: named organisations (v0.9.3), each a reporting tree, with model, runs and tokens today per agent. */
 export function Org() {
   const [list, setList] = useState<OrgAgent[] | null>(null)
-  const load = () => api<{ agents: OrgAgent[] }>('GET', '/agents/overview').then((r) => setList(r.agents ?? []), fail)
+  const [orgs, setOrgs] = useState<OrgUnit[]>([])
+  const [newName, setNewName] = useState('')
+  const load = () =>
+    Promise.all([
+      api<{ agents: OrgAgent[] }>('GET', '/agents/overview').then((r) => setList(r.agents ?? [])),
+      api<{ orgs: OrgUnit[] }>('GET', '/orgs').then((r) => setOrgs(r.orgs ?? [])),
+    ]).catch(fail)
   useEffect(() => {
     load()
     const t = setInterval(load, 60000)
     return () => clearInterval(t)
   }, [])
-  const { roots, byId, alone } = useMemo(() => {
-    const byId = new Map((list ?? []).map((a) => [a.id, a]))
+  const byId = useMemo(() => new Map((list ?? []).map((a) => [a.id, a])), [list])
+  // Heads: agents nobody has as a helper. A head's organisation is its tree's.
+  const heads = useMemo(() => {
     const isHelper = new Set((list ?? []).flatMap((a) => a.helperIds))
-    const tops = (list ?? []).filter((a) => !isHelper.has(a.id))
-    return { byId, roots: tops.filter((a) => a.helperIds.length > 0), alone: tops.filter((a) => a.helperIds.length === 0) }
+    return (list ?? []).filter((a) => !isHelper.has(a.id))
   }, [list])
-  const total = (list ?? []).reduce((n, a) => n + a.tokensToday, 0)
+  const tokensOf = (ids: Set<string>) => (list ?? []).filter((a) => ids.has(a.id)).reduce((n, a) => n + a.tokensToday, 0)
+  const create = async () => {
+    try {
+      await api('POST', '/orgs', { name: newName.trim() })
+      setNewName('')
+      notify('已新建组织，给它的负责人点铅笔选这个组织')
+      load()
+    } catch (e) {
+      fail(e)
+    }
+  }
+  const tree = (as: OrgAgent[]) => (
+    <ul className="flex flex-col gap-3">
+      {as.map((a) => (
+        <Node key={a.id} a={a} byId={byId} depth={a.helperIds.length ? 0 : 1} seen={new Set()} reload={load} orgs={orgs} />
+      ))}
+    </ul>
+  )
+  const loose = heads.filter((a) => !a.orgId || !orgs.some((o) => o.id === a.orgId))
   return (
     <Page title="组织架构" back="#/">
       {list && list.length === 0 && <Empty icon={<Network />} title="还没有 agent" />}
-      {roots.length > 0 && (
-        <Section
-          title="上下级"
-          description={`点铅笔给 agent 选上级、填职位和职责。agent 每次运行都会知道自己的职责、该向谁汇报、能派活给谁。今天全部 agent 一共用了 ${num(total)} token。`}
+      {orgs.map((o) => {
+        const ids = new Set(o.agentIds ?? [])
+        const top = heads.filter((a) => a.orgId === o.id)
+        return (
+          <Section
+            key={o.id}
+            title={
+              <span>
+                {o.name}
+                <span className="ml-2 text-[12px] font-normal text-muted-foreground">
+                  {ids.size} 个 agent · 今天 {num(tokensOf(ids))} token
+                </span>
+              </span>
+            }
+            description={o.goal || '还没写目标。目标会写进这个组织里每个 agent 的提示词。'}
+          >
+            <OrgHeader o={o} onChange={load} />
+            <div className="mt-2">{top.length ? tree(top) : <p className="text-[12.5px] text-muted-foreground">还没有 agent。给负责人点铅笔，选这个组织，它和它下面的 agent 会一起进来。</p>}</div>
+          </Section>
+        )
+      })}
+      {loose.length > 0 && (
+        <Section title="不属于任何组织" description="点铅笔给 agent 选上级、职位和职责；没有上级的可以选一个组织。agent 每次运行都会知道自己的职责、该向谁汇报、能派活给谁。">
+          {tree(loose)}
+        </Section>
+      )}
+      <Section title="新建组织" description="比如「pichat 开发」「stock 项目」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。">
+        <form
+          className="flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (newName.trim()) create()
+          }}
         >
-          <ul className="flex flex-col gap-3">
-            {roots.map((a) => (
-              <Node key={a.id} a={a} byId={byId} depth={0} seen={new Set()} reload={load} />
-            ))}
-          </ul>
-        </Section>
-      )}
-      {alone.length > 0 && (
-        <Section title="还没放进组织的 agent" description="点铅笔给它选一个上级。">
-          <ul className="flex flex-col gap-1.5">
-            {alone.map((a) => (
-              <Node key={a.id} a={a} byId={byId} depth={1} seen={new Set()} reload={load} />
-            ))}
-          </ul>
-        </Section>
-      )}
+          <Input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={30} placeholder="组织名" aria-label="新组织名" className="h-8 w-56 bg-background" />
+          <Button type="submit" size="sm" variant="outline" className="h-8" disabled={!newName.trim()}>
+            <Plus />
+            新建
+          </Button>
+        </form>
+      </Section>
     </Page>
   )
 }

@@ -60,7 +60,7 @@ func (p wakePolicy) held(authorID, authorKind string, at int64) bool {
 // heldMentions: per group, how many of the agent's unread mentions and replies are held.
 func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	p := s.wakePolicy(agent)
-	if p.batch == 0 && p.chain == nil {
+	if p.batch == 0 && p.chain == nil && s.orgOf(agent) == "" {
 		return nil, nil
 	}
 	rows, err := s.db.R.Query(`SELECT t.group_id,t.reason,COALESCE(x.author_id,''),COALESCE(a.kind,''),x.created_at FROM mentions t
@@ -78,7 +78,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 		if err := rows.Scan(&gid, &reason, &author, &kind, &at); err != nil {
 			return nil, err
 		}
-		if !p.held(author, kind, at) {
+		if !p.held(author, kind, at) && !(kind == "agent" && s.orgBlocks(author, agent) != "") {
 			continue
 		}
 		c := out[gid]
@@ -208,6 +208,7 @@ func (s *Server) putOrg(c *ctx) (any, error) {
 		BossID *string `json:"bossId"`
 		Title  *string `json:"title"`
 		Duty   *string `json:"duty"`
+		OrgID  *string `json:"orgId"` // v0.9.3: "" = none; ignored when it has a boss (it joins the boss's)
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -275,6 +276,23 @@ func (s *Server) putOrg(c *ctx) (any, error) {
 			}
 		}
 	}
+	// v0.9.3: an agent with a boss is in its boss's organisation; a head picks its own.
+	if b := s.bossOf(id); b != "" {
+		if err := s.setAgentOrg(id, s.orgOf(b)); err != nil {
+			return nil, err
+		}
+	} else if req.OrgID != nil {
+		org := strings.TrimSpace(*req.OrgID)
+		if org != "" {
+			var owner string
+			if s.db.R.QueryRow(`SELECT owner_id FROM orgs WHERE id=?`, org).Scan(&owner) != nil || owner != c.a.ID {
+				return nil, badRequest("没有这个组织")
+			}
+		}
+		if err := s.setAgentOrg(id, org); err != nil {
+			return nil, err
+		}
+	}
 	a, err := s.agentJSON(id)
 	return obj{"agent": a}, err
 }
@@ -283,6 +301,10 @@ func (s *Server) putOrg(c *ctx) (any, error) {
 func (s *Server) orgFor(id string) obj {
 	title, duty := s.orgInfo(id)
 	o := obj{"title": title, "duty": duty, "boss": nil, "reports": []obj{}}
+	if org := s.orgOf(id); org != "" {
+		name, goal, strict := s.orgBrief(org)
+		o["org"] = obj{"name": name, "goal": goal, "strict": strict}
+	}
 	person := func(x string) obj {
 		var name string
 		s.db.R.QueryRow(`SELECT display_name FROM principals WHERE id=?`, x).Scan(&name)

@@ -92,6 +92,14 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 			skip("wake_from")
 			continue
 		}
+		// v0.9.3: reporting lines of a strict organisation.
+		if author.isAgent() {
+			if why := s.orgBlocks(author.ID, t.id); why != "" {
+				skip("org")
+				s.orgBlockNotice(gid, author.ID, t.id, why)
+				continue
+			}
+		}
 		woken = append(woken, t.id)
 		w.scheduleIn(t.id, gid, t.reason, seq, hop, commander, pol.delayFor(author, w.s.WakeDelay))
 		s.terminalOfflineNotice(gid, t.id, m.nick)

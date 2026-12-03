@@ -204,6 +204,7 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	out["wakeBatchMin"], out["wakeFrom"] = s.wakeRules(id)
 	out["orgTitle"], out["orgDuty"] = s.orgInfo(id)
 	out["bossId"] = s.bossOf(id)
+	out["orgId"] = s.orgOf(id)
 	return out, nil
 }
 
