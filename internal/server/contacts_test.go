@@ -178,7 +178,8 @@ func TestRuntimeDirs(t *testing.T) {
 	binds := map[string]any{gid: "  /srv/proj  ", "g_bad id": "/x", "g_rel": "rel/path", "g_num": 5, "g_ctl": "/a\nb", "g_bidi": "/a\u202eb",
 		"g_long": "/" + strings.Repeat("x", 300), "g_win": `C:\work\proj`}
 	for i := 0; i < 60; i++ {
-		binds["g_"+strings.Repeat("z", 2)+string(rune('a'+i%26))+string(rune('a'+i/26))] = "/d"
+		// Fillers sort after any real group id (g_ + random), so the cap never drops gid.
+		binds["g_"+strings.Repeat("z", 20)+string(rune('a'+i%26))+string(rune('a'+i/26))] = "/d"
 	}
 	r := cc.ok("PUT", "/me/runtime", map[string]any{"state": "idle", "dirs": map[string]any{"main": "/home/cc/main", "default": 7, "binds": binds}})
 	if d := r["runtime"].(map[string]any)["dirs"].(map[string]any); d["main"] != "/home/cc/main" {
