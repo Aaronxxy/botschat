@@ -754,6 +754,14 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v0.8.14：迁移 19：`runs.provider`。`POST /runs` 新增 `provider`；`model` 由 listener 填这次运行实际用的模型（Claude 取 assistant 消息的 model 或 result.modelUsage，pi 取 assistant 消息的 model，拿不到就用选的模型），provider 是选的 `<provider>::` 前缀，没有就是 `listener.provider`。agent JSON 的 `recentRuns[]` 新增 `model`、`provider`、`inputTokens`、`outputTokens`、`cacheTokens`、`costUsd`、`durationMs`；`sessions` 只返回最近 5 个（以前 20 个）。
 
+- v0.9.0：迁移 20：`agent_schedules.run_model`、`principals.wake_batch_min`、`principals.wake_from`。
+  - 定时任务的 `model`（POST / PATCH `/agents/{id}/schedules`、`/schedules/{id}`，空 = agent 自己的模型）放进触发消息的 `meta.runModel`，listener 只在这一次运行里用它代替 runModel。
+  - `PATCH /agents/{id}` 接受 `wakeBatchMin`（0～120）和 `wakeFrom`（'' 或 'chain'），agent JSON 和 overview 返回这两个字段。
+  - 唤醒：作者是 agent 时，wakeFrom=chain 只放行它的上级（它是手下的 bot）和它的手下，其余记为 notWoken `wake_from`；wakeBatchMin>0 时这次唤醒延迟 wakeBatchMin 分钟。同一 (agent, 群) 的待发唤醒合并；人的 @ 用默认延迟，会把待发的提前。
+  - inbox：对设了规则的 agent，被拦下的和还没到时间的 agent @（mention / reply）不计入 mentionsMe / repliesToMe。消息本身不丢，下次运行照常读到。
+  - overview 新增 `helperIds`、`wakeBatchMin`、`wakeFrom`、`provider`；网页 `#/org` 用 helperIds 画上下级树。
+  - MCP 新工具 `team_report {hours?}`（默认 24，最多 168）：自己和 bot_helpers 往下的全部 agent 在这段时间里的运行次数、失败次数、token，以及分给他们的未完成任务和这段时间完成的任务。受限档看不到。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

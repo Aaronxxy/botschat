@@ -27,6 +27,12 @@ func (s *Server) inboxGroups(a *actor) ([]obj, error) {
 		return nil, err
 	}
 	defer rows.Close()
+	var held map[string][2]int64
+	if a.isAgent() {
+		if held, err = s.heldMentions(a.ID); err != nil {
+			return nil, err
+		}
+	}
 	out := []obj{}
 	for rows.Next() {
 		var id, kind, name string
@@ -39,6 +45,9 @@ func (s *Server) inboxGroups(a *actor) ([]obj, error) {
 		}
 		if !a.isAgent() {
 			cmd = 0
+		}
+		if h, ok := held[id]; ok {
+			ment, rep = max(0, ment-h[0]), max(0, rep-h[1])
 		}
 		out = append(out, obj{"id": id, "name": name, "kind": kind, "unread": unread, "mentionsMe": ment, "repliesToMe": rep, "fromCommander": cmd, "lastSeq": lastSeq})
 	}

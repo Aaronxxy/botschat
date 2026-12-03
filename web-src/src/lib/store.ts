@@ -16,6 +16,7 @@ export type Route =
   | { name: 'tasks' }
   | { name: 'decisions' }
   | { name: 'usage' }
+  | { name: 'org' }
 
 export interface ChatState {
   msgs: Message[]

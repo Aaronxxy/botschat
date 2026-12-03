@@ -21,6 +21,7 @@ type pendingWake struct {
 	reason           string
 	seq, hop         int64
 	commander        bool
+	due              time.Time
 	timer            *time.Timer
 }
 
@@ -85,8 +86,14 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 			skip("sender_limit")
 			continue
 		}
+		// v0.9.0: the agent's own wake rules. Held @s stay in its inbox and are seen on its next run.
+		pol := s.wakePolicy(t.id)
+		if author.isAgent() && !pol.allows(author.ID) {
+			skip("wake_from")
+			continue
+		}
 		woken = append(woken, t.id)
-		w.schedule(t.id, gid, t.reason, seq, hop, commander)
+		w.scheduleIn(t.id, gid, t.reason, seq, hop, commander, pol.delayFor(author, w.s.WakeDelay))
 		s.terminalOfflineNotice(gid, t.id, m.nick)
 	}
 	return woken, notWoken
@@ -103,12 +110,19 @@ func (w *waker) stop() {
 }
 
 func (w *waker) schedule(agentID, gid, reason string, seq, hop int64, commander bool) {
+	w.scheduleIn(agentID, gid, reason, seq, hop, commander, w.s.WakeDelay)
+}
+
+// scheduleIn coalesces into one wake per (agent, group) that fires after delay. A later wake with a
+// shorter delay (a person, while agents' deliveries are being batched) brings the firing forward.
+func (w *waker) scheduleIn(agentID, gid, reason string, seq, hop int64, commander bool, delay time.Duration) {
 	key := agentID + "|" + gid
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.stopped {
 		return
 	}
+	due := time.Now().Add(delay)
 	if p := w.pending[key]; p != nil {
 		p.hop = max(p.hop, hop)
 		p.seq = max(p.seq, seq)
@@ -116,11 +130,15 @@ func (w *waker) schedule(agentID, gid, reason string, seq, hop int64, commander 
 		if reason == "mention" || p.reason == "" {
 			p.reason = reason
 		}
+		if due.Before(p.due) && p.timer.Stop() {
+			p.due = due
+			p.timer.Reset(delay)
+		}
 		return
 	}
-	p := &pendingWake{agentID: agentID, groupID: gid, reason: reason, seq: seq, hop: hop, commander: commander}
+	p := &pendingWake{agentID: agentID, groupID: gid, reason: reason, seq: seq, hop: hop, commander: commander, due: due}
 	w.pending[key] = p
-	p.timer = time.AfterFunc(w.s.WakeDelay, func() {
+	p.timer = time.AfterFunc(delay, func() {
 		w.mu.Lock()
 		delete(w.pending, key)
 		w.mu.Unlock()

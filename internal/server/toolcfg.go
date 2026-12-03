@@ -17,9 +17,10 @@ import (
 
 // builtinTools are the server's own MCP tools, in tools/list order (all read-only except
 // task_add / task_update, which only write pichat's own task records).
-var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message"}
+var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message", "team_report"}
 
 var builtinDesc = map[string]string{
+	"team_report":     "汇总自己和下属 agent 一段时间内的运行、token 和任务（写日报用）",
 	"view_attachment": "查看群消息里的附件（图片、文本文件等）",
 	"web_fetch":       "读取公开网页的正文",
 	"web_search":      "用配置的搜索服务搜索网页",

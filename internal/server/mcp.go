@@ -59,7 +59,7 @@ func (s *Server) builtinFor(a *actor, name string) bool {
 
 // taskWriteTool: tools restricted runs (a non-commander's @) never see.
 var taskWriteTool = map[string]bool{"task_add": true, "task_update": true, "wake_me": true, "ask_decision": true,
-	"memory_write": true, "memory_list": true, "memory_forget": true, "delegate": true, "send_message": true}
+	"memory_write": true, "memory_list": true, "memory_forget": true, "delegate": true, "send_message": true, "team_report": true}
 
 // mcpTools lists the tools a caller sees: enabled built-ins, then external tools when allowed.
 func (s *Server) mcpTools(a *actor) []obj {
@@ -185,6 +185,12 @@ func (s *Server) builtinToolDefs() []obj {
 				"replyTo": obj{"type": "integer", "description": "回复那个群里的哪条消息"}},
 				"required": []string{"groupId", "text"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
+		{"name": "team_report", "title": "团队报告",
+			"description": "汇总你和你下面所有 agent（你的手下、手下的手下）最近一段时间的运行次数、token 和任务（完成、在做、卡住、待办），写日报、复盘、定计划时用，不用去翻群聊。hours 默认 24。",
+			"inputSchema": obj{"type": "object", "properties": obj{
+				"hours": obj{"type": "integer", "minimum": 1, "maximum": 168, "description": "看最近几小时，默认 24"}},
+				"additionalProperties": false},
+			"annotations": ro},
 	}
 }
 
@@ -385,6 +391,7 @@ type toolArgs struct {
 	Content  string  `json:"content"`
 	MemoryID string  `json:"memoryId"`
 	Helper   string  `json:"helper"`
+	Hours    flexInt `json:"hours"` // team_report
 	Task     string  `json:"task"`
 	Text     string  `json:"text"`
 	ReplyTo  flexInt `json:"replyTo"`
@@ -415,6 +422,8 @@ func (s *Server) runTool(ctx context.Context, a *actor, name string, args toolAr
 		return s.toolDelegate(a, args)
 	case "send_message":
 		return s.toolSendMessage(a, args)
+	case "team_report":
+		return s.toolTeamReport(a, args)
 	case "view_attachment":
 		if !s.rl.allow("tool:view:"+a.ID, viewsPerHour, time.Hour) {
 			return toolErr(fmt.Sprintf("看附件太频繁了：每个 agent 每小时最多 %d 次，稍后再试", viewsPerHour))

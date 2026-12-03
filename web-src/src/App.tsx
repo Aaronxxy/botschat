@@ -22,6 +22,7 @@ const Admin = lazy(() => import('@/pages/Admin').then((m) => ({ default: m.Admin
 const Agents = lazy(() => import('@/pages/Agents').then((m) => ({ default: m.Agents })))
 const Tasks = lazy(() => import('@/pages/Tasks').then((m) => ({ default: m.Tasks })))
 const Usage = lazy(() => import('@/pages/Usage').then((m) => ({ default: m.Usage })))
+const Org = lazy(() => import('@/pages/Org').then((m) => ({ default: m.Org })))
 const Decisions = lazy(() => import('@/pages/Decisions').then((m) => ({ default: m.Decisions })))
 const GroupSettings = lazy(() => import('@/pages/GroupSettings').then((m) => ({ default: m.GroupSettings })))
 
@@ -44,6 +45,8 @@ function Main() {
       return <Decisions />
     case 'usage':
       return <Usage />
+    case 'org':
+      return <Org />
     default:
       return (
         <Empty

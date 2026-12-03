@@ -27,6 +27,7 @@ type scheduleReq struct {
 	At       *string `json:"at"`       // "HH:MM" daily
 	EveryMin *int    `json:"everyMin"` // or every N minutes
 	Enabled  *bool   `json:"enabled"`
+	Model    *string `json:"model"` // v0.9.0: run this firing on another model ("" = the agent's own)
 }
 
 // nextFire: the next time after t for a daily HH:MM or every-N-minutes schedule.
@@ -44,13 +45,13 @@ func (s *Server) nextFire(at string, every int, t time.Time) int64 {
 }
 
 func (s *Server) scheduleJSON(q querier, id string) (obj, error) {
-	var agent, gid, name, prompt string
+	var agent, gid, name, prompt, model string
 	var at sql.NullString
 	var every, last sql.NullInt64
 	var enabled int
 	var next, created int64
-	if err := q.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at FROM agent_schedules WHERE id=?`, id).
-		Scan(&agent, &gid, &name, &prompt, &at, &every, &enabled, &next, &last, &created); err != nil {
+	if err := q.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at,run_model FROM agent_schedules WHERE id=?`, id).
+		Scan(&agent, &gid, &name, &prompt, &at, &every, &enabled, &next, &last, &created, &model); err != nil {
 		return nil, notFoundIf(err)
 	}
 	var gname, gkind string
@@ -59,7 +60,7 @@ func (s *Server) scheduleJSON(q querier, id string) (obj, error) {
 		gname = "私聊"
 	}
 	o := obj{"id": id, "agentId": agent, "groupId": gid, "groupName": gname, "name": name, "prompt": prompt, "at": nil, "everyMin": nil,
-		"enabled": enabled != 0, "nextAt": next, "lastAt": nil, "createdAt": created}
+		"enabled": enabled != 0, "nextAt": next, "lastAt": nil, "createdAt": created, "model": model}
 	if at.Valid {
 		o["at"] = at.String
 	}
@@ -90,6 +91,17 @@ func cleanSchedule(name, prompt string) (string, string, error) {
 		return "", "", badRequest("要做的事 1 到 %d 字", maxSchedulePrompt)
 	}
 	return name, prompt, nil
+}
+
+func checkScheduleModel(m *string) (string, error) {
+	if m == nil {
+		return "", nil
+	}
+	v := strings.TrimSpace(*m)
+	if v != "" && !modelRe.MatchString(v) {
+		return "", badRequest("模型名只能用字母、数字和 . _ : / @ [ ] -，最多 100 个字符")
+	}
+	return v, nil
 }
 
 func checkWhen(at *string, every *int) (string, int, error) {
@@ -174,9 +186,13 @@ func (s *Server) postSchedule(c *ctx) (any, error) {
 	if n >= maxSchedules {
 		return nil, errf(409, "conflict", "每个 agent 最多 %d 个定时任务", maxSchedules)
 	}
+	model, err := checkScheduleModel(r.Model)
+	if err != nil {
+		return nil, err
+	}
 	id := store.NewID("sc_")
-	if _, err := s.db.W.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now()); err != nil {
+	if _, err := s.db.W.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at,run_model) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model); err != nil {
 		return nil, err
 	}
 	o, err := s.scheduleJSON(s.db.R, id)
@@ -245,8 +261,14 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 	if r.Enabled != nil {
 		enabled = *r.Enabled
 	}
-	if _, err := s.db.W.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=? WHERE id=?`,
-		gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), id); err != nil {
+	model := cur["model"].(string)
+	if r.Model != nil {
+		if model, err = checkScheduleModel(r.Model); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := s.db.W.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=?,run_model=? WHERE id=?`,
+		gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, id); err != nil {
 		return nil, err
 	}
 	o, err := s.scheduleJSON(s.db.R, id)
@@ -288,12 +310,12 @@ func (s *Server) fireSchedules() {
 }
 
 func (s *Server) fireSchedule(id string, advance bool) error {
-	var agent, gid, name, prompt string
+	var agent, gid, name, prompt, model string
 	var at sql.NullString
 	var every, lastAt, created sql.NullInt64
 	var skipIdle int
-	if err := s.db.R.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at FROM agent_schedules WHERE id=?`, id).
-		Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created); err != nil {
+	if err := s.db.R.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at,run_model FROM agent_schedules WHERE id=?`, id).
+		Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created, &model); err != nil {
 		return err
 	}
 	// skip_idle (the default memory tidy): nothing happened since the last firing, so nothing to
@@ -331,7 +353,7 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		text := fmt.Sprintf("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
 		var err error
 		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
-		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": name == defaultTidyName}, agent)
+		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": name == defaultTidyName, "runModel": model}, agent)
 		return err
 	})
 	if err != nil {

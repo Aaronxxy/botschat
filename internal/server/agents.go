@@ -201,6 +201,7 @@ func (s *Server) agentJSON(id string) (obj, error) {
 		"scheduleGroups": s.scheduleGroups(id)}
 	cm, ct, cat := s.contextInfo(id)
 	out["contextMax"], out["contextTokens"], out["contextAt"] = cm, ct, cat
+	out["wakeBatchMin"], out["wakeFrom"] = s.wakeRules(id)
 	return out, nil
 }
 
@@ -250,6 +251,8 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 		Model                                  *string `json:"model"`
 		Effort                                 *string `json:"effort"`
 		Soul                                   *string `json:"soul"`
+		WakeBatchMin                           *int    `json:"wakeBatchMin"` // v0.9.0
+		WakeFrom                               *string `json:"wakeFrom"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -304,6 +307,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	}
 	if req.ContextMax != nil {
 		if err := s.setContextMax(id, *req.ContextMax); err != nil {
+			return nil, err
+		}
+	}
+	if req.WakeBatchMin != nil || req.WakeFrom != nil {
+		if err := s.setWakeRules(id, req.WakeBatchMin, req.WakeFrom); err != nil {
 			return nil, err
 		}
 	}

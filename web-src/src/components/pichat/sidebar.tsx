@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { BarChart3, Bot, ChevronDown, ChevronUp, ClipboardCheck, ChevronsUpDown, ListChecks, LogOut, MessagesSquare, Plus, Search, Settings2, Shield, UserRound } from 'lucide-react'
+import { BarChart3, Network, Bot, ChevronDown, ChevronUp, ClipboardCheck, ChevronsUpDown, ListChecks, LogOut, MessagesSquare, Plus, Search, Settings2, Shield, UserRound } from 'lucide-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -124,6 +124,7 @@ export function Sidebar({ className }: { className?: string }) {
             { href: '#/tasks', icon: <ListChecks />, label: '任务', active: route.name === 'tasks' },
             { href: '#/decisions', icon: <ClipboardCheck />, label: '待决定', active: route.name === 'decisions', count: decisionCount },
             { href: '#/agents', icon: <Bot />, label: '我的 agent', active: route.name === 'agents' },
+            { href: '#/org', icon: <Network />, label: '组织架构', active: route.name === 'org' },
             { href: '#/usage', icon: <BarChart3 />, label: '用量', active: route.name === 'usage' },
             ...(me?.isAdmin ? [{ href: '#/admin', icon: <Shield />, label: '管理', active: route.name === 'admin', dot: updateAvailable }] : []),
           ]}

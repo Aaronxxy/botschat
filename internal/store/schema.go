@@ -412,4 +412,13 @@ ALTER TABLE principals ADD COLUMN context_at INTEGER;
 	// model), shown with the model and tokens when a recent run is opened.
 	`
 ALTER TABLE runs ADD COLUMN provider TEXT NOT NULL DEFAULT '';
+`,
+	// 20: v0.9.0 organisation. agent_schedules.run_model: the model a firing runs on (empty = the
+	// agent's own). principals.wake_batch_min: agents' @s and deliveries wait this long and wake the
+	// agent once (0 = at once). principals.wake_from: '' = anyone wakes it, 'chain' = only people,
+	// its bosses (bots it works for) and its helpers; other agents' @s wait for its next run.
+	`
+ALTER TABLE agent_schedules ADD COLUMN run_model TEXT NOT NULL DEFAULT '';
+ALTER TABLE principals ADD COLUMN wake_batch_min INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE principals ADD COLUMN wake_from TEXT NOT NULL DEFAULT '';
 `}

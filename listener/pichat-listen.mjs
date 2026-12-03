@@ -608,8 +608,9 @@ class Listener {
     writeJSON(path.join(this.dir, 'state.json'), this.state);
   }
   // config.json plus the model and effort the owner set on the web page (those win when set).
-  runConfig() {
-    return { ...this.config, model: this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
+  // v0.9.0: a schedule may name the model one firing runs on (model = that override).
+  runConfig(model) {
+    return { ...this.config, model: model || this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
   }
   call(method, p, body, token = this.token) { return api(this.config.server, token, method, p, body); }
   reloadConfig() { this.config = readJSON(path.join(this.dir, 'config.json'), this.config); this.scope = sessionScope(this.config); }
@@ -1189,7 +1190,9 @@ class Listener {
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
-      if (tier === 'restricted' && this.config.agent === 'claude') applyClaudeGateway(env, this.runConfig());
+      const runModel = trigger.kind === 'system' && typeof trigger.meta?.runModel === 'string' ? trigger.meta.runModel : '';
+      if (runModel) this.log(`定时任务指定模型 ${runModel}（只用于这一次运行）`);
+      if (tier === 'restricted' && this.config.agent === 'claude') applyClaudeGateway(env, this.runConfig(runModel));
       for (const k of ['PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
@@ -1220,7 +1223,7 @@ class Listener {
         if (hasMcp) mcp = this.writeMcpFile(runToken, tier);
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart })
-          : await this.runWithSession({ gid, tier, cwd, env, prompt, addDirs: bindDir ? [bindDir] : [], onStart, mcp });
+          : await this.runWithSession({ gid, tier, cwd, env, prompt, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel });
         ranSession = r.session || ranSession;
       } finally {
         clearInterval(beatTimer);
@@ -1243,7 +1246,7 @@ class Listener {
       if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话上下文满了，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
       // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
-      const picked = splitModel(this.runConfig().model);
+      const picked = splitModel(this.runConfig(runModel).model);
       const ran = { model: r.model || picked.model, provider: picked.provider || this.models?.provider || '' };
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, ...ran } : { durationMs: Date.now() - t0, ...ran };
       if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
@@ -1449,7 +1452,7 @@ export default function (pi) {
     for (const n of names) if (/^run-[0-9a-f]+\.(json|mjs)$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
   }
 
-  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp }) {
+  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model }) {
     const isMain = this.scope === 'agent';
     const s = isMain ? this.mainSession() : this.session(gid, tier, cwd);
     const plan = isMain ? await this.forkPlan(s, env) : {};
@@ -1463,7 +1466,7 @@ export default function (pi) {
     let r, contextReset = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
-      const { cmd, args } = agentCommand(this.runConfig(), tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
+      const { cmd, args } = agentCommand(this.runConfig(model), tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
       r = await this.spawnAgent(cmd, args, cwd, env, prompt);
       // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
       // same way every time, so start a fresh one (any agent type) and run the job again; what came

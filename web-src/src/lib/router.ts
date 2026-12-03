@@ -44,6 +44,8 @@ export function parseRoute(hash = location.hash): Route {
       return { name: 'decisions' }
     case 'usage':
       return { name: 'usage' }
+    case 'org':
+      return { name: 'org' }
     default:
       return { name: 'home' }
   }

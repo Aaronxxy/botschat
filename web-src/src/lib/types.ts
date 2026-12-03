@@ -216,6 +216,10 @@ export interface Agent {
   models?: string[]
   /** v0.8.8: context limit in tokens (-1 = none) and the size the listener last reported. */
   contextMax?: number
+  /** v0.9.0: other agents' @s wait this many minutes and wake it once (0 = at once). */
+  wakeBatchMin?: number
+  /** v0.9.0: '' = anyone may wake it, 'chain' = people, the bots it works for and its helpers. */
+  wakeFrom?: '' | 'chain'
   contextTokens?: number
   contextAt?: number | null
   /** Where its schedules may run (v0.8.5): "owner-dm" first, then its groups and workspaces. */

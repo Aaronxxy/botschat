@@ -428,7 +428,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || '未知平台'
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax'>>, msg = '已保存') => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = '已保存') => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -583,6 +583,7 @@ function AgentCard({ a }: { a: Agent }) {
         <ModelEffort a={a} onSave={(body) => patch(body, '已保存，下一次运行生效')} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, '已保存单次运行上限')} />
         <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, '已保存上下文上限')} />
+        <WakeRules a={a} onSave={(body) => patch(body, '已保存唤醒规则')} />
         <Runtime a={a} state={state} />
         <NotesEditor a={a} onSave={(ownerNotes) => patch({ ownerNotes })} />
         <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, '已保存，下一次运行生效')} />
@@ -701,6 +702,45 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
             {EFFORTS.map((e) => (
               <SelectItem key={e.value} value={e.value}>
                 {e.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </Row>
+  )
+}
+
+const BATCHES = [0, 10, 15, 30, 60]
+
+/** v0.9.0: who may wake the agent, and how long other agents' @s and deliveries wait to wake it once. */
+function WakeRules({ a, onSave }: { a: Agent; onSave: (body: Pick<Agent, 'wakeBatchMin' | 'wakeFrom'>) => void }) {
+  const batch = a.wakeBatchMin ?? 0
+  const opts = BATCHES.includes(batch) ? BATCHES : [...BATCHES, batch]
+  return (
+    <Row
+      label="唤醒规则"
+      hint="适合 CEO、主管这类不该被频繁叫醒的 agent。人的 @ 总是立刻叫醒。没叫醒的消息不会丢，下次运行时一起看到。"
+    >
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <Select value={a.wakeFrom || 'any'} onValueChange={(v) => onSave({ wakeFrom: v === 'chain' ? 'chain' : '' })}>
+          <SelectTrigger className="h-8 w-64" aria-label="谁能叫醒它">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="any">谁 @ 都叫醒</SelectItem>
+            <SelectItem value="chain">只有人、上级和手下能叫醒</SelectItem>
+          </SelectContent>
+        </Select>
+        <span className="text-muted-foreground">其他 agent 的 @ 和交付</span>
+        <Select value={String(batch)} onValueChange={(v) => Number(v) !== batch && onSave({ wakeBatchMin: Number(v) })}>
+          <SelectTrigger className="h-8 w-40" aria-label="合并唤醒">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {opts.map((m) => (
+              <SelectItem key={m} value={String(m)}>
+                {m === 0 ? '立刻叫醒' : `攒 ${m} 分钟叫醒一次`}
               </SelectItem>
             ))}
           </SelectContent>

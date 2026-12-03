@@ -110,6 +110,16 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 			"terminalOffline": eff == "attached" && !s.watching(id)}
 		cm, ct, _ := s.contextInfo(id)
 		a["contextMax"], a["contextTokens"] = cm, ct
+		// v0.9.0 org chart: who reports to whom (a bot's helpers) and its wake rules.
+		hids := []string{}
+		for _, h := range s.helpersOf(id) {
+			hids = append(hids, h["id"].(string))
+		}
+		a["helperIds"] = hids
+		a["wakeBatchMin"], a["wakeFrom"] = s.wakeRules(id)
+		if l := s.loadRuntime(id).Listener; l != nil && l.Provider != "" {
+			a["provider"] = l.Provider
+		}
 		if l := s.loadRuntime(id).Listener; l != nil {
 			a["forward"] = l.Forward
 		}

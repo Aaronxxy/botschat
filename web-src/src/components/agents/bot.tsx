@@ -251,9 +251,39 @@ interface Schedule {
   enabled: boolean
   nextAt: number
   lastAt: number | null
+  /** v0.9.0: the model this schedule's firing runs on ('' = the agent's own). */
+  model?: string
 }
 
-const TIDY = {
+const OWN_MODEL = '__own'
+
+interface Preset {
+  name: string
+  at?: string
+  every?: number
+  prompt: string
+  /** Where it runs: '' = the bot's workspace or the owner DM, 'owner-dm' = always the owner DM. */
+  place?: string
+}
+
+// v0.9.0: the CEO's two routines. The report reads the team through team_report, not the chat.
+const PRESETS: Preset[] = [
+  {
+    name: '每日汇报',
+    at: '21:00',
+    place: 'owner-dm',
+    prompt:
+      '给 owner 写今天的日报。先用 team_report 看你和下属今天的运行、token 和任务（不要去翻群聊），再按这个格式回复，每部分最多 5 条：\n1. 今天完成了什么（写结果，不写过程）\n2. 主线进展到哪一步，离目标还差什么\n3. 卡住的事和原因，需要谁做什么\n4. 明天的计划，各条线分给谁\n5. 需要 owner 拍板的事（没有就写「无」）\n最后一行写今天全队用了多少 token。',
+  },
+  {
+    name: '主线检查',
+    every: 120,
+    prompt:
+      '检查主线进度。用 team_report（hours 填 2）看最近 2 小时各条线的任务：有卡住的，用 delegate 或在工作区给对应主管一句明确的指示；方向偏了就纠正；没有需要你决定的事就输出 [SILENT]。不要过问技术细节，细节交给主管验收。',
+  },
+]
+
+const TIDY: Preset = {
   name: '整理记忆',
   at: '02:00',
   prompt:
@@ -265,7 +295,8 @@ function Schedules({ a }: { a: Agent }) {
   // Where it can run: its owner DM, its groups and workspaces (from the server, v0.8.5).
   const places = a.scheduleGroups ?? [{ id: 'owner-dm', name: '和 owner 的私聊', kind: 'dm' as const }]
   const [list, setList] = useState<Schedule[] | null>(null)
-  const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string } | null>(null)
+  const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string; model: string } | null>(null)
+  const models = a.models ?? []
   const load = () => api<{ schedules: Schedule[] }>('GET', `/agents/${a.id}/schedules`).then((r) => setList(r.schedules ?? []), () => setList([]))
   useEffect(() => {
     load()
@@ -281,11 +312,19 @@ function Schedules({ a }: { a: Agent }) {
       return false
     }
   }
-  const startNew = (preset?: typeof TIDY) =>
-    setDraft({ name: preset?.name ?? '', prompt: preset?.prompt ?? '', mode: 'at', at: preset?.at ?? '09:00', every: 60, groupId: a.workspaceId || 'owner-dm' })
+  const startNew = (preset?: Preset) =>
+    setDraft({
+      name: preset?.name ?? '',
+      prompt: preset?.prompt ?? '',
+      mode: preset?.every ? 'every' : 'at',
+      at: preset?.at ?? '09:00',
+      every: preset?.every ?? 60,
+      groupId: preset?.place || a.workspaceId || 'owner-dm',
+      model: '',
+    })
   const save = async () => {
     if (!draft) return
-    const body = { name: draft.name, prompt: draft.prompt, groupId: draft.groupId, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
+    const body = { name: draft.name, prompt: draft.prompt, groupId: draft.groupId, model: draft.model, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
     if (await run(() => api('POST', `/agents/${a.id}/schedules`, body), '已添加定时任务')) setDraft(null)
   }
   const when = (x: Schedule) => (x.at ? `每天 ${x.at}` : `每 ${x.everyMin! >= 60 ? `${x.everyMin! / 60} 小时` : `${x.everyMin} 分钟`}`)
@@ -298,7 +337,7 @@ function Schedules({ a }: { a: Agent }) {
               <div className="flex items-center gap-2">
                 <span className="font-medium text-foreground">{x.name}</span>
                 <span className="text-muted-foreground">
-                  {when(x)} · 在「{x.groupName}」
+                  {when(x)} · 在「{x.groupName}」{x.model ? ` · 用 ${x.model.replace('::', ' · ')}` : ''}
                 </span>
                 <span className="ml-auto flex items-center gap-1">
                   <Button size="icon-sm" variant="ghost" aria-label={`现在运行 ${x.name}`} title="现在运行一次" onClick={() => run(() => api('POST', `/schedules/${x.id}/run`), '已发出，agent 马上会被叫醒')}>
@@ -325,6 +364,11 @@ function Schedules({ a }: { a: Agent }) {
             <Plus />
             添加定时任务
           </Button>
+          {PRESETS.filter((p) => !list?.some((x) => x.name === p.name)).map((p) => (
+            <Button key={p.name} size="sm" variant="ghost" className="h-7" onClick={() => startNew(p)}>
+              {p.name}
+            </Button>
+          ))}
           {!list?.some((x) => x.name === TIDY.name) && (
             <Button size="sm" variant="ghost" className="h-7" onClick={() => startNew(TIDY)}>
               每晚整理记忆
@@ -382,6 +426,27 @@ function Schedules({ a }: { a: Agent }) {
               </SelectContent>
             </Select>
           </div>
+          {models.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-[13px]">
+              <span className="text-muted-foreground">用</span>
+              <Select value={draft.model || OWN_MODEL} onValueChange={(v) => setDraft({ ...draft, model: v === OWN_MODEL ? '' : v })}>
+                <SelectTrigger className="h-8 w-72 font-mono text-[12.5px]" aria-label="这个定时任务用的模型">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-80">
+                  <SelectItem value={OWN_MODEL} className="font-sans">
+                    agent 自己的模型
+                  </SelectItem>
+                  {models.map((m) => (
+                    <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
+                      {m.replace('::', ' · ')}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <span className="text-[11.5px] text-muted-foreground">只用于这个定时任务，比如平时用便宜的模型，早上定计划时用 opus。</span>
+            </div>
+          )}
           <p className="text-[11.5px] text-muted-foreground">任务消息和它的回复都会出现在选的地方。只在工作区干活、不在群里的手下，选「和 owner 的私聊」。整理记忆这类后台活也建议放在私聊或工作区。</p>
           <div className="flex gap-1.5">
             <Button size="sm" onClick={save} disabled={!draft.name.trim() || !draft.prompt.trim() || !draft.groupId}>
