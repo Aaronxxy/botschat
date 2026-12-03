@@ -44,6 +44,8 @@ export interface OrgUnit {
   strict: boolean
   /** v0.9.5: a high-risk task needs the owner's approval before an agent closes it. */
   highOwner?: boolean
+  /** v0.9.8: rounds two peers may wake each other (0 = no limit). */
+  peerLimit?: number
   agentIds: string[]
 }
 
@@ -256,6 +258,24 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
             aria-label={`${o.name} 的高风险任务要我批准`}
           />
           高风险任务要我批准
+        </label>
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title="同一个上级下面的同事之间，从上次有人说话起最多互相叫醒几次；上下级之间不限">
+          同级来回
+          <Select
+            value={String(o.peerLimit ?? 6)}
+            onValueChange={(v) => run(() => api('PATCH', `/orgs/${o.id}`, { peerLimit: Number(v) }), v === '0' ? '同级来回不限次数' : `同级来回最多 ${v} 次`)}
+          >
+            <SelectTrigger className="h-7 w-24" aria-label={`${o.name} 的同级来回次数`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {[...new Set([3, 6, 10, 20, 0, o.peerLimit ?? 6])].map((n) => (
+                <SelectItem key={n} value={String(n)}>
+                  {n === 0 ? '不限' : `${n} 次`}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </label>
         <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)}>
           <Pencil />
