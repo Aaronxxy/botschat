@@ -1304,6 +1304,7 @@ class Listener {
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, ...ran } : { durationMs: Date.now() - t0, ...ran };
       if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
       if (r.context > 0) usage.contextTokens = r.context;
+      if (r.promptInfo) Object.assign(usage, r.promptInfo);
       // v0.8.8: start the next run in a fresh session when this one has outgrown the owner's limit,
       // or after the nightly memory tidy (which wrote a handoff memory first). Only after a finished
       // run, never in the middle of one.
@@ -1585,6 +1586,7 @@ export default function (pi) {
       this.state.promptSeen = !r.ok ? null : usedLean ? { session: s.id, n: (ps?.n || 0) + 1, seen: prompt.leanSeen } : { session: s.id, n: 1, seen: prompt.fullSeen };
       if (usedLean) this.log(`本次只发了有变化的提示词（${prompt.lean.length} 字，全量 ${prompt.full.length} 字）`);
     }
+    if (typeof prompt !== 'string') r.promptInfo = { promptMode: usedLean ? 'lean' : 'full', promptChars: (usedLean ? prompt.lean : prompt.full).length };
     if (isMain && this.config.agent !== 'codex') {
       // Where this run left the conversation: claude reports it, pi's is the end of its file.
       const h = this.config.agent === 'claude' ? await claudeLeaf(env, s.id, r.leaves) : await sessionHead(env, 'pi', s.id);

@@ -500,6 +500,9 @@ type decisionReq struct {
 	To       string   `json:"to"` // person to decide: nick or id; default the agent's owner
 	Refs     []int64  `json:"refs"`
 	TaskID   string   `json:"taskId"` // v0.9.5: the task this decision approves
+	// Changes (v0.9.6): settings of the owner's agents this decision proposes; applied when the
+	// owner picks the first option (批准).
+	Changes []settingChange `json:"changes"`
 }
 
 func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
@@ -544,6 +547,19 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	if in == 0 {
 		return nil, badRequest("要做决定的人不在这个群里")
 	}
+	changesJSON, err := s.checkChanges(a, r.Changes)
+	if err != nil {
+		return nil, err
+	}
+	if changesJSON != "" {
+		// The owner approves or not: these two options, the owner asked.
+		opts, to = []string{"批准，全部生效", "不批准"}, a.OwnerID
+		var in int
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, to).Scan(&in)
+		if in == 0 {
+			return nil, badRequest("owner 不在这个群里，改设置的提议要发在 owner 能看到的群（比如和 owner 的私聊）")
+		}
+	}
 	taskID := strings.TrimSpace(r.TaskID)
 	if taskID != "" {
 		var n int
@@ -571,6 +587,12 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	if len(refs) > 0 {
 		b.WriteString("\n相关消息：" + strings.Join(refs, " "))
 	}
+	if changesJSON != "" {
+		b.WriteString("\n要改的设置（在网页的待决定里能看到完整内容）：")
+		for _, c := range r.Changes {
+			fmt.Fprintf(&b, "\n- %s：%s", s.principalName(s.db.R, gid, c.AgentID), strings.Join(c.fields(), "、"))
+		}
+	}
 	b.WriteString("\n（在网页上点选项回复，或直接回复这条消息）")
 	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true})
 	if err != nil {
@@ -579,8 +601,8 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	seq := res["message"].(obj)["seq"].(int64)
 	id := store.NewID("d_")
 	optJSON, _ := json.Marshal(opts)
-	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id) VALUES(?,?,?,?,?,?,?,?,?)`,
-		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID)); err != nil {
+	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON)); err != nil {
 		return nil, err
 	}
 	s.emitDecision(gid, id)
@@ -600,7 +622,7 @@ func (s *Server) postDecision(c *ctx) (any, error) {
 }
 
 const decisionSelect = `SELECT d.id,d.group_id,g.name,g.kind,d.seq,d.agent_id,COALESCE(ma.nick,pa.display_name,''),d.ask_to,COALESCE(mt.nick,pt.display_name,''),
-	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at
+	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,'')
 	FROM decisions d JOIN groups g ON g.id=d.group_id
 	LEFT JOIN principals pa ON pa.id=d.agent_id LEFT JOIN members ma ON ma.group_id=d.group_id AND ma.principal_id=d.agent_id
 	LEFT JOIN principals pt ON pt.id=d.ask_to LEFT JOIN members mt ON mt.group_id=d.group_id AND mt.principal_id=d.ask_to`
@@ -612,10 +634,10 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
-		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by string
+		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes string
 		var seq, created int64
 		var aseq, answered sql.NullInt64
-		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered); err != nil {
+		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes); err != nil {
 			return nil, err
 		}
 		var ol []string
@@ -625,7 +647,13 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 		}
 		d := obj{"id": id, "groupId": gid, "groupName": gname, "seq": seq, "agent": obj{"id": agent, "name": agentName},
 			"askTo": obj{"id": to, "name": toName}, "question": q, "options": ol, "status": st, "answer": nil, "answeredBy": nil,
-			"answerSeq": nil, "createdAt": created, "answeredAt": nil}
+			"answerSeq": nil, "createdAt": created, "answeredAt": nil, "changes": nil}
+		if changes != "" {
+			var cs []settingChange
+			if json.Unmarshal([]byte(changes), &cs) == nil {
+				d["changes"] = cs
+			}
+		}
 		if st == "answered" {
 			d["answer"], d["answeredBy"] = ans, by
 			if aseq.Valid {
@@ -744,6 +772,18 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 	if ans == "" || utf8.RuneCountInString(ans) > 2000 {
 		return nil, badRequest("回复 1 到 2000 字")
 	}
+	approve := r.Option != nil && *r.Option == 0
+	if cs, ok := d["changes"].([]settingChange); ok && len(cs) > 0 && approve {
+		for _, ch := range cs {
+			if err := s.ownAgent(s.db.R, c.a, ch.AgentID); err != nil {
+				return nil, errf(403, "forbidden", "只有这些 agent 的 owner 能批准改它们的设置")
+			}
+		}
+		if err := s.applyChanges(cs); err != nil {
+			return nil, err
+		}
+		ans += fmt.Sprintf("（已改好 %d 个 agent 的设置）", len(cs))
+	}
 	res, err := s.db.W.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=? WHERE id=? AND status='open'`, ans, c.a.ID, now(), id)
 	if err != nil {
 		return nil, err
@@ -827,7 +867,7 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 	for _, r := range args.Refs {
 		refs = append(refs, int64(r))
 	}
-	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID})
+	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes})
 	if err != nil {
 		return toolErrFrom(err)
 	}

@@ -152,7 +152,15 @@ func (s *Server) builtinToolDefs() []obj {
 				"to":       obj{"type": "string", "description": "谁来决定：群里人类的昵称或 id；默认你的 owner"},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": "相关消息的序号"},
 				"taskId":   obj{"type": "string", "description": "这个决定批准的任务（t_...）。高风险任务要 owner 批准时填它，owner 回复后才能标 done"},
-				"groupId":  obj{"type": "string", "description": "群 id。run token 可不填，默认本群"}},
+				"changes": obj{"type": "array", "maxItems": maxChangedAgents, "description": "提议改 owner 的 agent 的设置（灵魂、长期说明、职位、职责）。填了以后选项固定为「批准 / 不批准」，问的人固定是 owner；owner 点批准后自动生效。只填要改的字段",
+					"items": obj{"type": "object", "properties": obj{
+						"agentId":    obj{"type": "string", "description": "agent 的 id（a_...）"},
+						"soul":       obj{"type": "string", "description": "新的灵魂（说话风格）"},
+						"ownerNotes": obj{"type": "string", "description": "新的长期说明"},
+						"title":      obj{"type": "string", "description": "新的职位"},
+						"duty":       obj{"type": "string", "description": "新的职责"}},
+						"required": []string{"agentId"}, "additionalProperties": false}},
+				"groupId": obj{"type": "string", "description": "群 id。run token 可不填，默认本群"}},
 				"required": []string{"question", "options"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "memory_write", "title": "记下一条长期记忆",
@@ -393,15 +401,16 @@ type toolArgs struct {
 	To        string    `json:"to"`
 	Refs      []flexInt `json:"refs"`
 	// memory_* / delegate / send_message (v0.7.0)
-	Content  string  `json:"content"`
-	MemoryID string  `json:"memoryId"`
-	Helper   string  `json:"helper"`
-	Hours    flexInt `json:"hours"`  // team_report
-	Risk     string  `json:"risk"`   // v0.9.5 task_add / task_update / delegate
-	Review   string  `json:"review"` // task_update: pass | reject
-	Task     string  `json:"task"`
-	Text     string  `json:"text"`
-	ReplyTo  flexInt `json:"replyTo"`
+	Content  string          `json:"content"`
+	MemoryID string          `json:"memoryId"`
+	Helper   string          `json:"helper"`
+	Hours    flexInt         `json:"hours"`   // team_report
+	Risk     string          `json:"risk"`    // v0.9.5 task_add / task_update / delegate
+	Review   string          `json:"review"`  // task_update: pass | reject
+	Changes  []settingChange `json:"changes"` // ask_decision (v0.9.6)
+	Task     string          `json:"task"`
+	Text     string          `json:"text"`
+	ReplyTo  flexInt         `json:"replyTo"`
 }
 
 func (s *Server) runTool(ctx context.Context, a *actor, name string, args toolArgs) obj {

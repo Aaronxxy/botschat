@@ -28,6 +28,7 @@ interface OrgAgent {
   orgDuty?: string
   wakeBatchMin: number
   wakeFrom: string
+  checkup?: { runs: number; silentRuns: number; delegated: number; doneToday: number; openTasks: number; rejectedRounds: number; orgBlocked: number; warnings: string[] }
   runs: { ok: boolean }[]
   tokensToday: number
   working: unknown[]
@@ -129,6 +130,28 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
   )
 }
 
+/** v0.9.6 role check-up: today's numbers, and what looks off. */
+function Checkup({ c, hasReports }: { c: NonNullable<OrgAgent['checkup']>; hasReports: boolean }) {
+  const parts = [
+    hasReports ? `派活 ${c.delegated}` : null,
+    `完成 ${c.doneToday}`,
+    `手上 ${c.openTasks}`,
+    c.rejectedRounds ? `被打回 ${c.rejectedRounds} 轮` : null,
+    c.orgBlocked ? `越级 @ 被拦 ${c.orgBlocked}` : null,
+    c.silentRuns ? `无回复 ${c.silentRuns}/${c.runs}` : null,
+  ].filter(Boolean)
+  return (
+    <div className="flex w-full flex-col gap-0.5 text-[11.5px]">
+      <span className="text-muted-foreground tabular-nums">今天：{parts.join(' · ')}</span>
+      {c.warnings.map((w) => (
+        <span key={w} className="text-warning">
+          ⚠ {w}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 const num = (n: number) => (n >= 1e8 ? `${(n / 1e8).toFixed(1)} 亿` : n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : String(n))
 
 function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<string, OrgAgent>; depth: number; seen: Set<string>; reload: () => void; orgs: OrgUnit[] }) {
@@ -136,6 +159,7 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
   const next = new Set([...seen, a.id])
   const failed = a.runs.filter((r) => !r.ok).length
   const [editing, setEditing] = useState(false)
+  const [showDuty, setShowDuty] = useState(false)
   const below = useMemo(() => {
     const out = new Set<string>()
     const walk = (id: string) => {
@@ -170,7 +194,17 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
             <Pencil />
           </Button>
         </span>
-        {a.orgDuty && !editing && <p className="w-full whitespace-pre-line text-[12px] text-muted-foreground">{a.orgDuty}</p>}
+        {a.orgDuty && !editing && (
+          <button
+            type="button"
+            onClick={() => setShowDuty((v) => !v)}
+            className={cn('w-full text-left text-[12px] text-muted-foreground hover:text-body', showDuty ? 'whitespace-pre-line' : 'truncate')}
+            title={showDuty ? '收起职责' : '展开职责'}
+          >
+            {showDuty ? a.orgDuty : `职责：${a.orgDuty.split('\n')[0]}`}
+          </button>
+        )}
+        {a.checkup && !editing && <Checkup c={a.checkup} hasReports={a.helperIds.length > 0} />}
       </div>
       {editing && (
         <Editor

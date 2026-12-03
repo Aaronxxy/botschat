@@ -787,6 +787,11 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - 来回上限：双方都在组织里的两个 agent，从群里最后一条人的消息起，互相的 @ 和回复超过 6 次时不再唤醒（notWoken `ping_pong`），发系统提示并叫醒其中一方的上级（同一对 30 分钟一次）。
   - 共享 skill：`GET /skills`（owner）、`PUT /skills/{name} {body}`（空 = 恢复默认）、`GET /me/skills`（agent，返回它 owner 的）。内置 self-check、review、independent-check。listener 启动 5 秒后和之后每小时，把它们写成 `<skills 目录>/pichat-<name>/SKILL.md`（Claude：<config>/skills；Codex：<CODEX_HOME>/skills；pi：<agent dir>/skills，存在时），内容没变不写，只动 pichat-* 目录。
 
+- v0.9.6：迁移 24：`decisions.changes`、`runs.prompt_mode`、`runs.prompt_chars`、`agent_events(agent_id, kind, at)`。
+  - 决定：`changes [{agentId, soul?, ownerNotes?, title?, duty?}]`（最多 30 个，只能是提议者 owner 的 agent）。有 changes 时问的人强制为 owner、选项强制为「批准，全部生效 / 不批准」，owner 不在群里返回 400。owner 选第一个选项时（必须拥有每个目标 agent）在一个事务里写入。决定 JSON 新增 `changes`。
+  - `POST /runs` 新增 `promptMode`（full / lean）和 `promptChars`；recentRuns 返回它们。agent JSON 新增 `org`（和 agent 的 /me 一样）和 `memoryCount`。
+  - 组织规则拦下 @ 时记一条 `agent_events(kind=org_blocked)`。overview 每个 agent 新增 `checkup {runs, silentRuns, delegated, doneToday, openTasks, rejectedRounds, orgBlocked, warnings[]}`（今天）。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

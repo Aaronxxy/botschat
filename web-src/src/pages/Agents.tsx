@@ -1339,6 +1339,7 @@ function Runs({ a }: { a: Agent }) {
     details: [
       // v0.8.14: which provider and model the run went to, and how many tokens it used.
       ...(r.model || r.provider ? [{ label: `${r.provider ? `${r.provider} · ` : ''}${r.model || '默认模型'}`, meta: '模型' }] : []),
+      ...(r.promptMode ? [{ label: `${r.promptMode === 'lean' ? '精简（只发有变化的部分）' : '全量'}，${r.promptChars ?? 0} 字`, meta: '提示词' }] : []),
       ...(r.inputTokens || r.outputTokens || r.cacheTokens
         ? [
             {

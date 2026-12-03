@@ -9,6 +9,7 @@ import { fmtTime } from '@/lib/format'
 import { navigate } from '@/lib/router'
 import { fail, notify, useStore } from '@/lib/store'
 import type { Agent } from '@/lib/types'
+import { cn } from '@/lib/utils'
 
 interface Memory {
   id: string
@@ -406,10 +407,56 @@ function Schedules({ a }: { a: Agent }) {
   )
 }
 
+/**
+ * v0.9.6: what this agent's prompt actually carries about its job, in the order it reads them, and
+ * whether its latest run got the full prompt or only what changed. For checking a setting took.
+ */
+function PromptView({ a }: { a: Agent }) {
+  const [open, setOpen] = useState(false)
+  const o = a.org
+  const last = a.recentRuns?.find((r) => r.promptMode)
+  const memCount = a.memoryCount ?? 0
+  const rows: [string, string][] = [
+    ['组织', o?.org ? `${o.org.name}${o.org.goal ? `：${o.org.goal}` : ''}${o.org.strict ? '（按汇报关系限制 @）' : ''}` : ''],
+    ['职位', o?.title ?? ''],
+    ['职责', o?.duty ?? ''],
+    ['上级', o?.boss ? `${o.boss.name}${o.boss.title ? `（${o.boss.title}）` : ''}` : o ? '无，直接向你汇报' : ''],
+    ['直接下属', o?.reports?.length ? o.reports.map((r) => `${r.name}${r.title ? `（${r.title}）` : ''}`).join('、') : ''],
+    ['灵魂', a.soul ?? ''],
+    ['长期说明', a.ownerNotes ?? ''],
+    ['长期记忆', memCount ? `${memCount} 条（最近 50 条会放进提示词）` : ''],
+  ]
+  return (
+    <Block label="它收到的提示词" hint="每次运行时，这些内容会放进它的提示词。在这里确认你改的设定已经生效。">
+      <div className="flex flex-col gap-1 text-[12.5px]">
+        <span className="text-muted-foreground">
+          {last
+            ? `上一次运行发的是${last.promptMode === 'lean' ? '精简版（只发有变化的部分，其余沿用本会话前面的）' : '全量'}，${last.promptChars} 字。`
+            : '还没有记录（listener 更新到 0.9.6 后，下一次运行开始记录）。'}
+        </span>
+        <button type="button" onClick={() => setOpen((v) => !v)} className="w-fit text-brand hover:underline" aria-expanded={open}>
+          {open ? '收起' : '展开看全部内容'}
+        </button>
+        {open && (
+          <dl className="flex flex-col gap-1.5 rounded-control border border-border bg-background p-2.5 animate-fade-in">
+            {rows.map(([k, v]) => (
+              <div key={k} className="flex gap-2">
+                <dt className="w-16 shrink-0 text-muted-foreground">{k}</dt>
+                <dd className={cn('min-w-0 flex-1 whitespace-pre-line', v ? 'text-body' : 'text-muted-foreground')}>{v || '（空）'}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </div>
+    </Block>
+  )
+}
+
 /** v0.7.0: soul, memories and helpers in the agent card. */
 export function BotSettings({ a, onSaveSoul }: { a: Agent; onSaveSoul: (soul: string) => Promise<boolean> }) {
   return (
     <>
+      <PromptView a={a} />
       <SoulEditor a={a} onSave={onSaveSoul} />
       <Memories a={a} />
       <Schedules a={a} />

@@ -149,6 +149,8 @@ export interface Decision {
   answer: string | null
   answeredBy: string | null
   answerSeq: number | null
+  /** v0.9.6: settings this decision proposes for the owner's agents (applied on 批准). */
+  changes?: { agentId: string; soul?: string; ownerNotes?: string; title?: string; duty?: string }[] | null
   createdAt: number
   answeredAt: number | null
 }
@@ -199,7 +201,19 @@ export interface Agent {
     cacheTokens?: number
     costUsd?: number
     durationMs?: number
+    /** v0.9.6: full prompt, or only the parts that changed. */
+    promptMode?: '' | 'full' | 'lean'
+    promptChars?: number
   }[]
+  memoryCount?: number
+  /** v0.9.6: what its prompt says about its place in the organisation. */
+  org?: {
+    title: string
+    duty: string
+    org?: { name: string; goal: string; strict: boolean }
+    boss: { id: string; name: string; title: string } | null
+    reports: { id: string; name: string; title: string }[]
+  }
   runtime?: AgentRuntime | null
   sessions?: { session: string; host?: string | null; startedAt: number }[]
   /** Longest single run before the listener stops it (v0.4.0; default 60). */

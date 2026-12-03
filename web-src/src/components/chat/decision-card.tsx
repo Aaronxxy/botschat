@@ -7,6 +7,34 @@ import { answerDecision, cancelDecision, fail, notify, useStore } from '@/lib/st
 import type { Decision } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
+const FIELD: Record<string, string> = { title: '职位', duty: '职责', soul: '灵魂', ownerNotes: '长期说明' }
+
+/** v0.9.6: what an approval would change, per agent, each field folded until opened. */
+function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
+  const agents = useStore((s) => s.agents) ?? []
+  return (
+    <div className="flex flex-col gap-1 rounded-control border border-border bg-background p-2 text-[12.5px]">
+      <span className="text-muted-foreground">批准后会改这些设置：</span>
+      {changes.map((c) => (
+        <div key={c.agentId} className="flex flex-col gap-0.5">
+          <span className="font-medium text-foreground">{agents.find((a) => a.id === c.agentId)?.displayName ?? c.agentId}</span>
+          {(['title', 'duty', 'soul', 'ownerNotes'] as const)
+            .filter((k) => c[k] !== undefined)
+            .map((k) => (
+              <details key={k} className="pl-2">
+                <summary className="cursor-pointer text-body">
+                  {FIELD[k]}
+                  {c[k] === '' ? '：清空' : ''}
+                </summary>
+                {c[k] && <p className="mt-0.5 whitespace-pre-line text-muted-foreground">{c[k]}</p>}
+              </details>
+            ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /**
  * A decision an agent asked (v0.4.0): option buttons for the person asked (or a group manager),
  * the answer once given. The question text itself is the message above it.
@@ -66,6 +94,7 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
           </Button>
         )}
       </div>
+      {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
           const chosen = d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。'))

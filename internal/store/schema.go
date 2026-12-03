@@ -459,4 +459,18 @@ CREATE TABLE owner_skills (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (owner_id, name)
 ) STRICT;
+`,
+	// 24: v0.9.6. decisions.changes: settings an agent proposes for its owner's agents (applied when
+	// the owner picks 批准). runs.prompt_mode / prompt_chars: whether the run got the full or the
+	// lean prompt and its size. agent_events: things the org page counts (an @ the org rules held).
+	`
+ALTER TABLE decisions ADD COLUMN changes TEXT;
+ALTER TABLE runs ADD COLUMN prompt_mode TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN prompt_chars INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE agent_events (
+  agent_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX ix_agent_events ON agent_events(agent_id, at);
 `}

@@ -169,19 +169,19 @@ func (s *Server) agentJSON(id string) (obj, error) {
 		return nil, err
 	}
 	runs := []obj{}
-	rows, err := s.db.R.Query(`SELECT COALESCE(group_id,''),ok,detail,created_at,COALESCE(model,''),provider,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms
+	rows, err := s.db.R.Query(`SELECT COALESCE(group_id,''),ok,detail,created_at,COALESCE(model,''),provider,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,prompt_mode,prompt_chars
 		FROM runs WHERE agent_id=? ORDER BY id DESC LIMIT 10`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var g, d, model, prov string
+		var g, d, model, prov, pmode string
 		var ok int
-		var at, in, outT, cache, dur int64
+		var at, in, outT, cache, dur, pchars int64
 		var cost float64
-		rows.Scan(&g, &ok, &d, &at, &model, &prov, &in, &outT, &cache, &cost, &dur)
+		rows.Scan(&g, &ok, &d, &at, &model, &prov, &in, &outT, &cache, &cost, &dur, &pmode, &pchars)
 		runs = append(runs, obj{"groupId": g, "ok": ok != 0, "detail": d, "createdAt": at, "model": model, "provider": prov,
-			"inputTokens": in, "outputTokens": outT, "cacheTokens": cache, "costUsd": cost, "durationMs": dur})
+			"inputTokens": in, "outputTokens": outT, "cacheTokens": cache, "costUsd": cost, "durationMs": dur, "promptMode": pmode, "promptChars": pchars})
 	}
 	rows.Close()
 	var ls any
@@ -203,6 +203,10 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	out["contextMax"], out["contextTokens"], out["contextAt"] = cm, ct, cat
 	out["wakeBatchMin"], out["wakeFrom"] = s.wakeRules(id)
 	out["orgTitle"], out["orgDuty"] = s.orgInfo(id)
+	out["org"] = s.orgFor(id) // v0.9.6: what its prompt says about its place
+	var mems int
+	s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_memories WHERE agent_id=?`, id).Scan(&mems)
+	out["memoryCount"] = mems
 	out["bossId"] = s.bossOf(id)
 	out["orgId"] = s.orgOf(id)
 	return out, nil
@@ -568,7 +572,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		CostUSD      float64 `json:"costUsd"`
 		DurationMs   int64   `json:"durationMs"`
 		Model        string  `json:"model"`
-		Provider     string  `json:"provider"` // v0.8.14
+		Provider     string  `json:"provider"`   // v0.8.14
+		PromptMode   string  `json:"promptMode"` // v0.9.6: full | lean
+		PromptChars  int64   `json:"promptChars"`
 		// v0.8.8: how much context the model read on the run's last call (the session's size).
 		ContextTokens int64 `json:"contextTokens"`
 	}
@@ -581,9 +587,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	// Usage is self-reported by the agent's listener: clamp it so a bad report can't wreck the totals.
 	clamp := func(v, hi int64) int64 { return min(max(v, 0), hi) }
 	cost := min(max(req.CostUSD, 0), 1000)
-	_, err := s.db.W.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err := s.db.W.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
-		clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32))
+		clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7))
 	if req.ContextTokens > 0 {
 		s.db.W.Exec(`UPDATE principals SET context_tokens=?, context_at=? WHERE id=?`, min(req.ContextTokens, int64(1e8)), now(), c.a.ID)
 	}

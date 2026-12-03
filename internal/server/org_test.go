@@ -435,3 +435,73 @@ func TestSharedSkills(t *testing.T) {
 		t.Fatalf("reset: %v", r)
 	}
 }
+
+func TestProposedSettings(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	gid := alice.group("g", bob)
+	dev := e.agent(alice, "Dev", gid)
+	ceo := e.agent(alice, "CEO", gid)
+	bobs := e.agent(bob, "BobAgent", gid)
+	soul, duty := "简洁，先说结论", "管方向"
+	body := map[string]any{"question": "改设置", "options": []string{"a", "b"}, "changes": []map[string]any{
+		{"agentId": ceo.id, "soul": soul, "duty": duty}, {"agentId": dev.id, "ownerNotes": ""}}}
+	if r := dev.do("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "x", "options": []string{"a", "b"}, "changes": []map[string]any{{"agentId": bobs.id, "soul": "x"}}}); r.status != 400 {
+		t.Fatalf("someone else's agent: %d", r.status)
+	}
+	d := dev.ok("POST", "/groups/"+gid+"/decisions", body)["decision"].(map[string]any)
+	if d["askTo"].(map[string]any)["id"] != alice.id || d["options"].([]any)[0] != "批准，全部生效" || len(d["changes"].([]any)) != 2 {
+		t.Fatalf("decision: %v", d)
+	}
+	// Nothing changes before the owner approves; bob can't approve.
+	if ceo.ok("GET", "/me", nil)["soul"] != "" {
+		t.Fatal("applied before approval")
+	}
+	if r := bob.do("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0}); r.status == 200 {
+		t.Fatal("bob approved alice's agents")
+	}
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0})
+	me := ceo.ok("GET", "/me", nil)
+	if me["soul"] != soul || me["org"].(map[string]any)["duty"] != duty {
+		t.Fatalf("not applied: %v", me)
+	}
+	// 不批准 changes nothing.
+	d2 := dev.ok("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "再改", "options": []string{"a", "b"}, "changes": []map[string]any{{"agentId": ceo.id, "soul": "别的"}}})["decision"].(map[string]any)
+	alice.ok("POST", "/decisions/"+d2["id"].(string)+"/answer", map[string]any{"option": 1})
+	if ceo.ok("GET", "/me", nil)["soul"] != soul {
+		t.Fatal("rejected change applied")
+	}
+}
+
+func TestCheckup(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	lead := e.agent(alice, "Lead", gid)
+	dev := e.agent(alice, "Dev", gid)
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
+	for i := 0; i < 9; i++ {
+		lead.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "claude full 30s 已回复"})
+	}
+	find := func(id string) map[string]any {
+		for _, x := range alice.ok("GET", "/agents/overview", nil)["agents"].([]any) {
+			if a := x.(map[string]any); a["id"] == id {
+				return a["checkup"].(map[string]any)
+			}
+		}
+		return nil
+	}
+	c := find(lead.id)
+	if c["runs"].(float64) != 9 || c["delegated"].(float64) != 0 || len(c["warnings"].([]any)) != 1 || !strings.Contains(c["warnings"].([]any)[0].(string), "一个活没派") {
+		t.Fatalf("lead checkup: %v", c)
+	}
+	// Handing out work clears that warning.
+	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
+	txt, isErr := botTool(t, e, lead.token, "task_add", map[string]any{"groupId": gid, "title": "写接口", "assignee": "Dev"})
+	if isErr {
+		t.Fatal(txt)
+	}
+	if c = find(lead.id); c["delegated"].(float64) != 1 || len(c["warnings"].([]any)) != 0 {
+		t.Fatalf("after delegating: %v", c)
+	}
+}

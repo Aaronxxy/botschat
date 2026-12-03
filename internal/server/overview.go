@@ -118,6 +118,7 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		a["helperIds"] = hids
 		a["wakeBatchMin"], a["wakeFrom"] = s.wakeRules(id)
 		a["orgTitle"], a["orgDuty"] = s.orgInfo(id)
+		a["checkup"] = s.checkup(id, dayStart)
 		a["bossId"] = s.bossOf(id)
 		a["orgId"] = s.orgOf(id)
 		a["host"] = s.loadRuntime(id).Host
