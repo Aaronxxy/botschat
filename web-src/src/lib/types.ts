@@ -152,7 +152,7 @@ export interface Decision {
   answeredBy: string | null
   answerSeq: number | null
   /** v0.9.6: settings this decision proposes for the owner's agents (applied on 批准). */
-  changes?: { agentId: string; soul?: string; ownerNotes?: string; title?: string; duty?: string }[] | null
+  changes?: { agentId: string; soul?: string; ownerNotes?: string; title?: string; duty?: string; schedules?: { name: string; prompt: string }[] }[] | null
   createdAt: number
   answeredAt: number | null
 }

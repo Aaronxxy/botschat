@@ -644,3 +644,36 @@ func TestContextQuality(t *testing.T) {
 		t.Fatalf("big: %v", big)
 	}
 }
+
+func TestProposedScheduleChange(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	lead := e.agent(alice, "Lead", gid)
+	dev := e.agent(alice, "Dev", gid)
+	alice.ok("POST", "/agents/"+lead.id+"/schedules", map[string]any{"groupId": gid, "name": "主线检查", "prompt": "没事就 [SILENT]", "everyMin": 120})
+	if r := dev.do("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "改", "options": []string{"a", "b"},
+		"changes": []map[string]any{{"agentId": lead.id, "schedules": []map[string]any{{"name": "不存在", "prompt": "x"}}}}}); r.status != 400 {
+		t.Fatalf("unknown schedule: %d", r.status)
+	}
+	d := dev.ok("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "改主线检查", "options": []string{"a", "b"},
+		"changes": []map[string]any{{"agentId": lead.id, "duty": "派活", "schedules": []map[string]any{{"name": "主线检查", "prompt": "看下属：谁空着就派下一件"}}}}})["decision"].(map[string]any)
+	prompt := func() string {
+		for _, x := range alice.ok("GET", "/agents/"+lead.id+"/schedules", nil)["schedules"].([]any) {
+			if s := x.(map[string]any); s["name"] == "主线检查" {
+				return s["prompt"].(string)
+			}
+		}
+		return ""
+	}
+	if prompt() != "没事就 [SILENT]" {
+		t.Fatal("changed before approval")
+	}
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0})
+	if prompt() != "看下属：谁空着就派下一件" {
+		t.Fatalf("not applied: %q", prompt())
+	}
+	if lead.ok("GET", "/me", nil)["org"].(map[string]any)["duty"] != "派活" {
+		t.Fatal("duty not applied")
+	}
+}

@@ -158,7 +158,12 @@ func (s *Server) builtinToolDefs() []obj {
 						"soul":       obj{"type": "string", "description": "新的灵魂（说话风格）"},
 						"ownerNotes": obj{"type": "string", "description": "新的长期说明"},
 						"title":      obj{"type": "string", "description": "新的职位"},
-						"duty":       obj{"type": "string", "description": "新的职责"}},
+						"duty":       obj{"type": "string", "description": "新的职责"},
+						"schedules": obj{"type": "array", "description": "改这个 agent 已有的定时任务的要求（按名字找）",
+							"items": obj{"type": "object", "properties": obj{
+								"name":   obj{"type": "string", "description": "定时任务的名字"},
+								"prompt": obj{"type": "string", "description": "新的要求"}},
+								"required": []string{"name", "prompt"}, "additionalProperties": false}}},
 						"required": []string{"agentId"}, "additionalProperties": false}},
 				"groupId": obj{"type": "string", "description": "群 id。run token 可不填，默认本群"}},
 				"required": []string{"question", "options"}, "additionalProperties": false},

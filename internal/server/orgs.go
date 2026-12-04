@@ -361,6 +361,13 @@ type settingChange struct {
 	OwnerNotes *string `json:"ownerNotes,omitempty"`
 	Title      *string `json:"title,omitempty"`
 	Duty       *string `json:"duty,omitempty"`
+	// Schedules (v1.0.2): new prompts for the agent's existing scheduled tasks, found by name.
+	Schedules []scheduleChange `json:"schedules,omitempty"`
+}
+
+type scheduleChange struct {
+	Name   string `json:"name"`
+	Prompt string `json:"prompt"`
 }
 
 func (c settingChange) fields() []string {
@@ -372,6 +379,9 @@ func (c settingChange) fields() []string {
 		if x.v != nil {
 			f = append(f, x.name)
 		}
+	}
+	for _, sc := range c.Schedules {
+		f = append(f, "定时任务「"+sc.Name+"」")
 	}
 	return f
 }
@@ -407,6 +417,16 @@ func (s *Server) checkChanges(a *actor, cs []settingChange) (string, error) {
 				return "", badRequest("%s 的%s最多 %d 字", s.principalName(s.db.R, "", c.AgentID), l.name, l.max)
 			}
 		}
+		for _, sc := range c.Schedules {
+			var n int
+			s.db.R.QueryRow(`SELECT COUNT(*) FROM agent_schedules WHERE agent_id=? AND name=?`, c.AgentID, sc.Name).Scan(&n)
+			if n != 1 {
+				return "", badRequest("%s 没有叫「%s」的定时任务（或者有重名）", s.principalName(s.db.R, "", c.AgentID), sc.Name)
+			}
+			if p := strings.TrimSpace(sc.Prompt); p == "" || utf8.RuneCountInString(p) > maxSchedulePrompt {
+				return "", badRequest("定时任务「%s」的要求 1 到 %d 字", sc.Name, maxSchedulePrompt)
+			}
+		}
 	}
 	b, _ := json.Marshal(cs)
 	return string(b), nil
@@ -423,6 +443,11 @@ func (s *Server) applyChanges(cs []settingChange) error {
 					continue
 				}
 				if _, err := tx.Exec(`UPDATE principals SET `+x.col+`=? WHERE id=?`, strings.TrimSpace(*x.v), c.AgentID); err != nil {
+					return err
+				}
+			}
+			for _, sc := range c.Schedules {
+				if _, err := tx.Exec(`UPDATE agent_schedules SET prompt=? WHERE agent_id=? AND name=?`, strings.TrimSpace(sc.Prompt), c.AgentID, sc.Name); err != nil {
 					return err
 				}
 			}

@@ -29,6 +29,12 @@ function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
                 {c[k] && <p className="mt-0.5 whitespace-pre-line text-muted-foreground">{c[k]}</p>}
               </details>
             ))}
+          {(c.schedules ?? []).map((sc) => (
+            <details key={sc.name} className="pl-2">
+              <summary className="cursor-pointer text-body">定时任务「{sc.name}」的要求</summary>
+              <p className="mt-0.5 whitespace-pre-line text-muted-foreground">{sc.prompt}</p>
+            </details>
+          ))}
         </div>
       ))}
     </div>

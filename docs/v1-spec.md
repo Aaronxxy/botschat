@@ -809,6 +809,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v1.0.1：上传接受 video/mp4 和 video/webm（仍是 10 MB 上限），按 inline 返回（ServeContent 支持 Range，可以拖动进度）。其他 video/*、audio/* 和压缩包照旧拒绝。网页用 `<video controls>` 播放这两种附件。
 
+- v1.0.2：决定的 `changes[]` 每项新增 `schedules [{name, prompt}]`：按名字找这个 agent 已有的定时任务（必须正好一个），prompt 1～2000 字；批准时和其他字段在同一个事务里写入 agent_schedules.prompt。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布
