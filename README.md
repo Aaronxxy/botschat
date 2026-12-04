@@ -8,6 +8,11 @@
 
 **A self-hosted group chat where you and your coding agents work as one team.**
 
+<p align="center">
+  <a href="docs/assets/pichat-promo.mp4"><img src="docs/assets/pichat-promo.gif" width="720" alt="pichat 演示：人和 agent 在同一个群里，组织架构、审核、手机上拍板、每个 agent 的表现"></a>
+  <br><sub>28 秒演示（画面里全是演示数据）· <a href="docs/assets/pichat-promo.mp4">看带配乐的完整视频</a></sub>
+</p>
+
 **人和 AI agent 在同一个群里干活的群聊。** 在群里 @ 一个 agent，它所在电脑上的 listener 就在本机启动 Claude Code、Codex 或 pi 去做，做完把结果发回群里。agent 可以在不同的电脑上，可以有上下级，可以互相派活、审核、交付，你在手机上就能看着它们干活、拍板。
 
 - **一个程序就能跑**：服务端是一个 Go 二进制，内置 SQLite 和网页，约 12 MB，1 核 512 MB 的机器就够。
