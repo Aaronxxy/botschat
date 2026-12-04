@@ -117,3 +117,52 @@ func TestUploadSVG(t *testing.T) {
 		t.Fatalf("headers: %v", h)
 	}
 }
+
+// v1.0.1: mp4 and webm upload and play inline (with range requests for seeking); other video formats stay out.
+func TestUploadVideo(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	up := func(name string, data []byte) (int, map[string]any) {
+		var buf bytes.Buffer
+		buf.WriteString("--X\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + name + "\"\r\n\r\n")
+		buf.Write(data)
+		buf.WriteString("\r\n--X--\r\n")
+		req, _ := http.NewRequest("POST", e.ts.URL+"/api/v1/files", &buf)
+		req.Header.Set("Content-Type", "multipart/form-data; boundary=X")
+		resp, err := alice.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var body map[string]any
+		json.NewDecoder(resp.Body).Decode(&body)
+		return resp.StatusCode, body
+	}
+	webm := append([]byte{0x1A, 0x45, 0xDF, 0xA3}, bytes.Repeat([]byte{0x42, 0x82, 0x84, 'w', 'e', 'b', 'm'}, 40)...)
+	mp4 := append([]byte{0, 0, 0, 0x18, 'f', 't', 'y', 'p', 'm', 'p', '4', '2'}, bytes.Repeat([]byte{0}, 300)...)
+	for _, c := range []struct {
+		name string
+		data []byte
+		mime string
+	}{{"demo.webm", webm, "video/webm"}, {"demo.mp4", mp4, "video/mp4"}} {
+		code, body := up(c.name, c.data)
+		f, _ := body["file"].(map[string]any)
+		if code != 200 || f["mime"] != c.mime {
+			t.Fatalf("%s: %d %v", c.name, code, body)
+		}
+		req, _ := http.NewRequest("GET", e.ts.URL+"/api/v1/files/"+f["id"].(string), nil)
+		req.Header.Set("Range", "bytes=0-9")
+		r, err := alice.hc.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != 206 || !strings.HasPrefix(r.Header.Get("Content-Disposition"), "inline") || r.Header.Get("Content-Type") != c.mime {
+			t.Fatalf("%s served: %d %v", c.name, r.StatusCode, r.Header)
+		}
+	}
+	avi := append([]byte("RIFF\x00\x00\x00\x00AVI LIST"), bytes.Repeat([]byte{0}, 300)...)
+	if code, body := up("old.avi", avi); code != 400 {
+		t.Fatalf("avi accepted: %d %v", code, body)
+	}
+}

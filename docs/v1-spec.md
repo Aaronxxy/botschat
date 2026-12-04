@@ -807,6 +807,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
   - `GET /agents/{id}/quality?days=14`（owner）：按 runs.context_tokens 分档（5 万、10 万、20 万、40 万、80 万），每档返回 runs、failed、silent（无回复）、up、down。
   - team_report 的结果超过 8 KB 时在最后一个换行处截断并加说明。
 
+- v1.0.1：上传接受 video/mp4 和 video/webm（仍是 10 MB 上限），按 inline 返回（ServeContent 支持 Range，可以拖动进度）。其他 video/*、audio/* 和压缩包照旧拒绝。网页用 `<video controls>` 播放这两种附件。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

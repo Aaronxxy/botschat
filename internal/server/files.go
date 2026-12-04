@@ -20,9 +20,14 @@ import (
 const maxFile = 10 << 20
 
 // image/svg+xml (v0.9.8): served with nosniff and a sandbox CSP, so a script inside never runs.
-var inlineMime = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/svg+xml": true}
+// video/mp4 and video/webm (v1.0.1): played in the page (demo recordings, screen captures).
+var inlineMime = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true, "image/svg+xml": true,
+	"video/mp4": true, "video/webm": true}
 
 func rejectedMime(m string) bool {
+	if m == "video/mp4" || m == "video/webm" {
+		return false
+	}
 	return strings.HasPrefix(m, "audio/") || strings.HasPrefix(m, "video/") || m == "application/zip" ||
 		m == "application/x-gzip" || m == "application/x-rar-compressed" || m == "application/x-7z-compressed"
 }
@@ -90,7 +95,7 @@ func (s *Server) upload(c *ctx) (any, error) {
 			mt = "image/svg+xml"
 		}
 		if rejectedMime(mt) {
-			return nil, badRequest("不支持压缩包和音视频文件（%s）", mt)
+			return nil, badRequest("不支持压缩包、音频和这种视频格式（%s）；视频请用 mp4 或 webm", mt)
 		}
 		sum := hex.EncodeToString(h.Sum(nil))
 		dst := s.blobPath(sum)

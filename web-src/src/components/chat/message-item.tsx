@@ -21,7 +21,7 @@ import { copy, fmtSize, fmtTime } from '@/lib/format'
 import { MarkdownText, type MentionTarget, type SeqRefOptions } from '@/lib/markdown'
 import type { FileRef, Member, Message as Msg, Via } from '@/lib/types'
 import { cn } from '@/lib/utils'
-import { INLINE_IMG, isLongText, RECALL_MS, snippet, type Pending } from './util'
+import { INLINE_IMG, INLINE_VIDEO, isLongText, RECALL_MS, snippet, type Pending } from './util'
 import { canPreview, FilePreview } from './file-preview'
 import { Rating } from './rating'
 
@@ -125,7 +125,8 @@ function FileChip({ f }: { f: FileRef }) {
 
 function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
   const images = files.filter((f) => INLINE_IMG.test(f.mime))
-  const others = files.filter((f) => !INLINE_IMG.test(f.mime))
+  const videos = files.filter((f) => INLINE_VIDEO.test(f.mime))
+  const others = files.filter((f) => !INLINE_IMG.test(f.mime) && !INLINE_VIDEO.test(f.mime))
   return (
     <div className={cn('flex max-w-full flex-col gap-1.5', align === 'end' ? 'items-end' : 'items-start')}>
       {images.length > 0 && (
@@ -137,6 +138,17 @@ function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
           ))}
         </div>
       )}
+      {videos.map((f) => (
+        <video
+          key={f.id}
+          src={fileUrl(f.id)}
+          controls
+          preload="metadata"
+          playsInline
+          aria-label={f.name}
+          className="max-h-80 w-full max-w-[min(100%,480px)] rounded-card bg-black shadow-hairline"
+        />
+      ))}
       {others.map((f) => (
         <FileChip key={f.id} f={f} />
       ))}
