@@ -218,7 +218,6 @@ func (s *Server) grants(agentID string) ([]obj, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
 		var uid, gid, un, uk, gn string
@@ -227,14 +226,23 @@ func (s *Server) grants(agentID string) ([]obj, error) {
 		if uid == "*" {
 			uk = "human"
 		}
-		// v0.9.1: grants the org chart made (a bot and its helper in the bot's workspace) are listed
-		// apart, so the owner's own grants aren't mixed with them.
+		out = append(out, obj{"userId": uid, "groupId": gid, "userName": un, "userKind": uk, "groupName": gn, "createdAt": at})
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	// v0.9.1: grants the org chart made (a bot and its helper in the bot's workspace) are listed
+	// apart. Asked after the cursor is closed: a query while it is open can deadlock the read pool.
+	for _, g := range out {
 		var org int
+		uid, gid := g["userId"].(string), g["groupId"].(string)
 		s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_helpers h JOIN groups g ON g.work_of=h.bot_id WHERE g.id=? AND ((h.bot_id=? AND h.helper_id=?) OR (h.helper_id=? AND h.bot_id=?))`,
 			gid, uid, agentID, uid, agentID).Scan(&org)
-		out = append(out, obj{"userId": uid, "groupId": gid, "userName": un, "userKind": uk, "groupName": gn, "createdAt": at, "fromOrg": org > 0})
+		g["fromOrg"] = org > 0
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Server) listAgents(c *ctx) (any, error) {

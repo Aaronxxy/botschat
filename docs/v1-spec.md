@@ -811,6 +811,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 - v1.0.2：决定的 `changes[]` 每项新增 `schedules [{name, prompt}]`：按名字找这个 agent 已有的定时任务（必须正好一个），prompt 1～2000 字；批准时和其他字段在同一个事务里写入 agent_schedules.prompt。
 
+- v1.0.3：实现约束：只读连接池最多 4 个连接，所以在 `rows.Next()` 循环里（游标没关之前）不能再从读池发起查询，包括调用会查库的 Server 方法；先把结果读进切片、关掉游标，再查。修复了 heldMentions、inboxGroups、grants、群列表和 agentsOverview 里违反这一点的地方，并加了并发测试。
+
 ## 12. 版本与更新
 
 ### 12.1 版本号与发布

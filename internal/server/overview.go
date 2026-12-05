@@ -163,11 +163,21 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Every cursor here is read to the end and closed before gname queries again (pool deadlock).
+		type runRow struct {
+			gid, detail  string
+			ok           int
+			at, dur, tok int64
+		}
+		var rr []runRow
 		for rows.Next() {
-			var gid, detail string
-			var ok int
-			var at, dur, tok int64
-			rows.Scan(&gid, &ok, &detail, &at, &dur, &tok)
+			var x runRow
+			rows.Scan(&x.gid, &x.ok, &x.detail, &x.at, &x.dur, &x.tok)
+			rr = append(rr, x)
+		}
+		rows.Close()
+		for _, x := range rr {
+			gid, ok, detail, at, dur, tok := x.gid, x.ok, x.detail, x.at, x.dur, x.tok
 			tokens += tok
 			start := at - dur
 			if dur <= 0 {
@@ -179,7 +189,6 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 				lastFail = r
 			}
 		}
-		rows.Close()
 		a["runs"], a["tokensToday"], a["lastFailure"] = runs, tokens, lastFail
 
 		// Open tasks assigned to it (doing first), background jobs and alarms.
@@ -197,9 +206,12 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 			var jid, gid, label string
 			var st int64
 			jr.Scan(&jid, &gid, &label, &st)
-			jobs = append(jobs, obj{"id": jid, "groupId": gid, "groupName": gname(gid), "label": label, "startedAt": st})
+			jobs = append(jobs, obj{"id": jid, "groupId": gid, "label": label, "startedAt": st})
 		}
 		jr.Close()
+		for _, j := range jobs {
+			j["groupName"] = gname(j["groupId"].(string))
+		}
 		a["jobs"] = jobs
 		alarms := []obj{}
 		ar, err := s.db.R.Query(`SELECT id,group_id,fire_at,note FROM alarms WHERE agent_id=? ORDER BY fire_at LIMIT 5`, id)
@@ -210,9 +222,12 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 			var aid, gid, note string
 			var at int64
 			ar.Scan(&aid, &gid, &at, &note)
-			alarms = append(alarms, obj{"id": aid, "groupId": gid, "groupName": gname(gid), "fireAt": at, "note": note})
+			alarms = append(alarms, obj{"id": aid, "groupId": gid, "fireAt": at, "note": note})
 		}
 		ar.Close()
+		for _, x := range alarms {
+			x["groupName"] = gname(x["groupId"].(string))
+		}
 		a["alarms"] = alarms
 		out = append(out, a)
 	}

@@ -70,15 +70,36 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := map[string][2]int64{}
+	// Read every row and close the cursor before orgBlocks queries again: the read pool is small,
+	// and a query made while holding an open cursor deadlocks it when many agents poll at once.
+	type mrow struct {
+		gid, reason, author, kind string
+		at                        int64
+	}
+	var list []mrow
 	for rows.Next() {
-		var gid, reason, author, kind string
-		var at int64
-		if err := rows.Scan(&gid, &reason, &author, &kind, &at); err != nil {
+		var r mrow
+		if err := rows.Scan(&r.gid, &r.reason, &r.author, &r.kind, &r.at); err != nil {
+			rows.Close()
 			return nil, err
 		}
-		if !p.held(author, kind, at) && !(kind == "agent" && s.orgBlocks(author, agent) != "") {
+		list = append(list, r)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	out := map[string][2]int64{}
+	blocked := map[string]bool{}
+	for _, r := range list {
+		gid, reason, author, kind, at := r.gid, r.reason, r.author, r.kind, r.at
+		if kind == "agent" {
+			if _, ok := blocked[author]; !ok {
+				blocked[author] = s.orgBlocks(author, agent) != ""
+			}
+		}
+		if !p.held(author, kind, at) && !(kind == "agent" && blocked[author]) {
 			continue
 		}
 		c := out[gid]
@@ -89,7 +110,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 		}
 		out[gid] = c
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func (s *Server) setWakeRules(id string, batch *int, from *string) error {

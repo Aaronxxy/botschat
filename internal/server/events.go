@@ -16,6 +16,14 @@ func (s *Server) maxEventID() int64 {
 
 // inboxGroups lists groups with unread messages for the caller.
 func (s *Server) inboxGroups(a *actor) ([]obj, error) {
+	// Held mentions first: they query the read pool, which must not happen while the cursor below is open.
+	var held map[string][2]int64
+	if a.isAgent() {
+		var err error
+		if held, err = s.heldMentions(a.ID); err != nil {
+			return nil, err
+		}
+	}
 	rows, err := s.db.R.Query(`SELECT g.id,g.kind,g.name,g.last_seq,m.last_read_seq,
 		(SELECT COUNT(*) FROM messages x WHERE x.group_id=g.id AND x.seq>m.last_read_seq AND (x.author_id IS NULL OR x.author_id<>?1)),
 		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=?1 AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.reason IN ('mention','dm')),
@@ -27,12 +35,6 @@ func (s *Server) inboxGroups(a *actor) ([]obj, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var held map[string][2]int64
-	if a.isAgent() {
-		if held, err = s.heldMentions(a.ID); err != nil {
-			return nil, err
-		}
-	}
 	out := []obj{}
 	for rows.Next() {
 		var id, kind, name string

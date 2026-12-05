@@ -383,13 +383,17 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 		if !c.a.canGroup(id) {
 			continue
 		}
-		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq, "workOf": nullable(s.workspaceBot(s.db.R, id)),
-			"unread": unread, "mentionsMe": ment, "working": s.workingIDs(id), "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
+		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq,
+			"unread": unread, "mentionsMe": ment, "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
 	}
 	rows.Close()
 	out := make([]obj, 0, len(list))
 	for i := range list {
 		r := &list[i]
+		// Asked after the cursor is closed: these query the read pool, and doing that while the
+		// cursor is open deadlocks the pool when several clients load the list at once.
+		r.sum["workOf"] = nullable(s.workspaceBot(s.db.R, r.id))
+		r.sum["working"] = s.workingIDs(r.id)
 		if r.lastSeq > 0 {
 			var author, kind sql.NullString
 			var body string
