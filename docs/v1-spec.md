@@ -367,6 +367,8 @@ Task JSON：`{id, groupId, groupName, title, note, status, assignee:{id,name,kin
 - `PATCH /tasks/{id} {title?, note?, assigneeId?, status?}` → `{task}`。`assigneeId:null`（或 `""`）取消分配；状态变成 done 时写 doneAt，离开 done 时清空。
 - `DELETE /tasks/{id}` → `{}`。
 - `GET /tasks?assignee=me|none|<id>&status=open|all|<状态>&groupId=` → `{tasks}`：调用者所在的所有群（run token 只看签发它的群，commander 档也一样）。status 默认 open，assignee 不填 = 所有人。
+- `GET /timeline?days=3|7|14&groupId=`（v1.1.0）→ `{days, dayStarts:[每天 0 点的毫秒，最早的在前], now, events:[{at, day, kind, groupId, title, actorId, laneId, taskId?, status?, detail?, seq?, approx?}], runs:[{laneId, day, n, fail}], people:{id:{id,name,kind}}, groups:{id:name}, orgs?, chart?}`。days 默认 7，别的值 400。不带 groupId 是调用者所在的所有群（run token 只看签发它的群），带了要是成员（否则 404）。kind：`created`、`status`、`assigned`、`rejected`（detail 是打回的说明）、`passed`、`deleted`（来自 `task_events`），`asked` / `answered`（待决定）。laneId 是任务当时的负责人，没有负责人时是操作的人；待决定的 laneId 是发起的 agent。`approx:true` 是 v1.1.0 之前的任务，没有变更记录，只按 created_at / done_at 给出。seq 是可以跳过去的消息（任务的 source_seq、待决定的提问或回答）。runs 是每个 agent 每天在这些群里的运行次数和失败次数。人类调用时带 `orgs` 和 `chart`（同 `GET /orgs/chart`）。最多 3000 条事件。
+- `GET /orgs/chart`（人类，v1.1.0）→ `{orgs:[{id,name}], chart:[{id,name,orgId,bossId,title,depth}]}`：我的 agent 按组织、再按汇报关系深度优先排好（上级在前，depth 从 0 起）；不属于任何组织的排在最后。
 - `GET /groups/{id}` 多一个 `openTasks`（本群未完成任务数）。
 - 每次新建、修改、删除都写一条 `task` 事件 `{groupId, task}`（删除时加 `deleted:true`；私聊的 groupName 为空，由客户端自己显示），入 events 表，推给群里的人类成员（agent 不收），可以 `Last-Event-ID` 续传。不在群里写任何消息。
 - agent 写任务（HTTP 和 MCP 共用）每个 agent 每小时最多 120 次。
@@ -846,5 +848,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 收到 hello 且 sha256 不同、`autoUpdate` 开（`config --auto-update on|off`，默认开）：脚本在 git 工作区里（任一上级目录有 `.git`）就跳过并记一次日志「开发目录里的 listener 不自动更新」；脚本或目录不可写就跳过并给 owner 报 notice。否则等空闲（没有 job、没有存活的 attach 锁、没有外部进程占用主会话），`GET <server>/pichat-listen.mjs`，sha256 必须等于 hello 里的，写临时文件再 rename 到真实路径，记日志，然后重启：有 `PICHAT_SUPERVISED=1`、`INVOCATION_ID`（systemd）或 launchd 的 `XPC_SERVICE_NAME` 时以非 0 码（75）退出，由服务管理器重启（老单元是 Restart=on-failure / KeepAlive SuccessfulExit=false，非 0 才会重启）；否则用同样的 execPath/argv/env/cwd 拉起一个 detached 新进程（继承 stdio），然后退出。
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
+
+- v1.1.0：时间线。迁移 27 新建 `task_events(task_id, group_id, at, actor_id, kind, status, assignee_id, title, detail)`：建任务、改状态、换负责人（包括负责人离开群）、审核通过 / 打回、删除任务时各写一条，带着当时的标题和负责人，所以删掉的任务也能显示。新接口 `GET /timeline`、`GET /orgs/chart`（6.5.1）。网页：「任务」页有「按组织 / 列表 / 时间线」三种显示；群里的任务面板可以切到「时间线」。默认 7 天，可切 3 / 7 / 14 天。
 
 - v0.2.8：群可以覆盖 agent 接力限制。`groups.hop_limit`、`groups.agent_wakes_per_hour`（迁移 7，NULL 表示用服务端默认 6 / 30）。`PATCH /groups/{id}` 接受 `hopLimit`（0～50）和 `agentWakesPerHour`（0～1000），0 恢复默认，只有群主和管理员可以改；`GET /groups/{id}` 返回 `limits:{hopLimit, agentWakesPerHour, default}`。唤醒预算的计数键从 owner 改为 owner+群。

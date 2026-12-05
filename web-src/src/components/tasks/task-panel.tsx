@@ -15,6 +15,8 @@ import type { Group } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { TaskDialog, type TaskDraft } from './task-dialog'
 import { TaskRow } from './task-row'
+import { TimelineView } from '@/components/timeline/timeline-view'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
 export const TASK_PANEL_PX = 360
 
@@ -113,6 +115,7 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
   const { tasks, err } = useGroupTasks(gid)
   const working = useStore((s) => s.working[gid])
   const [draft, setDraft] = useState<TaskDraft | null>(null)
+  const [view, setView] = useState<'list' | 'timeline'>('list')
   const { ask, dialog } = useConfirm()
 
   const nameOf = useMemo(() => {
@@ -133,14 +136,39 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="shrink-0 px-3 pt-3 pb-1">
-        <Button variant="outline" size="sm" className="w-full" onClick={onNew}>
+      <div className="flex shrink-0 items-center gap-2 px-3 pt-3 pb-1">
+        <ToggleGroup
+          type="single"
+          spacing={0}
+          value={view}
+          aria-label="显示方式"
+          onValueChange={(v) => v && setView(v as 'list' | 'timeline')}
+          className="h-8 w-fit shrink-0 gap-0.5 rounded-control bg-accent p-0.5"
+        >
+          {(
+            [
+              ['list', '列表'],
+              ['timeline', '时间线'],
+            ] as const
+          ).map(([v, label]) => (
+            <ToggleGroupItem
+              key={v}
+              value={v}
+              className="h-7 rounded-[6px]! px-3 text-[13px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-hairline"
+            >
+              {label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        <Button variant="outline" size="sm" className="flex-1" onClick={onNew}>
           <Plus />
           新建任务
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pt-1 pb-3">
-        {err && !tasks ? (
+        {view === 'timeline' ? (
+          <TimelineView groupId={gid} className="px-1.5 pt-1" />
+        ) : err && !tasks ? (
           <p className="px-2 py-6 text-center text-[13px] text-destructive">{err}</p>
         ) : !tasks ? (
           <div className="grid place-items-center py-8">

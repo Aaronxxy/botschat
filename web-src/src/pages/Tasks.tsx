@@ -5,14 +5,17 @@ import { Empty, Page } from '@/components/pichat/page'
 import { canDeleteTask } from '@/components/tasks/task-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskRow } from '@/components/tasks/task-row'
+import { TimelineView } from '@/components/timeline/timeline-view'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { api, errorText } from '@/lib/api'
 import { navigate } from '@/lib/router'
 import { deleteTask, fail, loadInfo, setState, useStore } from '@/lib/store'
 import { boardQuery, matchesBoard, normalizeTasks, removeTask, sortTasks, upsertTask, type Task, type TaskPerson } from '@/lib/tasks'
+import { orgSections, type ChartAgent } from '@/lib/timeline'
 
 type Scope = 'me' | 'all'
+type View = 'org' | 'list' | 'timeline'
 const ANYONE = '__all'
 
 function Segmented({ value, onValueChange, options, label }: { value: string; onValueChange: (v: string) => void; options: { value: string; label: string }[]; label: string }) {
@@ -53,7 +56,16 @@ export function Tasks() {
   const [people, setPeople] = useState<Map<string, TaskPerson>>(() => new Map())
   const [draft, setDraft] = useState<TaskDraft | null>(null)
   const [reload, setReload] = useState(0)
+  const [view, setView] = useState<View>('org')
+  const [chart, setChart] = useState<{ orgs: { id: string; name: string }[]; chart: ChartAgent[] } | null>(null)
   const { ask, dialog } = useConfirm()
+
+  useEffect(() => {
+    api<{ orgs?: { id: string; name: string }[]; chart?: ChartAgent[] }>('GET', '/orgs/chart').then(
+      (r) => setChart({ orgs: r.orgs ?? [], chart: r.chart ?? [] }),
+      () => setChart({ orgs: [], chart: [] }),
+    )
+  }, [])
 
   const assignee = scope === 'me' ? 'me' : person === ANYONE ? undefined : person
   const filter = useMemo(() => ({ assignee, status }), [assignee, status])
@@ -108,6 +120,7 @@ export function Tasks() {
   const personList = useMemo(() => [...people.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')), [people])
 
   const sorted = useMemo(() => (tasks ? sortTasks(tasks) : []), [tasks])
+  const sections = useMemo(() => (chart ? orgSections(sorted, chart.orgs, chart.chart, meId) : []), [sorted, chart, meId])
   const ensureInfo = (t: Task) => {
     if (!info[t.groupId]) loadInfo(t.groupId).catch(() => {})
   }
@@ -126,9 +139,41 @@ export function Tasks() {
     setDraft({ mode: 'edit', task: t })
   }
   const draftGid = draft?.mode === 'edit' ? draft.task.groupId : draft?.gid
+  const row = (t: Task) => {
+    const g = info[t.groupId]
+    return (
+      <TaskRow
+        key={t.id}
+        task={t}
+        meId={meId}
+        members={g?.members}
+        canDelete={canDeleteTask(t, meId, g?.myRole)}
+        showGroup
+        onJump={jump}
+        onEdit={edit}
+        onDelete={remove}
+        onGroup={toGroup}
+        onMenu={ensureInfo}
+      />
+    )
+  }
 
   return (
     <Page title="任务" back="#/" className="gap-3">
+      <Segmented
+        label="显示方式"
+        value={view}
+        onValueChange={(v) => setView(v as View)}
+        options={[
+          { value: 'org', label: '按组织' },
+          { value: 'list', label: '列表' },
+          { value: 'timeline', label: '时间线' },
+        ]}
+      />
+      {view === 'timeline' ? (
+        <TimelineView />
+      ) : (
+      <>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           label="范围"
@@ -176,6 +221,29 @@ export function Tasks() {
         <Empty icon={<ListChecks />} title="没有任务">
           {status === 'open' ? '这里没有未完成的任务。' : '这里还没有任务。'}在群聊里点「任务」新建，或者在消息上选「转为任务」。
         </Empty>
+      ) : view === 'org' && chart ? (
+        <div className="flex flex-col gap-3">
+          {sections.map((sec) => (
+            <section key={sec.key} className="flex flex-col gap-1.5">
+              <h2 className="flex items-baseline gap-2 px-1 text-[13px] font-medium text-foreground">
+                {sec.name}
+                <span className="font-normal text-muted-foreground tabular-nums">{sec.count} 个任务</span>
+              </h2>
+              <div className="flex flex-col gap-2 rounded-card border border-border bg-card p-1.5">
+                {sec.people.map((p) => (
+                  <div key={p.key} className="flex flex-col gap-0.5">
+                    <h3 className="flex h-7 items-center gap-1.5 px-2 text-[12.5px] font-medium text-body" style={{ paddingLeft: 8 + p.depth * 14 }}>
+                      <span className="min-w-0 truncate">{p.name}</span>
+                      {p.title && <span className="min-w-0 truncate font-normal text-muted-foreground">{p.title}</span>}
+                      <span className="ml-auto font-normal text-muted-foreground tabular-nums">{p.tasks.length}</span>
+                    </h3>
+                    <ul className="flex flex-col">{p.tasks.map(row)}</ul>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ))}
+        </div>
       ) : (
         <ul className="flex flex-col gap-0.5 rounded-card border border-border bg-card p-1.5">
           {sorted.map((t) => {
@@ -197,6 +265,8 @@ export function Tasks() {
             )
           })}
         </ul>
+      )}
+      </>
       )}
       <TaskDialog draft={draft} onClose={() => setDraft(null)} members={draftGid ? info[draftGid]?.members : undefined} meId={meId} />
       {dialog}

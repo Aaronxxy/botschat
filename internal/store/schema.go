@@ -495,4 +495,23 @@ CREATE TABLE message_ratings (
   at INTEGER NOT NULL,
   PRIMARY KEY (group_id, seq, rater_id)
 ) STRICT;
+`,
+	// 27: v1.1.0 timelines. task_events: every change to a task (created, status, assignee, review,
+	// deleted), with the title and assignee at that moment so a deleted task still shows.
+	`
+CREATE TABLE task_events (
+  id INTEGER PRIMARY KEY,
+  task_id TEXT NOT NULL,
+  group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  actor_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT '',
+  assignee_id TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX ix_task_events_group ON task_events(group_id, at);
+CREATE INDEX ix_task_events_assignee ON task_events(assignee_id, at);
+CREATE INDEX ix_task_events_task ON task_events(task_id);
 `}

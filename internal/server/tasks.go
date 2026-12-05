@@ -319,6 +319,9 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if err != nil {
 			return err
 		}
+		if err := logTaskEvent(tx, row, a.ID, "created", ""); err != nil {
+			return err
+		}
 		if err := s.emitTask(tx, after, row, false); err != nil {
 			return err
 		}
@@ -380,6 +383,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 	}
 	var res obj
 	var stopped *taskRow
+	var rejectText string // the review round's text, for the timeline
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
 		t, err := s.loadTask(tx, id)
 		if err != nil {
@@ -407,7 +411,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if st == "blocked" {
 				n += fmt.Sprintf("。已经 %d 轮没通过，停下：不要再按原方案改，重新考虑实现方案，或者交给上级决定", maxReviewRounds)
 			}
-			note, p.NoteAppend = n, true
+			note, p.NoteAppend, rejectText = n, true, n
 			p.Note = &note
 			if _, err := tx.Exec(`UPDATE tasks SET review_rounds=review_rounds+1 WHERE id=?`, id); err != nil {
 				return err
@@ -491,7 +495,11 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if _, err := tx.Exec(`UPDATE tasks SET `+strings.Join(sets, ",")+` WHERE id=?`, args...); err != nil {
 				return err
 			}
+			before := *t
 			if t, err = s.loadTask(tx, id); err != nil {
+				return err
+			}
+			if err := logTaskChanges(tx, &before, t, a.ID, p.Review, rejectText); err != nil {
 				return err
 			}
 			if err := s.emitTask(tx, after, t, false); err != nil {
@@ -713,6 +721,9 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 			return err
 		}
+		if err := logTaskEvent(tx, t, c.a.ID, "deleted", ""); err != nil {
+			return err
+		}
 		return s.emitTask(tx, after, t, true)
 	})
 	if err != nil {
@@ -738,9 +749,43 @@ func (s *Server) unassignTasks(tx *sql.Tx, after *[]func(), gid, pid string) err
 		if err != nil {
 			return err
 		}
+		if err := logTaskEvent(tx, t, pid, "assigned", "负责人离开了群"); err != nil {
+			return err
+		}
 		if err := s.emitTask(tx, after, t, false); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// logTaskEvent records one change of a task for the timelines (v1.1.0), with the task's title,
+// status and assignee at that moment, so a deleted task still shows.
+func logTaskEvent(tx *sql.Tx, t *taskRow, actor, kind, detail string) error {
+	_, err := tx.Exec(`INSERT INTO task_events(task_id,group_id,at,actor_id,kind,status,assignee_id,title,detail) VALUES(?,?,?,?,?,?,?,?,?)`,
+		t.ID, t.GroupID, now(), actor, kind, t.Status, t.AssigneeID, t.Title, truncRunes(detail, 300))
+	return err
+}
+
+// logTaskChanges records the review verdict or status change, and the assignee change, between
+// before and after.
+func logTaskChanges(tx *sql.Tx, before, after *taskRow, actor, review, rejectText string) error {
+	kind := ""
+	switch {
+	case review == "reject":
+		kind = "rejected"
+	case review == "pass":
+		kind = "passed"
+	case before.Status != after.Status:
+		kind = "status"
+	}
+	if kind != "" {
+		if err := logTaskEvent(tx, after, actor, kind, rejectText); err != nil {
+			return err
+		}
+	}
+	if before.AssigneeID != after.AssigneeID {
+		return logTaskEvent(tx, after, actor, "assigned", "")
 	}
 	return nil
 }
