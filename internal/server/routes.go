@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -139,8 +140,21 @@ func (s *Server) routes() {
 	h("GET "+p, pub, s.describe)
 	h("GET "+p+"/", pub, func(c *ctx) (any, error) { return nil, errNotFound() })
 
+	// /healthz answers within 3 s even when the read pool is stuck; ?stats=1 adds both pools'
+	// counters, which need no connection, so a hang shows who holds them (v1.0.4).
 	s.mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if err := s.db.R.PingContext(r.Context()); err != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		err := s.db.R.PingContext(ctx)
+		if r.URL.Query().Get("stats") != "" {
+			code := 200
+			if err != nil {
+				code = 503
+			}
+			writeJSON(w, code, obj{"ok": err == nil, "read": poolStats(s.db.R), "write": poolStats(s.db.W)})
+			return
+		}
+		if err != nil {
 			http.Error(w, "db", 503)
 			return
 		}
@@ -300,4 +314,10 @@ func (s *Server) cleanup() {
 	}
 	s.hopMu.Unlock()
 	s.db.W.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+}
+
+func poolStats(d *sql.DB) obj {
+	st := d.Stats()
+	return obj{"max": st.MaxOpenConnections, "open": st.OpenConnections, "inUse": st.InUse, "idle": st.Idle,
+		"waitCount": st.WaitCount, "waitMs": st.WaitDuration.Milliseconds()}
 }

@@ -1,7 +1,11 @@
 package server
 
 import (
+	"context"
+	"database/sql"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -103,5 +107,48 @@ func TestOverviewNoPoolDeadlock(t *testing.T) {
 	case <-done:
 	case <-time.After(15 * time.Second):
 		t.Fatal("concurrent overview loads deadlocked the read pool")
+	}
+}
+
+// With every read connection held, a request gets a quick 503 instead of hanging, and /healthz
+// still answers with the pool counters (v1.0.4, issue #2).
+func TestBusyPoolFailsFast(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	old := authWait
+	authWait = 300 * time.Millisecond
+	t.Cleanup(func() { authWait = old })
+	ctx := context.Background()
+	var held []*sql.Conn
+	for i := 0; i < 4; i++ {
+		c, err := e.s.db.R.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, c)
+	}
+	start := time.Now()
+	r := alice.do("GET", "/me", nil)
+	if r.status != 503 || r.errCode() != "busy" {
+		t.Fatalf("want 503 busy, got %d %s", r.status, r.raw)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("took %v", d)
+	}
+	h, err := http.Get(e.ts.URL + "/healthz?stats=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	json.NewDecoder(h.Body).Decode(&body)
+	h.Body.Close()
+	if h.StatusCode != 503 || body["read"].(map[string]any)["inUse"].(float64) != 4 {
+		t.Fatalf("healthz %d %v", h.StatusCode, body)
+	}
+	for _, c := range held {
+		c.Close()
+	}
+	if r := alice.do("GET", "/me", nil); r.status != 200 {
+		t.Fatalf("after release: %d %s", r.status, r.raw)
 	}
 }

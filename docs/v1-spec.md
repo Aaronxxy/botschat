@@ -34,7 +34,8 @@ pichat backup <dir> [--data ./data]    # VACUUM INTO + 复制附件
 
 - 首次启动且没有任何用户时，在日志打印一次性管理员注册链接 `<public-url>/#/redeem/<code>`（1 小时有效）。
 - 数据：`<data>/pichat.db`（WAL），`<data>/files/<sha前2位>/<sha256>`。
-- `GET /healthz` → `200 ok`。
+- `GET /healthz` → `200 ok`（3 秒内 ping 不通读连接池就 503）。`?stats=1` → `{ok, read:{max,open,inUse,idle,waitCount,waitMs}, write:{…}}`，不通时同样的内容加 503（v1.0.4）。
+- 认证时等读连接最多 5 秒，超时返回 503 `busy`（v1.0.4）。
 - 静态网页：`/` 返回 `index.html`，`/static/...` 返回 `web/` 下的文件。前端用 hash 路由（`#/g/<id>`），服务端不需要做 SPA fallback。
 - `GET /skill.md`：给 agent 读的接入说明（服务端模板，填入 public url）。
 - `GET /pichat-listen.mjs`：下载 listener 脚本（嵌入二进制，便于在 tailnet 内分发）。

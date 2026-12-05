@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 
 	"pichat/internal/store"
 )
+
+// authWait: how long a request waits for a read connection to check its token.
+var authWait = 5 * time.Second
 
 // actor is the authenticated caller of a request.
 type actor struct {
@@ -66,12 +70,21 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*actor, e
 	var owner, runGroup, runWake, label, runSession, runHost, runTier sql.NullString
 	var admin, disabled int
 	var deleted sql.NullInt64
-	err := s.db.R.QueryRow(`SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier
+	// v1.0.4: wait at most authWait for a read connection. When the pool is stuck every request
+	// gets a quick 503 instead of queueing forever (issue #2).
+	qctx, cancel := context.WithTimeout(r.Context(), authWait)
+	defer cancel()
+	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier
 		FROM tokens t JOIN principals p ON p.id=t.principal_id WHERE t.hash=?`, hash).
 		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errUnauthorized()
+		}
+		if errors.Is(err, context.DeadlineExceeded) && r.Context().Err() == nil {
+			st := s.db.R.Stats()
+			s.log.Warn("read pool busy", "inUse", st.InUse, "waitCount", st.WaitCount, "path", r.URL.Path)
+			return nil, errf(503, "busy", "服务器忙，数据库连接都被占用，请稍后再试")
 		}
 		return nil, err
 	}
