@@ -175,7 +175,7 @@ func (s *Server) builtinToolDefs() []obj {
 				"required": []string{"content"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "memory_list", "title": "查看长期记忆",
-			"description": "列出你的全部长期记忆（新→旧，带 id）；query 只看包含这几个字的。提示词里只放了最近 50 条，更早的用这个查。",
+			"description": "列出你的全部长期记忆（新→旧，带 id）；query 只看包含这几个字的。提示词里只有最近 15 条和 owner 写的是全文，更早的只列了开头，要看全文用这个查。",
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"query": obj{"type": "string", "description": "只看包含这段文字的"}},
 				"additionalProperties": false},

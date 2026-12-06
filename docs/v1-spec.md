@@ -849,6 +849,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- v1.2.0：迁移 28 新建 `hook_deliveries(hook_id, delivery_id, seq, at)`。`POST /api/v1/hooks/{id}/{token}` 从 `X-GitHub-Delivery`、`X-Gitlab-Event-UUID`、`X-Gitea-Delivery`、`Idempotency-Key`、`X-Event-Id`（按这个顺序取第一个）得到事件编号，7 天内重复的返回 `{ok, seq, duplicate:true}`，不发消息、不唤醒。listener：记忆块里最近 15 条和 `source:'owner'` 的写全文，其余每条只写前 40 字，有工具时提示用 memory_list 查。
 - v1.1.1：时间线改成日历：3 / 7 / 14 天按天画横条，30 天是月视图（每行一周），点日期展开那天的小时视图（网页）。`GET /timeline` 多 `tasks`、去掉 `runs`、可以 `days=30`。listener：运行失败后的重试记进 state.json 的 `retries`（`{at, gid, wake, lastSeq, fromSeq, gaveUp?}`），启动时接着做没做完的；旧格式（只有时间戳）照旧忽略。
 - v1.1.0：时间线。迁移 27 新建 `task_events(task_id, group_id, at, actor_id, kind, status, assignee_id, title, detail)`：建任务、改状态、换负责人（包括负责人离开群）、审核通过 / 打回、删除任务时各写一条，带着当时的标题和负责人，所以删掉的任务也能显示。新接口 `GET /timeline`、`GET /orgs/chart`（6.5.1）。网页：「任务」页有「按组织 / 列表 / 时间线」三种显示；群里的任务面板可以切到「时间线」。默认 7 天，可切 3 / 7 / 14 天。
 

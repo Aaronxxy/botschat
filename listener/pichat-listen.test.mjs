@@ -341,3 +341,19 @@ test('a failed run\'s retry survives a restart: only saved, not given up ones ru
   assert.deepEqual(got.map((x) => [x.r.gid, x.wait]), [['g1', RETRY_MS - 60e3], ['g2', 0]]);
   assert.deepEqual(pendingRetries(undefined, now), []);
 });
+
+test('memories on demand: the newest and the owner\'s in full, older ones as a short index', async () => {
+  const { memoryBlock, MEMORY_FULL } = await import('./pichat-listen.mjs');
+  const clean = (t) => String(t || '').trim();
+  const mems = Array.from({ length: MEMORY_FULL + 3 }, (_, i) => ({ id: `mem_${i}`, content: `第 ${i} 条：${'很长的内容'.repeat(10)}`, source: 'agent' }));
+  mems.push({ id: 'mem_owner', content: 'owner 定的规矩：不要在周末发版', source: 'owner' });
+  const text = memoryBlock(mems, clean, true);
+  assert.match(text, /第 0 条：很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容/);
+  assert.match(text, /\[owner 写的\] owner 定的规矩：不要在周末发版/); // owner's are always in full, even when old
+  assert.match(text, /更早的 3 条只列开头，要看全文用 memory_list/);
+  const last = text.split('\n').at(-1);
+  assert.ok(last.endsWith('…') && Array.from(last).length < 50, last);
+  // Without tools the hint to call memory_list is left out; no memories, no block.
+  assert.doesNotMatch(memoryBlock(mems, clean, false), /memory_list/);
+  assert.equal(memoryBlock([], clean, true), '');
+});

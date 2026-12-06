@@ -287,6 +287,26 @@ func hookText(body []byte, ct string) string {
 	return "```json\n" + string(b) + "\n```"
 }
 
+// hookDeliveryKeep: how long a delivery id is remembered (GitHub redelivers within hours; a
+// manual redelivery from its settings page can come days later).
+const hookDeliveryKeep = 7 * 24 * time.Hour
+
+// deliveryHeaders: the event id headers of the systems that redeliver (GitHub, GitLab, Gitea,
+// Stripe-style Idempotency-Key, and a generic X-Event-Id).
+var deliveryHeaders = []string{"X-GitHub-Delivery", "X-Gitlab-Event-UUID", "X-Gitea-Delivery", "Idempotency-Key", "X-Event-Id"}
+
+func deliveryID(h http.Header) string {
+	for _, k := range deliveryHeaders {
+		if v := strings.TrimSpace(h.Get(k)); v != "" {
+			if len(v) > 200 {
+				v = v[:200]
+			}
+			return k + ":" + v
+		}
+	}
+	return ""
+}
+
 // POST /api/v1/hooks/{id}/{token}: public, authenticated by the token in the URL.
 func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 	id, tok := r.PathValue("id"), r.PathValue("token")
@@ -320,12 +340,21 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 		text = string([]rune(text)[:maxHookText]) + "\n…（太长，已截断）"
 	}
 	full := "📥 " + name + "：\n" + text
+	delivery := deliveryID(r.Header)
 	var seq int64
+	var dup bool
 	var forAgent string
 	if wake.Valid {
 		forAgent = wake.String
 	}
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+		// v1.2.0: a redelivered event (same delivery id) is answered with the first one's seq.
+		if delivery != "" {
+			if err := tx.QueryRow(`SELECT seq FROM hook_deliveries WHERE hook_id=? AND delivery_id=?`, id, delivery).Scan(&seq); err == nil {
+				dup = true
+				return nil
+			}
+		}
 		// An agent that left the group is no longer woken.
 		if forAgent != "" {
 			var in int
@@ -339,11 +368,24 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
+		if delivery != "" {
+			t := now()
+			if _, err := tx.Exec(`INSERT INTO hook_deliveries(hook_id,delivery_id,seq,at) VALUES(?,?,?,?)`, id, delivery, seq, t); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`DELETE FROM hook_deliveries WHERE at<?`, t-hookDeliveryKeep.Milliseconds()); err != nil {
+				return err
+			}
+		}
 		_, err = tx.Exec(`UPDATE group_hooks SET last_at=?,count=count+1 WHERE id=?`, now(), id)
 		return err
 	})
 	if err != nil {
 		s.writeErr(w, err)
+		return
+	}
+	if dup {
+		writeJSON(w, 200, obj{"ok": true, "seq": seq, "duplicate": true})
 		return
 	}
 	if forAgent != "" {

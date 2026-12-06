@@ -514,4 +514,16 @@ CREATE TABLE task_events (
 CREATE INDEX ix_task_events_group ON task_events(group_id, at);
 CREATE INDEX ix_task_events_assignee ON task_events(assignee_id, at);
 CREATE INDEX ix_task_events_task ON task_events(task_id);
+`,
+	// 28: v1.2.0 hook_deliveries: the delivery ids an incoming hook already posted (GitHub's
+	// X-GitHub-Delivery and the like), so a redelivered event is not posted or woken twice.
+	`
+CREATE TABLE hook_deliveries (
+  hook_id TEXT NOT NULL,
+  delivery_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  PRIMARY KEY (hook_id, delivery_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_hook_deliveries_at ON hook_deliveries(at);
 `}

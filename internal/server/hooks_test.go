@@ -77,6 +77,21 @@ func TestIncomingHooks(t *testing.T) {
 	if rt := a1.ok("POST", "/run-tokens", map[string]any{"groupId": gid}); rt["commander"] != true {
 		t.Fatalf("hook didn't wake A1 as commander: %v", rt)
 	}
+	// v1.2.0: GitHub redelivers the same event (same X-GitHub-Delivery): answered with the first
+	// message's seq, nothing posted again. A new delivery id posts as usual.
+	first := last["seq"].(float64)
+	redeliver := map[string]string{"X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": "d-1"}
+	_, out1 := postRaw(t, e.ts.URL+path, "application/json", gh, redeliver)
+	_, out2 := postRaw(t, e.ts.URL+path, "application/json", gh, redeliver)
+	if out1["duplicate"] == true || out2["duplicate"] != true || out2["seq"] != out1["seq"] {
+		t.Fatalf("redelivery: %v / %v", out1, out2)
+	}
+	if l := lastMessage(t, alice, gid); l["seq"].(float64) != out1["seq"].(float64) || l["seq"].(float64) != first+1 {
+		t.Fatalf("redelivery posted again: %v", l)
+	}
+	if _, out3 := postRaw(t, e.ts.URL+path, "application/json", gh, map[string]string{"X-GitHub-Delivery": "d-2"}); out3["duplicate"] == true {
+		t.Fatalf("new delivery treated as duplicate: %v", out3)
+	}
 	// Plain text bodies work; the hook can be switched to wake no one.
 	alice.ok("PATCH", "/hooks/"+hook["id"].(string), map[string]any{"wakeAgent": ""})
 	if st, _ := postRaw(t, e.ts.URL+path, "text/plain", []byte("磁盘 90%"), nil); st != 200 {
@@ -85,7 +100,7 @@ func TestIncomingHooks(t *testing.T) {
 	if l := lastMessage(t, alice, gid); !strings.HasSuffix(l["text"].(string), "磁盘 90%") || len(strs(l["mentions"])) != 0 {
 		t.Fatalf("plain message: %v", l)
 	}
-	if hs := alice.ok("GET", "/groups/"+gid+"/hooks", nil)["hooks"].([]any); len(hs) != 1 || hs[0].(map[string]any)["count"].(float64) != 2 {
+	if hs := alice.ok("GET", "/groups/"+gid+"/hooks", nil)["hooks"].([]any); len(hs) != 1 || hs[0].(map[string]any)["count"].(float64) != 4 {
 		t.Fatalf("hooks: %v", hs)
 	}
 	alice.ok("DELETE", "/hooks/"+hook["id"].(string), nil)

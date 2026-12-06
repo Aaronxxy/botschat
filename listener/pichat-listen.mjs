@@ -2835,9 +2835,9 @@ function botBlocksKeyed(bot, group, nonce, tier, tools) {
   if (clean(bot.soul)) push('soul', `你的角色设定（owner 写的，一直按这个做事）：\n${clean(bot.soul)}`);
   const org = orgBlock(bot.org, clean, nonce);
   if (org) push('org', org);
-  const mem = (Array.isArray(bot.memories) ? bot.memories : []).map((m) => clean(m.content)).filter(Boolean);
   const canWrite = tools && tier !== 'restricted';
-  if (mem.length) push('memories', `你的长期记忆（存在服务器上，最近 ${mem.length} 条，新→旧）：\n${mem.map((m) => `- ${m.split(/\r?\n/).join(' ')}`).join('\n')}`);
+  const mem = memoryBlock(bot.memories, clean, tools);
+  if (mem) push('memories', mem);
   if (canWrite) push('memrule', '长期记忆：以后还用得上的事（owner 的偏好、约定、项目里的坑、做过的决定和原因）用 memory_write 记下来，一条一件事；发现记错或过时的用 memory_forget 删掉。不要记一次性的进度。');
   const helpers = (Array.isArray(bot.helpers) ? bot.helpers : []).map((h) => cleanName(h.name, nonce)).filter(Boolean);
   const inWorkspace = bot.workspaceId && group.id === bot.workspaceId;
@@ -2848,6 +2848,22 @@ function botBlocksKeyed(bot, group, nonce, tier, tools) {
   const myBot = (Array.isArray(bot.bots) ? bot.bots : []).find((b) => b.workspaceId === group.id);
   if (myBot) push('', `这里是 @${cleanName(myBot.name, nonce)} 的工作区，你是它的手下。它派的活按要求做；做完直接回复派活的那条消息交付（改了什么、结果在哪、怎么验证），回复会叫醒它，不用 @。这里的消息群里的人看不到。`);
   return out;
+}
+
+// v1.2.0 memory on demand: the owner's memories and the newest MEMORY_FULL in full, the rest of
+// the recent ones as a one-line index (id + the start), read in full with memory_list when needed.
+const MEMORY_FULL = 15, MEMORY_INDEX_CHARS = 40;
+function memoryBlock(memories, clean, tools) {
+  const list = (Array.isArray(memories) ? memories : []).map((m) => ({ ...m, text: clean(m.content).split(/\r?\n/).join(' ') })).filter((m) => m.text);
+  if (!list.length) return '';
+  const full = [], index = [];
+  for (const m of list) (m.source === 'owner' || full.length < MEMORY_FULL ? full : index).push(m);
+  const lines = [`你的长期记忆（存在服务器上，新→旧）：`, ...full.map((m) => `- ${m.source === 'owner' ? '[owner 写的] ' : ''}${m.text}`)];
+  if (index.length) {
+    const cut = (t) => (Array.from(t).length > MEMORY_INDEX_CHARS ? Array.from(t).slice(0, MEMORY_INDEX_CHARS).join('') + '…' : t);
+    lines.push(`更早的 ${index.length} 条只列开头${tools ? '，要看全文用 memory_list（query 填关键词）' : ''}：`, ...index.map((m) => `- ${cut(m.text)}`));
+  }
+  return lines.join('\n');
 }
 
 // v0.9.1: the agent's place in the owner's org chart: its title and duties, who it reports to and
@@ -3077,7 +3093,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
