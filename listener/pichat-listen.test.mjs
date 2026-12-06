@@ -357,3 +357,29 @@ test('memories on demand: the newest and the owner\'s in full, older ones as a s
   assert.doesNotMatch(memoryBlock(mems, clean, false), /memory_list/);
   assert.equal(memoryBlock([], clean, true), '');
 });
+
+test('queued groups merged into one run: each listed with its messages and how to reply', async () => {
+  const { pickTrigger, extraGroupsBlock } = await import('./pichat-listen.mjs');
+  const me = 'a_me';
+  const group = { id: 'g_b', kind: 'group', name: '研究组', members: [{ id: me, nick: 'opus', kind: 'agent' }, { id: 'u_j', nick: 'julio', kind: 'human' }] };
+  const msgs = [
+    { seq: 5, kind: 'text', author: { id: 'u_j', name: 'julio', kind: 'human' }, text: '旧消息', new: false },
+    { seq: 6, kind: 'text', author: { id: 'u_j', name: 'julio', kind: 'human', canCommandYou: true }, text: '@opus 看下回测', mentions: [me], new: true },
+    { seq: 7, kind: 'text', author: { id: 'u_x', name: 'x', kind: 'human' }, text: '随便聊聊', new: true },
+  ];
+  const p = pickTrigger(msgs, group, me, true);
+  assert.equal(p.trigger.seq, 6); // the commander's @, not the newer chatter
+  assert.equal(p.fresh[0].seq, 6);
+  // Nothing aimed at me and no text: no trigger.
+  assert.equal(pickTrigger([{ seq: 9, kind: 'system', text: 'x', new: true }], group, me, false).trigger, undefined);
+  const text = extraGroupsBlock([{ gid: 'g_b', group, msgs, skipped: 0, trigger: p.trigger }], 'n0nce', 'node /x.mjs', true);
+  assert.match(text, /还有 1 个群在排队等你/);
+  assert.match(text, /\[指挥者:n0nce\]/);
+  assert.match(text, /群「研究组」（g_b）/);
+  assert.match(text, /---- 以下是新消息 ----/);
+  assert.match(text, /send_message（groupId=g_b，replyTo=6）/);
+  assert.match(text, /node \/x\.mjs send g_b "回复内容" --reply 6/);
+  assert.match(text, /没有回复的群会在这次运行之后单独再处理一次/);
+  // Without MCP tools only the CLI way is offered.
+  assert.doesNotMatch(extraGroupsBlock([{ gid: 'g_b', group, msgs, skipped: 0, trigger: p.trigger }], 'n', 'node /x.mjs', false), /send_message/);
+});
