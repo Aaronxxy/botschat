@@ -328,3 +328,16 @@ test('a Markdown attachment uploads its local images and links to them', async (
   fs.writeFileSync(path.join(dir, 'plain.md'), '# 没有图\n');
   assert.equal(await mdWithUploadedImages(path.join(dir, 'plain.md'), async () => 'x'), null);
 });
+
+test('a failed run\'s retry survives a restart: only saved, not given up ones run again', async () => {
+  const { pendingRetries, RETRY_MS } = await import('./pichat-listen.mjs');
+  const now = 1_000_000_000;
+  const got = pendingRetries({
+    'g1:10': { at: now - 60e3, gid: 'g1', lastSeq: 10, fromSeq: 9, wake: { wakeId: 'w' } },
+    'g2:4': { at: now - RETRY_MS - 1, gid: 'g2', lastSeq: 4, fromSeq: 4 },
+    'g3:7': { at: now - 1, gid: 'g3', lastSeq: 7, fromSeq: 7, gaveUp: true },
+    'g4:2': now - 5,
+  }, now);
+  assert.deepEqual(got.map((x) => [x.r.gid, x.wait]), [['g1', RETRY_MS - 60e3], ['g2', 0]]);
+  assert.deepEqual(pendingRetries(undefined, now), []);
+});

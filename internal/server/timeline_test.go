@@ -45,11 +45,29 @@ func TestTimeline(t *testing.T) {
 			t.Fatalf("kinds %v, want %v", kinds, want)
 		}
 	}
+	// v1.1.1 calendar: the done task and the deleted one, each with its span and assignee.
+	spans := map[string]map[string]any{}
+	for _, x := range tl["tasks"].([]any) {
+		sp := x.(map[string]any)
+		spans[sp["status"].(string)] = sp
+	}
+	if d := spans["done"]; d == nil || d["id"] != tid || d["assigneeId"] != w.id || d["end"] == nil || d["rejects"].(float64) != 1 {
+		t.Fatalf("done span: %v", spans)
+	}
+	if spans["deleted"] == nil || spans["deleted"]["title"] != "临时" {
+		t.Fatalf("deleted span: %v", spans)
+	}
+	if _, ok := tl["runs"]; ok {
+		t.Fatal("run counts are gone from the task timeline")
+	}
 	if r := alice.do("GET", "/timeline?days=5", nil); r.status != 400 {
 		t.Fatalf("days=5: %d", r.status)
 	}
 	if len(alice.ok("GET", "/timeline?days=14", nil)["dayStarts"].([]any)) != 14 {
 		t.Fatal("14 days")
+	}
+	if len(alice.ok("GET", "/timeline?days=30", nil)["dayStarts"].([]any)) != 30 {
+		t.Fatal("30 days")
 	}
 	// A non-member cannot read the group's timeline.
 	bob := e.human("bob")

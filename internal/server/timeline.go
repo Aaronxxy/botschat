@@ -5,13 +5,14 @@ package server
 // organisation (orgChart).
 
 import (
+	"database/sql"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
-var timelineDays = map[int]bool{3: true, 7: true, 14: true}
+var timelineDays = map[int]bool{3: true, 7: true, 14: true, 30: true}
 
 const maxTimelineEvents = 3000
 
@@ -23,14 +24,14 @@ type tlEvent struct {
 	Approx                               bool
 }
 
-// GET /timeline?days=3|7|14&groupId=
+// GET /timeline?days=3|7|14|30&groupId=
 func (s *Server) getTimeline(c *ctx) (any, error) {
 	v := c.r.URL.Query()
 	days := 7
 	if d := v.Get("days"); d != "" {
 		n, err := strconv.Atoi(d)
 		if err != nil || !timelineDays[n] {
-			return nil, badRequest("days 只能是 3、7 或 14")
+			return nil, badRequest("days 只能是 3、7、14 或 30")
 		}
 		days = n
 	}
@@ -59,8 +60,7 @@ func (s *Server) getTimeline(c *ctx) (any, error) {
 	dayOf := func(at int64) int { return sort.Search(len(starts), func(i int) bool { return starts[i] > at }) - 1 }
 
 	var evs []tlEvent
-	type runAgg struct{ n, fail int }
-	runs := map[string]map[int]*runAgg{}
+	var spans []tlSpan
 	if len(gids) > 0 {
 		in := "(" + strings.TrimSuffix(strings.Repeat("?,", len(gids)), ",") + ")"
 		args := func(extra ...any) []any {
@@ -137,36 +137,11 @@ func (s *Server) getTimeline(c *ctx) (any, error) {
 			}
 		}
 		rows.Close()
-		rows, err = s.db.R.Query(`SELECT agent_id,ok,created_at FROM runs WHERE group_id IN `+in+` AND created_at>=?`, args(from)...)
-		if err != nil {
+		// v1.1.1 calendar: every task that was alive in the window, from creation to completion (or
+		// deletion; open ones run to now).
+		if spans, err = s.taskSpans(in, args, from, evs); err != nil {
 			return nil, err
 		}
-		for rows.Next() {
-			var agent string
-			var ok int
-			var at int64
-			if err := rows.Scan(&agent, &ok, &at); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			d := dayOf(at)
-			if d < 0 {
-				continue
-			}
-			if runs[agent] == nil {
-				runs[agent] = map[int]*runAgg{}
-			}
-			r := runs[agent][d]
-			if r == nil {
-				r = &runAgg{}
-				runs[agent][d] = r
-			}
-			r.n++
-			if ok == 0 {
-				r.fail++
-			}
-		}
-		rows.Close()
 	}
 	sort.SliceStable(evs, func(i, j int) bool { return evs[i].At < evs[j].At })
 
@@ -218,18 +193,74 @@ func (s *Server) getTimeline(c *ctx) (any, error) {
 		}
 		out = append(out, o)
 	}
-	runList := []obj{}
-	for agent, byDay := range runs {
-		person(agent)
-		for d, r := range byDay {
-			runList = append(runList, obj{"laneId": agent, "day": d, "n": r.n, "fail": r.fail})
+	taskList := make([]obj, 0, len(spans))
+	for _, t := range spans {
+		person(t.Assignee)
+		group(t.GroupID)
+		o := obj{"id": t.ID, "groupId": t.GroupID, "title": t.Title, "status": t.Status, "assigneeId": t.Assignee,
+			"start": t.Start, "rejects": t.Rejects}
+		if t.End > 0 {
+			o["end"] = t.End
 		}
+		if t.Seq > 0 {
+			o["seq"] = t.Seq
+		}
+		if t.Risk != "" {
+			o["risk"] = t.Risk
+		}
+		taskList = append(taskList, o)
 	}
-	res := obj{"days": days, "dayStarts": starts, "now": now(), "events": out, "runs": runList, "people": people, "groups": groups}
+	res := obj{"days": days, "dayStarts": starts, "now": now(), "events": out, "tasks": taskList, "people": people, "groups": groups}
 	if c.a.isHuman() {
 		res["orgs"], res["chart"] = s.orgChart(c.a.ID)
 	}
 	return res, nil
+}
+
+type tlSpan struct {
+	ID, GroupID, Title, Status, Assignee, Risk string
+	Start, End, Seq                            int64
+	Rejects                                    int
+}
+
+const maxTimelineTasks = 800
+
+// taskSpans: the tasks of the groups (in, args) alive at some point since from: created before now
+// and not finished (or deleted) before from. End is 0 while open. Deleted tasks come from their
+// "deleted" event, with the time of their first event as the start.
+func (s *Server) taskSpans(in string, args func(...any) []any, from int64, evs []tlEvent) ([]tlSpan, error) {
+	var out []tlSpan
+	rows, err := s.db.R.Query(`SELECT t.id,t.group_id,t.title,t.status,COALESCE(t.assignee_id,''),t.risk,t.created_at,COALESCE(t.done_at,0),COALESCE(t.source_seq,0),t.review_rounds
+		FROM tasks t WHERE t.group_id IN `+in+` AND (t.done_at IS NULL OR t.done_at>=?) ORDER BY t.created_at DESC LIMIT `+strconv.Itoa(maxTimelineTasks), args(from)...)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var t tlSpan
+		if err := rows.Scan(&t.ID, &t.GroupID, &t.Title, &t.Status, &t.Assignee, &t.Risk, &t.Start, &t.End, &t.Seq, &t.Rejects); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if t.Status != "done" {
+			t.End = 0
+		}
+		out = append(out, t)
+	}
+	rows.Close()
+	for _, e := range evs {
+		if e.Kind != "deleted" || e.TaskID == "" {
+			continue
+		}
+		t := tlSpan{ID: e.TaskID, GroupID: e.GroupID, Title: e.Title, Status: "deleted", Assignee: e.Lane, Start: e.At, End: e.At}
+		var first sql.NullInt64
+		s.db.R.QueryRow(`SELECT MIN(at) FROM task_events WHERE task_id=?`, e.TaskID).Scan(&first)
+		if first.Valid {
+			t.Start = first.Int64
+		}
+		s.db.R.QueryRow(`SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind='rejected'`, e.TaskID).Scan(&t.Rejects)
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // GET /orgs/chart: the caller's organisations and their agents in reporting order (depth-first

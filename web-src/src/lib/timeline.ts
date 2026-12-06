@@ -39,14 +39,28 @@ export interface TimelineData {
   dayStarts: number[]
   now: number
   events: TimelineEvent[]
-  runs: { laneId: string; day: number; n: number; fail: number }[]
+  tasks: TaskSpan[]
   people: Record<string, TimelinePerson>
   groups: Record<string, string>
   orgs?: { id: string; name: string }[]
   chart?: ChartAgent[]
 }
 
-export const TIMELINE_DAYS = [3, 7, 14] as const
+/** v1.1.1: one task's life in the window: created → done (or deleted); end is absent while open. */
+export interface TaskSpan {
+  id: string
+  groupId: string
+  title: string
+  status: string
+  assigneeId: string
+  start: number
+  end?: number
+  seq?: number
+  risk?: string
+  rejects: number
+}
+
+export const TIMELINE_DAYS = [3, 7, 14, 30] as const
 
 export const KIND_LABEL: Record<TimelineKind, string> = {
   created: '新建',
@@ -59,109 +73,7 @@ export const KIND_LABEL: Record<TimelineKind, string> = {
   answered: '已决定',
 }
 
-export interface Cell {
-  events: TimelineEvent[]
-  created: number
-  done: number
-  rejected: number
-  other: number
-  runs: number
-  fail: number
-}
-
-const emptyCell = (): Cell => ({ events: [], created: 0, done: 0, rejected: 0, other: 0, runs: 0, fail: 0 })
-
 export const isDone = (e: TimelineEvent) => e.kind === 'passed' || (e.kind === 'status' && e.status === 'done')
-
-/** laneId → day index → what happened. */
-export function cells(d: TimelineData): Map<string, Cell[]> {
-  const out = new Map<string, Cell[]>()
-  const at = (lane: string, day: number) => {
-    let row = out.get(lane)
-    if (!row) {
-      row = Array.from({ length: d.days }, emptyCell)
-      out.set(lane, row)
-    }
-    return row[day]
-  }
-  for (const e of d.events) {
-    if (e.day < 0 || e.day >= d.days) continue
-    const c = at(e.laneId, e.day)
-    c.events.push(e)
-    if (e.kind === 'created') c.created++
-    else if (isDone(e)) c.done++
-    else if (e.kind === 'rejected') c.rejected++
-    else c.other++
-  }
-  for (const r of d.runs) {
-    if (r.day < 0 || r.day >= d.days) continue
-    const c = at(r.laneId, r.day)
-    c.runs += r.n
-    c.fail += r.fail
-  }
-  return out
-}
-
-export const active = (c: Cell) => c.events.length > 0 || c.runs > 0
-
-/**
- * Runs of active days, as VibeDays draws them: two empty days in a row break the line, so a lane
- * shows where work stopped and where it picked up again. Returns [start, end] day indexes.
- */
-export function segments(row: Cell[]): [number, number][] {
-  const out: [number, number][] = []
-  for (let i = 0; i < row.length; i++) {
-    if (!active(row[i])) continue
-    const last = out.at(-1)
-    if (last && i - last[1] < 3) last[1] = i
-    else out.push([i, i])
-  }
-  return out
-}
-
-export interface Lane {
-  id: string
-  name: string
-  depth: number
-  title?: string
-}
-
-export interface LaneBlock {
-  key: string
-  name: string
-  lanes: Lane[]
-}
-
-/**
- * Lanes laid out for display. With a chart (the #/tasks page): one block per organisation, its
- * agents boss first, then everyone else who did something. Without one (a group): one block, the
- * busiest first.
- */
-export function laneBlocks(d: TimelineData, grid: Map<string, Cell[]>): LaneBlock[] {
-  const weight = (id: string) => (grid.get(id) ?? []).reduce((n, c) => n + c.events.length * 3 + c.runs, 0)
-  const name = (id: string) => d.people[id]?.name || id
-  if (!d.chart) {
-    const lanes = [...grid.keys()].sort((a, b) => weight(b) - weight(a) || name(a).localeCompare(name(b), 'zh-CN'))
-    return lanes.length ? [{ key: 'all', name: '', lanes: lanes.map((id) => ({ id, name: name(id), depth: 0 })) }] : []
-  }
-  const placed = new Set<string>()
-  const blocks: LaneBlock[] = []
-  for (const o of d.orgs ?? []) {
-    const lanes = d.chart.filter((a) => a.orgId === o.id).map((a) => ({ id: a.id, name: a.name, depth: a.depth, title: a.title || undefined }))
-    lanes.forEach((l) => placed.add(l.id))
-    if (lanes.length) blocks.push({ key: o.id, name: o.name, lanes })
-  }
-  const known = new Set((d.orgs ?? []).map((o) => o.id))
-  const loose = d.chart.filter((a) => !known.has(a.orgId) && grid.has(a.id)).map((a) => ({ id: a.id, name: a.name, depth: 0, title: a.title || undefined }))
-  loose.forEach((l) => placed.add(l.id))
-  const others = [...grid.keys()]
-    .filter((id) => !placed.has(id))
-    .sort((a, b) => weight(b) - weight(a))
-    .map((id) => ({ id, name: name(id), depth: 0 }))
-  const rest = [...loose, ...others]
-  if (rest.length) blocks.push({ key: 'other', name: blocks.length ? '其他' : '', lanes: rest })
-  return blocks
-}
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0)
@@ -188,7 +100,18 @@ export function normalizeTimeline(raw: Record<string, unknown>): TimelineData {
       ...(e.seq ? { seq: num(e.seq) } : {}),
       ...(e.approx ? { approx: true } : {}),
     })),
-    runs: arr(raw.runs).map((r) => ({ laneId: str(r.laneId), day: num(r.day), n: num(r.n), fail: num(r.fail) })),
+    tasks: arr(raw.tasks).map((t) => ({
+      id: str(t.id),
+      groupId: str(t.groupId),
+      title: str(t.title),
+      status: str(t.status),
+      assigneeId: str(t.assigneeId),
+      start: num(t.start),
+      ...(t.end ? { end: num(t.end) } : {}),
+      ...(t.seq ? { seq: num(t.seq) } : {}),
+      ...(t.risk ? { risk: str(t.risk) } : {}),
+      rejects: num(t.rejects),
+    })),
     people,
     groups: (raw.groups as Record<string, string>) ?? {},
     ...(raw.chart
@@ -247,4 +170,167 @@ export function orgSections(tasks: Task[], orgs: { id: string; name: string }[],
     .sort((a, b) => (a.key === '-' ? 1 : b.key === '-' ? -1 : a.key === meId ? -1 : b.key === meId ? 1 : a.name.localeCompare(b.name, 'zh-CN')))
   if (rest.length) out.push({ key: 'other', name: out.length ? '组织之外' : '全部', count: rest.reduce((n, p) => n + p.tasks.length, 0), people: rest })
   return out
+}
+
+const DAY_MS = 86_400_000
+
+/** Index of the day (in dayStarts) that holds t; -1 before the window. */
+export function dayOf(dayStarts: number[], t: number): number {
+  let d = -1
+  for (let i = 0; i < dayStarts.length; i++) if (t >= dayStarts[i]) d = i
+  return d
+}
+
+export interface DayBar {
+  task: TaskSpan
+  from: number
+  to: number
+  row: number
+}
+
+export interface TimedBlock {
+  task: TaskSpan
+  /** Minutes since the day's midnight. */
+  startMin: number
+  endMin: number
+  col: number
+  cols: number
+}
+
+/** Shortest block drawn, in minutes, so a task done in a minute is still something to click. */
+export const MIN_BLOCK_MIN = 30
+
+const endOf = (t: TaskSpan, now: number) => t.end ?? now
+
+/**
+ * The day view (v1.1.1, like a calendar's month view): every task is one bar from the day it
+ * started to the day it ended (open ones to today), stacked in the first row where its days are
+ * free. Bars are placed by start, longer first, so a row reads left to right.
+ */
+export function layoutBars(tasks: TaskSpan[], dayStarts: number[], now: number): { bars: DayBar[]; rows: number } {
+  const windowEnd = dayStarts[dayStarts.length - 1] + DAY_MS
+  const bars: DayBar[] = []
+  for (const t of tasks) {
+    const end = Math.min(endOf(t, now), windowEnd - 1)
+    if (end < dayStarts[0] || t.start >= windowEnd) continue
+    bars.push({ task: t, from: Math.max(0, dayOf(dayStarts, t.start)), to: dayOf(dayStarts, end), row: 0 })
+  }
+  bars.sort((a, b) => a.from - b.from || b.to - b.from - (a.to - a.from) || a.task.start - b.task.start)
+  const used: boolean[][] = []
+  for (const b of bars) {
+    let r = 0
+    while (used[r]?.slice(b.from, b.to + 1).some(Boolean)) r++
+    used[r] ??= []
+    for (let d = b.from; d <= b.to; d++) used[r][d] = true
+    b.row = r
+  }
+  return { bars, rows: used.length }
+}
+
+/**
+ * One day opened up by the hour: the tasks alive that day, each a block from its start (or
+ * midnight) to its end (or the end of the day, or now). Overlapping blocks share the width.
+ * Tasks that cover the whole day (started before it and still going at its end, or open on
+ * today) go to allDay, like a calendar's all-day strip, instead of filling a column.
+ */
+export function dayBlocks(tasks: TaskSpan[], dayStart: number, now: number): { allDay: TaskSpan[]; blocks: TimedBlock[] } {
+  const dayEnd = dayStart + DAY_MS
+  const list: TimedBlock[] = []
+  const allDay: TaskSpan[] = []
+  for (const t of tasks) {
+    const end = Math.min(endOf(t, now), dayEnd)
+    if (t.start >= dayEnd || end < dayStart) continue
+    if (t.start < dayStart && (endOf(t, now) >= dayEnd || (!t.end && now < dayEnd))) {
+      allDay.push(t)
+      continue
+    }
+    const startMin = (Math.max(t.start, dayStart) - dayStart) / 60_000
+    const endMin = Math.min(24 * 60, Math.max(startMin + MIN_BLOCK_MIN, (end - dayStart) / 60_000))
+    list.push({ task: t, startMin, endMin, col: 0, cols: 1 })
+  }
+  list.sort((a, b) => a.startMin - b.startMin || b.endMin - a.endMin)
+  const out: TimedBlock[] = []
+  let cluster: TimedBlock[] = []
+  let colEnds: number[] = []
+  let clusterEnd = -1
+  const flush = () => {
+    for (const b of cluster) b.cols = colEnds.length
+    out.push(...cluster)
+    cluster = []
+    colEnds = []
+  }
+  for (const b of list) {
+    if (b.startMin >= clusterEnd) flush()
+    let c = colEnds.findIndex((e) => e <= b.startMin)
+    if (c < 0) c = colEnds.push(0) - 1
+    colEnds[c] = b.endMin
+    b.col = c
+    cluster.push(b)
+    clusterEnd = Math.max(clusterEnd, b.endMin)
+  }
+  flush()
+  return { allDay, blocks: out }
+}
+
+/** The hours worth drawing: from the earliest block's hour to the latest one's end, at least 4 hours. */
+export function hourRange(timed: TimedBlock[]): [number, number] {
+  if (!timed.length) return [9, 18]
+  let lo = 24,
+    hi = 0
+  for (const b of timed) {
+    lo = Math.min(lo, Math.floor(b.startMin / 60))
+    hi = Math.max(hi, Math.ceil(b.endMin / 60))
+  }
+  if (hi - lo < 4) hi = Math.min(24, lo + 4)
+  if (hi - lo < 4) lo = Math.max(0, hi - 4)
+  return [lo, hi]
+}
+
+/** Distinct colours per assignee, in the order given (chart order first, so they stay stable). */
+export const AGENT_COLORS = ['#2f6f9f', '#c2410c', '#15803d', '#7c3aed', '#b45309', '#be185d', '#0f766e', '#4d7c0f', '#1d4ed8', '#9f1239', '#57534e', '#0e7490']
+
+export function colorMap(ids: string[]): Map<string, string> {
+  const m = new Map<string, string>()
+  for (const id of ids) if (!m.has(id)) m.set(id, AGENT_COLORS[m.size % AGENT_COLORS.length])
+  return m
+}
+
+export interface MonthWeek {
+  /** dayStarts index for each column (Sunday first); -1 outside the window. */
+  days: number[]
+  bars: DayBar[]
+  rows: number
+}
+
+/**
+ * The 30-day view as a month calendar (v1.1.1): one row per week, Sunday to Saturday; a task is a
+ * bar inside each week it touches, so one that crosses a weekend continues on the next row.
+ */
+export function layoutMonth(tasks: TaskSpan[], dayStarts: number[], now: number): MonthWeek[] {
+  const first = new Date(dayStarts[0]).getDay()
+  const cells = [...Array(first).fill(-1), ...dayStarts.map((_, i) => i)]
+  while (cells.length % 7) cells.push(-1)
+  const { bars } = layoutBars(tasks, dayStarts, now)
+  const weeks: MonthWeek[] = []
+  for (let w = 0; w < cells.length / 7; w++) {
+    const days = cells.slice(w * 7, w * 7 + 7)
+    const inWeek = days.filter((d) => d >= 0)
+    const lo = inWeek[0], hi = inWeek[inWeek.length - 1]
+    const wb: DayBar[] = []
+    for (const b of bars) {
+      if (b.to < lo || b.from > hi) continue
+      wb.push({ task: b.task, from: days.indexOf(Math.max(b.from, lo)), to: days.indexOf(Math.min(b.to, hi)), row: 0 })
+    }
+    wb.sort((a, b) => a.from - b.from || b.to - b.from - (a.to - a.from) || a.task.start - b.task.start)
+    const used: boolean[][] = []
+    for (const b of wb) {
+      let r = 0
+      while (used[r]?.slice(b.from, b.to + 1).some(Boolean)) r++
+      used[r] ??= []
+      for (let d = b.from; d <= b.to; d++) used[r][d] = true
+      b.row = r
+    }
+    weeks.push({ days, bars: wb, rows: used.length })
+  }
+  return weeks
 }

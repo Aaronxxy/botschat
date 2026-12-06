@@ -579,6 +579,17 @@ const today = () => new Date().toLocaleDateString('sv');
 
 // ---------- run: the listener ----------
 
+// v1.1.1: retries saved in state.json that still have to run, with how long to wait for each.
+// Old entries are bare timestamps (no messages to retry); a second failure marks gaveUp.
+function pendingRetries(retries, now = Date.now()) {
+  const out = [];
+  for (const r of Object.values(retries || {})) {
+    if (!r || typeof r !== 'object' || r.gaveUp || !r.gid || !r.lastSeq) continue;
+    out.push({ r, wait: Math.max(0, r.at + RETRY_MS - now) });
+  }
+  return out;
+}
+
 class Listener {
   constructor(a) {
     Object.assign(this, a);
@@ -629,8 +640,16 @@ class Listener {
     }
   }
 
+  // v1.1.1: retries a previous process scheduled but didn't get to (it exited within RETRY_MS).
+  resumeRetries() {
+    for (const { r, wait } of pendingRetries(this.state.retries)) {
+      this.log(`接着做上次没重试完的：群 ${r.gid}（到 #${r.lastSeq}），${Math.round(wait / 1000)} 秒后`);
+      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq } }), wait);
+    }
+  }
+
   saveState() {
-    for (const [k, t] of Object.entries(this.state.retries)) if (Date.now() - t > 864e5) delete this.state.retries[k];
+    for (const [k, t] of Object.entries(this.state.retries)) if (Date.now() - (t?.at ?? t) > 864e5) delete this.state.retries[k];
     // Never overwrite a main session that `attach` recorded more recently.
     const disk = readJSON(path.join(this.dir, 'state.json'), {});
     if (disk.main?.id && (disk.main.setAt || 0) > (this.state.main?.setAt || 0)) this.state.main = disk.main;
@@ -921,6 +940,7 @@ class Listener {
     setTimeout(() => this.cleanRetired(), 60e3).unref();
     setInterval(() => this.cleanRetired(), 6 * 3600e3).unref();
     this.flushOutbox();
+    this.resumeRetries();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
     const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
       if (m.length && (JSON.stringify(m) !== JSON.stringify(this.models) || m.provider !== this.models?.provider)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
@@ -1407,11 +1427,14 @@ class Listener {
         this.log(`run 失败：群 ${gid} ${r.error}`);
         const key = `${gid}:${lastSeq}`;
         if (!this.state.retries[key]) {
-          this.state.retries[key] = Date.now();
+          // v1.1.1: the retry is kept in state.json, so a restart within the 5 minutes (auto-update,
+          // reboot) still runs it: the first attempt already marked these messages read.
+          this.state.retries[key] = { at: Date.now(), gid, wake, lastSeq, fromSeq };
           this.saveState();
           detail += '（5 分钟后重试）';
           setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq, fromSeq } }), RETRY_MS);
         } else {
+          if (typeof this.state.retries[key] === 'object') { this.state.retries[key].gaveUp = true; this.saveState(); }
           // Second failure for the same messages: say so, so whoever asked isn't left waiting.
           const text = `我这次没能运行：${why}。详情在 owner 的「我的 agent」页面，修好后再 @ 我。`;
           try {
@@ -3054,7 +3077,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
