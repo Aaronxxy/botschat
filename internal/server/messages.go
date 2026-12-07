@@ -570,6 +570,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	if n > 10000 || (n == 0 && len(req.Files) == 0) || strings.TrimSpace(req.Text) == "" && len(req.Files) == 0 {
 		return nil, badRequest("消息内容 1 到 10000 字")
 	}
+	if a.isAgent() {
+		req.Text = unescapeNewlines(req.Text)
+	}
 	if a.isAgent() && isSilentText(req.Text) {
 		return nil, errf(400, "silent", "以 [SILENT] 开头的回复不会发出")
 	}
@@ -851,6 +854,23 @@ func isQuestionText(text string) bool {
 var silentPrefixes = []string{"[SILENT]", "[silent]", "[静默]", "【静默】"}
 
 // isSilentText reports whether text is an agent's silent marker rather than a real message.
+// unescapeNewlines (v1.2.3): an agent that sends with `send "a\n\nb"` from a shell gets the two
+// characters backslash and n, not a line break (double quotes don't translate them), and the whole
+// message shows as one line. When the text has a literal \n but no real line break at all, turn
+// them into line breaks, leaving `code` spans alone (a \n there is meant literally). Text that
+// already has real line breaks is left as written.
+func unescapeNewlines(text string) string {
+	if strings.Contains(text, "\n") || !strings.Contains(text, `\n`) {
+		return text
+	}
+	parts := strings.Split(text, "`")
+	for i := 0; i < len(parts); i += 2 { // even parts are outside backticks
+		p := strings.ReplaceAll(parts[i], `\r\n`, "\n")
+		parts[i] = strings.ReplaceAll(p, `\n`, "\n")
+	}
+	return strings.Join(parts, "`")
+}
+
 func isSilentText(text string) bool {
 	t := strings.TrimSpace(text)
 	for {

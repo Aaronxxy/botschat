@@ -1,5 +1,5 @@
 import { memo, type ComponentProps, type ComponentType, type ReactNode } from 'react'
-import Markdown, { type Components, defaultUrlTransform } from 'react-markdown'
+import Markdown, { type Components, type Options, defaultUrlTransform } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import type { SeqPart } from './seq-refs'
@@ -194,7 +194,8 @@ export interface MarkdownTextProps {
 
 /** Safe markdown: no rehype-raw, so raw HTML is escaped; external images become links. */
 export const MarkdownText = memo(function MarkdownText({ text, mentions = [], seqRefs, className }: MarkdownTextProps) {
-  const plugins = [remarkGfm, remarkBreaks, mentionPlugin(mentions)]
+  // v1.2.3: only ~~double~~ strikes through; a single ~ is a range ("0.38~0.42B") and stays as written.
+  const plugins: NonNullable<Options['remarkPlugins']> = [[remarkGfm, { singleTilde: false }], remarkBreaks, mentionPlugin(mentions)]
   if (seqRefs) plugins.push(seqRefPlugin(seqRefs.split))
   return (
     <div className={cn('md', className)}>

@@ -394,3 +394,17 @@ test('queued groups merged into one run: each listed with its messages and how t
   // Without MCP tools only the CLI way is offered.
   assert.doesNotMatch(extraGroupsBlock([{ gid: 'g_b', group, msgs, skipped: 0, trigger: p.trigger }], 'n', 'node /x.mjs', false), /send_message/);
 });
+
+test('agents are told how messages they send are formatted (line breaks, single ~)', async () => {
+  const { buildPrompt, extraGroupsBlock } = await import('./pichat-listen.mjs');
+  const base = { nonce: 'n', group: { id: 'g', kind: 'group', name: 'x', members: [] }, msgs: [], trigger: { seq: 1, kind: 'text', author: { name: 'a' } }, cwd: '/tmp', myNick: 'me', me: 'a_me', tools: true, agent: 'claude' };
+  const full = buildPrompt({ ...base, tier: 'full' });
+  assert.match(full, /按 Markdown 显示/);
+  assert.match(full, /不要在双引号里写 \\n/);
+  assert.match(full, /\$'第一行\\n第二行'/);
+  assert.match(full, /删除线只认 ~~两个波浪号~~/);
+  // Restricted runs can't send, so they aren't told how to.
+  assert.doesNotMatch(buildPrompt({ ...base, tier: 'restricted' }), /按 Markdown 显示/);
+  const group = { id: 'g_b', kind: 'group', name: 'b', members: [] };
+  assert.match(extraGroupsBlock([{ gid: 'g_b', group, msgs: [], trigger: { seq: 2 } }], 'n', 'node /x.mjs', true), /删除线只认 ~~两个波浪号~~/);
+});

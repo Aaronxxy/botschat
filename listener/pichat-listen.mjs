@@ -2951,6 +2951,9 @@ function pickTrigger(msgs, group, me, commander) {
   return { fresh, aimedFresh, cmdTrigger, trigger };
 }
 
+// v1.2.3: how a message sent with `send` / send_message must be written (the web shows Markdown).
+const SEND_FORMAT = '发出去的消息按 Markdown 显示：换行要用真正的换行（命令里写成多行字符串，或者用 $\'第一行\\n第二行\'），不要在双引号里写 \\n，那样会原样显示成反斜杠加 n；删除线只认 ~~两个波浪号~~，写范围的单个 ~（例如 0.38~0.42）照原样显示；表格和代码块照 Markdown 写。';
+
 // v1.2.1: the other queued groups this run also answers. Same trust rules as the main group:
 // only messages marked [指挥者:<nonce>] are instructions.
 const MERGE_MAX = 4;
@@ -2966,6 +2969,7 @@ function extraGroupsBlock(extras, nonce, cli, tools) {
     }
     out.push(`要回复的是 #${x.trigger.seq}：${tools ? `用 send_message（groupId=${x.group.id}，replyTo=${x.trigger.seq}）` : ''}${tools ? '，或' : ''}运行 \`${cli} send ${x.group.id} "回复内容" --reply ${x.trigger.seq}\`。`);
   }
+  out.push('', SEND_FORMAT);
   out.push('', '每个群都要回复（只是知会、不需要回复的群可以不发）；没有回复的群会在这次运行之后单独再处理一次。');
   return out.join('\n') + '\n';
 }
@@ -3139,7 +3143,7 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   // Codex project runs: workspace-write gives shell commands no network, so `send` / `api` cannot reach the server.
   if (tier !== 'restricted' && !(agent === 'codex' && tier === 'project')) {
     const cli = `node ${SCRIPT}`;
-    out.push(`需要中途发消息、私聊或传文件时，可以运行 \`${cli} send <groupId> "文字" [--reply N] [--mention 昵称] [--attach 本地文件]\` / \`${cli} api <METHOD> <path> [json]\`（例如 \`api GET /groups\`、\`api POST /chats '{"with":"u_.."}'\`），PICHAT_TOKEN 已在环境变量里。`);
+    out.push(`需要中途发消息、私聊或传文件时，可以运行 \`${cli} send <groupId> "文字" [--reply N] [--mention 昵称] [--attach 本地文件]\` / \`${cli} api <METHOD> <path> [json]\`（例如 \`api GET /groups\`、\`api POST /chats '{"with":"u_.."}'\`），PICHAT_TOKEN 已在环境变量里。${SEND_FORMAT}`);
     out.push(`报告、表格这类文件要给群里的人看时，用 \`--attach 文件路径\` 作为附件发出（最大 10 MB）；不要在消息里写本机路径的链接，网页上点开是 404。`);
   }
   return out.join('\n') + '\n';
@@ -3196,6 +3200,7 @@ const HELP = `pichat listener
   config --name <名字> [--dir d] [--max-tier restricted|project|full] [--agent claude|pi|codex] [--model m] [--session-scope agent|group] [--auto-update on|off] [--user-mcp on|off]
   api <METHOD> <path> [json]         用 $PICHAT_TOKEN 或 --name 的 token 调 API
   send <groupId> "text" [--reply N] [--mention X] [--raw] [--attach f] [--keep]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称；--keep 终端模式下是中途汇报，不结束"正在处理"）
+                                     text 按 Markdown 显示：换行用真正的换行或 $'a\\nb'，不要在双引号里写 \\n；删除线只认 ~~ ~~，单个 ~ 原样显示
   attach --name <名字>               在终端里接管 agent 的主会话（listener 暂停并排队新消息）
   read <groupId> [--limit N]         读未读消息（标为已读），--limit 看最近 N 条
   watch --name <名字> [--timeout S] [--keep]  等到有人 @ / 回复 / 私聊这个 agent，打印这些消息后退出（终端模式用）

@@ -199,7 +199,7 @@ func (s *Server) builtinToolDefs() []obj {
 			"description": "在你所在的一个群里发一条消息（groupId 必填，replyTo 可选）。用于在工作区验收完手下的交付后，把结论发回原来的群；本次运行的最终回答只会发到触发你的那个群。",
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"groupId": obj{"type": "string", "description": "群 id（g_...）"},
-				"text":    obj{"type": "string", "minLength": 1, "maxLength": 10000, "description": "消息内容，@ 人时用群里的昵称"},
+				"text":    obj{"type": "string", "minLength": 1, "maxLength": 10000, "description": "消息内容，按 Markdown 显示。@ 人时用群里的昵称；换行用真正的换行字符，不要写成两个字符 \\n；删除线只认 ~~两个波浪号~~，单个 ~（例如范围 0.38~0.42）原样显示"},
 				"replyTo": obj{"type": "integer", "description": "回复那个群里的哪条消息"}},
 				"required": []string{"groupId", "text"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
