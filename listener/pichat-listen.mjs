@@ -1409,7 +1409,7 @@ class Listener {
       }
       const secs = Math.round((Date.now() - t0) / 1000);
       let text = normalizeMentions((r.text || '').trim(), group.members || [], { ownerId });
-      if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话上下文满了，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
+      if (r.contextReset && text && !isSilentReply(text)) text = `（我之前的会话${r.contextReset === 'rejected' ? '出了问题，模型网关一直拒绝它的请求' : '上下文满了'}，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
       // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
       const picked = splitModel(this.runConfig(runModel).model);
@@ -1659,14 +1659,17 @@ export default function (pi) {
       // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
       // same way every time, so start a fresh one (any agent type) and run the job again; what came
       // before survives in the agent's long-term memory and the group's tasks and messages.
-      if (!r.ok && !contextReset && s.started && CONTEXT_FULL.test(`${r.error}\n${r.stderr}`)) {
-        contextReset = true;
+      const failText = `${r.error}\n${r.stderr}`;
+      const full = CONTEXT_FULL.test(failText), rejected = !full && sessionRejected(failText);
+      if (!r.ok && !contextReset && s.started && (full || rejected)) {
+        contextReset = full ? 'full' : 'rejected';
         const old = s.id;
         Object.assign(s, { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, setAt: Date.now() });
         delete s.leaf;
         plan.resumeAt = undefined;
-        this.log(`会话 ${old} 的上下文满了，换成新会话 ${s.id} 重跑`);
-        if (isMain) this.reportRuntime('running', `会话 ${old.slice(0, 8)} 的上下文满了，已自动换成新会话 ${s.id.slice(0, 8)}`);
+        const why = full ? '的上下文满了' : '的请求被模型网关拒绝（400）';
+        this.log(`会话 ${old}${why}，换成新会话 ${s.id} 重跑`);
+        if (isMain) this.reportRuntime('running', `会话 ${old.slice(0, 8)}${why}，已自动换成新会话 ${s.id.slice(0, 8)}`);
         this.saveState();
         continue;
       }
@@ -1702,7 +1705,7 @@ export default function (pi) {
       } else break;
       this.saveState();
     }
-    if (contextReset) r.contextReset = true;
+    if (contextReset) r.contextReset = contextReset;
     // Codex: a session exists only once Codex reported its thread id.
     s.started = this.config.agent === 'codex' ? s.started || !!r.threadId : true;
     s.lastUsedAt = Date.now();
@@ -1992,10 +1995,16 @@ function applyClaudeGateway(env, config) {
 // A short, path-free reason for the group when a run keeps failing; details go to the owner via /runs.
 // The model's context window is full (the session grew too long): a fresh session is the fix.
 const CONTEXT_FULL = /context[ _]window|context_window_exceeded|context_length_exceeded|maximum context length|prompt is too long|input is too long|too many tokens/i;
+// v1.2.2: the model gateway rejected the request with a 400 that isn't about size. Seen with a
+// session whose history the gateway won't accept: every resume fails the same way until the
+// session is replaced (stock-cc, 12-06). Temporary failures (5xx, 429, network) never match.
+const SESSION_REJECTED = /API Error: 400\b|\b400\b.*(invalid_request|could not be completed|bad request)|invalid_request_error/i;
+const sessionRejected = (e) => SESSION_REJECTED.test(e) && !CONTEXT_FULL.test(e);
 
 function failReason(err) {
   const e = String(err || '');
   if (CONTEXT_FULL.test(e)) return '会话上下文满了（会话太长），已经自动换了新会话，再 @ 我一次就行';
+  if (sessionRejected(e)) return '模型网关拒绝了请求（400），换了新会话也没好，请 owner 看看网关或者这次的消息内容';
   if (/Not logged in|\/login/i.test(e)) return '模型未登录（这台机器的网关配置没有生效）';
   if (/unrecognized_model|model.*not (found|exist|support)/i.test(e)) return '模型名不被网关识别';
   if (/超过 \d+ 分钟|没有输出/.test(e)) return '运行超时（长任务请用 job 命令放到后台跑，或让 owner 在「我的 agent」里调高单次运行上限）';
@@ -2138,7 +2147,7 @@ function describeTool(name, input = {}) {
 }
 
 function outputParser(agent) {
-  let last = null, leaf = '', activity = '', context = 0, model = '';
+  let last = null, leaf = '', activity = '', context = 0, model = '', apiError = '';
   // v0.8.8: context = what the model read on the latest call (input + cache tokens): the session's size.
   const ctxOf = (u) => (u ? num(u.input_tokens ?? u.input) + num(u.cache_read_input_tokens ?? u.cacheRead ?? u.cached_input_tokens) + num(u.cache_creation_input_tokens ?? u.cacheWrite) : 0);
   const leaves = [];
@@ -2189,6 +2198,8 @@ function outputParser(agent) {
       const o = parse(l);
       if (o?.type === 'result') last = o;
       else if (o?.type === 'assistant' && typeof o.uuid === 'string') {
+        // v1.2.2: a failed API call shows up as a synthetic assistant message ("API Error: 400 …").
+        if (o.message?.model === '<synthetic>') for (const c of o.message?.content || []) if (typeof c?.text === 'string' && /API Error/i.test(c.text)) apiError = c.text.slice(0, 300);
         leaf = o.uuid; leaves.push(o.uuid);
         if (typeof o.message?.model === 'string' && o.message.model !== '<synthetic>') model = o.message.model;
         const c = ctxOf(o.message?.usage);
@@ -2198,13 +2209,13 @@ function outputParser(agent) {
     },
     activity: () => activity,
     result() {
-      if (!last) return { ok: false, error: '没有拿到 result', leaf, leaves };
+      if (!last) return { ok: false, error: apiError || '没有拿到 result', errors: apiError, leaf, leaves };
       addUsage(last.usage);
       usage.costUsd = num(last.total_cost_usd) || usage.costUsd;
       model ||= Object.keys(last.modelUsage || {})[0] || '';
       // v1.0.0: the model's context window, as Claude Code itself counts it.
       const win = Math.max(0, ...Object.values(last.modelUsage || {}).map((u) => num(u?.contextWindow)));
-      return { model, contextWindow: win, context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: (last.errors || []).join('\n') };
+      return { model, contextWindow: win, context, usage, ok: !last.is_error, leaf, leaves, subtype: last.subtype, text: typeof last.result === 'string' ? last.result : '', error: last.is_error ? `result ${last.subtype} ${(last.errors || []).join('; ')}` : '', errors: [apiError, ...(last.errors || [])].filter(Boolean).join('\n') };
     },
   };
   return {
@@ -3202,7 +3213,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

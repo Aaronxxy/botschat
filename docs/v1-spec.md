@@ -849,6 +849,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- v1.2.2：listener 接着旧会话运行失败、错误里有 `API Error: 400`（或 `invalid_request_error`、400 + `could not be completed` / `bad request`）且不是上下文太长时，换新会话在同一次运行里重跑一次（和上下文满了共用这一次机会），回复开头加说明；5xx、429、网络、超时不换。Claude 的合成错误消息（model `<synthetic>`，文字含 `API Error`）记进失败详情。
 - v1.2.1：listener 合并排队的群：主会话（会话范围 agent）、非受限档、非转交、非 Codex project 档的运行，开始前从队列里取出最多 4 个有新 @ 的群（重试不取），各自拿 run token（maxTier=本次档位）；档位不同的、没有指挥者触发消息的放回去单独跑。它们的未读消息接在提示词后面（每群：成员、消息、要回复的 #序号和 send_message / send 的写法），信任规则同主群。运行结束后查每个群 lastSeq 之后有没有本 agent 的消息：有就记一次 ok 的 run，没有（或运行失败、出错、被终端占用）就按重试单独再跑。
 - v1.2.0：迁移 28 新建 `hook_deliveries(hook_id, delivery_id, seq, at)`。`POST /api/v1/hooks/{id}/{token}` 从 `X-GitHub-Delivery`、`X-Gitlab-Event-UUID`、`X-Gitea-Delivery`、`Idempotency-Key`、`X-Event-Id`（按这个顺序取第一个）得到事件编号，7 天内重复的返回 `{ok, seq, duplicate:true}`，不发消息、不唤醒。listener：记忆块里最近 15 条和 `source:'owner'` 的写全文，其余每条只写前 40 字，有工具时提示用 memory_list 查。
 - v1.1.1：时间线改成日历：3 / 7 / 14 天按天画横条，30 天是月视图（每行一周），点日期展开那天的小时视图（网页）。`GET /timeline` 多 `tasks`、去掉 `runs`、可以 `days=30`。listener：运行失败后的重试记进 state.json 的 `retries`（`{at, gid, wake, lastSeq, fromSeq, gaveUp?}`），启动时接着做没做完的；旧格式（只有时间戳）照旧忽略。

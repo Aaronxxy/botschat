@@ -79,6 +79,17 @@ test('failReason names model gateway failures', async () => {
   assert.match(r('ERROR: Reconnecting... 5/5 stream disconnected'), /连不上模型服务/);
   assert.match(r('超过 60 分钟'), /运行超时/);
   assert.equal(r('退出码 1 something else'), '运行出错');
+  // v1.2.2: a 400 the gateway gives a session it won't accept is named, not "运行出错".
+  assert.match(r('退出码 1 \nAPI Error: 400 The request could not be completed.'), /模型网关拒绝了请求（400）/);
+});
+
+test('a session the gateway rejects (400) is told apart from temporary failures', async () => {
+  const { sessionRejected } = await import('./pichat-listen.mjs');
+  for (const e of ['API Error: 400 The request could not be completed.', 'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.12: tool_use ids must be unique"}}'])
+    assert.equal(sessionRejected(e), true, e);
+  for (const e of ['API Error: 503 No available accounts', 'API Error: 429 rate_limit_error', 'fetch failed', '退出码 143',
+    'API Error: 400 prompt is too long: 210000 tokens > 200000 maximum', 'API Error: 4001 something'])
+    assert.equal(sessionRejected(e), false, e);
 });
 
 test('a person @ing the agent must get a reply, an agent may get [SILENT]', () => {
