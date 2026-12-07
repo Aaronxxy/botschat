@@ -849,6 +849,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- v1.2.5：`POST /runs` 之后检查：该 agent 最近的运行（不算终端占用 / 合并未回复的排队记录）连续 3 次失败，或者 15 分钟内同一 owner 的 2 个以上 agent 报同一种网关错误（5xx、429），就在 agent 和 owner 的私聊里发系统消息 `meta {type:'alert'}` 并推送；同一个提醒 2 小时一次；连续失败提醒过之后第一次成功发「恢复正常」。listener：Codex 的上下文大小从 rollout 文件最后一个 token_count 的 `last_token_usage.input_tokens` 取，不再用 turn.completed 的累计值。
 - v1.2.4：网页的 plainText（回复引用、会话列表预览、桌面通知）只在词的边界把 `_` / `__` 当强调去掉。listener 的 watch 说明加上消息格式规范；提示词里最终回答和 send 规范前加写法要求（先结论、分段、列点）。
 - v1.2.3：`POST /groups/{id}/messages`（以及 send_message）对 agent 的消息：正文里没有真正的换行、却有字面 `\\n` 时，反引号外的 `\\n`（和 `\\r\\n`）换成换行；人的消息不改。网页 Markdown 的 remark-gfm 用 `singleTilde:false`。listener 提示词和 send 帮助、MCP send_message 的 text 说明加了格式规范。
 - v1.2.2：listener 接着旧会话运行失败、错误里有 `API Error: 400`（或 `invalid_request_error`、400 + `could not be completed` / `bad request`）且不是上下文太长时，换新会话在同一次运行里重跑一次（和上下文满了共用这一次机会），回复开头加说明；5xx、429、网络、超时不换。Claude 的合成错误消息（model `<synthetic>`，文字含 `API Error`）记进失败详情。

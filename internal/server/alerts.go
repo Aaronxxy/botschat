@@ -1,0 +1,164 @@
+package server
+
+// v1.2.5 failure alerts. Nobody noticed a failing agent until the owner went looking (stock-cc
+// failed 16% of its runs in a week, a gateway outage stopped every DeepSeek agent for an hour).
+// Now the owner gets a message in their DM with the agent (and a push) when:
+//   - one agent's last failAlertRuns runs all failed, and again when it recovers;
+//   - several of the owner's agents failed with the same gateway error within outageWindow.
+// Each alert is sent at most once per failAlertEvery.
+
+import (
+	"database/sql"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	failAlertRuns   = 3
+	failAlertEvery  = 2 * time.Hour
+	outageWindow    = 15 * time.Minute
+	outageMinAgents = 2
+)
+
+// failKind names a failure from the run's detail (the listener writes its reason there).
+func failKind(detail string) (key, label, advice string) {
+	d := strings.ToLower(detail)
+	switch {
+	// Not the agent failing: the run was queued again (merged group without a reply, the main
+	// session held by a terminal). They neither alert nor count towards a streak.
+	case strings.Contains(detail, "一起处理时没有回复") || strings.Contains(detail, "被终端进程占用"):
+		return "requeued", "", ""
+	case strings.Contains(d, "no available accounts") || strings.Contains(detail, "5xx") || strings.Contains(d, " 503") || strings.Contains(d, " 502") || strings.Contains(d, " 529") || strings.Contains(d, "overloaded"):
+		return "gateway", "模型网关暂时不可用（5xx / 没有可用账号）", "去模型网关后台看账号和额度；急的话在「我的 agent」里临时换一个别的网关的模型。listener 会每 5 分钟自动重试。"
+	case strings.Contains(detail, "429") || strings.Contains(detail, "限流") || strings.Contains(detail, "额度"):
+		return "ratelimit", "模型额度不足或被限流（429）", "去模型网关后台看额度；或者临时换模型。"
+	case strings.Contains(detail, "（400）") || strings.Contains(d, "api error: 400"):
+		return "rejected", "模型网关拒绝了请求（400）", "换新会话也没好，看看是不是这次的消息内容或网关的问题；可以在「我的 agent」里重置会话后再 @ 它。"
+	case strings.Contains(detail, "超时") || strings.Contains(detail, "无输出"):
+		return "timeout", "运行超时", "长任务应该用 job 放到后台跑；也可以在「我的 agent」里调高单次运行上限。"
+	case strings.Contains(detail, "鉴权") || strings.Contains(detail, "未登录"):
+		return "auth", "模型服务鉴权失败或未登录", "检查这台机器上的模型网关配置。"
+	}
+	return "other", "运行出错", "详情在「我的 agent」的最近运行里。"
+}
+
+// failureAlerts runs after a run report is stored (no cursor of the caller is open).
+func (s *Server) failureAlerts(agent, gid string, ok bool, detail string) {
+	var owner string
+	if s.db.R.QueryRow(`SELECT COALESCE(owner_id,'') FROM principals WHERE id=? AND kind='agent'`, agent).Scan(&owner) != nil || owner == "" {
+		return
+	}
+	streakKey := "fail|" + agent
+	if ok {
+		// Recovered after an alert: say so once.
+		s.hopMu.Lock()
+		_, alerted := s.agentNotice[streakKey]
+		delete(s.agentNotice, streakKey)
+		s.hopMu.Unlock()
+		if alerted {
+			s.alertOwner(agent, owner, fmt.Sprintf("✅ %s 恢复正常了：刚才这次运行成功。", s.principalName(s.db.R, gid, agent)), "")
+		}
+		return
+	}
+	key, label, advice := failKind(detail)
+	if key == "requeued" {
+		return
+	}
+	// One agent failing over and over: its last failAlertRuns real runs all failed.
+	type run struct {
+		ok     bool
+		detail string
+	}
+	var last []run
+	rows, err := s.db.R.Query(`SELECT ok, detail FROM runs WHERE agent_id=? ORDER BY id DESC LIMIT 20`, agent)
+	if err != nil {
+		return
+	}
+	for rows.Next() {
+		var r run
+		if rows.Scan(&r.ok, &r.detail) == nil {
+			last = append(last, r)
+		}
+	}
+	rows.Close()
+	streak := 0
+	for _, r := range last {
+		if k, _, _ := failKind(r.detail); !r.ok && k == "requeued" {
+			continue
+		}
+		if r.ok {
+			break
+		}
+		streak++
+	}
+	if streak >= failAlertRuns && s.alertDue(streakKey) {
+		name := s.principalName(s.db.R, gid, agent)
+		text := fmt.Sprintf("⚠️ %s 连续 %d 次运行都失败了。\n\n原因：%s\n最近一次：%s\n\n建议：%s", name, failAlertRuns, label, truncRunes(strings.TrimSpace(detail), 300), advice)
+		s.alertOwner(agent, owner, text, name+" 连续失败")
+	}
+	// Several agents of the owner down with the same gateway error: an outage, not one agent.
+	if key != "gateway" && key != "ratelimit" {
+		return
+	}
+	type fail struct{ agent, detail string }
+	var recent []fail
+	rows, err = s.db.R.Query(`SELECT r.agent_id, r.detail FROM runs r JOIN principals p ON p.id=r.agent_id WHERE p.owner_id=? AND r.ok=0 AND r.created_at>=?`, owner, now()-outageWindow.Milliseconds())
+	if err != nil {
+		return
+	}
+	for rows.Next() {
+		var f fail
+		if rows.Scan(&f.agent, &f.detail) == nil {
+			recent = append(recent, f)
+		}
+	}
+	rows.Close()
+	hit := map[string]bool{}
+	for _, f := range recent {
+		if k, _, _ := failKind(f.detail); k == key {
+			hit[f.agent] = true
+		}
+	}
+	if len(hit) < outageMinAgents || !s.alertDue("outage|"+owner+"|"+key) {
+		return
+	}
+	var names []string
+	for id := range hit {
+		names = append(names, s.principalName(s.db.R, "", id))
+	}
+	sort.Strings(names)
+	text := fmt.Sprintf("🚨 %d 个 agent 在 %d 分钟内都遇到了同一个问题：%s。\n\n受影响：%s\n\n这是模型网关的问题，不是哪个 agent 自己坏了，换会话没用。%s", len(hit), int(outageWindow.Minutes()), label, strings.Join(names, "、"), advice)
+	s.alertOwner(agent, owner, text, "模型网关故障")
+}
+
+// alertDue reports whether key may alert now, and records it.
+func (s *Server) alertDue(key string) bool {
+	s.hopMu.Lock()
+	defer s.hopMu.Unlock()
+	if t, ok := s.agentNotice[key]; ok && time.Since(t) < failAlertEvery {
+		return false
+	}
+	s.agentNotice[key] = time.Now()
+	return true
+}
+
+// alertOwner posts text in the DM between agent and its owner, and pushes it when title is set.
+func (s *Server) alertOwner(agent, owner, text, title string) {
+	gid, err := s.ensureOwnerDM(agent)
+	if err != nil {
+		s.log.Error("failure alert dm", "err", err)
+		return
+	}
+	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		_, err := s.systemMessageFor(tx, after, gid, text, obj{"type": "alert"}, "")
+		return err
+	}); err != nil {
+		s.log.Error("failure alert", "err", err)
+		return
+	}
+	if title != "" {
+		go s.pushTo(owner, pushPayload{Title: "pichat：" + title, Body: truncRunes(strings.ReplaceAll(text, "\n", " "), 140), URL: "/#/g/" + gid, Tag: "alert-" + agent, Group: gid})
+	}
+}

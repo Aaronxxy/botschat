@@ -1,0 +1,74 @@
+package server
+
+import "testing"
+
+// v1.2.5: the owner hears about an agent that keeps failing and about a gateway outage hitting
+// several agents, once each, in their DM with the agent; and again when the agent recovers.
+func TestFailureAlerts(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	gid := alice.group("g")
+	a1 := e.agent(alice, "A1", gid)
+	a2 := e.agent(alice, "A2", gid)
+	fail := map[string]any{"groupId": gid, "ok": false, "detail": "claude full 3s 失败：模型服务暂时不可用（网关返回 5xx），稍后会自动重试；API Error: 503 No available accounts"}
+
+	for i := 0; i < 2; i++ {
+		a1.ok("POST", "/runs", fail)
+	}
+	dm1, err := e.s.ensureOwnerDM(a1.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := countSystem(t, alice, dm1, "连续 3 次"); n != 0 {
+		t.Fatalf("alert after 2 failures: %d", n)
+	}
+	// A requeue in between (terminal busy) is not a failure and doesn't break or extend the streak.
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": false, "detail": "主会话被终端进程占用，已排队，稍后重试"})
+	if n := countSystem(t, alice, dm1, "连续 3 次"); n != 0 {
+		t.Fatalf("a requeue counted as a failure: %d", n)
+	}
+	a1.ok("POST", "/runs", fail)
+	a1.ok("POST", "/runs", fail) // a 4th failure doesn't alert again
+	if n := countSystem(t, alice, dm1, "连续 3 次运行都失败了"); n != 1 {
+		t.Fatalf("streak alerts: %d", n)
+	}
+	if n := countSystem(t, alice, dm1, "模型网关暂时不可用"); n < 1 {
+		t.Fatalf("alert doesn't name the cause")
+	}
+
+	// A second agent hitting the same gateway error: one outage alert naming both.
+	a2.ok("POST", "/runs", fail)
+	dm2, _ := e.s.ensureOwnerDM(a2.id)
+	if n := countSystem(t, alice, dm2, "2 个 agent 在 15 分钟内"); n != 1 {
+		t.Fatalf("outage alert in a2's DM: %d", n)
+	}
+	a2.ok("POST", "/runs", fail)
+	if n := countSystem(t, alice, dm2, "个 agent 在"); n != 1 {
+		t.Fatalf("outage alert repeated: %d", n)
+	}
+
+	// Recovery after an alert is reported once; a plain success without an alert says nothing.
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "ok"})
+	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "ok"})
+	if n := countSystem(t, alice, dm1, "恢复正常"); n != 1 {
+		t.Fatalf("recovery notes: %d", n)
+	}
+	a2.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "ok"})
+	if n := countSystem(t, alice, dm2, "恢复正常"); n != 0 {
+		t.Fatalf("recovery without a streak alert: %d", n)
+	}
+}
+
+func TestFailKind(t *testing.T) {
+	for detail, want := range map[string]string{
+		"API Error: 503 No available accounts": "gateway",
+		"模型服务额度不足或被限流（429）":                    "ratelimit",
+		"模型网关拒绝了请求（400），换了新会话也没好":              "rejected",
+		"运行超时（长任务请用 job 命令放到后台跑）":              "timeout",
+		"退出码 1": "other",
+	} {
+		if k, _, _ := failKind(detail); k != want {
+			t.Errorf("failKind(%q) = %s, want %s", detail, k, want)
+		}
+	}
+}

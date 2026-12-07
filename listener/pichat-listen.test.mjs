@@ -418,3 +418,16 @@ test('agents are told to lay messages out: conclusion first, paragraphs, numbere
     assert.match(p, /你的最终回答会作为一条消息发到群里并回复 #1。写法：先写结论；超过两三句就分段/, tier);
   }
 });
+
+test('a Codex session is as big as its last request, not the run\'s summed usage', async () => {
+  const { codexContext } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cx-'));
+  const id = '01a24fde-9148-7631-bc9b-76fef4cfbaf6';
+  const dir = path.join(home, 'sessions', '2026', '12', '07');
+  fs.mkdirSync(dir, { recursive: true });
+  const tc = (last, total) => JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', info: { last_token_usage: { input_tokens: last }, total_token_usage: { input_tokens: total } } } });
+  fs.writeFileSync(path.join(dir, `rollout-2026-12-07T10-00-00-${id}.jsonl`), [tc(31199, 31199), tc(42522, 73721), tc(52370, 6429000), '{"type":"response_item"}'].join('\n') + '\n');
+  assert.equal(codexContext({ CODEX_HOME: home }, id), 52370);
+  assert.equal(codexContext({ CODEX_HOME: home }, '01a24fde-9148-7631-bc9b-000000000000'), 0);
+});

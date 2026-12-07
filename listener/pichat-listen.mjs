@@ -1417,6 +1417,8 @@ class Listener {
       const ran = { model: r.model || picked.model, provider: picked.provider || this.models?.provider || '' };
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, ...ran } : { durationMs: Date.now() - t0, ...ran };
       if (this.config.agent === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
+      // Codex: never the run's summed usage; 0 (unknown) rather than a wrong number.
+      if (this.config.agent === 'codex') r.context = ranSession ? codexContext(env, ranSession) : 0;
       if (r.context > 0) usage.contextTokens = r.context;
       if (r.promptInfo) Object.assign(usage, r.promptInfo);
       if (r.contextWindow > 0) usage.contextWindow = r.contextWindow;
@@ -2556,6 +2558,29 @@ function claudeContext(env, id) {
   return 0;
 }
 
+// v1.2.5: the size of a Codex session = the input of its last model request, from the session's
+// rollout file (token_count events: last_token_usage is that one request, total_token_usage the
+// running sum). turn.completed's usage on stdout is the whole run summed over every request (a
+// long tool-using run reported 9,329K for a session far below its window), so it can't be used.
+function codexContext(env, id) {
+  const f = sessionFiles(env, 'codex', id).sort().at(-1);
+  if (!f) return 0;
+  let fd;
+  try {
+    fd = fs.openSync(f, 'r');
+    const size = fs.fstatSync(fd).size, n = Math.min(size, 512 << 10), buf = Buffer.alloc(n);
+    fs.readSync(fd, buf, 0, n, size - n);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"token_count"')) continue;
+      let o; try { o = JSON.parse(lines[i]); } catch { continue; }
+      const t = Number(o?.payload?.info?.last_token_usage?.input_tokens) || 0;
+      if (t > 0) return t;
+    }
+  } catch {} finally { if (fd !== undefined) try { fs.closeSync(fd); } catch {} }
+  return 0;
+}
+
 async function claudeLeaf(env, id, leaves = []) {
   if (!leaves.length) return {};
   const f = findSessionFile(env, 'claude', id);
@@ -3221,7 +3246,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
