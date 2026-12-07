@@ -408,3 +408,13 @@ test('agents are told how messages they send are formatted (line breaks, single 
   const group = { id: 'g_b', kind: 'group', name: 'b', members: [] };
   assert.match(extraGroupsBlock([{ gid: 'g_b', group, msgs: [], trigger: { seq: 2 } }], 'n', 'node /x.mjs', true), /删除线只认 ~~两个波浪号~~/);
 });
+
+test('agents are told to lay messages out: conclusion first, paragraphs, numbered points', async () => {
+  const { buildPrompt } = await import('./pichat-listen.mjs');
+  const base = { nonce: 'n', group: { id: 'g', kind: 'group', name: 'x', members: [] }, msgs: [], trigger: { seq: 1, kind: 'text', author: { name: 'a' } }, cwd: '/tmp', myNick: 'me', me: 'a_me', tools: true, agent: 'claude' };
+  for (const tier of ['restricted', 'full']) {
+    const p = buildPrompt({ ...base, tier });
+    // The final answer is laid out the same way at every tier.
+    assert.match(p, /你的最终回答会作为一条消息发到群里并回复 #1。写法：先写结论；超过两三句就分段/, tier);
+  }
+});
