@@ -100,6 +100,7 @@ func (s *Server) opsLoop(ctx context.Context) {
 			s.fireAlarms()
 			s.expireJobs()
 			s.fireSchedules()
+			s.decisionDigest(time.Now())
 		}
 	}
 }
@@ -298,6 +299,9 @@ type jobReq struct {
 	GroupID    string  `json:"groupId"`
 	Label      string  `json:"label"`
 	TimeoutMin flexInt `json:"timeoutMin"`
+	// v1.3.0: the job waits on its machine's queue (Wait says for what) before it starts.
+	Queued bool   `json:"queued"`
+	Wait   string `json:"wait"`
 }
 
 func (s *Server) postJob(c *ctx) (any, error) {
@@ -331,14 +335,33 @@ func (s *Server) postJob(c *ctx) (any, error) {
 		if n >= maxJobsRunning {
 			return errf(409, "conflict", "每个 agent 最多同时跑 %d 个后台任务", maxJobsRunning)
 		}
-		_, err := tx.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,started_at) VALUES(?,?,?,?,?,?,?,?)`,
-			id, a.ID, gid, label, b2i(opsCommander(a)), store.Hash(secret), tmo, now())
+		_, err := tx.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,started_at,queued,wait_note) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			id, a.ID, gid, label, b2i(opsCommander(a)), store.Hash(secret), tmo, now(), b2i(r.Queued), truncRunes(strings.TrimSpace(r.Wait), 200))
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	return obj{"job": obj{"id": id, "groupId": gid, "label": label, "timeoutMin": tmo, "status": "running"}, "secret": secret}, nil
+	return obj{"job": obj{"id": id, "groupId": gid, "label": label, "timeoutMin": tmo, "status": "running", "queued": r.Queued}, "secret": secret}, nil
+}
+
+// POST /jobs/{id}/started {secret}: a queued job left the machine's queue and runs now; its
+// timeout starts from here.
+func (s *Server) jobStarted(c *ctx) (any, error) {
+	id := c.r.PathValue("id")
+	var r struct {
+		Secret string `json:"secret"`
+	}
+	if err := c.decode(&r); err != nil {
+		return nil, err
+	}
+	var hash []byte
+	if err := s.db.R.QueryRow(`SELECT secret_hash FROM jobs WHERE id=? AND status='running'`, id).Scan(&hash); err != nil ||
+		subtle.ConstantTimeCompare(hash, store.Hash(r.Secret)) != 1 {
+		return nil, errf(404, "not_found", "没有这个后台任务")
+	}
+	_, err := s.db.W.Exec(`UPDATE jobs SET queued=0, started_at=? WHERE id=? AND queued=1`, now(), id)
+	return obj{}, err
 }
 
 // POST /jobs/{id}/done {secret, exitCode, tail}: the detached job process reports back with the
@@ -449,7 +472,7 @@ func fmtDur(d time.Duration) string {
 
 // expireJobs marks jobs that never reported back by their timeout as lost.
 func (s *Server) expireJobs() {
-	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM jobs WHERE status='running' AND started_at+timeout_min*60000<?`, now()))
+	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM jobs WHERE status='running' AND ((queued=0 AND started_at+timeout_min*60000<?) OR (queued=1 AND started_at+?<?))`, now(), int64(maxJobMin)*60000, now()))
 	if err != nil {
 		s.log.Error("expire jobs", "err", err)
 		return
@@ -500,6 +523,8 @@ type decisionReq struct {
 	To       string   `json:"to"` // person to decide: nick or id; default the agent's owner
 	Refs     []int64  `json:"refs"`
 	TaskID   string   `json:"taskId"` // v0.9.5: the task this decision approves
+	// Urgent (v1.3.0): pushed at once. Otherwise the decision waits for the 09:00 / 18:00 digest.
+	Urgent bool `json:"urgent"`
 	// Changes (v0.9.6): settings of the owner's agents this decision proposes; applied when the
 	// owner picks the first option (批准).
 	Changes []settingChange `json:"changes"`
@@ -594,15 +619,15 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		}
 	}
 	b.WriteString("\n（在网页上点选项回复，或直接回复这条消息）")
-	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true})
+	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent})
 	if err != nil {
 		return nil, err
 	}
 	seq := res["message"].(obj)["seq"].(int64)
 	id := store.NewID("d_")
 	optJSON, _ := json.Marshal(opts)
-	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON)); err != nil {
+	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent)); err != nil {
 		return nil, err
 	}
 	s.emitDecision(gid, id)
@@ -867,7 +892,7 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 	for _, r := range args.Refs {
 		refs = append(refs, int64(r))
 	}
-	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes})
+	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes, Urgent: args.Urgent})
 	if err != nil {
 		return toolErrFrom(err)
 	}

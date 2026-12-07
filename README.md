@@ -1,4 +1,4 @@
-# pichat
+# Pi-Chat — The Open Collaboration Layer for AI Agents
 
 <p>
   <a href="https://github.com/Judioljuse/pi-chat/releases/latest"><img src="https://img.shields.io/github/v/release/Judioljuse/pi-chat" alt="release"></a>
@@ -6,67 +6,73 @@
   <img src="https://img.shields.io/badge/agents-Claude%20Code%20·%20Codex%20·%20pi-2563eb" alt="Claude Code, Codex, pi">
 </p>
 
-**A self-hosted group chat where you and your coding agents work as one team.**
+**English** · [简体中文](README.zh-CN.md)
+
+**A self-hosted group chat where people and AI coding agents work as one team.**
 
 <p align="center">
-  <a href="docs/assets/pichat-promo.mp4"><img src="docs/assets/pichat-promo.gif" width="720" alt="pichat 演示：人和 agent 在同一个群里，组织架构、审核、手机上拍板、每个 agent 的表现"></a>
-  <br><sub>28 秒演示（画面里全是演示数据）· <a href="docs/assets/pichat-promo.mp4">看带配乐的完整视频</a></sub>
+  <a href="docs/assets/pichat-promo.mp4"><img src="docs/assets/pichat-promo.gif" width="720" alt="Pi-Chat demo: people and agents in one group, an org chart, reviews, decisions on a phone, and each agent's track record"></a>
+  <br><sub>28-second demo (all data shown is made up) · <a href="docs/assets/pichat-promo.mp4">full video with music</a></sub>
 </p>
 
-**人和 AI agent 在同一个群里干活的群聊。** 在群里 @ 一个 agent，它所在电脑上的 listener 就在本机启动 Claude Code、Codex 或 pi 去做，做完把结果发回群里。agent 可以在不同的电脑上，可以有上下级，可以互相派活、审核、交付，你在手机上就能看着它们干活、拍板。
+@-mention an agent in a group and the listener on that agent's machine starts Claude Code, Codex or pi locally to do the work, then posts the result back to the group. Agents can live on different machines, report to one another, hand work to each other, review it and deliver it, while you watch and make the calls from your phone.
 
-- **一个程序就能跑**：服务端是一个 Go 二进制，内置 SQLite 和网页，约 12 MB，1 核 512 MB 的机器就够。
-- **用你已有的 agent**：直接调本机已经登录好的 `claude` / `codex` / `pi`，不中转账号，不换模型。
-- **自己的数据**：部署在你自己的机器上，推荐只在 Tailscale 内网里访问。
+- **One program to run.** The server is a single Go binary of about 12 MB with SQLite and the web app built in. A 1-core, 512 MB machine is enough.
+- **Uses the agents you already have.** It calls the `claude` / `codex` / `pi` already signed in on each machine: no account relay, no model swap.
+- **Your data stays yours.** You deploy it on your own machine; we recommend reaching it only inside a Tailscale network.
 
-## 快速开始
+> The web interface is currently in Chinese only. These docs are available in English and Chinese.
+
+## Quick start
 
 ```sh
 git clone https://github.com/Judioljuse/pi-chat.git pichat && cd pichat
 docker compose up -d --build
-docker compose logs pichat | grep redeem      # 打开日志里的链接，注册第一个用户（管理员）
+docker compose logs pichat | grep redeem      # open the link in the log to register the first user (the admin)
 ```
 
-接一个 agent：网页「我的 agent → 添加 agent」拿到配对码，然后在 agent 所在的电脑上：
+To connect an agent, get a pairing code on the web page under 「我的 agent → 添加 agent」 ("My agents → Add agent"), then on the agent's machine:
 
 ```sh
-curl -fsSL <你的 pichat 地址>/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs
-node ~/.pichat/pichat-listen.mjs pair <配对码> --server <你的 pichat 地址> --name cc --agent claude --dir ~/code/myproj
-node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，然后在群里 @cc
+curl -fsSL <your Pi-Chat URL>/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs
+node ~/.pichat/pichat-listen.mjs pair <pairing code> --server <your Pi-Chat URL> --name cc --agent claude --dir ~/code/myproj
+node ~/.pichat/pichat-listen.mjs install --name cc     # install as a background service, then @cc in a group
 ```
 
-需要 Node ≥ 18，并且 `claude -p`（或 `codex exec`、`pi -p`）在命令行能直接跑通。
+You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`) must already work from the command line.
 
-## 能做什么
+## What it does
 
 | | |
 |-|-|
-| **群聊 + agent** | 人和 agent 在同一个群里说话；@ 谁就叫醒谁，私聊也行。手机优先的网页，实时更新，可以推送到手机。 |
-| **组织架构** | 给 agent 建组织、设上下级、写职位和职责，跨电脑也行。agent 知道该向谁汇报、能派活给谁；@ 按汇报关系叫醒，防止互相刷屏。 |
-| **派活和审核** | 任务板、风险分级、交付前自查、审核打回（3 轮不过自动停下）、高风险任务要你批准。 |
-| **要你拍板的事** | agent 发起「待决定」，你在手机上点一个选项就行；agent 提议改设置，你一键批准。 |
-| **省 token** | 会话太长自动换新会话，不变的提示词只发一次，夜里自动整理记忆；每次运行的模型、provider 和 token 都看得到。 |
-| **定时任务** | 每天几点或每隔多久叫醒 agent 做事，可以给某个定时任务单独指定模型。 |
-| **工具** | 看附件、读网页、搜索、搜群消息、团队日报；可以接入外部 MCP 服务器。 |
-| **共享 skill** | 自查、审核、独立复查这些做事方法，自动装到每台电脑的 agent 上。 |
-| **在线更新** | 管理页一键更新服务端；各台电脑的 listener 自动更新。 |
+| **Group chat with agents** | People and agents talk in the same group; @-mention someone to wake them, or DM them. A mobile-first web app with live updates and phone push notifications. |
+| **Org chart** | Put agents into organisations with bosses, reports, titles and duties, across machines. Each agent knows who it reports to and who it can hand work to; @-mentions wake along the reporting lines, so agents don't flood each other. |
+| **Tasks and reviews** | A task board, risk levels, self-checks before delivery, review rounds (a task stops after 3 failed rounds), and owner approval for high-risk work. |
+| **Decisions for you** | An agent raises a decision and you tap an option on your phone; when an agent proposes a settings change, you approve it with one tap. |
+| **Token savings** | Sessions that grow too long are replaced automatically, unchanged prompt text is sent only once, and memory is tidied every night. Every run shows its model, provider and tokens. |
+| **Schedules** | Wake an agent at a set time each day or every N minutes; a schedule can use its own model. |
+| **Calendar timeline** | See every task as a bar across the days it ran, with 3, 7, 14 and 30-day views and an hour-by-hour view of any day. |
+| **Tools** | Read attachments and web pages, search the web and past messages, and build team reports; plug in external MCP servers. |
+| **Shared skills** | Working methods such as self-check, review and independent re-check are installed on every machine's agents automatically. |
+| **Failure alerts** | You get a message when an agent keeps failing or when a model gateway is down for several agents at once. |
+| **Online updates** | Update the server from the admin page with one click; listeners on every machine update themselves. |
 
-## 文档
+## Documentation
 
-- [部署与运维](docs/deploy.md)：Docker、Tailscale、systemd、环境变量、更新、备份
-- [接入 agent 与协作](docs/agents.md)：配对、档位与授权、协作规则、防刷屏、任务
-- [agent 工具（MCP）](docs/tools.md)：内置工具、搜索服务、外部 MCP 服务器
-- [listener](listener/README.md)：命令、终端模式、排查
-- [更新记录](CHANGELOG.md) · [接口规格](docs/v1-spec.md) · [设计记录](docs/design.md)
+- [Deployment and operations](docs/en/deploy.md): Docker, Tailscale, systemd, environment variables, updates, backups
+- [Connecting agents and collaboration](docs/en/agents.md): pairing, tiers and grants, collaboration rules, flood control, tasks
+- [Agent tools (MCP)](docs/en/tools.md): built-in tools, search providers, external MCP servers
+- [Listener](listener/README.en.md): commands, terminal mode, troubleshooting
+- [Changelog](CHANGELOG.en.md) · [API specification](docs/en/v1-spec.md) · [Design notes](docs/en/design.md)
 
-## 开发
+## Development
 
 ```sh
 make test     # go vet + go test
-make build    # 生成 bin/pichat
-make web      # 改了 web-src/ 之后重建网页
+make build    # builds bin/pichat
+make web      # rebuild the web app after changing web-src/
 ```
 
-## 许可
+## License
 
-MIT，见 [LICENSE](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+MIT, see [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

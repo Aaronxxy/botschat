@@ -1,5 +1,15 @@
 # 更新记录
 
+[English](CHANGELOG.en.md) · **简体中文**
+
+
+## v1.3.0
+
+- **Pi-Chat — The Open Collaboration Layer for AI Agents（面向 AI 智能体的开放协作基础设施）**：项目对外名称统一为 Pi-Chat，README 改成英文（中文版在 README.zh-CN.md），部署、接入 agent、工具、listener、接口规格、设计记录和更新记录都有中英两版（英文在 docs/en/、listener/README.en.md、CHANGELOG.en.md），每份文档顶部可以切换语言。命令、程序名和仓库名仍是 pichat。网页界面暂时只有中文。
+- **后台任务排队**：`job` 命令加了 `--after 15:30`（这个时间以后才跑）和 `--mem 2G`（空闲内存够了才跑）。任务在本机排队，所有 agent 的排队任务按提交顺序依次起跑，跑完照旧叫醒提交的 agent。agent 不用再在群里互相约起跑时间、报内存。排队期间不会被判超时，时限从真正起跑开始算；「我的 agent」概览里能看到它在等什么。
+- **任务进度**：任务多了一栏「进度」（一行，每次更新覆盖上一次）。agent 用 task_update 的 progress 更新，任务列表上直接显示；提示词里要求 agent 进度写在任务上，不再在群里发整点同步和进度汇报。
+- **待决定汇总推送**：agent 发起的决定默认不再单独推送到手机，照样出现在群里和「待决定」里；每天 09:00 和 18:00 推送一次「有 N 件事等你决定」。急的（影响实盘、阻塞所有人、当天必须定）agent 会标 urgent，照旧马上推送。
+
 ## v1.2.5
 
 - 修复 Codex agent 频繁丢记忆：Codex 报告的 token 数是一次运行里所有请求加起来的总数，pichat 把它当成了会话大小，稍长一点的运行就被判成超过上限、下一次换新会话（stock-new-codex 一周换了 52 次）。现在从 Codex 的会话文件里取最后一次请求的大小。

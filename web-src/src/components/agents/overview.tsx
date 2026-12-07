@@ -33,7 +33,8 @@ interface OverviewAgent {
   tokensToday: number
   lastFailure: Run | null
   tasks: { id: string; title: string; status: string; groupName: string }[]
-  jobs: { id: string; label: string; groupName: string; startedAt: number }[]
+  /** v1.3.0: queued = waiting on its machine's queue (wait says for what); startedAt is then when it was submitted. */
+  jobs: { id: string; label: string; groupName: string; startedAt: number; queued?: boolean; wait?: string }[]
   alarms: { id: string; fireAt: number; note: string; groupName: string }[]
 }
 interface Overview {
@@ -76,7 +77,9 @@ function Doing({ a, now }: { a: OverviewAgent; now: number }) {
       </span>
     )
   }
-  if (a.jobs.length) return <span>后台任务「{a.jobs[0].label}」运行中 · {mins(now - a.jobs[0].startedAt)}</span>
+  const runningJob = a.jobs.find((j) => !j.queued)
+  if (runningJob) return <span>后台任务「{runningJob.label}」运行中 · {mins(now - runningJob.startedAt)}</span>
+  if (a.jobs.length) return <span>后台任务「{a.jobs[0].label}」排队中{a.jobs[0].wait ? `（等${a.jobs[0].wait}）` : ''}</span>
   const last = a.runs.at(-1)
   return <span className="text-muted-foreground">空闲{last ? `，上次运行 ${fmtTime(last.end)}` : '，今天还没运行过'}</span>
 }
@@ -157,7 +160,7 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
           )}
           {a.jobs.map((j) => (
             <div key={j.id} className="text-body">
-              后台任务「{j.label}」· {j.groupName} · 已跑 {mins(now - j.startedAt)}
+              后台任务「{j.label}」· {j.groupName} · {j.queued ? `排队中${j.wait ? `，等${j.wait}` : ''}，已等 ${mins(now - j.startedAt)}` : `已跑 ${mins(now - j.startedAt)}`}
             </div>
           ))}
           {a.alarms.map((x) => (

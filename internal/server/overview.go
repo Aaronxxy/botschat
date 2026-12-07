@@ -198,15 +198,16 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		}
 		a["tasks"] = s.tasksJSON(s.db.R, c.a.ID, ts)
 		jobs := []obj{}
-		jr, err := s.db.R.Query(`SELECT id,group_id,label,started_at FROM jobs WHERE agent_id=? AND status='running' ORDER BY started_at`, id)
+		jr, err := s.db.R.Query(`SELECT id,group_id,label,started_at,queued,wait_note FROM jobs WHERE agent_id=? AND status='running' ORDER BY started_at`, id)
 		if err != nil {
 			return nil, err
 		}
 		for jr.Next() {
-			var jid, gid, label string
+			var jid, gid, label, wait string
 			var st int64
-			jr.Scan(&jid, &gid, &label, &st)
-			jobs = append(jobs, obj{"id": jid, "groupId": gid, "label": label, "startedAt": st})
+			var queued int
+			jr.Scan(&jid, &gid, &label, &st, &queued, &wait)
+			jobs = append(jobs, obj{"id": jid, "groupId": gid, "label": label, "startedAt": st, "queued": queued != 0, "wait": wait})
 		}
 		jr.Close()
 		for _, j := range jobs {

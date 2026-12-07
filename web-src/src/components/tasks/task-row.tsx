@@ -141,6 +141,13 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               ))}
           </button>
+          {task.progress && task.status !== 'done' && (
+            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 break-words text-body" title={`进度，更新于 ${fmtTime(task.progressAt)}`}>
+              <span className="text-muted-foreground">进度：</span>
+              {task.progress}
+              <span className="ml-1.5 text-[11.5px] text-muted-foreground tabular-nums">{fmtShort(task.progressAt)}</span>
+            </p>
+          )}
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
             {showGroup && task.groupName && (
               <button type="button" onClick={() => onGroup?.(task)} className="max-w-40 truncate font-medium text-body hover:underline" title="打开这个群的任务">

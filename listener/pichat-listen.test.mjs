@@ -431,3 +431,36 @@ test('a Codex session is as big as its last request, not the run\'s summed usage
   assert.equal(codexContext({ CODEX_HOME: home }, id), 52370);
   assert.equal(codexContext({ CODEX_HOME: home }, '01a24fde-9148-7631-bc9b-000000000000'), 0);
 });
+
+test('job queue: start time, submission order, and free memory decide who goes', async () => {
+  const { queueTurn, parseAfter, parseSize } = await import('./pichat-listen.mjs');
+  const G = 1024 ** 3, now = 1_000_000_000_000, alive = () => true;
+  const t = (id, at, extra = {}) => ({ id, pid: 1, at, after: 0, mem: 0, ...extra });
+  // Not yet time.
+  assert.deepEqual(queueTurn([t('a', 1, { after: now + 60e3 })], 'a', now, 10 * G, alive), { go: false, why: 'time' });
+  // The older ticket goes first; the younger one waits even though memory would do.
+  const two = [t('a', 1, { mem: 2 * G }), t('b', 2, { mem: 1 * G })];
+  assert.equal(queueTurn(two, 'b', now, 10 * G, alive).why, 'order');
+  assert.equal(queueTurn(two, 'a', now, 10 * G, alive).go, true);
+  // Not enough memory: wait. A job that just started still counts against free memory.
+  assert.equal(queueTurn([t('a', 1, { mem: 4 * G })], 'a', now, 3 * G, alive).why, 'memory');
+  const ramp = [t('a', 1, { mem: 3 * G, startedAt: now - 60e3 }), t('b', 2, { mem: 2 * G })];
+  assert.equal(queueTurn(ramp, 'b', now, 4 * G, alive).why, 'memory');
+  assert.equal(queueTurn(ramp, 'b', now, 6 * G, alive).go, true);
+  // A ticket whose process is gone doesn't hold the queue; a waiting job's time not yet come doesn't block others.
+  assert.equal(queueTurn([{ ...t('dead', 1), pid: 9 }, t('b', 2)], 'b', now, G, (pid) => pid !== 9).go, true);
+  assert.equal(queueTurn([t('later', 1, { after: now + 3600e3 }), t('b', 2)], 'b', now, G, alive).go, true);
+  // A job that only asked for a time isn't held up by an older one waiting for memory (seen live).
+  assert.equal(queueTurn([t('big', 1, { mem: 4 * G }), t('timeOnly', 2)], 'timeOnly', now, 3 * G, alive).go, true);
+  assert.equal(queueTurn([t('big', 1, { mem: 4 * G }), t('small', 2, { mem: 1 * G })], 'small', now, 3 * G, alive).why, 'order');
+
+  const day = new Date(2026, 11, 8, 10, 0).getTime();
+  assert.equal(new Date(parseAfter('15:30', day)).getHours(), 15);
+  assert.equal(new Date(parseAfter('15:30', day)).getDate(), 8);
+  assert.equal(new Date(parseAfter('09:00', new Date(2026, 11, 8, 23, 0).getTime())).getDate(), 9); // passed by >12h: tomorrow
+  assert.equal(parseAfter('25:00', day), 0);
+  assert.equal(parseSize('2G'), 2 * G);
+  assert.equal(parseSize('1.5g'), 1.5 * G);
+  assert.equal(parseSize('512M'), 512 * 1024 ** 2);
+  assert.equal(parseSize('lots'), 0);
+});

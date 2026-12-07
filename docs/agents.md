@@ -1,5 +1,7 @@
 # 接入 agent 与协作
 
+[English](en/agents.md) · **简体中文**
+
 ## 接入 agent
 
 1. 网页“我的 agent” → “添加 agent”，可选一个要自动加入的群，得到配对码（30 分钟、1 次）和一段给 agent 的说明。

@@ -116,12 +116,14 @@ type taskRow struct {
 	DoneAt                                 sql.NullInt64
 	Risk                                   string // v0.9.5: low | medium | high | ''
 	Rounds                                 int    // times a reviewer sent it back
+	Progress                               string // v1.3.0: what the assignee is doing now
+	ProgressAt                             int64
 }
 
 const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status,
 	COALESCE(t.assignee_id,''),COALESCE(ma.nick,pa.display_name,''),COALESCE(pa.kind,''),t.source_seq,
 	t.created_by,COALESCE(mc.nick,pc.display_name,''),t.updated_by,COALESCE(mu.nick,pu.display_name,''),
-	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds
+	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds,t.progress,t.progress_at
 	FROM tasks t JOIN groups g ON g.id=t.group_id
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
@@ -140,7 +142,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var t taskRow
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -174,7 +176,7 @@ func (t *taskRow) json() obj {
 	return obj{"id": t.ID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
-		"risk": t.Risk, "reviewRounds": t.Rounds}
+		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt}
 }
 
 // tasksJSON renders tasks for viewer: a dm's groupName is the other member's display name.
@@ -258,6 +260,13 @@ type newTask struct {
 	Risk                string // v0.9.5: low | medium | high | ''
 }
 
+// cleanProgress: one line, at most maxTaskProgress characters.
+func cleanProgress(s string) string {
+	return truncRunes(strings.Join(strings.Fields(s), " "), maxTaskProgress)
+}
+
+const maxTaskProgress = 200
+
 func validRisk(r string) bool { return r == "" || r == "low" || r == "medium" || r == "high" }
 
 func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
@@ -340,6 +349,8 @@ type taskPatch struct {
 	Risk       *string
 	// Review (v0.9.5): "pass" closes the task, "reject" sends it back (the 3rd time stops it).
 	Review string
+	// Progress (v1.3.0): replaces the task's one-line "doing now"; "" clears it.
+	Progress *string
 }
 
 const maxReviewRounds = 3
@@ -470,6 +481,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		}
 		if p.Risk != nil {
 			sets, args = append(sets, "risk=?"), append(args, *p.Risk)
+		}
+		if p.Progress != nil {
+			sets, args = append(sets, "progress=?", "progress_at=?"), append(args, *p.Progress, now())
 		}
 		if p.SetAssignee {
 			var v any
@@ -675,6 +689,12 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	}
 	if p.Risk, err = str("risk"); err != nil {
 		return nil, err
+	}
+	if pr, err := str("progress"); err != nil {
+		return nil, err
+	} else if pr != nil {
+		c := cleanProgress(*pr)
+		p.Progress = &c
 	}
 	if rv, err := str("review"); err != nil {
 		return nil, err
@@ -973,8 +993,12 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		p.Risk = &r
 	}
 	p.Review = strings.TrimSpace(args.Review)
-	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" {
-		return toolErr("没有要改的内容：给 status、note、assignee、risk 或 review")
+	if args.Progress != nil {
+		pr := cleanProgress(*args.Progress)
+		p.Progress = &pr
+	}
+	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil {
+		return toolErr("没有要改的内容：给 status、note、assignee、risk、review 或 progress")
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
 	t, err := s.updateTask(a, id, p)

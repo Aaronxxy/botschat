@@ -26,6 +26,9 @@ export interface Task {
   risk: '' | 'low' | 'medium' | 'high'
   /** Times a reviewer sent it back (the 3rd stops it). */
   reviewRounds: number
+  /** v1.3.0: what the assignee is doing now (one line, replaced on each update); '' when unset. */
+  progress: string
+  progressAt: number
 }
 
 export const RISK_LABEL = { low: '低风险', medium: '中风险', high: '高风险' } as const
@@ -77,6 +80,8 @@ export function normalizeTask(raw: unknown): Task | null {
     doneAt: num(r.doneAt) || null,
     risk: r.risk === 'low' || r.risk === 'medium' || r.risk === 'high' ? r.risk : '',
     reviewRounds: num(r.reviewRounds),
+    progress: str(r.progress),
+    progressAt: num(r.progressAt),
   }
 }
 

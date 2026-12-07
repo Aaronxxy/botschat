@@ -165,12 +165,37 @@ func TestJobs(t *testing.T) {
 	if !strings.Contains(lastMessage(t, alice, gid)["text"].(string), "超时没有回报") {
 		t.Fatal("lost job not reported")
 	}
+	// v1.3.0: a queued job isn't lost while it waits; its timeout starts when it reports started.
+	q := a1.ok("POST", "/jobs", map[string]any{"groupId": gid, "label": "排队", "timeoutMin": 1, "queued": true, "wait": "15:30 以后"})
+	qj, qs := q["job"].(map[string]any), q["secret"].(string)
+	if qj["queued"] != true {
+		t.Fatalf("queued job: %v", qj)
+	}
+	e.s.db.W.Exec(`UPDATE jobs SET started_at=? WHERE id=?`, now()-2*60000, qj["id"])
+	e.s.expireJobs()
+	var qst string
+	e.s.db.R.QueryRow(`SELECT status FROM jobs WHERE id=?`, qj["id"]).Scan(&qst)
+	if qst != "running" {
+		t.Fatalf("queued job expired while waiting: %s", qst)
+	}
+	if r := e.anon().do("POST", "/jobs/"+qj["id"].(string)+"/started", map[string]any{"secret": "wrong"}); r.status != 404 {
+		t.Fatalf("started with a bad secret: %d", r.status)
+	}
+	e.anon().ok("POST", "/jobs/"+qj["id"].(string)+"/started", map[string]any{"secret": qs})
+	var queued int
+	var started int64
+	e.s.db.R.QueryRow(`SELECT queued, started_at FROM jobs WHERE id=?`, qj["id"]).Scan(&queued, &started)
+	if queued != 0 || now()-started > 5000 {
+		t.Fatalf("started: queued=%d started=%d", queued, started)
+	}
+	e.anon().ok("POST", "/jobs/"+qj["id"].(string)+"/done", map[string]any{"secret": qs, "exitCode": 0})
+
 	jl := a1.ok("GET", "/jobs", nil)["jobs"].([]any)
 	st := map[string]any{}
 	for _, x := range jl {
 		st[x.(map[string]any)["id"].(string)] = x.(map[string]any)["status"]
 	}
-	if len(jl) != 2 || st[j2["id"].(string)] != "lost" || st[id] != "failed" {
+	if len(jl) != 3 || st[j2["id"].(string)] != "lost" || st[id] != "failed" || st[qj["id"].(string)] != "done" {
 		t.Fatalf("jobs: %v", jl)
 	}
 }

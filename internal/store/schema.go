@@ -526,4 +526,15 @@ CREATE TABLE hook_deliveries (
   PRIMARY KEY (hook_id, delivery_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_hook_deliveries_at ON hook_deliveries(at);
+`,
+	// 29: v1.3.0. jobs.queued: a job that waits on the machine's queue (a start time or free memory)
+	// before it runs; its timeout counts from when it really starts (POST /jobs/{id}/started).
+	// tasks.progress: what the assignee is doing now, updated in place instead of hourly group
+	// messages. decisions.urgent: pushed at once; the rest go out in the twice-daily digest.
+	`
+ALTER TABLE jobs ADD COLUMN queued INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE jobs ADD COLUMN wait_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN progress TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN progress_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE decisions ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
 `}

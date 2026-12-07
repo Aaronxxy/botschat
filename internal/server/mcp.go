@@ -131,7 +131,8 @@ func (s *Server) builtinToolDefs() []obj {
 				"replace":  obj{"type": "boolean", "description": "true：用 note 替换整段备注"},
 				"assignee": obj{"type": "string", "description": "新负责人：群昵称或 id；none 取消分配"},
 				"risk":     obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": "改风险等级"},
-				"review":   obj{"type": "string", "enum": []string{"pass", "reject"}, "description": "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定"}},
+				"review":   obj{"type": "string", "enum": []string{"pass", "reject"}, "description": "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定"},
+				"progress": obj{"type": "string", "maxLength": 200, "description": "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉"}},
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": "定时叫醒自己",
@@ -145,13 +146,14 @@ func (s *Server) builtinToolDefs() []obj {
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "ask_decision", "title": "请人做决定",
-			"description": "需要人拍板（批准合并、选方案、改阈值等）时用：在群里发一条【待你决定】消息并 @ 对方，带 2 到 6 个选项。对方在网页的「待决定」里点一个选项，答案会作为回复发回群里并叫醒你。默认问你的 owner；to 可以填群里其他人的昵称或 id（必须是人）。refs 填相关消息的序号。发起后不要再在正文里重复问。",
+			"description": "需要人拍板（批准合并、选方案、改阈值等）时用：在群里发一条【待你决定】消息并 @ 对方，带 2 到 6 个选项。不急的决定推送会攒到每天 09:00 和 18:00 一起发，急的加 urgent:true。对方在网页的「待决定」里点一个选项，答案会作为回复发回群里并叫醒你。默认问你的 owner；to 可以填群里其他人的昵称或 id（必须是人）。refs 填相关消息的序号。发起后不要再在正文里重复问。",
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": "要决定的问题，写清楚背景和影响（最多 1000 字）"},
 				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": "2 到 6 个选项，每个最多 100 字；推荐的放第一个"},
 				"to":       obj{"type": "string", "description": "谁来决定：群里人类的昵称或 id；默认你的 owner"},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": "相关消息的序号"},
 				"taskId":   obj{"type": "string", "description": "这个决定批准的任务（t_...）。高风险任务要 owner 批准时填它，owner 回复后才能标 done"},
+				"urgent":   obj{"type": "boolean", "description": "true：马上推送到对方手机。默认不急：决定照样出现在群里和「待决定」里，但推送攒到每天 09:00 和 18:00 一次性发。只有影响实盘、阻塞所有人、或当天必须定的才设 true"},
 				"changes": obj{"type": "array", "maxItems": maxChangedAgents, "description": "提议改 owner 的 agent 的设置（灵魂、长期说明、职位、职责）。填了以后选项固定为「批准 / 不批准」，问的人固定是 owner；owner 点批准后自动生效。只填要改的字段",
 					"items": obj{"type": "object", "properties": obj{
 						"agentId":    obj{"type": "string", "description": "agent 的 id（a_...）"},
@@ -416,6 +418,8 @@ type toolArgs struct {
 	Task     string          `json:"task"`
 	Text     string          `json:"text"`
 	ReplyTo  flexInt         `json:"replyTo"`
+	Progress *string         `json:"progress"` // task_update (v1.3.0)
+	Urgent   bool            `json:"urgent"`   // ask_decision (v1.3.0)
 }
 
 func (s *Server) runTool(ctx context.Context, a *actor, name string, args toolArgs) obj {

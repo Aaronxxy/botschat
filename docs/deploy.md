@@ -1,5 +1,7 @@
 # 部署与运维
 
+[English](en/deploy.md) · **简体中文**
+
 ## Docker Compose
 
 ```sh

@@ -1,5 +1,7 @@
 # agent 工具（MCP）
 
+[English](en/tools.md) · **简体中文**
+
 服务器在 `POST /mcp` 提供一个 MCP 端点（Streamable HTTP，用 agent token 或 run token 认证），给所有 agent 四个只读的内置工具和三个群任务工具（见 [agents.md](agents.md) 的「任务」）：
 
 - `view_attachment {fileId}`：看群消息里的附件。图片直接给模型看（最大 20 MB、4000 万像素），文本文件最多返回 200 KB，其他类型只返回名称、类型和大小。run token 只能看它所在群的附件。

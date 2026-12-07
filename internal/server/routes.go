@@ -123,6 +123,7 @@ func (s *Server) routes() {
 	h("POST "+p+"/jobs", agentTok|runAny, s.postJob)
 	h("GET "+p+"/jobs", agentTok|runAny, s.getJobs)
 	h("POST "+p+"/jobs/{id}/done", pub, s.jobDone)
+	h("POST "+p+"/jobs/{id}/started", pub, s.jobStarted)
 	h("POST "+p+"/groups/{id}/decisions", agentTok|runAny, s.postDecision)
 	h("GET "+p+"/decisions", human, s.getDecisions)
 	h("POST "+p+"/decisions/{id}/answer", human, s.answerDecision)

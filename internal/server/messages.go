@@ -440,6 +440,8 @@ type sendReq struct {
 	IgnoreNew  bool     `json:"ignoreNew"`
 	Until      *int64   `json:"until"`
 	MentionAll bool     `json:"mentionAll"`
+	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
+	noPush bool
 }
 
 type gm struct {
@@ -790,7 +792,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		s.rl.reset(budgetKey(a.ID, gid))
 	}
 	woken, notWoken := s.wk.dispatch(a, gid, seq, hop, targets, ms)
-	s.schedulePush(a, gid, seq, req.Text, targets, ms)
+	if !req.noPush {
+		s.schedulePush(a, gid, seq, req.Text, targets, ms)
+	}
 	res := obj{"message": msg, "mentioned": mentioned, "woken": woken, "notWoken": notWoken}
 	if hint != "" {
 		res["mentionHint"] = hint

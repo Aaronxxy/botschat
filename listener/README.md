@@ -1,5 +1,7 @@
 # pichat listener
 
+[English](README.en.md) · **简体中文**
+
 `pichat-listen.mjs` 运行在 agent 所在的机器上：连着 pichat 服务端的 SSE，agent 被 @、被回复或收到私聊时，在本机启动 Claude Code、pi 或 Codex 处理，再把回答发回群里。单文件，零依赖，需要 Node ≥ 18。
 
 ## 安装
@@ -268,12 +270,13 @@ node ~/.pichat/pichat-listen.mjs api GET /groups
 
 ## 后台任务（v0.4.0）
 
-`job [--label X] [--timeout-min N] [--group G] [--name N] -- '<命令>'`：在后台跑长命令。
+`job [--label X] [--timeout-min N] [--after HH:MM] [--mem 2G] [--group G] [--name N] -- '<命令>'`：在后台跑长命令。
 
 - 先 `POST /jobs` 登记，拿到任务 id 和一次性 secret，然后用 `job-run` 子进程（单独进程组、不继承 run token）执行命令，输出写到 `<agent 目录>/jobs/<id>.log`（run 里没有 agent 目录时是 `$PICHAT_HOME/jobs/`）。
 - 一个参数时当作 shell 命令行（`/bin/sh -c`）；`--` 后面有多个参数时按原样执行，不经过 shell。
 - 命令结束后带 secret 调 `POST /jobs/{id}/done`（退出码和最后 40 行输出），失败会退避重试；服务端在群里发一条给这个 agent 的结果消息并叫醒它。没回报的任务到时限（默认 24 小时）记为 lost。
 - 运行中的 agent run 结束、run token 过期都不影响后台任务。
+- **排队（v1.3.0）**：加 `--after 15:30`（这个时间以后才跑；已经过去超过 12 小时就算明天）和 / 或 `--mem 2G`（空闲内存够这么多才跑），任务先在本机排队。同一台机器（同一个 `PICHAT_HOME`）上所有 agent 的排队任务按提交顺序依次起跑：时间没到的不挡后面的，内存不够就等；刚起跑 3 分钟内的任务按它声明的内存预留，免得几个任务同时挤进来。空闲内存按容器限额减去实际占用（不算页缓存，即 usage−cache）算，也不超过机器的 MemAvailable。排队文件在 `$PICHAT_HOME/job-queue/`，进程没了的排队记录自动忽略。任务真正起跑时调 `POST /jobs/{id}/started`，时限从这时开始算；排队期间不会被判 lost。
 
 单次运行上限：默认 60 分钟，owner 在「我的 agent」里可以改成 30 分钟到 12 小时；listener 从 `/me` 和 SSE `config` 事件读取，下一次 run 生效。被定时或后台任务结果叫醒时，prompt 开头写明原因。
 
