@@ -550,3 +550,11 @@ test('l10n: langOf, failReason, fmtInbox follow lang', async () => {
   assert.ok(!hasCJK(fmtInbox({}, 'en')));
   assert.equal(fmtInbox({}), '没有未读消息。');
 });
+
+test('English reply prefixes and acknowledgements (v1.4.0 English prompts)', () => {
+  assert.equal(stripReplyPrefix('(reply to #12) hello'), 'hello');
+  assert.equal(stripReplyPrefix('(Reply to #12)(reply to #3) hello'), 'hello');
+  assert.equal(isSilentReply('(reply to #12) [SILENT]'), true);
+  for (const t of ['Got it, thanks!', 'Thanks', 'Noted.', 'Sure 👍', '(reply to #4) OK']) assert.equal(isAckOnly(t), true, t);
+  for (const t of ['Got it, the cause is a lock timeout', 'Noted: deploy at 15:00']) assert.equal(isAckOnly(t), false, t);
+});

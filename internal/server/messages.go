@@ -909,10 +909,15 @@ func stripReplyPrefix(t string) (string, bool) {
 		return "", false
 	}
 	t = strings.TrimLeft(t, " ")
-	if !strings.HasPrefix(t, "回复") { // i18n-ignore
+	switch {
+	case strings.HasPrefix(t, "回复"): // i18n-ignore
+		t = t[len("回复"):] // i18n-ignore
+	case len(t) >= 8 && strings.EqualFold(t[:8], "reply to"): // the English prompt's "(reply to #N)"
+		t = t[8:]
+	default:
 		return "", false
 	}
-	t = strings.TrimLeft(t[len("回复"):], " ") // i18n-ignore
+	t = strings.TrimLeft(t, " ")
 	if !strings.HasPrefix(t, "#") {
 		return "", false
 	}

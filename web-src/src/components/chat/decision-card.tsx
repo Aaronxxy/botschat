@@ -103,9 +103,9 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
       {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
-          // The server appends the note after a Chinese full stop.
+          // The server appends the note after a full stop in the instance language ('。' or '. ').
           // i18n-ignore
-          const chosen = d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。'))
+          const chosen = d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。') || d.answer.startsWith(o + '. '))
           return (
             <Button
               key={i}

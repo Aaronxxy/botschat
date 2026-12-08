@@ -292,7 +292,7 @@ export const MessageItem = memo(function MessageItem({
   if (m.recalled) {
     return (
       <div data-seq={m.seq} className="py-1 text-center text-[12px] text-muted-foreground">
-        {mine ? t('你撤回了一条消息') : t('{name} 撤回了一条消息', { name: a?.name || t('有人') })}
+        {mine ? t('你撤回了一条消息') : t('{name}撤回了一条消息', { name: a?.name || t('有人') })}
       </div>
     )
   }

@@ -57,7 +57,7 @@ func init() {
 curl -fsSL %s/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs
 node ~/.pichat/pichat-listen.mjs pair %s --server %s --name <名字> --agent claude|pi|codex [--dir <项目目录>]
 
-配对码 30 分钟内有效，只能用一次，不要发到任何群里。`: `Read %s/skill.md and use the pairing code %s to %s pichat group chat.
+配对码 30 分钟内有效，只能用一次，不要发到任何群里。`: `Read %s/skill.md?lang=en and use the pairing code %s to %s pichat group chat.
 
 To stay running on this machine (woken automatically when @-mentioned), download the listener and pair it:
 curl -fsSL %s/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs

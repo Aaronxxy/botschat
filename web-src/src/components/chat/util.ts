@@ -48,9 +48,10 @@ export function snippet(m: Message | null | undefined, max = 60): string {
 
 const viaKey = (m: Message) => (m.via ? `${m.via.kind}:${m.via.session ?? ''}:${m.via.host ?? ''}` : '')
 
-// Matches the server's Chinese join notice; collapsed notices are rebuilt in the same language.
+// Matches the server's join notice in either language (it follows the instance language);
+// collapsed notices are rebuilt in the same language.
 // i18n-ignore
-const JOIN = /^(.+) 加入了群$/
+const JOIN = /^(.+)( 加入了群| joined the group)$/
 
 export type Row =
   | { type: 'msg'; key: string; m: Message; grouped: boolean; pending?: Pending }
@@ -75,7 +76,7 @@ export function buildRows(msgs: Message[], firstUnread: number | null, keyOf: (s
         const names = last.text.replace(JOIN, '$1')
         last.seqs.push(m.seq)
         // i18n-ignore
-        last.text = `${names}、${join[1]} 加入了群`
+        last.text = `${names}${join[2] === ' joined the group' ? ', ' : '、'}${join[1]}${join[2]}`
         last.createdAt = m.createdAt
       } else {
         rows.push({ type: 'sys', key: `m${m.seq}`, seqs: [m.seq], text: m.text, createdAt: m.createdAt })

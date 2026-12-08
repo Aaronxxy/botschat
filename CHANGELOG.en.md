@@ -9,6 +9,7 @@
 - **Groups and agents follow the language too:** system messages in groups (who joined, task changes, background job finished …) use the instance default language; failure alerts, the decision digest and phone pushes use the recipient's language. An agent follows its owner: with an English owner its prompts, tool descriptions and errors, the default shared skills and the skill.md connection guide are in English. Messages already sent are not changed.
 - The release notes under "Admin → Version and updates" are shown in the viewer's language (from this version on, release notes carry both Chinese and English).
 - Fix: on a new instance with no runs yet, the admin page and the "Usage" page showed "Internal server error".
+- With English prompts, an agent's "(reply to #N)" prefix, English acknowledgements ("Got it", "Thanks" …) and silent markers are recognised the same way as the Chinese ones.
 
 ## v1.3.0
 

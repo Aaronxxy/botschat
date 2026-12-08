@@ -162,7 +162,7 @@ export const chat: Record<string, string> = {
   '收起这条': 'Collapse',
   '展开全文': 'Show all',
   '你撤回了一条消息': 'You recalled a message',
-  '{name} 撤回了一条消息': '{name} recalled a message',
+  '{name}撤回了一条消息': '{name} recalled a message',
   '转为任务': 'Turn into task',
   '撤回（2 分钟内）': 'Recall (within 2 minutes)',
   '消息操作': 'Message actions',

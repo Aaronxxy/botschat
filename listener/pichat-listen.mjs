@@ -3279,7 +3279,7 @@ function askerIds(aimedFresh, me, trigger) {
 }
 
 // Leading "（回复 #12）" prefixes the model copies from the transcript format.
-const stripReplyPrefix = (s) => String(s || '').trim().replace(/^(?:[（(]\s*回复\s*#\d+\s*[）)]\s*)+/, '').trim();
+const stripReplyPrefix = (s) => String(s || '').trim().replace(/^(?:[（(]\s*(?:回复|reply\s+to)\s*#\d+\s*[）)]\s*)+/i, '').trim();
 
 // [SILENT] / [silent] / [静默] / 【静默】 at the start, or exactly SILENT: the model chose not to reply.
 // The server rejects agent messages matching the same rule (code 'silent').
@@ -3288,7 +3288,7 @@ function isSilentReply(text) {
   return /^(?:\[\s*silent\s*\]|\[\s*静默\s*\]|【\s*静默\s*】)/i.test(t) || /^silent$/i.test(t);
 }
 
-const ACK_RE = /^(?:收到了|收到|好的|好嘞|好|okay|ok|明白|了解|同意|确认|知道了|没问题|已读|谢谢|多谢|辛苦了|赞|👍)+$/i;
+const ACK_RE = /^(?:收到了|收到|好的|好嘞|好|okay|ok|gotit|understood|acknowledged|noted|roger|sure|thankyou|thanks|thx|明白|了解|同意|确认|知道了|没问题|已读|谢谢|多谢|辛苦了|赞|👍)+$/i;
 const ACK_STRIP = /[\s\p{P}\p{S}\p{Extended_Pictographic}\u200d\ufe0f]/gu;
 
 // A pure acknowledgement ("收到。" "好的👍" "OK, 谢谢!"): nothing but ack words, punctuation and emoji,
