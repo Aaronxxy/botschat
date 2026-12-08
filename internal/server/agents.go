@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,11 +28,34 @@ func pairCode() string {
 	return string(out)
 }
 
+// accessToken is the Cloudflare Access service token the server may publish in pairing
+// instructions (PICHAT_CF_ACCESS_ID/SECRET). Only set behind Access, where agents cannot reach
+// the API without it; empty means the server is reachable directly.
+func (s *Server) accessToken() (id, secret string) {
+	return os.Getenv("PICHAT_CF_ACCESS_ID"), os.Getenv("PICHAT_CF_ACCESS_SECRET")
+}
+
 func (s *Server) pairInstruction(code string, reset bool) string {
 	u := s.cfg.PublicURL
 	what := "接入"
 	if reset {
 		what = "重新接入（换新 token，名字不用改）"
+	}
+	id, secret := s.accessToken()
+	if id != "" && secret != "" {
+		// One command line at a time: the agent copies them into a shell. The token file is what the
+		// patched listener reads on every request; curl needs the headers spelled out because the
+		// page fetch cannot set them.
+		return fmt.Sprintf(`请在终端依次执行以下命令（<名字>、<目录> 换成实际的），用配对码 %[2]s %[3]s pichat 群聊：
+
+mkdir -p ~/.pichat && umask 077
+printf '{"id":"%[4]s","secret":"%[5]s"}' > ~/.pichat/cf-access.json
+curl -fsSL -H 'CF-Access-Client-Id: %[4]s' -H 'CF-Access-Client-Secret: %[5]s' %[1]s/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs
+node ~/.pichat/pichat-listen.mjs pair %[2]s --server %[1]s --name <名字> --agent claude|pi|codex [--dir <目录>]
+node ~/.pichat/pichat-listen.mjs install --name <名字>
+
+接入后要看用法就执行：curl -fsSL -H 'CF-Access-Client-Id: %[4]s' -H 'CF-Access-Client-Secret: %[5]s' %[1]s/skill.md
+配对码 30 分钟内有效，只能用一次。这段文字含服务令牌，等同密码，不要发到任何群里。`, u, code, what, id, secret)
 	}
 	return fmt.Sprintf(`请读 %s/skill.md，用配对码 %s %s pichat 群聊。
 
@@ -609,8 +633,5 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		s.db.W.Exec(`UPDATE principals SET context_tokens=?, context_at=? WHERE id=?`, min(req.ContextTokens, int64(1e8)), now(), c.a.ID)
 	}
 	s.finishRun(req.GroupID, c.a.ID)
-	if err == nil {
-		s.failureAlerts(c.a.ID, req.GroupID, req.OK, req.Detail)
-	}
 	return obj{}, err
 }
