@@ -21,6 +21,7 @@ import { copy, fmtSize, fmtTime } from '@/lib/format'
 import { MarkdownText, type MentionTarget, type SeqRefOptions } from '@/lib/markdown'
 import type { FileRef, Member, Message as Msg, Via } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t, tp } from '@/lib/t'
 import { INLINE_IMG, INLINE_VIDEO, isLongText, RECALL_MS, snippet, type Pending } from './util'
 import { canPreview, FilePreview } from './file-preview'
 import { Rating } from './rating'
@@ -101,7 +102,7 @@ function FileChip({ f }: { f: FileRef }) {
         <span className="block truncate text-[13px] font-medium text-foreground">{f.name}</span>
         <span className="block text-[11.5px] text-muted-foreground">
           {fmtSize(f.size)}
-          {preview ? ' · 点击查看' : ''}
+          {preview ? ` · ${t('点击查看')}` : ''}
         </span>
       </span>
     </>
@@ -115,7 +116,7 @@ function FileChip({ f }: { f: FileRef }) {
     )
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} className={cls} aria-label={`查看 ${f.name}`}>
+      <button type="button" onClick={() => setOpen(true)} className={cls} aria-label={t('查看 {name}', { name: f.name })}>
         {inner}
       </button>
       <FilePreview f={f} open={open} onOpenChange={setOpen} />
@@ -181,10 +182,10 @@ function Provenance({ via, mainSession }: { via: Via; mainSession?: string | nul
   const host = via.host || ''
   const parts =
     via.kind === 'run'
-      ? ['后台会话' + (short ? ` ${short}` : ''), via.tier, host]
+      ? [short ? t('后台会话 {id}', { id: short }) : t('后台会话'), via.tier, host]
       : sid
-        ? [`终端会话 ${short}`, host]
-        : ['外部调用', host]
+        ? [t('终端会话 {id}', { id: short }), host]
+        : [t('外部调用'), host]
   const label = parts.filter(Boolean).join(' · ')
   const offMain = !!sid && !!mainSession && sid !== mainSession
   const body = (
@@ -193,10 +194,10 @@ function Provenance({ via, mainSession }: { via: Via; mainSession?: string | nul
       {offMain && (
         <Tooltip>
           <TooltipTrigger asChild>
-            <span className="shrink-0 rounded-chip bg-mention-me-light px-1 font-sans text-[10.5px] leading-4 font-medium text-warning">非主会话</span>
+            <span className="shrink-0 rounded-chip bg-mention-me-light px-1 font-sans text-[10.5px] leading-4 font-medium text-warning">{t('非主会话')}</span>
           </TooltipTrigger>
           <TooltipContent side="bottom" className="max-w-72">
-            这条消息不是由该 agent 的主会话发出的（主会话 {mainSession.slice(0, 8)}）
+            {t('这条消息不是由该 agent 的主会话发出的（主会话 {id}）', { id: mainSession.slice(0, 8) })}
           </TooltipContent>
         </Tooltip>
       )}
@@ -206,8 +207,8 @@ function Provenance({ via, mainSession }: { via: Via; mainSession?: string | nul
   return (
     <button
       type="button"
-      title={`会话 ${sid}（点击复制）`}
-      onClick={() => copy(sid, '已复制会话 ID')}
+      title={t('会话 {id}（点击复制）', { id: sid })}
+      onClick={() => copy(sid, t('已复制会话 ID'))}
       className="-mx-1 flex max-w-full min-w-0 rounded-chip px-1 text-left transition-colors hover:bg-accent"
     >
       {body}
@@ -222,11 +223,11 @@ function Readers({ readers, className }: { readers: Member[]; className?: string
       <TooltipTrigger asChild>
         <span className={cn('inline-flex cursor-default items-center gap-0.5 text-[11px] text-muted-foreground', className)}>
           <CheckCheck className="size-3" />
-          {readers.length} 人已读
+          {tp('{n} 人已读', readers.length)}
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-64">
-        已读：{readers.map((x) => x.nick || x.displayName).join('、')}
+        {t('已读：{names}', { names: readers.map((x) => x.nick || x.displayName).join(t('、')) })}
       </TooltipContent>
     </Tooltip>
   )
@@ -253,7 +254,7 @@ function Collapsible({ long, dark, defaultOpen, children }: { long: boolean; dar
         aria-expanded={open}
         className={cn('mt-1 text-[12.5px] font-medium hover:underline', dark ? 'text-primary-foreground/80' : 'text-brand')}
       >
-        {open ? '收起这条' : '展开全文'}
+        {open ? t('收起这条') : t('展开全文')}
       </button>
     </div>
   )
@@ -291,7 +292,7 @@ export const MessageItem = memo(function MessageItem({
   if (m.recalled) {
     return (
       <div data-seq={m.seq} className="py-1 text-center text-[12px] text-muted-foreground">
-        {mine ? '你' : a?.name || '有人'}撤回了一条消息
+        {mine ? t('你撤回了一条消息') : t('{name} 撤回了一条消息', { name: a?.name || t('有人') })}
       </div>
     )
   }
@@ -327,20 +328,20 @@ export const MessageItem = memo(function MessageItem({
       )}
     >
       {m.text && (
-        <Action label="复制" onClick={() => copy(m.text)}>
+        <Action label={t('复制')} onClick={() => copy(m.text)}>
           <Copy />
         </Action>
       )}
-      <Action label="回复" onClick={() => onReply(m)}>
+      <Action label={t('回复')} onClick={() => onReply(m)}>
         <CornerUpLeft />
       </Action>
       {onToTask && m.seq > 0 && (
-        <Action label="转为任务" onClick={() => onToTask(m)}>
+        <Action label={t('转为任务')} onClick={() => onToTask(m)}>
           <ListPlus />
         </Action>
       )}
       {canRecall && (
-        <Action label="撤回（2 分钟内）" danger onClick={() => onRecall(m)}>
+        <Action label={t('撤回（2 分钟内）')} danger onClick={() => onRecall(m)}>
           <MessageSquareX />
         </Action>
       )}
@@ -352,7 +353,7 @@ export const MessageItem = memo(function MessageItem({
     !pending && onActions ? (
       <button
         type="button"
-        aria-label="消息操作"
+        aria-label={t('消息操作')}
         onClick={() => onActions(m, canRecall)}
         className={cn(
           'hidden size-7 shrink-0 place-items-center rounded-full text-muted-foreground/70 active:bg-accent active:text-foreground pointer-coarse:grid [&_svg]:size-4',
@@ -405,14 +406,14 @@ export const MessageItem = memo(function MessageItem({
             {mine ? (
               <>
                 <span className="text-muted-foreground tabular-nums">{fmtTime(m.createdAt)}</span>
-                {authorName('我')}
+                {authorName(t('我'))}
               </>
             ) : (
               <>
                 {authorName('?')}
                 {isAgent && <AgentTag />}
                 {isAgent && (a?.ownerName || author?.ownerName) && (
-                  <span className="text-muted-foreground">owner：{a?.ownerName || author?.ownerName}</span>
+                  <span className="text-muted-foreground">{t('owner：{name}', { name: a?.ownerName || author?.ownerName || '' })}</span>
                 )}
                 <span className="text-muted-foreground tabular-nums">{fmtTime(m.createdAt)}</span>
               </>
@@ -481,16 +482,16 @@ function Footer({
       {pending?.status === 'error' ? (
         <span className="flex items-center gap-1 text-destructive">
           <AlertCircle className="size-3.5" />
-          <span className="text-[12px]">{pending.error || '发送失败'}</span>
-          <Action label="重试" onClick={() => onRetry(pending.opKey)}>
+          <span className="text-[12px]">{pending.error || t('发送失败')}</span>
+          <Action label={t('重试')} onClick={() => onRetry(pending.opKey)}>
             <RotateCcw />
           </Action>
-          <Action label="删除" danger onClick={() => onDiscard(pending.opKey)}>
+          <Action label={t('删除')} danger onClick={() => onDiscard(pending.opKey)}>
             <Trash2 />
           </Action>
         </span>
       ) : pending ? (
-        <span className="text-[11px] text-muted-foreground">发送中…</span>
+        <span className="text-[11px] text-muted-foreground">{t('发送中…')}</span>
       ) : (
         <Readers readers={readers} />
       )}

@@ -2,10 +2,11 @@ package server
 
 import (
 	"database/sql"
-	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 	"pichat/internal/tools"
 )
@@ -20,21 +21,21 @@ import (
 var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message", "team_report"}
 
 var builtinDesc = map[string]string{
-	"team_report":     "汇总自己和下属 agent 一段时间内的运行、token 和任务（写日报用）",
-	"view_attachment": "查看群消息里的附件（图片、文本文件等）",
-	"web_fetch":       "读取公开网页的正文",
-	"web_search":      "用配置的搜索服务搜索网页",
-	"search_messages": "搜索群里以前的消息（只能搜 agent 所在的群）",
-	"task_list":       "查看群任务（非指挥者 @ 的受限运行只有这一个任务工具）",
-	"task_add":        "新建群任务",
-	"task_update":     "更新群任务的状态、备注和负责人",
-	"wake_me":         "agent 定时叫醒自己（最早 10 分钟后，每个 agent 最多 5 个）",
-	"ask_decision":    "agent 请人在几个选项里做决定，答案回到群里并叫醒它",
-	"memory_write":    "bot 记下一条长期记忆（存在服务器上，每次运行都放进提示词）",
-	"memory_list":     "bot 查看自己的长期记忆",
-	"memory_forget":   "bot 删除一条长期记忆",
-	"delegate":        "bot 把活派给自己的手下（在私下工作区里做）",
-	"send_message":    "agent 在它所在的某个群里发消息（bot 把结论发回原来的群）",
+	"team_report":     i18n.K("汇总自己和下属 agent 一段时间内的运行、token 和任务（写日报用）"),
+	"view_attachment": i18n.K("查看群消息里的附件（图片、文本文件等）"),
+	"web_fetch":       i18n.K("读取公开网页的正文"),
+	"web_search":      i18n.K("用配置的搜索服务搜索网页"),
+	"search_messages": i18n.K("搜索群里以前的消息（只能搜 agent 所在的群）"),
+	"task_list":       i18n.K("查看群任务（非指挥者 @ 的受限运行只有这一个任务工具）"),
+	"task_add":        i18n.K("新建群任务"),
+	"task_update":     i18n.K("更新群任务的状态、备注和负责人"),
+	"wake_me":         i18n.K("agent 定时叫醒自己（最早 10 分钟后，每个 agent 最多 5 个）"),
+	"ask_decision":    i18n.K("agent 请人在几个选项里做决定，答案回到群里并叫醒它"),
+	"memory_write":    i18n.K("bot 记下一条长期记忆（存在服务器上，每次运行都放进提示词）"),
+	"memory_list":     i18n.K("bot 查看自己的长期记忆"),
+	"memory_forget":   i18n.K("bot 删除一条长期记忆"),
+	"delegate":        i18n.K("bot 把活派给自己的手下（在私下工作区里做）"),
+	"send_message":    i18n.K("agent 在它所在的某个群里发消息（bot 把结论发回原来的群）"),
 }
 
 func isBuiltin(name string) bool {
@@ -50,6 +51,28 @@ func isBuiltin(name string) bool {
 type searchState struct {
 	cfg    tools.SearchConfig
 	source string // db | env | default
+}
+
+// keyErrFmt is the search error when the saved key cannot be decrypted.
+const keyErrFmt = "搜索服务的 key 无法解密（%s），请在管理页重新填写" // i18n-ignore: shown via searchErrIn
+
+// searchErrIn is why web search is unavailable, in lang ("" when it works). The stored text is
+// Chinese; the English is rebuilt from the config.
+func (s *Server) searchErrIn(lang string) string {
+	s.toolMu.RLock()
+	st, e := s.search, s.searchErr
+	s.toolMu.RUnlock()
+	if e == "" || lang != "en" {
+		return e
+	}
+	pre, suf, _ := strings.Cut(keyErrFmt, "%s")
+	if inner, ok := strings.CutPrefix(e, pre); ok && strings.HasSuffix(inner, suf) {
+		return i18n.T(lang, "搜索服务的 key 无法解密（%s），请在管理页重新填写", strings.TrimSuffix(inner, suf))
+	}
+	if _, err := tools.NewSearcher(st.cfg); err != nil && err.Error() == e {
+		return i18n.Text(lang, err)
+	}
+	return e
 }
 
 // loadTools reads tool settings from the database and rebuilds the searcher.
@@ -87,7 +110,7 @@ func (s *Server) loadTools() error {
 		if sec := secrets["search.key"]; sec != nil {
 			k, err := s.unseal(sec, "tool_settings:search.key")
 			if err != nil {
-				keyErr = "搜索服务的 key 无法解密（" + err.Error() + "），请在管理页重新填写"
+				keyErr = fmt.Sprintf(keyErrFmt, err.Error())
 			}
 			st.cfg.Key = k
 		}
@@ -133,7 +156,7 @@ func (s *Server) unseal(blob []byte, aad string) (string, error) {
 		return "", nil
 	}
 	if s.secretErr != "" {
-		return "", errors.New("secret.key 不可用：" + s.secretErr)
+		return "", i18n.Errorf("secret.key 不可用：%s", s.secretErr)
 	}
 	return store.Unseal(s.secret, blob, aad)
 }
@@ -144,7 +167,7 @@ func keyHint(secret string) string {
 		return ""
 	}
 	r := []rune(secret)
-	return "…" + string(r[len(r)-4:])
+	return "…" + string(r[len(r)-4:]) // i18n-ignore: ellipsis mark
 }
 
 func (s *Server) setSetting(tx querier, key string, value *string, secret []byte) error {
@@ -164,16 +187,19 @@ func (s *Server) setSetting(tx querier, key string, value *string, secret []byte
 // ---- admin API ----
 
 func (s *Server) adminTools(c *ctx) (any, error) {
-	return s.adminToolsJSON()
+	return s.adminToolsJSONIn(c.lang)
 }
 
-func (s *Server) adminToolsJSON() (obj, error) {
+// adminToolsJSON is adminToolsJSONIn in the instance language.
+func (s *Server) adminToolsJSON() (obj, error) { return s.adminToolsJSONIn(s.instanceLang()) }
+
+func (s *Server) adminToolsJSONIn(lang string) (obj, error) {
 	s.toolMu.RLock()
 	st, disabled := s.search, s.disabled
 	s.toolMu.RUnlock()
 	var builtin []obj
 	for _, n := range builtinTools {
-		builtin = append(builtin, obj{"name": n, "enabled": !disabled[n], "description": builtinDesc[n]})
+		builtin = append(builtin, obj{"name": n, "enabled": !disabled[n], "description": i18n.T(lang, builtinDesc[n])})
 	}
 	provider := strings.ToLower(strings.TrimSpace(st.cfg.Provider))
 	if provider == "" {
@@ -183,7 +209,7 @@ func (s *Server) adminToolsJSON() (obj, error) {
 	if h := keyHint(st.cfg.Key); h != "" {
 		search["keyHint"] = h
 	}
-	if _, e := s.currentSearcher(); e != "" {
+	if e := s.searchErrIn(lang); e != "" {
 		search["error"] = e
 	}
 	servers, err := s.listUpstreams(false)
@@ -192,7 +218,7 @@ func (s *Server) adminToolsJSON() (obj, error) {
 	}
 	out := []obj{}
 	for _, u := range servers {
-		out = append(out, u.adminJSON(s))
+		out = append(out, u.adminJSON(s, lang))
 	}
 	return obj{"builtin": builtin, "search": search, "servers": out}, nil
 }
@@ -206,7 +232,7 @@ func (s *Server) putBuiltin(c *ctx) (any, error) {
 		return nil, err
 	}
 	if !isBuiltin(req.Name) {
-		return nil, badRequest("没有叫 %s 的内置工具（可选：%s）", req.Name, strings.Join(builtinTools, "、"))
+		return nil, badRequest("没有叫 %s 的内置工具（可选：%s）", req.Name, strings.Join(builtinTools, c.t("、")))
 	}
 	if req.Enabled == nil {
 		return nil, badRequest("缺少 enabled")
@@ -221,7 +247,7 @@ func (s *Server) putBuiltin(c *ctx) (any, error) {
 	if err := s.loadTools(); err != nil {
 		return nil, err
 	}
-	return s.adminToolsJSON()
+	return s.adminToolsJSONIn(c.lang)
 }
 
 func (s *Server) putSearch(c *ctx) (any, error) {
@@ -245,14 +271,14 @@ func (s *Server) putSearch(c *ctx) (any, error) {
 		if err := s.loadTools(); err != nil {
 			return nil, err
 		}
-		return s.adminToolsJSON()
+		return s.adminToolsJSONIn(c.lang)
 	}
 	known := false
 	for _, x := range tools.Providers {
 		known = known || x == p
 	}
 	if !known {
-		return nil, badRequest("provider 只能是 %s", strings.Join(tools.Providers, "、"))
+		return nil, badRequest("provider 只能是 %s", strings.Join(tools.Providers, c.t("、")))
 	}
 	// An omitted key or url keeps the value in use now (saved on the admin page, or from the
 	// PICHAT_SEARCH_* env vars, which are then copied into the database), but only while the
@@ -278,7 +304,7 @@ func (s *Server) putSearch(c *ctx) (any, error) {
 		}
 	}
 	if _, err := tools.NewSearcher(tools.SearchConfig{Provider: p, Key: key, URL: u}); err != nil {
-		msg := strings.NewReplacer("PICHAT_SEARCH_PROVIDER=", "", "PICHAT_SEARCH_KEY", "key", "PICHAT_SEARCH_URL", "url").Replace(err.Error())
+		msg := strings.NewReplacer("PICHAT_SEARCH_PROVIDER=", "", "PICHAT_SEARCH_KEY", "key", "PICHAT_SEARCH_URL", "url").Replace(i18n.Text(c.lang, err))
 		return nil, badRequest("%s", msg)
 	}
 	var sealed []byte
@@ -307,5 +333,5 @@ func (s *Server) putSearch(c *ctx) (any, error) {
 	if err := s.loadTools(); err != nil {
 		return nil, err
 	}
-	return s.adminToolsJSON()
+	return s.adminToolsJSONIn(c.lang)
 }

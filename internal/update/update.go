@@ -26,6 +26,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"pichat/internal/i18n"
 )
 
 const (
@@ -80,6 +82,7 @@ type State struct {
 	Bytes int64  `json:"bytes"`
 	Total int64  `json:"total"`
 	Error string `json:"error,omitempty"`
+	err   error  // Error as a translatable error (StatusIn shows it in a language)
 }
 
 // Status is GET /admin/update.
@@ -103,18 +106,41 @@ type Status struct {
 // Updater is safe for concurrent use.
 type Updater struct {
 	cfg    Config
-	reason string
+	reason error // why updates are off; nil when enabled
 
 	mu        sync.Mutex
 	latest    *Release
 	checkedAt time.Time
-	checkErr  string
+	checkErr  error
 	state     State
 	notified  string
 }
 
 // ErrBusy is returned by Install while another install runs.
-var ErrBusy = errors.New("正在更新，请稍候")
+var ErrBusy = i18n.Errorf("正在更新，请稍候")
+
+// wrapErr is a translatable message about a cause that may itself be translatable.
+type wrapErr struct {
+	format string // i18n key with one %v for the cause
+	cause  error
+}
+
+func wrapf(format string, cause error) error { return &wrapErr{format, cause} }
+
+func (e *wrapErr) Error() string { return i18n.T("zh", e.format, e.cause.Error()) }
+func (e *wrapErr) Unwrap() error { return e.cause }
+
+// Text is err's message in lang (errors of this package are translatable).
+func Text(lang string, err error) string {
+	if err == nil {
+		return ""
+	}
+	var w *wrapErr
+	if errors.As(err, &w) && err == error(w) {
+		return i18n.T(lang, w.format, Text(lang, w.cause))
+	}
+	return i18n.Text(lang, err)
+}
 
 func New(cfg Config) *Updater {
 	if cfg.GOOS == "" {
@@ -139,11 +165,11 @@ func New(cfg Config) *Updater {
 	u := &Updater{cfg: cfg, state: State{Phase: "idle"}}
 	switch {
 	case !cfg.Enabled:
-		u.reason = "已用 PICHAT_UPDATE=off 关闭在线更新"
+		u.reason = i18n.Errorf("已用 PICHAT_UPDATE=off 关闭在线更新")
 	case cfg.GOOS != "linux" && cfg.GOOS != "darwin":
-		u.reason = "在线更新只支持 Linux 和 macOS（当前 " + cfg.GOOS + "）"
+		u.reason = i18n.Errorf("在线更新只支持 Linux 和 macOS（当前 %s）", cfg.GOOS)
 	case !validRepo(cfg.Repo):
-		u.reason = "PICHAT_UPDATE_REPO 格式不对（应为 owner/name）：" + cfg.Repo
+		u.reason = i18n.Errorf("PICHAT_UPDATE_REPO 格式不对（应为 owner/name）：%s", cfg.Repo)
 	}
 	return u
 }
@@ -165,7 +191,7 @@ func validRepo(r string) bool {
 }
 
 // Enabled reports whether checks and installs are allowed.
-func (u *Updater) Enabled() bool { return u.reason == "" }
+func (u *Updater) Enabled() bool { return u.reason == nil }
 
 // SetRestart sets the function called after a release is installed.
 func (u *Updater) SetRestart(f func(path, version string)) {
@@ -213,7 +239,7 @@ func (u *Updater) get(ctx context.Context, rawURL string, accept string) (*http.
 	}
 	if res.StatusCode != 200 {
 		res.Body.Close()
-		return nil, fmt.Errorf("%s 返回 %s", hostOf(rawURL), res.Status)
+		return nil, i18n.Errorf("%s 返回 %s", hostOf(rawURL), res.Status)
 	}
 	return res, nil
 }
@@ -231,18 +257,18 @@ func (u *Updater) fetchRelease(ctx context.Context, path string) (*Release, erro
 	res, err := u.get(ctx, u.cfg.API+"/repos/"+u.cfg.Repo+path, "application/vnd.github+json")
 	if err != nil {
 		if strings.Contains(err.Error(), "404") {
-			return nil, fmt.Errorf("%s 还没有发布版本", u.cfg.Repo)
+			return nil, i18n.Errorf("%s 还没有发布版本", u.cfg.Repo)
 		}
 		return nil, err
 	}
 	defer res.Body.Close()
 	var g ghRelease
 	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&g); err != nil {
-		return nil, fmt.Errorf("解析 GitHub 响应失败：%v", err)
+		return nil, i18n.Errorf("解析 GitHub 响应失败：%v", err)
 	}
 	ver := strings.TrimPrefix(g.TagName, "v")
 	if !strings.HasPrefix(g.TagName, "v") || !ValidVersion(ver) {
-		return nil, fmt.Errorf("发布的标签 %q 不是 vX.Y.Z", g.TagName)
+		return nil, i18n.Errorf("发布的标签 %q 不是 vX.Y.Z", g.TagName)
 	}
 	r := &Release{Tag: g.TagName, Name: g.Name, PublishedAt: g.PublishedAt, Notes: g.Body, HTMLURL: g.HTMLURL}
 	want := u.assetName(ver)
@@ -260,14 +286,14 @@ func (u *Updater) fetchRelease(ctx context.Context, path string) (*Release, erro
 // Check returns the latest release, using the 10-minute cache unless force.
 func (u *Updater) Check(ctx context.Context, force bool) (*Release, error) {
 	if !u.Enabled() {
-		return nil, errors.New(u.reason)
+		return nil, u.reason
 	}
 	u.mu.Lock()
 	if !force && !u.checkedAt.IsZero() && time.Since(u.checkedAt) < cacheFor {
 		r, e := u.latest, u.checkErr
 		u.mu.Unlock()
-		if e != "" {
-			return r, errors.New(e)
+		if e != nil {
+			return r, e
 		}
 		return r, nil
 	}
@@ -281,10 +307,10 @@ func (u *Updater) Check(ctx context.Context, force bool) (*Release, error) {
 	}
 	u.checkedAt = time.Now()
 	if err != nil {
-		u.checkErr = err.Error()
+		u.checkErr = err
 		return u.latest, err
 	}
-	u.latest, u.checkErr = r, ""
+	u.latest, u.checkErr = r, nil
 	return r, nil
 }
 
@@ -292,21 +318,47 @@ func (u *Updater) available(r *Release) bool {
 	return r != nil && r.Asset != nil && Compare(strings.TrimPrefix(r.Tag, "v"), u.cfg.Self.Version) > 0
 }
 
-// Status reports versions, the cached latest release and install progress.
+// Status reports versions, the cached latest release and install progress (messages in Chinese).
 func (u *Updater) Status(ctx context.Context, refresh bool) Status {
+	return u.StatusIn("zh", ctx, refresh)
+}
+
+// StatusIn is Status with its messages in lang.
+// notesMarker separates a release's Chinese notes from the English ones (v1.4.0 release workflow).
+const notesMarker = "<!-- en -->"
+
+// in returns a copy of r whose notes are the part in lang; notes without the marker (releases
+// before v1.4.0) are shown whole.
+func (r *Release) in(lang string) *Release {
+	if r == nil {
+		return nil
+	}
+	zh, en, ok := strings.Cut(r.Notes, notesMarker)
+	if !ok {
+		return r
+	}
+	c := *r
+	c.Notes = strings.TrimSpace(zh)
+	if lang == "en" {
+		c.Notes = strings.TrimSpace(en)
+	}
+	return &c
+}
+
+func (u *Updater) StatusIn(lang string, ctx context.Context, refresh bool) Status {
 	self := u.cfg.Self
-	st := Status{Enabled: u.Enabled(), DisabledReason: u.reason, Current: self.Version, Builtin: self.BuiltinVersion,
+	st := Status{Enabled: u.Enabled(), DisabledReason: Text(lang, u.reason), Current: self.Version, Builtin: self.BuiltinVersion,
 		Running: "builtin", Platform: u.cfg.GOOS + "/" + u.cfg.GOARCH, Repo: u.cfg.Repo, Installed: ReadCurrent(u.cfg.Data)}
 	if self.Installed {
 		st.Running = "installed"
 	}
 	if st.Enabled {
 		r, err := u.Check(ctx, refresh)
-		st.Latest = r
+		st.Latest = r.in(lang)
 		if err != nil {
-			st.Error = err.Error()
+			st.Error = Text(lang, err)
 		} else if r != nil && r.Asset == nil {
-			st.Error = "最新版本 " + r.Tag + " 没有 " + st.Platform + " 的程序"
+			st.Error = i18n.T(lang, "最新版本 %s 没有 %s 的程序", r.Tag, st.Platform)
 		}
 		st.Available = u.available(r)
 	}
@@ -316,6 +368,9 @@ func (u *Updater) Status(ctx context.Context, refresh bool) Status {
 	}
 	st.State = u.state
 	u.mu.Unlock()
+	if st.State.err != nil {
+		st.State.Error = Text(lang, st.State.err)
+	}
 	return st
 }
 
@@ -340,7 +395,7 @@ func (u *Updater) Loop(ctx context.Context, onNew func(*Release)) {
 func (u *Updater) checkAndNotify(ctx context.Context, onNew func(*Release)) {
 	r, err := u.Check(ctx, true)
 	if err != nil {
-		u.cfg.Log.Warn("检查更新失败", "err", err)
+		u.cfg.Log.Warn("检查更新失败", "err", err) // i18n-ignore: log
 		return
 	}
 	if !u.available(r) {
@@ -351,7 +406,7 @@ func (u *Updater) checkAndNotify(ctx context.Context, onNew func(*Release)) {
 	u.notified = r.Tag
 	u.mu.Unlock()
 	if fresh {
-		u.cfg.Log.Info("有新版本", "latest", r.Tag, "current", u.cfg.Self.Version)
+		u.cfg.Log.Info("有新版本", "latest", r.Tag, "current", u.cfg.Self.Version) // i18n-ignore: log
 		onNew(r)
 	}
 }
@@ -367,14 +422,14 @@ func (u *Updater) setState(f func(s *State)) {
 // Install validates tag and starts installing it in the background; progress is in Status().State.
 func (u *Updater) Install(tag string) error {
 	if !u.Enabled() {
-		return errors.New(u.reason)
+		return u.reason
 	}
 	ver := strings.TrimPrefix(tag, "v")
 	if !strings.HasPrefix(tag, "v") || !ValidVersion(ver) {
-		return fmt.Errorf("版本号格式不对：%q", tag)
+		return i18n.Errorf("版本号格式不对：%q", tag)
 	}
 	if Compare(ver, u.cfg.Self.Version) <= 0 {
-		return fmt.Errorf("当前已经是 %s，不需要更新到 %s", u.cfg.Self.Version, tag)
+		return i18n.Errorf("当前已经是 %s，不需要更新到 %s", u.cfg.Self.Version, tag)
 	}
 	u.mu.Lock()
 	switch u.state.Phase {
@@ -387,11 +442,11 @@ func (u *Updater) Install(tag string) error {
 	go func() {
 		path, err := u.install(context.Background(), tag, ver)
 		if err != nil {
-			u.cfg.Log.Error("更新失败", "tag", tag, "err", err)
-			u.setState(func(s *State) { s.Phase, s.Error = "error", err.Error() })
+			u.cfg.Log.Error("更新失败", "tag", tag, "err", err) // i18n-ignore: log
+			u.setState(func(s *State) { s.Phase, s.Error, s.err = "error", err.Error(), err })
 			return
 		}
-		u.cfg.Log.Info("新版本已安装，重启", "version", ver, "path", path)
+		u.cfg.Log.Info("新版本已安装，重启", "version", ver, "path", path) // i18n-ignore: log
 		u.mu.Lock()
 		u.state.Phase = "restarting"
 		restart := u.cfg.Restart
@@ -414,14 +469,14 @@ func (p progress) Write(b []byte) (int, error) {
 func (u *Updater) install(ctx context.Context, tag, ver string) (string, error) {
 	r, err := u.fetchRelease(ctx, "/releases/tags/"+url.PathEscape(tag))
 	if err != nil {
-		return "", fmt.Errorf("读取发布信息失败：%v", err)
+		return "", wrapf(i18n.K("读取发布信息失败：%v"), err)
 	}
 	if r.Asset == nil {
-		return "", fmt.Errorf("%s 没有 %s/%s 的程序（%s）", tag, u.cfg.GOOS, u.cfg.GOARCH, u.assetName(ver))
+		return "", i18n.Errorf("%s 没有 %s/%s 的程序（%s）", tag, u.cfg.GOOS, u.cfg.GOARCH, u.assetName(ver))
 	}
 	a := r.Asset
 	if a.Size > maxAsset {
-		return "", fmt.Errorf("程序太大（%d 字节）", a.Size)
+		return "", i18n.Errorf("程序太大（%d 字节）", a.Size)
 	}
 	want, err := u.expectedDigest(ctx, r)
 	if err != nil {
@@ -457,7 +512,7 @@ func (u *Updater) install(ctx context.Context, tag, ver string) (string, error) 
 	res, err := u.get(dctx, dl, "application/octet-stream")
 	if err != nil {
 		tmp.Close()
-		return "", fmt.Errorf("下载失败：%v", err)
+		return "", wrapf(i18n.K("下载失败：%v"), err)
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, h, progress{u}), io.LimitReader(res.Body, maxAsset+1))
@@ -466,15 +521,15 @@ func (u *Updater) install(ctx context.Context, tag, ver string) (string, error) 
 		err = cerr
 	}
 	if err != nil {
-		return "", fmt.Errorf("下载失败：%v", err)
+		return "", wrapf(i18n.K("下载失败：%v"), err)
 	}
 	if n > maxAsset {
-		return "", errors.New("下载内容超过 200 MB")
+		return "", i18n.Errorf("下载内容超过 200 MB")
 	}
 	u.setState(func(s *State) { s.Phase = "verifying" })
 	got := hex.EncodeToString(h.Sum(nil))
 	if got != want {
-		return "", fmt.Errorf("校验失败：下载内容的 sha256 是 %s，应为 %s", got, want)
+		return "", i18n.Errorf("校验失败：下载内容的 sha256 是 %s，应为 %s", got, want)
 	}
 	if err := os.Chmod(tmpName, 0o755); err != nil {
 		return "", err
@@ -503,13 +558,13 @@ func (u *Updater) expectedDigest(ctx context.Context, r *Release) (string, error
 		return strings.ToLower(d), nil
 	}
 	if r.sums == "" {
-		return "", errors.New("无法校验下载内容")
+		return "", i18n.Errorf("无法校验下载内容")
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
 	defer cancel()
 	res, err := u.get(ctx, r.sums, "application/octet-stream") // never through the mirror
 	if err != nil {
-		return "", fmt.Errorf("无法校验下载内容：读取 SHA256SUMS 失败：%v", err)
+		return "", wrapf(i18n.K("无法校验下载内容：读取 SHA256SUMS 失败：%v"), err)
 	}
 	defer res.Body.Close()
 	sc := bufio.NewScanner(io.LimitReader(res.Body, 1<<20))
@@ -519,7 +574,7 @@ func (u *Updater) expectedDigest(ctx context.Context, r *Release) (string, error
 			return strings.ToLower(f[0]), nil
 		}
 	}
-	return "", errors.New("无法校验下载内容：SHA256SUMS 里没有 " + r.Asset.Name)
+	return "", i18n.Errorf("无法校验下载内容：SHA256SUMS 里没有 %s", r.Asset.Name)
 }
 
 func isHex64(s string) bool {
@@ -539,18 +594,18 @@ func checkRuns(file, ver string) error {
 	out, err := cmd.Output()
 	if err != nil {
 		if errors.Is(err, syscall.EACCES) || errors.Is(err, os.ErrPermission) {
-			return errors.New("数据目录不允许执行程序（noexec），请用重新构建镜像/替换程序的方式更新")
+			return i18n.Errorf("数据目录不允许执行程序（noexec），请用重新构建镜像/替换程序的方式更新")
 		}
 		if ctx.Err() != nil {
-			return errors.New("新版本无法在本机运行：10 秒内没有响应")
+			return i18n.Errorf("新版本无法在本机运行：10 秒内没有响应")
 		}
-		return fmt.Errorf("新版本无法在本机运行：%v", err)
+		return i18n.Errorf("新版本无法在本机运行：%v", err)
 	}
 	if got := strings.TrimSpace(string(out)); got != ver {
 		if len(got) > 80 {
 			got = got[:80]
 		}
-		return fmt.Errorf("新版本无法在本机运行：version 输出 %q，应为 %s", got, ver)
+		return i18n.Errorf("新版本无法在本机运行：version 输出 %q，应为 %s", got, ver)
 	}
 	return nil
 }
@@ -570,7 +625,7 @@ func (u *Updater) prune(final string, prev *Current) {
 		p := filepath.Join(dir, e.Name())
 		if (strings.HasPrefix(e.Name(), "pichat-") || strings.HasPrefix(e.Name(), ".dl-")) && !keep[p] {
 			if err := os.Remove(p); err == nil {
-				u.cfg.Log.Info("删除旧版本程序", "path", p)
+				u.cfg.Log.Info("删除旧版本程序", "path", p) // i18n-ignore: log
 			}
 		}
 	}
@@ -587,10 +642,10 @@ func (u *Updater) Rollback() (string, error) {
 		}
 	}
 	if !self.Installed || self.BuiltinPath == "" {
-		return "", errors.New("当前运行的就是内置版本")
+		return "", i18n.Errorf("当前运行的就是内置版本")
 	}
 	if fi, err := os.Stat(self.BuiltinPath); err != nil || fi.Mode().Perm()&0o111 == 0 {
-		return "", fmt.Errorf("找不到内置程序 %s", self.BuiltinPath)
+		return "", i18n.Errorf("找不到内置程序 %s", self.BuiltinPath)
 	}
 	u.mu.Lock()
 	switch u.state.Phase {
@@ -601,7 +656,7 @@ func (u *Updater) Rollback() (string, error) {
 	u.state = State{Phase: "restarting"}
 	u.mu.Unlock()
 	if err := os.Remove(currentFile(u.cfg.Data)); err != nil && !os.IsNotExist(err) {
-		u.setState(func(s *State) { *s = State{Phase: "error", Error: err.Error()} })
+		u.setState(func(s *State) { *s = State{Phase: "error", Error: err.Error(), err: err} })
 		return "", err
 	}
 	os.Remove(bootFile(u.cfg.Data))
@@ -626,6 +681,6 @@ func (u *Updater) clearInstalled(c *Current) error {
 			os.Remove(want)
 		}
 	}
-	u.cfg.Log.Info("已清除失败或过时的已安装版本", "version", c.Version)
+	u.cfg.Log.Info("已清除失败或过时的已安装版本", "version", c.Version) // i18n-ignore: log
 	return nil
 }

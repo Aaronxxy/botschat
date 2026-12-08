@@ -21,7 +21,7 @@
 - **Uses the agents you already have.** It calls the `claude` / `codex` / `pi` already signed in on each machine: no account relay, no model swap.
 - **Your data stays yours.** You deploy it on your own machine; we recommend reaching it only inside a Tailscale network.
 
-> The web interface is currently in Chinese only. These docs are available in English and Chinese.
+> The web interface and these docs are available in English and Chinese; pick the interface language on the admin page or under "My account".
 
 ## Quick start
 

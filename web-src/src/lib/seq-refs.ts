@@ -55,9 +55,12 @@ export function seqRefSplitter(
   if (names.length) {
     const n = names.join('|')
     // 「群名」#12
+    // i18n-ignore
     add(`「(${n})」\\s?#(${NUM})`, true)
     // 群名 群 #12, and 开发群 #12 when the name itself ends with 群.
+    // i18n-ignore
     add(`(${n})[ \\t]?群[ \\t]?#(${NUM})`, true)
+    // i18n-ignore
     const endsQun = [...byName.keys()].filter((x) => x.endsWith('群')).map(escapeRe)
     if (endsQun.length) add(`(${endsQun.join('|')})[ \\t]?#(${NUM})`, true)
   }

@@ -7,8 +7,9 @@ import { api, errorText } from '@/lib/api'
 import { navigate } from '@/lib/router'
 import { setState, useStore } from '@/lib/store'
 import { RISK_LABEL, STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
-import { colorMap, dayLabel, hourRange, isDone, KIND_LABEL, dayBlocks, layoutBars, layoutMonth, normalizeTimeline, TIMELINE_DAYS, type TaskSpan, type TimelineData, type TimelineEvent } from '@/lib/timeline'
+import { colorMap, dayLabel, hourRange, weekHeads, isDone, KIND_LABEL, dayBlocks, layoutBars, layoutMonth, normalizeTimeline, TIMELINE_DAYS, type TaskSpan, type TimelineData, type TimelineEvent } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
+import { t, tp } from '@/lib/t'
 
 const GUTTER_PX = 44
 const HOUR_PX = 52
@@ -24,18 +25,19 @@ const OUTSIDE = '__outside'
 const NOBODY = '#94a3b8'
 
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
-const statusText = (t: TaskSpan) => (t.status === 'deleted' ? '已删除' : (STATUS_LABEL[t.status as TaskStatus] ?? t.status))
+const statusText = (s: TaskSpan) => (s.status === 'deleted' ? t('已删除') : STATUS_LABEL[s.status as TaskStatus] ? t(STATUS_LABEL[s.status as TaskStatus]) : s.status)
+const riskText = (r: string) => (RISK_LABEL[r as keyof typeof RISK_LABEL] ? t(RISK_LABEL[r as keyof typeof RISK_LABEL]) : '')
 
 function DaysSwitch({ value, onChange }: { value: number; onChange: (n: number) => void }) {
   return (
-    <ToggleGroup type="single" spacing={0} value={String(value)} aria-label="显示天数" onValueChange={(v) => v && onChange(Number(v))} className="h-7 w-fit gap-0.5 rounded-control bg-accent p-0.5">
+    <ToggleGroup type="single" spacing={0} value={String(value)} aria-label={t('显示天数')} onValueChange={(v) => v && onChange(Number(v))} className="h-7 w-fit gap-0.5 rounded-control bg-accent p-0.5">
       {TIMELINE_DAYS.map((n) => (
         <ToggleGroupItem
           key={n}
           value={String(n)}
           className="h-6 rounded-[5px]! px-2.5 text-[12px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-hairline"
         >
-          {n} 天
+          {tp('{n} 天', n)}
         </ToggleGroupItem>
       ))}
     </ToggleGroup>
@@ -43,11 +45,13 @@ function DaysSwitch({ value, onChange }: { value: number; onChange: (n: number) 
 }
 
 /** One task on the calendar: a block at its hours, or a bar in the all-day strip. */
-function TaskChip({ t, color, name, days, selected, onClick, bar }: { t: TaskSpan; color: string; name: string; days: number; selected: boolean; onClick: () => void; bar?: boolean }) {
-  const open = !t.end && t.status !== 'deleted'
-  const mark = t.status === 'done' ? '✔ ' : t.status === 'blocked' ? '⚠ ' : ''
-  const rejects = t.rejects > 0 ? ` ✖${t.rejects}` : ''
-  const label = `${t.title}：${name}，${statusText(t)}，${hhmm(t.start)}–${t.end ? hhmm(t.end) : '现在'}${t.rejects ? `，打回 ${t.rejects} 次` : ''}`
+function TaskChip({ t: task, color, name, days, selected, onClick, bar }: { t: TaskSpan; color: string; name: string; days: number; selected: boolean; onClick: () => void; bar?: boolean }) {
+  const open = !task.end && task.status !== 'deleted'
+  const mark = task.status === 'done' ? '✔ ' : task.status === 'blocked' ? '⚠ ' : ''
+  const rejects = task.rejects > 0 ? ` ✖${task.rejects}` : ''
+  const label =
+    t('{title}：{name}，{status}，{from}–{to}', { title: task.title, name, status: statusText(task), from: hhmm(task.start), to: task.end ? hhmm(task.end) : t('现在') }) +
+    (task.rejects ? tp('，打回 {n} 次', task.rejects) : '')
   return (
     <button
       type="button"
@@ -59,7 +63,7 @@ function TaskChip({ t, color, name, days, selected, onClick, bar }: { t: TaskSpa
         'flex h-full w-full min-w-0 flex-col overflow-clip rounded-[5px] border-l-[3px] px-1.5 text-left text-[11.5px] leading-tight text-foreground transition-shadow hover:shadow-hairline',
         bar && days >= 14 ? 'justify-center py-0' : 'justify-start py-1',
         open && 'border-r border-r-dashed',
-        t.status === 'deleted' && 'opacity-60',
+        task.status === 'deleted' && 'opacity-60',
         selected && 'ring-2 ring-foreground/70',
       )}
       style={{
@@ -70,28 +74,28 @@ function TaskChip({ t, color, name, days, selected, onClick, bar }: { t: TaskSpa
     >
       {/* A bar that starts off-screen keeps its label at the visible left edge. */}
       <span className="sticky left-1 flex w-fit max-w-full min-w-0 flex-col self-start">
-        <span className={cn('min-w-0 truncate font-medium', t.status === 'deleted' && 'line-through')}>
+        <span className={cn('min-w-0 truncate font-medium', task.status === 'deleted' && 'line-through')}>
           {mark}
-          {t.title}
+          {task.title}
           {rejects && <span className="font-normal text-destructive">{rejects}</span>}
         </span>
         {bar && days === 3 && (
           <span className="min-w-0 truncate text-muted-foreground tabular-nums">
-            {name} · {statusText(t)}
-            {t.risk ? ` · ${RISK_LABEL[t.risk as keyof typeof RISK_LABEL] ?? ''}` : ''}
+            {name} · {statusText(task)}
+            {task.risk ? ` · ${riskText(task.risk)}` : ''}
           </span>
         )}
         {bar && days === 7 && (
           <span className="min-w-0 truncate text-muted-foreground">
-            {name} · {statusText(t)}
+            {name} · {statusText(task)}
           </span>
         )}
         {!bar && (
           <>
             <span className="min-w-0 truncate text-muted-foreground">{name}</span>
             <span className="min-w-0 truncate text-muted-foreground tabular-nums">
-              {hhmm(t.start)}–{t.end ? hhmm(t.end) : '现在'} · {statusText(t)}
-              {t.risk ? ` · ${RISK_LABEL[t.risk as keyof typeof RISK_LABEL] ?? ''}` : ''}
+              {hhmm(task.start)}–{task.end ? hhmm(task.end) : t('现在')} · {statusText(task)}
+              {task.risk ? ` · ${riskText(task.risk)}` : ''}
             </span>
           </>
         )}
@@ -131,7 +135,7 @@ function MonthGrid({
   return (
     <div className="flex flex-col rounded-control border border-border bg-card">
       <div className="grid grid-cols-7 border-b border-border text-center text-[11px] text-muted-foreground">
-        {'日一二三四五六'.split('').map((w) => (
+        {weekHeads().map((w) => (
           <span key={w} className="py-1">
             {w}
           </span>
@@ -149,7 +153,7 @@ function MonthGrid({
                     <button
                       type="button"
                       onClick={() => onOpenDay(day)}
-                      title={`看 ${dayLabel(d.dayStarts[day]).date} 每个小时的任务`}
+                      title={t('看 {date} 每个小时的任务', { date: dayLabel(d.dayStarts[day]).date })}
                       className={cn(
                         'grid size-6 place-items-center rounded-full text-[12.5px] font-medium tabular-nums hover:bg-accent',
                         day === today ? 'bg-destructive text-white hover:bg-destructive' : c === 0 || c === 6 ? 'text-muted-foreground' : 'text-foreground',
@@ -193,37 +197,37 @@ function eventLine(e: TimelineEvent, d: TimelineData) {
   const who = d.people[e.actorId]?.name || ''
   switch (e.kind) {
     case 'status':
-      return `${who} 改成「${STATUS_LABEL[e.status as TaskStatus] ?? e.status}」`
+      return t('{who} 改成「{status}」', { who, status: STATUS_LABEL[e.status as TaskStatus] ? t(STATUS_LABEL[e.status as TaskStatus]) : (e.status ?? '') })
     case 'assigned':
-      return e.detail || `${who} 改了负责人`
+      return e.detail || t('{who} 改了负责人', { who })
     case 'rejected':
-      return `${who} 打回${e.detail ? `：${e.detail}` : ''}`
+      return e.detail ? t('{who} 打回：{detail}', { who, detail: e.detail }) : t('{who} 打回', { who })
     case 'passed':
-      return `${who} 审核通过`
+      return t('{who} 审核通过', { who })
     default:
-      return `${who} ${KIND_LABEL[e.kind] ?? e.kind}`
+      return `${who} ${KIND_LABEL[e.kind] ? t(KIND_LABEL[e.kind]) : e.kind}`
   }
 }
 
-function Details({ t, d, color, showGroup, onJump }: { t: TaskSpan; d: TimelineData; color: string; showGroup: boolean; onJump: (gid: string, seq: number) => void }) {
-  const evs = d.events.filter((e) => e.taskId === t.id)
-  const name = d.people[t.assigneeId]?.name || '未指派'
+function Details({ t: task, d, color, showGroup, onJump }: { t: TaskSpan; d: TimelineData; color: string; showGroup: boolean; onJump: (gid: string, seq: number) => void }) {
+  const evs = d.events.filter((e) => e.taskId === task.id)
+  const name = d.people[task.assigneeId]?.name || t('未指派')
   return (
     <div className="flex flex-col gap-1.5 rounded-control border border-border bg-background p-2.5">
       <div className="flex min-w-0 items-start gap-2">
         <span className="mt-1 size-2.5 shrink-0 rounded-full" style={{ background: color }} aria-hidden="true" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={cn('text-[13.5px] font-medium break-words text-foreground', t.status === 'deleted' && 'line-through')}>{t.title}</span>
+          <span className={cn('text-[13.5px] font-medium break-words text-foreground', task.status === 'deleted' && 'line-through')}>{task.title}</span>
           <span className="text-[12px] text-muted-foreground tabular-nums">
-            {name} · {statusText(t)} · {dayLabel(t.start).date} {hhmm(t.start)} → {t.end ? `${dayLabel(t.end).date} ${hhmm(t.end)}` : '现在'}
-            {t.rejects ? ` · 打回 ${t.rejects} 次` : ''}
-            {showGroup && d.groups[t.groupId] ? ` · ${d.groups[t.groupId]}` : ''}
+            {name} · {statusText(task)} · {dayLabel(task.start).date} {hhmm(task.start)} → {task.end ? `${dayLabel(task.end).date} ${hhmm(task.end)}` : t('现在')}
+            {task.rejects ? ` · ${tp('打回 {n} 次', task.rejects)}` : ''}
+            {showGroup && d.groups[task.groupId] ? ` · ${d.groups[task.groupId]}` : ''}
           </span>
         </div>
-        {t.seq && (
-          <button type="button" onClick={() => onJump(t.groupId, t.seq!)} className="flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] text-brand hover:bg-accent">
+        {task.seq && (
+          <button type="button" onClick={() => onJump(task.groupId, task.seq!)} className="flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-1 text-[12px] text-brand hover:bg-accent">
             <CornerDownRight className="size-3.5" />
-            来源消息 #{t.seq}
+            {t('来源消息 #{seq}', { seq: task.seq })}
           </button>
         )}
       </div>
@@ -236,7 +240,7 @@ function Details({ t, d, color, showGroup, onJump }: { t: TaskSpan; d: TimelineD
                 {e.approx ? '≈' : ''}
               </span>
               <span className={cn('shrink-0 font-medium', e.kind === 'rejected' ? 'text-destructive' : isDone(e) ? 'text-success' : 'text-brand')}>
-                {isDone(e) ? '完成' : (KIND_LABEL[e.kind] ?? e.kind)}
+                {isDone(e) ? t('完成') : KIND_LABEL[e.kind] ? t(KIND_LABEL[e.kind]) : e.kind}
               </span>
               <span className="min-w-0 break-words text-body">{eventLine(e, d)}</span>
             </li>
@@ -289,7 +293,7 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
     return colorMap(order)
   }, [data, tasks])
   const colorOf = (id: string) => (id ? (colors.get(id) ?? NOBODY) : NOBODY)
-  const nameOf = (id: string) => (id ? data?.people[id]?.name || id : '未指派')
+  const nameOf = (id: string) => (id ? data?.people[id]?.name || id : t('未指派'))
   const lay = useMemo(() => (data ? layoutBars(tasks, data.dayStarts, data.now) : null), [data, tasks])
   const [openDay, setOpenDay] = useState(-1)
   useEffect(() => setOpenDay(-1), [days, groupId])
@@ -322,22 +326,22 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
         <DaysSwitch value={days} onChange={setDays} />
         {!groupId && !!data?.orgs?.length && (
           <Select value={org} onValueChange={setOrg}>
-            <SelectTrigger size="sm" className="h-7 w-36 bg-background text-[12.5px]" aria-label="组织">
+            <SelectTrigger size="sm" className="h-7 w-36 bg-background text-[12.5px]" aria-label={t('组织')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
-              <SelectItem value={ALL}>全部组织</SelectItem>
+              <SelectItem value={ALL}>{t('全部组织')}</SelectItem>
               {data.orgs.map((o) => (
                 <SelectItem key={o.id} value={o.id}>
                   {o.name}
                 </SelectItem>
               ))}
-              <SelectItem value={OUTSIDE}>组织之外</SelectItem>
+              <SelectItem value={OUTSIDE}>{t('组织之外')}</SelectItem>
             </SelectContent>
           </Select>
         )}
         {legend.length > 0 && (
-          <ul className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-body" aria-label="颜色图例">
+          <ul className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-body" aria-label={t('颜色图例')}>
             {legend.map((id) => (
               <li key={id || '-'} className="flex items-center gap-1.5">
                 <span className="size-2.5 rounded-[3px]" style={{ background: colorOf(id) }} aria-hidden="true" />
@@ -351,12 +355,12 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
         <p className="py-6 text-center text-[13px] text-destructive">{err}</p>
       ) : !data || !lay ? (
         <div className="grid place-items-center py-8">
-          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="加载中" />
+          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t('加载中')} />
         </div>
       ) : !tasks.length ? (
         <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
           <CalendarDays className="size-5 text-muted-foreground" />
-          <p className="text-[13px] text-muted-foreground">最近 {data.days} 天没有任务。</p>
+          <p className="text-[13px] text-muted-foreground">{tp('最近 {n} 天没有任务。', data.days)}</p>
         </div>
       ) : openDay < 0 && days === 30 ? (
         <MonthGrid d={data} tasks={tasks} today={today} sel={sel} colorOf={colorOf} nameOf={nameOf} onPick={pick} onOpenDay={setOpenDay} />
@@ -373,16 +377,16 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
                       key={ms}
                       type="button"
                       onClick={() => setOpenDay(i)}
-                      title={`看 ${date} 每个小时的任务`}
+                      title={t('看 {date} 每个小时的任务', { date })}
                       className={cn(
                         'flex min-w-0 flex-1 flex-col items-center border-l border-border py-1 text-[11.5px] leading-tight text-muted-foreground tabular-nums first:border-l-0 hover:bg-accent hover:text-foreground',
                         i === today && 'font-medium text-foreground',
                       )}
                     >
                       <span>
-                        {date} {i === today ? '今天' : week}
+                        {date} {i === today ? t('今天') : week}
                       </span>
-                      <span className="text-[10.5px] font-normal text-muted-foreground">{n ? `${n} 个任务` : '—'}</span>
+                      <span className="text-[10.5px] font-normal text-muted-foreground">{n ? tp('{n} 个任务', n) : '—'}</span>
                     </button>
                   )
                 })}
@@ -416,25 +420,25 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="sm" className="h-7 px-2 text-[12.5px]" onClick={() => setOpenDay(-1)}>
               <ChevronLeft />
-              回到按天
+              {t('回到按天')}
             </Button>
             <span className="text-[13px] font-medium text-foreground">
-              {dayLabel(data.dayStarts[openDay]).date} {openDay === today ? '今天' : dayLabel(data.dayStarts[openDay]).week}
+              {dayLabel(data.dayStarts[openDay]).date} {openDay === today ? t('今天') : dayLabel(data.dayStarts[openDay]).week}
             </span>
-            <span className="text-[12px] text-muted-foreground">{blocks.length + wholeDay.length} 个任务</span>
+            <span className="text-[12px] text-muted-foreground">{tp('{n} 个任务', blocks.length + wholeDay.length)}</span>
             <span className="ml-auto flex gap-1">
               <Button variant="ghost" size="sm" className="h-7 px-2 text-[12px]" disabled={openDay <= 0} onClick={() => setOpenDay((d) => d - 1)}>
-                前一天
+                {t('前一天')}
               </Button>
               <Button variant="ghost" size="sm" className="h-7 px-2 text-[12px]" disabled={openDay >= today} onClick={() => setOpenDay((d) => d + 1)}>
-                后一天
+                {t('后一天')}
               </Button>
             </span>
           </div>
           {wholeDay.length > 0 && (
             <div className="flex rounded-control border border-border bg-card">
               <div className="flex shrink-0 items-start justify-end pt-1.5 pr-1.5 text-[10.5px] text-muted-foreground" style={{ width: GUTTER_PX }}>
-                全天
+                {t('全天')}
               </div>
               <ul className="flex min-w-0 flex-1 flex-col gap-1 border-l border-border p-1">
                 {wholeDay.map((t) => (
@@ -447,7 +451,7 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
           )}
           {!blocks.length ? (
             <p className="rounded-control border border-border bg-card py-6 text-center text-[13px] text-muted-foreground">
-              {wholeDay.length ? '这天没有在某个时段开始或完成的任务。' : '这天没有任务。'}
+              {wholeDay.length ? t('这天没有在某个时段开始或完成的任务。') : t('这天没有任务。')}
             </p>
           ) : (
             <div className="flex rounded-control border border-border bg-card">
@@ -490,7 +494,7 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
             <Details t={selected} d={data} color={colorOf(selected.assigneeId)} showGroup={!groupId} onJump={jump} />
           ) : (
             <p className="text-[12px] text-muted-foreground">
-              每个任务是一条横条，从新建那天连到完成那天，没做完的连到今天；颜色是负责人。✔ 完成，⚠ 受阻，✖ 被打回的次数，右边虚线是还在进行。点日期看那天每个小时的任务，点任务看它的变化记录。
+              {t('每个任务是一条横条，从新建那天连到完成那天，没做完的连到今天；颜色是负责人。✔ 完成，⚠ 受阻，✖ 被打回的次数，右边虚线是还在进行。点日期看那天每个小时的任务，点任务看它的变化记录。')}
             </p>
           )}
         </>

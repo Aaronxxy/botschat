@@ -6,6 +6,7 @@ import { fileUrl } from '@/lib/api'
 import { fmtSize } from '@/lib/format'
 import { MarkdownText } from '@/lib/markdown'
 import type { FileRef } from '@/lib/types'
+import { t, tp } from '@/lib/t'
 
 /** Extensions shown as text even when the server stored a generic type (v0.9.7). */
 const TEXT_EXT = /\.(md|markdown|txt|log|json|jsonl|csv|tsv|ya?ml|toml|ini|cfg|conf|py|js|mjs|ts|tsx|go|rs|java|sql|sh|patch|diff|html?|css|xml)$/i
@@ -64,7 +65,7 @@ function Body({ f, text }: { f: FileRef; text: string }) {
             ))}
           </tbody>
         </table>
-        {rows.length >= MAX_ROWS && <p className="mt-2 text-[12px] text-muted-foreground">只显示了前 {MAX_ROWS} 行，完整内容请下载。</p>}
+        {rows.length >= MAX_ROWS && <p className="mt-2 text-[12px] text-muted-foreground">{tp('只显示了前 {n} 行，完整内容请下载。', MAX_ROWS)}</p>}
       </div>
     )
   }
@@ -79,8 +80,8 @@ export function FilePreview({ f, open, onOpenChange }: { f: FileRef; open: boole
     if (!open || text !== null) return
     fetch(fileUrl(f.id), { credentials: 'same-origin' })
       .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then((t) => setText(t.length > MAX_SHOW ? t.slice(0, MAX_SHOW) + '\n\n…（文件太长，只显示了前面一部分，完整内容请下载）' : t))
-      .catch((e) => setErr(`读取失败：${e.message}`))
+      .then((s) => setText(s.length > MAX_SHOW ? s.slice(0, MAX_SHOW) + '\n\n…' + t('（文件太长，只显示了前面一部分，完整内容请下载）') : s))
+      .catch((e) => setErr(t('读取失败：{error}', { error: e.message })))
   }, [open, f.id, text])
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -92,7 +93,7 @@ export function FilePreview({ f, open, onOpenChange }: { f: FileRef; open: boole
             <Button asChild size="xs" variant="outline">
               <a href={fileUrl(f.id)} download={f.name}>
                 <Download />
-                下载
+                {t('下载')}
               </a>
             </Button>
           </DialogDescription>

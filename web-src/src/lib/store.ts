@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { api, ApiError, errorText } from './api'
 import type { Agent, AgentState, Group, GroupSummary, Me, Member, Message, RuntimeDirs, Working, Decision } from './types'
-import { langPicked, normLang, setLang, type Lang } from './t'
+import { langPicked, normLang, setLang, t, type Lang } from './t'
 import { normalizeTask, normalizeTasks, removeTask, upsertTask, type Task } from './tasks'
 
 export type Route =
@@ -336,7 +336,7 @@ export async function loadInfo(id: string): Promise<Group> {
         return { info, chats }
       })
       if (routeGid() === id) {
-        notify('你已不在这个群里')
+        notify(t('你已不在这个群里'))
         location.hash = '#/'
       }
     }

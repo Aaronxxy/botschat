@@ -3,6 +3,7 @@ import { SquareTerminal } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import LoadingState from '@/components/beautiful/loading-state'
 import { EASE_OUT } from '@/lib/ease'
+import { t, tp } from '@/lib/t'
 import { PrincipalAvatar } from './avatar'
 
 export interface WorkingAgent {
@@ -44,11 +45,11 @@ export function WorkingIndicator({ agents, layoutKey }: { agents: WorkingAgent[]
           {a.attached ? (
             <span className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
               <SquareTerminal className="size-3.5 text-warning" />
-              {a.terminalOffline ? `${a.name} 的终端没有在监听，消息已排队` : `${a.name} 在终端模式，等终端处理`}
+              {a.terminalOffline ? t('{name} 的终端没有在监听，消息已排队', { name: a.name }) : t('{name} 在终端模式，等终端处理', { name: a.name })}
             </span>
           ) : (
             <div className="flex min-w-0 flex-col gap-0.5">
-              <LoadingState label={a.viaBot ? `${a.viaBot} 的手下 ${a.name} 正在处理…` : `${a.name} 正在处理…`} startedAt={a.startedAt} />
+              <LoadingState label={a.viaBot ? t('{boss} 的手下 {name} 正在处理…', { boss: a.viaBot, name: a.name }) : t('{name} 正在处理…', { name: a.name })} startedAt={a.startedAt} />
               {a.activity && <Activity a={a} />}
             </div>
           )}
@@ -61,14 +62,14 @@ export function WorkingIndicator({ agents, layoutKey }: { agents: WorkingAgent[]
 function Activity({ a }: { a: WorkingAgent }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30000)
-    return () => clearInterval(t)
+    const timer = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(timer)
   }, [])
   const stale = !!a.activityAt && now - a.activityAt > STALE_MS
   const mins = a.activityAt ? Math.round((now - a.activityAt) / 60000) : 0
   return (
     <span className={`truncate text-[12px] ${stale ? 'text-warning' : 'text-muted-foreground'}`} title={a.activity ?? ''}>
-      {stale ? `${mins} 分钟没有新动作，可能卡住了 · 最后：${a.activity}` : a.activity}
+      {stale ? tp('{n} 分钟没有新动作，可能卡住了 · 最后：{activity}', mins, { activity: a.activity ?? '' }) : a.activity}
     </span>
   )
 }

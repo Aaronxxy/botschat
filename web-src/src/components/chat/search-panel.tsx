@@ -9,6 +9,7 @@ import { EASE_OUT } from '@/lib/ease'
 import { fmtTime } from '@/lib/format'
 import { highlightParts, normalizeHit, searchQuery, type SearchHit } from '@/lib/search'
 import { setState } from '@/lib/store'
+import { t, tp } from '@/lib/t'
 
 export const SEARCH_PANEL_PX = 320
 const DEBOUNCE_MS = 300
@@ -85,17 +86,17 @@ function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boo
             onKeyDown={(e) => {
               if (e.key === 'Enter' && res?.hits[0]) pick(res.hits[0].seq)
             }}
-            placeholder="搜索这个群的消息"
-            aria-label="搜索消息"
+            placeholder={t('搜索这个群的消息')}
+            aria-label={t('搜索消息')}
             className="bg-background pr-8 pl-8"
           />
           {loading ? (
-            <LoaderCircle className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label="搜索中" />
+            <LoaderCircle className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-label={t('搜索中')} />
           ) : (
             q && (
               <button
                 type="button"
-                aria-label="清空"
+                aria-label={t('清空')}
                 onClick={() => {
                   setQ('')
                   input.current?.focus()
@@ -112,13 +113,13 @@ function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boo
         {err ? (
           <p className="px-2 py-6 text-center text-[13px] text-destructive">{err}</p>
         ) : !q.trim() ? (
-          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">输入关键词，按作者、时间和 #编号 列出匹配的消息</p>
+          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('输入关键词，按作者、时间和 #编号 列出匹配的消息')}</p>
         ) : res && !res.hits.length ? (
-          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">没有找到相关消息</p>
+          <p className="px-2 py-6 text-center text-[13px] text-muted-foreground">{t('没有找到相关消息')}</p>
         ) : res ? (
           <>
             <div className="px-2 pb-1 text-[12px] text-muted-foreground">
-              <span className="tabular-nums">{res.hits.length}</span> 条结果
+              <span className="tabular-nums">{tp('{n} 条结果', res.hits.length)}</span>
             </div>
             <ul className="flex flex-col gap-0.5">
               {res.hits.map((h) => (
@@ -164,7 +165,7 @@ export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; op
         {open && (
           <motion.aside
             key="search"
-            aria-label="搜索消息"
+            aria-label={t('搜索消息')}
             initial={reduce ? { opacity: 0 } : { opacity: 0, x: 24, filter: 'blur(4px)' }}
             animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, x: 16, filter: 'blur(2px)', transition: { duration: 0.15, ease: EASE_OUT } }}
@@ -175,8 +176,8 @@ export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; op
           >
             <div className="flex h-full flex-col" style={{ width: SEARCH_PANEL_PX }}>
               <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
-                <h2 className="flex-1 text-[14px] font-medium text-foreground">搜索消息</h2>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="关闭" onClick={() => onOpenChange(false)}>
+                <h2 className="flex-1 text-[14px] font-medium text-foreground">{t('搜索消息')}</h2>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t('关闭')} onClick={() => onOpenChange(false)}>
                   <X />
                 </Button>
               </div>
@@ -190,8 +191,8 @@ export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; op
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full max-w-none gap-0 bg-card p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
         <SheetHeader className="border-b border-border px-4 py-3">
-          <SheetTitle className="text-[14px]">搜索消息</SheetTitle>
-          <SheetDescription className="sr-only">在这个群的历史消息里搜索</SheetDescription>
+          <SheetTitle className="text-[14px]">{t('搜索消息')}</SheetTitle>
+          <SheetDescription className="sr-only">{t('在这个群的历史消息里搜索')}</SheetDescription>
         </SheetHeader>
         <SearchBody gid={gid} autoFocus onPicked={() => onOpenChange(false)} />
       </SheetContent>

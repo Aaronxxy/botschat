@@ -1,4 +1,5 @@
 import { useCallback, useState, type ReactNode } from 'react'
+import { t } from '@/lib/t'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -47,12 +48,12 @@ export function useConfirm() {
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>取消</AlertDialogCancel>
+          <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
           <AlertDialogAction
             variant={pending?.destructive ? 'destructive' : 'default'}
             onClick={() => settle(true)}
           >
-            {pending?.confirmText ?? '确定'}
+            {pending?.confirmText ?? t('确定')}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

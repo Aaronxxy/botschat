@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import { t } from './t.ts'
 
 /** Web Push (v0.5.0). iPhone/iPad: only works in the web app added to the home screen (iOS 16.4+). */
 
@@ -34,7 +35,7 @@ export async function pushState(): Promise<PushState> {
 /** Must run from a click (iOS asks for permission only on a user gesture). */
 export async function enablePush(): Promise<void> {
   const p = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission()
-  if (p !== 'granted') throw new Error(p === 'denied' ? '通知权限被拒绝了：请在系统设置里允许 pichat 发通知' : '没有开启通知权限')
+  if (p !== 'granted') throw new Error(p === 'denied' ? t('通知权限被拒绝了：请在系统设置里允许 pichat 发通知') : t('没有开启通知权限'))
   const { publicKey } = await api<{ publicKey: string }>('GET', '/push/key')
   const r = await swRegistration()
   await navigator.serviceWorker.ready
@@ -52,7 +53,7 @@ export async function enablePush(): Promise<void> {
     // China; it then fails with AbortError "Registration failed - push service error / permission denied".
     const msg = e instanceof Error ? `${e.name} ${e.message}` : String(e)
     if (/AbortError|push service|Registration failed/i.test(msg))
-      throw new Error('浏览器没能在它的推送服务上登记（常见原因：Chrome 的推送要经过 Google，国内网络连不上）。iPhone 请用添加到主屏幕的 pichat，电脑可以试 Safari 或 Edge。')
+      throw new Error(t('浏览器没能在它的推送服务上登记（常见原因：Chrome 的推送要经过 Google，国内网络连不上）。iPhone 请用添加到主屏幕的 pichat，电脑可以试 Safari 或 Edge。'))
     throw e
   }
   await api('POST', '/push/subscriptions', sub.toJSON())

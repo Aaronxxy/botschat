@@ -14,6 +14,7 @@ import { resyncPush } from '@/lib/push'
 import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t } from '@/lib/t'
 import { Login, Redeem } from '@/pages/Auth'
 import { Chat } from '@/pages/Chat'
 
@@ -51,27 +52,27 @@ function Main() {
       return (
         <Empty
           icon={<MessagesSquare />}
-          title="欢迎回来"
+          title={t('欢迎回来')}
           actions={
             <>
               <Button onClick={() => window.dispatchEvent(new Event('pichat:new-group'))}>
                 <Plus />
-                新建群
+                {t('新建群')}
               </Button>
               <Button variant="outline" onClick={() => window.dispatchEvent(new Event('pichat:new-dm'))}>
                 <MessageCirclePlus />
-                发起私聊
+                {t('发起私聊')}
               </Button>
               <Button variant="outline" asChild>
                 <a href="#/agents">
                   <Bot />
-                  添加 agent
+                  {t('添加 agent')}
                 </a>
               </Button>
             </>
           }
         >
-          从左侧选一个会话继续聊，<wbr />或者建个新群，把你的 agent 拉进来。
+          {t('从左侧选一个会话继续聊，')}<wbr />{t('或者建个新群，把你的 agent 拉进来。')}
         </Empty>
       )
   }
@@ -148,7 +149,7 @@ export default function App() {
     setUnauthorizedHandler(() => {
       localStorage.removeItem(SESSION_HINT)
       if (getState().me) {
-        notify('登录已过期，请重新登录')
+        notify(t('登录已过期，请重新登录'))
         onLogout()
       }
     })
@@ -194,10 +195,10 @@ export default function App() {
   useEffect(() => setFaviconBadge(!!me && hot), [me, hot])
 
   let body
-  if (boot) body = <Empty className="h-dvh">加载中…</Empty>
+  if (boot) body = <Empty className="h-dvh">{t('加载中…')}</Empty>
   else if (route.name === 'login') body = <Login />
   else if (route.name === 'redeem') body = <Redeem code={route.code} />
-  else if (!me) body = <Empty className="h-dvh">加载中…</Empty>
+  else if (!me) body = <Empty className="h-dvh">{t('加载中…')}</Empty>
   else body = <Shell />
 
   return (

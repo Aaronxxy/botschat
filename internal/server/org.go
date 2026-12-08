@@ -7,10 +7,11 @@ package server
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"pichat/internal/i18n"
 )
 
 const maxWakeBatchMin = 120
@@ -168,7 +169,8 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 	since := time.Now().Add(-time.Duration(hours) * time.Hour).UnixMilli()
 	team := s.teamOf(a.ID)
 	var b strings.Builder
-	fmt.Fprintf(&b, "团队报告：最近 %d 小时（%s 起），你和你下面的 %d 个 agent。\n", hours, time.UnixMilli(since).In(s.loc).Format("01-02 15:04"), len(team)-1)
+	lang := s.actorLang(a)
+	b.WriteString(i18n.T(lang, "团队报告：最近 %d 小时（%s 起），你和你下面的 %d 个 agent。\n", hours, time.UnixMilli(since).In(s.loc).Format("01-02 15:04"), len(team)-1))
 	var tokens int64
 	for _, id := range team {
 		var name string
@@ -177,25 +179,25 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 		var tok int64
 		s.db.R.QueryRow(`SELECT COUNT(*),COALESCE(SUM(ok=0),0),COALESCE(SUM(input_tokens+output_tokens+cache_tokens),0) FROM runs WHERE agent_id=? AND created_at>=?`, id, since).Scan(&runs, &failed, &tok)
 		tokens += tok
-		fmt.Fprintf(&b, "\n## %s：运行 %d 次（失败 %d），%d token\n", name, runs, failed, tok)
+		b.WriteString(i18n.T(lang, "\n## %s：运行 %d 次（失败 %d），%d token\n", name, runs, failed, tok))
 		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE t.assignee_id=? AND (t.status IN ('doing','blocked','todo') OR t.done_at>=?)`+taskOrder+` LIMIT 30`, id, since))
 		if err != nil {
 			continue
 		}
 		for _, t := range ts {
-			label := map[string]string{"done": "完成", "doing": "在做", "blocked": "卡住", "todo": "待办"}[t.Status]
-			line := fmt.Sprintf("- [%s] %s（%s）", label, t.Title, t.GroupName)
+			label := i18n.T(lang, map[string]string{"done": i18n.K("完成"), "doing": i18n.K("在做"), "blocked": i18n.K("卡住"), "todo": i18n.K("待办")}[t.Status])
+			line := i18n.T(lang, "- [%s] %s（%s）", label, t.Title, t.GroupName)
 			if t.Status == "blocked" && t.Note != "" {
-				line += "：" + truncRunes(strings.ReplaceAll(t.Note, "\n", " "), 120)
+				line += i18n.T(lang, "：") + truncRunes(strings.ReplaceAll(t.Note, "\n", " "), 120)
 			}
 			b.WriteString(line + "\n")
 		}
 		if len(ts) == 0 {
-			b.WriteString("- 没有任务\n")
+			b.WriteString(i18n.T(lang, "- 没有任务\n"))
 		}
 	}
-	fmt.Fprintf(&b, "\n合计 %d token。任务以看板为准；完成的只算这段时间里标 done 的。", tokens)
-	return toolText(capSnapshot(b.String(), maxSnapshotBytes))
+	b.WriteString(i18n.T(lang, "\n合计 %d token。任务以看板为准；完成的只算这段时间里标 done 的。", tokens))
+	return toolText(capSnapshotIn(lang, b.String(), maxSnapshotBytes))
 }
 
 // maxSnapshotBytes (v1.0.0): a progress snapshot for a boss stays small, so checking on the team
@@ -203,7 +205,10 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 const maxSnapshotBytes = 8 << 10
 
 // capSnapshot keeps the first max bytes on a line boundary and says what was left out.
-func capSnapshot(s string, max int) string {
+func capSnapshot(s string, max int) string { return capSnapshotIn("zh", s, max) }
+
+// capSnapshotIn is capSnapshot with the note in lang.
+func capSnapshotIn(lang, s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
@@ -214,7 +219,7 @@ func capSnapshot(s string, max int) string {
 			cut--
 		}
 	}
-	return s[:cut] + fmt.Sprintf("\n…（报告超过 %d KB，后面省略了；要看更多，把 hours 调小）", max>>10)
+	return s[:cut] + i18n.T(lang, "\n…（报告超过 %d KB，后面省略了；要看更多，把 hours 调小）", max>>10)
 }
 
 // ---- the org chart (v0.9.1): one boss per agent, a title and duties, set on the org page ----

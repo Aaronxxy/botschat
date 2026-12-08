@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -260,7 +261,7 @@ func (s *Server) setHelpers(owner *actor, bot string, helperIDs []string) error 
 		if ws == "" && len(want) > 0 {
 			ws = store.NewID("g_")
 			if _, err := tx.Exec(`INSERT INTO groups(id,kind,name,topic,owner_id,created_at,work_of) VALUES(?,?,?,?,?,?,?)`,
-				ws, "group", workspaceName(botName), "上级和下属私下干活的地方：下属在这里接活、交付，上级验收后把结论发回原来的群。", c.a.ID, now(), bot); err != nil {
+				ws, "group", workspaceName(botName), s.t("上级和下属私下干活的地方：下属在这里接活、交付，上级验收后把结论发回原来的群。"), c.a.ID, now(), bot); err != nil {
 				return err
 			}
 			if _, err := s.addMember(tx, after, ws, c.a.ID, "owner"); err != nil {
@@ -288,7 +289,7 @@ func (s *Server) setHelpers(owner *actor, bot string, helperIDs []string) error 
 			}
 			if ws != "" {
 				tx.Exec(`DELETE FROM grants WHERE group_id=? AND ((agent_id=? AND user_id=?) OR (agent_id=? AND user_id=?))`, ws, h, bot, bot, h)
-				if err := s.removeMember(tx, after, ws, h, " 不再是手下，离开了工作区"); err != nil {
+				if err := s.removeMember(tx, after, ws, h, s.t(" 不再是手下，离开了工作区")); err != nil {
 					return err
 				}
 			}
@@ -331,7 +332,7 @@ func (s *Server) toolMemoryWrite(a *actor, args toolArgs) obj {
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText("已记下（" + m.ID + "）。以后每次运行，这条都会出现在你的提示词里。")
+	return toolText(s.ta(a, "已记下（%s）。以后每次运行，这条都会出现在你的提示词里。", m.ID))
 }
 
 func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
@@ -340,7 +341,7 @@ func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
 	}
 	ms, err := s.memories(a.ID, maxMemories)
 	if err != nil {
-		return toolErr("读取记忆失败")
+		return toolErr(s.ta(a, "读取记忆失败"))
 	}
 	q := strings.ToLower(strings.TrimSpace(args.Query))
 	var b strings.Builder
@@ -350,12 +351,15 @@ func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
 			continue
 		}
 		n++
-		fmt.Fprintf(&b, "\n%s [%s %s] %s", m.ID, map[string]string{"agent": "你记的", "owner": "owner 写的"}[m.Source], time.UnixMilli(m.UpdatedAt).In(s.loc).Format("01-02"), m.Content)
+		fmt.Fprintf(&b, "\n%s [%s %s] %s", m.ID, s.ta(a, map[string]string{"agent": i18n.K("你记的"), "owner": i18n.K("owner 写的")}[m.Source]), time.UnixMilli(m.UpdatedAt).In(s.loc).Format("01-02"), m.Content)
 	}
 	if n == 0 {
-		return toolText("没有记忆" + map[bool]string{true: "匹配「" + args.Query + "」", false: ""}[q != ""] + "。")
+		if q != "" {
+			return toolText(s.ta(a, "没有匹配「%s」的记忆。", args.Query))
+		}
+		return toolText(s.ta(a, "没有记忆。"))
 	}
-	return toolText(fmt.Sprintf("你的记忆（%d 条，新→旧）：%s", n, b.String()))
+	return toolText(s.ta(a, "你的记忆（%d 条，新→旧）：%s", n, b.String()))
 }
 
 func (s *Server) toolMemoryForget(a *actor, args toolArgs) obj {
@@ -367,9 +371,9 @@ func (s *Server) toolMemoryForget(a *actor, args toolArgs) obj {
 		return toolErrFrom(s.actorLang(a), err)
 	}
 	if _, err := s.db.W.Exec(`DELETE FROM bot_memories WHERE id=?`, id); err != nil {
-		return toolErr("删除失败")
+		return toolErr(s.ta(a, "删除失败"))
 	}
-	return toolText("已删除 " + id)
+	return toolText(s.ta(a, "已删除 %s", id))
 }
 
 // delegate: the bot posts the task to a helper in its workspace (with an @, which wakes the
@@ -381,7 +385,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	ws := s.workspaceOf(a.ID)
 	helpers := s.helpersOf(a.ID)
 	if ws == "" || len(helpers) == 0 {
-		return toolErr("你还没有下属：owner 要先在「组织架构」里把别的 agent 设成你的下属")
+		return toolErr(s.ta(a, "你还没有下属：owner 要先在「组织架构」里把别的 agent 设成你的下属"))
 	}
 	who := strings.TrimPrefix(strings.TrimSpace(args.Helper), "@")
 	var helper obj
@@ -396,11 +400,11 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		for _, h := range helpers {
 			names = append(names, s.principalName(s.db.R, ws, h["id"].(string)))
 		}
-		return toolErr("没有这个手下：" + who + "。你的手下：" + strings.Join(names, "、"))
+		return toolErr(s.ta(a, "没有这个手下：%s。你的手下：%s", who, strings.Join(names, s.ta(a, "、"))))
 	}
 	task := strings.TrimSpace(args.Task)
 	if task == "" || utf8.RuneCountInString(task) > 8000 {
-		return toolErr("task 1 到 8000 字：写清楚要做什么、交付什么、验收标准")
+		return toolErr(s.ta(a, "task 1 到 8000 字：写清楚要做什么、交付什么、验收标准"))
 	}
 	hid := helper["id"].(string)
 	nick := s.principalName(s.db.R, ws, hid)
@@ -409,21 +413,24 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		var gname, gkind string
 		s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, a.RunLabel).Scan(&gname, &gkind)
 		if gkind == "dm" {
-			gname = "私聊"
+			gname = s.ta(a, "私聊")
 		}
-		origin = fmt.Sprintf("「%s」（%s）", gname, a.RunLabel)
+		origin = s.ta(a, "「%s」（%s）", gname, a.RunLabel)
 		if args.SourceSeq > 0 {
 			origin += fmt.Sprintf("#%d", args.SourceSeq)
 		}
 	}
-	riskLine := map[string]string{
-		"low":    "\n风险：低。自查通过（测试和自动检查都过）就直接交付，不用等验收。",
-		"medium": "\n风险：中。交付时附自检结果，会验收一次。",
-		"high":   "\n风险：高。先说方案再动手；交付时附完整自检和影响范围，会逐项验收。",
-	}[strings.TrimSpace(args.Risk)]
-	text := "@" + nick + " " + task + riskLine + "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。"
+	riskLine := ""
+	if k := map[string]string{
+		"low":    i18n.K("\n风险：低。自查通过（测试和自动检查都过）就直接交付，不用等验收。"),
+		"medium": i18n.K("\n风险：中。交付时附自检结果，会验收一次。"),
+		"high":   i18n.K("\n风险：高。先说方案再动手；交付时附完整自检和影响范围，会逐项验收。"),
+	}[strings.TrimSpace(args.Risk)]; k != "" {
+		riskLine = s.ta(a, k)
+	}
+	text := "@" + nick + " " + task + riskLine + s.ta(a, "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。")
 	if origin != "" {
-		text += "\n来源：" + origin
+		text += s.ta(a, "\n来源：%s", origin)
 	}
 	res, err := s.postMessage(a, nil, ws, sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true})
 	if err != nil {
@@ -432,20 +439,24 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	seq := res["message"].(obj)["seq"].(int64)
 	title := strings.SplitN(task, "\n", 2)[0]
 	if utf8.RuneCountInString(title) > 80 {
-		title = string([]rune(title)[:79]) + "…"
+		title = string([]rune(title)[:79]) + "…" // i18n-ignore: ellipsis
 	}
-	note := "派活：#" + fmt.Sprint(seq)
+	note := s.ta(a, "派活：#%d", seq)
 	if origin != "" {
-		note += "；来源：" + origin
+		note += s.ta(a, "；来源：%s", origin)
 	}
 	tasks := ""
 	// The bot's run token is scoped to the origin group; tasks in the workspace are created as the bot itself.
 	if t, err := s.createTask(&actor{ID: a.ID, Kind: "agent", OwnerID: a.OwnerID, DisplayName: a.DisplayName, TokenKind: "agent"}, ws,
 		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk)}); err == nil {
-		tasks = "，任务 " + fmt.Sprint(t["id"])
+		tasks = s.ta(a, "，任务 %v", t["id"])
 	}
-	return toolText(fmt.Sprintf("已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",
-		nick, ws, seq, tasks, map[bool]string{true: origin, false: "原来的群"}[origin != ""]))
+	back := origin
+	if back == "" {
+		back = s.ta(a, "原来的群")
+	}
+	return toolText(s.ta(a, "已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",
+		nick, ws, seq, tasks, back))
 }
 
 // send_message: post to a group the agent is in (a bot reporting back from its workspace, or any
@@ -456,7 +467,7 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 	}
 	gid := strings.TrimSpace(args.GroupID)
 	if gid == "" {
-		return toolErr("缺少 groupId")
+		return toolErr(s.ta(a, "缺少 groupId"))
 	}
 	text := strings.TrimSpace(args.Text)
 	req := sendReq{Text: text, IgnoreNew: true}
@@ -468,11 +479,11 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.code == "silent" {
-			return toolErr("这条是静默标记，没有发出")
+			return toolErr(s.ta(a, "这条是静默标记，没有发出"))
 		}
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(fmt.Sprintf("已发到 %s，#%d", gid, res["message"].(obj)["seq"]))
+	return toolText(s.ta(a, "已发到 %s，#%d", gid, res["message"].(obj)["seq"]))
 }
 
 // ---- models the listener reports (v0.7.0 dropdown) ----

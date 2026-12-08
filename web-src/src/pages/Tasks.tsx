@@ -13,6 +13,7 @@ import { navigate } from '@/lib/router'
 import { deleteTask, fail, loadInfo, setState, useStore } from '@/lib/store'
 import { boardQuery, matchesBoard, normalizeTasks, removeTask, sortTasks, upsertTask, type Task, type TaskPerson } from '@/lib/tasks'
 import { orgSections, type ChartAgent } from '@/lib/timeline'
+import { locale, t, tp } from '@/lib/t'
 
 type Scope = 'me' | 'all'
 type View = 'org' | 'list' | 'timeline'
@@ -94,7 +95,7 @@ export function Tasks() {
       return changed ? n : p
     })
   }, [tasks])
-  const personList = useMemo(() => [...people.values()].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')), [people])
+  const personList = useMemo(() => [...people.values()].sort((a, b) => a.name.localeCompare(b.name, locale())), [people])
 
   const sorted = useMemo(() => (tasks ? sortTasks(tasks) : []), [tasks])
   const sections = useMemo(() => (chart ? orgSections(sorted, chart.orgs, chart.chart, meId) : []), [sorted, chart, meId])
@@ -107,9 +108,9 @@ export function Tasks() {
     setState({ focus: { gid: t.groupId, seq: t.sourceSeq } })
     navigate(`#/g/${encodeURIComponent(t.groupId)}`)
   }
-  const remove = async (t: Task) => {
-    if (!(await ask({ title: '删除这个任务？', description: `「${t.title}」会从任务列表里删除，不能恢复。`, confirmText: '删除', destructive: true }))) return
-    deleteTask(t).catch(fail)
+  const remove = async (task: Task) => {
+    if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return
+    deleteTask(task).catch(fail)
   }
   const edit = (t: Task) => {
     ensureInfo(t)
@@ -136,15 +137,15 @@ export function Tasks() {
   }
 
   return (
-    <Page title="任务" back="#/" className="gap-3">
+    <Page title={t('任务')} back="#/" className="gap-3">
       <Segmented
-        label="显示方式"
+        label={t('显示方式')}
         value={view}
         onValueChange={(v) => setView(v as View)}
         options={[
-          { value: 'org', label: '按组织' },
-          { value: 'list', label: '列表' },
-          { value: 'timeline', label: '时间线' },
+          { value: 'org', label: t('按组织') },
+          { value: 'list', label: t('列表') },
+          { value: 'timeline', label: t('时间线') },
         ]}
       />
       {view === 'timeline' ? (
@@ -153,25 +154,25 @@ export function Tasks() {
       <>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
-          label="范围"
+          label={t('范围')}
           value={scope}
           onValueChange={(v) => setScope(v as Scope)}
           options={[
-            { value: 'me', label: '我的' },
-            { value: 'all', label: '全部' },
+            { value: 'me', label: t('我的') },
+            { value: 'all', label: t('全部') },
           ]}
         />
         {scope === 'all' && (
           <Select value={person} onValueChange={setPerson}>
-            <SelectTrigger size="sm" className="w-40 bg-background" aria-label="负责人">
+            <SelectTrigger size="sm" className="w-40 bg-background" aria-label={t('负责人')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
-              <SelectItem value={ANYONE}>所有人</SelectItem>
+              <SelectItem value={ANYONE}>{t('所有人')}</SelectItem>
               {personList.map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   {p.name}
-                  {p.id === meId ? '（我）' : ''}
+                  {p.id === meId ? t('（我）') : ''}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -179,12 +180,12 @@ export function Tasks() {
         )}
         <span className="ml-auto" />
         <Segmented
-          label="状态"
+          label={t('状态')}
           value={status}
           onValueChange={(v) => setStatus(v as 'open' | 'all')}
           options={[
-            { value: 'open', label: '未完成' },
-            { value: 'all', label: '全部' },
+            { value: 'open', label: t('未完成') },
+            { value: 'all', label: t('全部') },
           ]}
         />
       </div>
@@ -192,11 +193,12 @@ export function Tasks() {
         <Empty>{err}</Empty>
       ) : !tasks ? (
         <div className="grid place-items-center py-10">
-          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="加载中" />
+          <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t('加载中')} />
         </div>
       ) : !sorted.length ? (
-        <Empty icon={<ListChecks />} title="没有任务">
-          {status === 'open' ? '这里没有未完成的任务。' : '这里还没有任务。'}在群聊里点「任务」新建，或者在消息上选「转为任务」。
+        <Empty icon={<ListChecks />} title={t('没有任务')}>
+          {status === 'open' ? t('这里没有未完成的任务。') : t('这里还没有任务。')}
+          {t('在群聊里点「任务」新建，或者在消息上选「转为任务」。')}
         </Empty>
       ) : view === 'org' && chart ? (
         <div className="flex flex-col gap-3">
@@ -204,7 +206,7 @@ export function Tasks() {
             <section key={sec.key} className="flex flex-col gap-1.5">
               <h2 className="flex items-baseline gap-2 px-1 text-[13px] font-medium text-foreground">
                 {sec.name}
-                <span className="font-normal text-muted-foreground tabular-nums">{sec.count} 个任务</span>
+                <span className="font-normal text-muted-foreground tabular-nums">{tp('{n} 个任务', sec.count)}</span>
               </h2>
               <div className="flex flex-col gap-2 rounded-card border border-border bg-card p-1.5">
                 {sec.people.map((p) => (

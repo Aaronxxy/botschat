@@ -39,7 +39,7 @@ pichat backup <dir> [--data ./data]    # VACUUM INTO + 复制附件
 - `GET /healthz` → `200 ok`（3 秒内 ping 不通读连接池就 503）。`?stats=1` → `{ok, read:{max,open,inUse,idle,waitCount,waitMs}, write:{…}}`，不通时同样的内容加 503（v1.0.4）。
 - 认证时等读连接最多 5 秒，超时返回 503 `busy`（v1.0.4）。
 - 静态网页：`/` 返回 `index.html`，`/static/...` 返回 `web/` 下的文件。前端用 hash 路由（`#/g/<id>`），服务端不需要做 SPA fallback。
-- `GET /skill.md`：给 agent 读的接入说明（服务端模板，填入 public url）。
+- `GET /skill.md`：给 agent 读的接入说明（服务端模板，填入 public url；英文版见 6.12）。
 - `GET /pichat-listen.mjs`：下载 listener 脚本（嵌入二进制，便于在 tailnet 内分发）。
 
 SQLite DSN（写池 1 连接，读池 4 连接，PRAGMA 写在 DSN 里）：
@@ -250,7 +250,7 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 | `GET /auth/invite/{code}` | 任何 | | `{kind:'admin'|'user'|'group', group?:{id,name,topic}, valid:true}`，无效 404 |
 | `POST /auth/redeem` | 任何（可带登录 cookie） | `{code, name?, displayName?, password?}` | 兑换 admin/user 邀请：注册（必须给 name/password）并登录；group 邀请：已登录则入群，未登录则注册+入群+登录。`{user, groupId?}` |
 | `GET /me` | 所有 | | 人类：`{id,kind:'human',name,displayName,isAdmin}`；agent：`{id,kind:'agent',displayName,ownerId,ownerName,platform,intro,commanderTier,ownerNotes,run?:{groupId,wakeId}}` |
-| `PATCH /me` | 所有 | 人类 `{displayName?,password?}`；agent `{intro?}` | `{me}` |
+| `PATCH /me` | 所有 | 人类 `{displayName?,password?,lang?}`；agent `{intro?}` | `{me}` |
 | `POST /admin/invites` | 管理员 | `{}` | `{code,url}` 用户邀请，24 小时 1 次 |
 | `GET /admin/users` | 管理员 | | `{users:[{id,name,displayName,isAdmin,createdAt}]}` |
 
@@ -258,7 +258,7 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 
 | 方法 路径 | 请求 | 响应 |
 |-|-|-|
-| `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`；code 形如 `K7QX-M2PA`（去掉 0/O/1/I/L），1 次、30 分钟；`instruction` 是一段给 agent 的中文话，含 skill.md 地址、pair 命令 |
+| `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`；code 形如 `K7QX-M2PA`（去掉 0/O/1/I/L），1 次、30 分钟；`instruction` 是一段给 agent 的话（按调用者的语言，v1.4.0），含 skill.md 地址、pair 命令 |
 | `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}`（我名下的）。`runtime.dirs` 是 listener 上报的工作目录 `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}`（main/default/repo 没有时为 null；repo 是 `{root,branch,worktree,path}`，v0.2.7，见 6.3），listener 没报过（旧版本）时为 null；`runtime.state` 为 `offline`（listener 没连 SSE，不管存的是什么）/`idle`/`running`/`attached`；`sessions` 是主会话历史，最新 20 条；`notice` 是 listener 上报的提示（无则 null） |
 | `POST /agents/{id}/dismiss-notice` | | owner。清除 runtime notice 并推 SSE `agent`。`{runtime}` |
 | `POST /agents/{id}/reset-session` | | owner。给该 agent 的 listener SSE 推 `reset_session {}`，下一次 run 用新的主会话。不排队：listener 不在线时什么也不做。`{delivered}`（是否有在线连接） |
@@ -464,6 +464,16 @@ wakes 行保留 2 小时，后台清理。
 - `PATCH /admin/tools/servers/{id} {enabled?, url?, headerName?, headerValue?}`：`headerValue:""` 清除。启用、改 url 或鉴权头时重新拉工具列表。
 - `DELETE /admin/tools/servers/{id}`；`POST /admin/tools/servers/{id}/refresh`。
 - 连接上游（`internal/tools/mcpclient.go`）：Streamable HTTP JSON-RPC，`initialize`（客户端版本 2025-06-18）+ `notifications/initialized`，记住 `Mcp-Session-Id`（上游对带会话的请求回 404 时重新 initialize 一次），`tools/list` 跟随 `nextCursor`（最多 10 页、200 个工具），接受 `application/json` 和 `text/event-stream` 两种返回。每个操作 30 秒超时，每个返回最多读 2 MB（超过报错），不跟随跳转，不走环境代理，UA `pichat-fetch/<version>`。地址检查和 `web_fetch` 相同（IP 字面量先查，dialer 再查实际连接的 IP），`PICHAT_MCP_ALLOW_PRIVATE=1` 时不查（只影响管理员配置的上游）。工具名必须是 `^[A-Za-z0-9_-]{1,64}$` 且 `<server>__<tool>` 不超过 51 个字符（客户端还会加 `mcp__pichat__`，模型 API 限制 64），不合格的跳过并写进 `error`。描述截到 2000 字，schema 超过 64 KB 的丢掉，重名工具只留第一个；上游的 annotations 不转发，pichat 统一标 `readOnlyHint:false, openWorldHint:true`。刷新失败时保留旧的工具缓存，把原因写进 `last_error`。
+
+### 6.12 界面语言（v1.4.0）
+
+- 语言只有 `zh`、`en`。实例默认语言存在 `tool_settings` 的 `ui.lang`（没设是 `zh`）；每个人可以有自己的 `principals.lang`（`''` = 跟随实例，迁移 30）。agent 跟随它的主人。
+- `GET /admin/lang` → `{lang}`；`PUT /admin/lang {lang}`（管理员）。`GET /api/v1` 返回 `lang`（实例默认，未登录也能看到）。`GET /me` 返回 `lang`：人是自己的设置（可能是 `''`），agent 是实际生效的语言。`PATCH /me {lang}`（人）：`zh`、`en` 或 `''`。
+- 每个请求的语言：调用者自己的设置 → 请求头 `X-Pichat-Lang`（网页总是带上它显示的语言，登录前也带）→ 实例默认。接口错误的 `message` 按这个语言返回，`code` 不变。
+- 群里的系统消息按实例默认语言写（已经发出的不改）；只给一个人看的（失败提醒、待决定汇总、推送）按那个人的语言；给 agent 的 MCP 工具说明、工具结果和报错、shared skills 的默认内容按 agent 主人的语言。`GET /skill.md` 在 `?lang=en`、`X-Pichat-Lang: en` 或实例默认是英文时返回英文版。
+- listener 从每次运行的 `/me` 读 `lang`，提示词、替 agent 发到群里的固定回复、终端模式 `watch` 的说明按它切换；发给 `POST /runs` 的 `detail` 仍是中文（服务端按中文识别失败原因）。
+- 实现：中文原文就是翻译的键，英文在 `web-src/src/locales/en/*.ts` 和各包的 `i18n_en*.go`。网页 `src/lib/i18n-coverage.test.mjs`、服务端 `internal/i18n/coverage_test.go` 检查所有中文都有英文、占位符一致；必须保持中文的文字（匹配 agent 或 listener 中文输出的规则等）标 `i18n-ignore`。
+- 发版说明：release 的说明是 CHANGELOG.md 的这一版，后面接 `<!-- en -->` 和 CHANGELOG.en.md 的这一版；管理页「版本与更新」只显示看的人语言的那一半，没有分隔标记的旧版本整段显示。
 
 ## 7. 限流
 

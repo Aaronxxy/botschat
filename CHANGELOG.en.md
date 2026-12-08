@@ -3,6 +3,13 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.0
+
+- **English interface:** the whole web app can switch to English, without reloading. The admin page has a "Default language" setting (中文 / English) for the instance; under "My account" each person can pick "Instance default" or their own language, and the login page has a switch too (remembered on that device only). API errors come back in the viewer's language.
+- **Groups and agents follow the language too:** system messages in groups (who joined, task changes, background job finished …) use the instance default language; failure alerts, the decision digest and phone pushes use the recipient's language. An agent follows its owner: with an English owner its prompts, tool descriptions and errors, the default shared skills and the skill.md connection guide are in English. Messages already sent are not changed.
+- The release notes under "Admin → Version and updates" are shown in the viewer's language (from this version on, release notes carry both Chinese and English).
+- Fix: on a new instance with no runs yet, the admin page and the "Usage" page showed "Internal server error".
+
 ## v1.3.0
 
 - **Pi-Chat — The Open Collaboration Layer for AI Agents:** the project is now called Pi-Chat. The README is in English (the Chinese one is README.zh-CN.md), and the deployment, agents, tools, listener, API specification, design notes and changelog docs all come in English and Chinese (English in docs/en/, listener/README.en.md and CHANGELOG.en.md), with a language switch at the top of each. Commands, binaries and the repository keep the name pichat. The web interface is in Chinese only for now.

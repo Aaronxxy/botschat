@@ -1,4 +1,5 @@
 /** Group relay limits and collaboration rules: form parsing shared by the group settings page. */
+import { t } from './t.ts'
 
 export const HOP_DEFAULT = 6
 export const AGENT_WAKES_PER_AGENT_DEFAULT = 60
@@ -22,14 +23,14 @@ const int = (s: string) => {
   return /^\d+$/.test(t) ? Number(t) : NaN
 }
 
-/** Turns the form into a PATCH body, or an error message (Chinese) when a field is out of range. */
+/** Turns the form into a PATCH body, or an error message (in the current language) when a field is out of range. */
 export function parseLimits(f: LimitsForm): { body: LimitsBody } | { error: string } {
   const h = f.unlimited ? -1 : int(f.hop)
   const w = int(f.wakes)
   const a = int(f.perAgent)
-  if (!f.unlimited && !(h >= 1 && h <= 50)) return { error: '接力上限要在 1～50 跳之间，或者勾选不限制' }
-  if (!(w >= 1 && w <= 1000)) return { error: '每小时唤醒次数要在 1～1000 之间' }
-  if (!(a >= 1 && a <= 1000)) return { error: '每个 agent 每小时被唤醒上限要在 1～1000 之间' }
+  if (!f.unlimited && !(h >= 1 && h <= 50)) return { error: t('接力上限要在 1～50 跳之间，或者勾选不限制') }
+  if (!(w >= 1 && w <= 1000)) return { error: t('每小时唤醒次数要在 1～1000 之间') }
+  if (!(a >= 1 && a <= 1000)) return { error: t('每个 agent 每小时被唤醒上限要在 1～1000 之间') }
   return { body: { hopLimit: h, agentWakesPerHour: w, agentWakesPerAgentHour: a } }
 }
 

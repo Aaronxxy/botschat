@@ -1,7 +1,8 @@
 import { Crown } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { t, tk } from '@/lib/t'
 
-const LABEL = { owner: '群主', admin: '管理员', member: '成员', user: '用户' } as const
+const LABEL = { owner: tk('群主'), admin: tk('管理员'), member: tk('成员'), user: tk('用户') } as const
 
 export type Role = keyof typeof LABEL
 
@@ -17,7 +18,7 @@ export function RoleBadge({ role, className }: { role: Role; className?: string 
       )}
     >
       {role === 'owner' && <Crown className="size-3" />}
-      {LABEL[role]}
+      {t(LABEL[role])}
     </span>
   )
 }

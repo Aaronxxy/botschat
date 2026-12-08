@@ -12,6 +12,7 @@ import { api } from '@/lib/api'
 import { fail, loadAgents, notify } from '@/lib/store'
 import type { AgentState } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { getLang, t, tp } from '@/lib/t'
 
 interface OrgAgent {
   id: string
@@ -60,7 +61,7 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
     setBusy(true)
     try {
       await api('PUT', `/agents/${a.id}/org`, { bossId: boss === TOP ? '' : boss, title, duty, orgId: org === NO_ORG ? '' : org })
-      notify('已保存')
+      notify(t('已保存'))
       await loadAgents().catch(() => {})
       onDone()
     } catch (e) {
@@ -72,32 +73,32 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
   return (
     <div className="flex flex-col gap-2 rounded-control border border-border bg-background p-2.5 text-[13px] animate-fade-in">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground">上级</span>
+        <span className="text-muted-foreground">{t('上级')}</span>
         <Select value={boss} onValueChange={setBoss}>
-          <SelectTrigger className="h-8 w-48" aria-label="上级">
+          <SelectTrigger className="h-8 w-48" aria-label={t('上级')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={TOP}>无（直接向我汇报）</SelectItem>
+            <SelectItem value={TOP}>{t('无（直接向我汇报）')}</SelectItem>
             {all
               .filter((x) => x.id !== a.id && !below.has(x.id))
               .map((x) => (
                 <SelectItem key={x.id} value={x.id}>
                   {x.name}
-                  {x.orgTitle ? `（${x.orgTitle}）` : ''}
+                  {x.orgTitle ? t('（{title}）', { title: x.orgTitle }) : ''}
                 </SelectItem>
               ))}
           </SelectContent>
         </Select>
         {boss === TOP && orgs.length > 0 && (
           <>
-            <span className="text-muted-foreground">组织</span>
+            <span className="text-muted-foreground">{t('组织')}</span>
             <Select value={org} onValueChange={setOrg}>
-              <SelectTrigger className="h-8 w-40" aria-label="组织">
+              <SelectTrigger className="h-8 w-40" aria-label={t('组织')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NO_ORG}>不属于任何组织</SelectItem>
+                <SelectItem value={NO_ORG}>{t('不属于任何组织')}</SelectItem>
                 {orgs.map((o) => (
                   <SelectItem key={o.id} value={o.id}>
                     {o.name}
@@ -107,25 +108,25 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
             </Select>
           </>
         )}
-        {boss !== TOP && <span className="text-[12px] text-muted-foreground">跟上级在同一个组织</span>}
-        <span className="text-muted-foreground">职位</span>
-        <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={20} placeholder="例如 开发主管" aria-label="职位" className="h-8 w-40 bg-card" />
+        {boss !== TOP && <span className="text-[12px] text-muted-foreground">{t('跟上级在同一个组织')}</span>}
+        <span className="text-muted-foreground">{t('职位')}</span>
+        <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={20} placeholder={t('例如 开发主管')} aria-label={t('职位')} className="h-8 w-40 bg-card" />
       </div>
       <Textarea
         rows={3}
         maxLength={1000}
         value={duty}
         onChange={(e) => setDuty(e.target.value)}
-        placeholder="职责：管哪些事、交付标准是什么、什么情况要向上级汇报。会写进它每次运行的提示词。"
-        aria-label="职责"
+        placeholder={t('职责：管哪些事、交付标准是什么、什么情况要向上级汇报。会写进它每次运行的提示词。')}
+        aria-label={t('职责')}
         className="bg-card text-[13px]"
       />
       <div className="flex gap-1.5">
         <Button size="sm" onClick={save} disabled={busy}>
-          保存
+          {t('保存')}
         </Button>
         <Button size="sm" variant="ghost" onClick={onDone}>
-          取消
+          {t('取消')}
         </Button>
       </div>
     </div>
@@ -135,16 +136,16 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
 /** v0.9.6 role check-up: today's numbers, and what looks off. */
 function Checkup({ c, hasReports }: { c: NonNullable<OrgAgent['checkup']>; hasReports: boolean }) {
   const parts = [
-    hasReports ? `派活 ${c.delegated}` : null,
-    `完成 ${c.doneToday}`,
-    `手上 ${c.openTasks}`,
-    c.rejectedRounds ? `被打回 ${c.rejectedRounds} 轮` : null,
-    c.orgBlocked ? `越级 @ 被拦 ${c.orgBlocked}` : null,
-    c.silentRuns ? `无回复 ${c.silentRuns}/${c.runs}` : null,
+    hasReports ? t('派活 {n}', { n: c.delegated }) : null,
+    t('完成 {n}', { n: c.doneToday }),
+    t('手上 {n}', { n: c.openTasks }),
+    c.rejectedRounds ? tp('被打回 {n} 轮', c.rejectedRounds) : null,
+    c.orgBlocked ? t('越级 @ 被拦 {n}', { n: c.orgBlocked }) : null,
+    c.silentRuns ? t('无回复 {n}/{runs}', { n: c.silentRuns, runs: c.runs }) : null,
   ].filter(Boolean)
   return (
     <div className="flex w-full flex-col gap-0.5 text-[11.5px]">
-      <span className="text-muted-foreground tabular-nums">今天：{parts.join(' · ')}</span>
+      <span className="text-muted-foreground tabular-nums">{t('今天：{stats}', { stats: parts.join(' · ') })}</span>
       {c.warnings.map((w) => (
         <span key={w} className="text-warning">
           ⚠ {w}
@@ -154,7 +155,16 @@ function Checkup({ c, hasReports }: { c: NonNullable<OrgAgent['checkup']>; hasRe
   )
 }
 
-const num = (n: number) => (n >= 1e8 ? `${(n / 1e8).toFixed(1)} 亿` : n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : String(n))
+// English uses compact numbers (12.3K, 1.2B); Chinese keeps 万 / 亿.
+const compact = (n: number) => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+const num = (n: number) =>
+  n >= 1e4 && getLang() === 'en'
+    ? compact(n)
+    : n >= 1e8
+      ? `${(n / 1e8).toFixed(1)} 亿` // i18n-ignore
+      : n >= 1e4
+        ? `${(n / 1e4).toFixed(1)} 万` // i18n-ignore
+        : String(n)
 
 function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<string, OrgAgent>; depth: number; seen: Set<string>; reload: () => void; orgs: OrgUnit[] }) {
   const kids = a.helperIds.map((id) => byId.get(id)).filter((x): x is OrgAgent => !!x && !seen.has(x.id))
@@ -183,16 +193,17 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
         {a.host && <span className="text-[11.5px] text-muted-foreground">{a.host}</span>}
         <AgentStateChip state={a.state} />
         <span className="font-mono text-[12px] text-muted-foreground">
-          {a.model ? a.model.replace('::', ' · ') : `${a.provider ? `${a.provider} · ` : ''}默认模型`}
+          {a.model ? a.model.replace('::', ' · ') : `${a.provider ? `${a.provider} · ` : ''}${t('默认模型')}`}
         </span>
         <span className="ml-auto flex items-center gap-3 text-[12px] text-muted-foreground tabular-nums">
-          {a.wakeFrom === 'chain' && <span>只听上下级</span>}
-          {a.wakeBatchMin > 0 && <span>攒 {a.wakeBatchMin} 分钟</span>}
+          {a.wakeFrom === 'chain' && <span>{t('只听上下级')}</span>}
+          {a.wakeBatchMin > 0 && <span>{tp('攒 {n} 分钟', a.wakeBatchMin)}</span>}
           <span>
-            今天 {a.runs.length} 次{failed ? `（失败 ${failed}）` : ''}
+            {tp('今天 {n} 次', a.runs.length)}
+            {failed ? t('（失败 {n}）', { n: failed }) : ''}
           </span>
           <span>{num(a.tokensToday)} token</span>
-          <Button size="icon-sm" variant="ghost" aria-label={`编辑 ${a.name} 的上级、职位和职责`} onClick={() => setEditing((v) => !v)}>
+          <Button size="icon-sm" variant="ghost" aria-label={t('编辑 {name} 的上级、职位和职责', { name: a.name })} onClick={() => setEditing((v) => !v)}>
             <Pencil />
           </Button>
         </span>
@@ -201,9 +212,9 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
             type="button"
             onClick={() => setShowDuty((v) => !v)}
             className={cn('w-full text-left text-[12px] text-muted-foreground hover:text-body', showDuty ? 'whitespace-pre-line' : 'truncate')}
-            title={showDuty ? '收起职责' : '展开职责'}
+            title={showDuty ? t('收起职责') : t('展开职责')}
           >
-            {showDuty ? a.orgDuty : `职责：${a.orgDuty.split('\n')[0]}`}
+            {showDuty ? a.orgDuty : t('职责：{duty}', { duty: a.orgDuty.split('\n')[0] })}
           </button>
         )}
         {a.checkup && !editing && <Checkup c={a.checkup} hasReports={a.helperIds.length > 0} />}
@@ -248,30 +259,30 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
     return (
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-[12.5px] text-body">
-          <Switch checked={o.strict} onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { strict: on }), on ? '已打开汇报关系限制' : '已关闭汇报关系限制')} aria-label={`${o.name} 的汇报关系限制`} />
-          按汇报关系限制 @
+          <Switch checked={o.strict} onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { strict: on }), on ? t('已打开汇报关系限制') : t('已关闭汇报关系限制'))} aria-label={t('{name} 的汇报关系限制', { name: o.name })} />
+          {t('按汇报关系限制 @')}
         </label>
-        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title="开着时，agent 要先用 ask_decision 请你批准，你回复后才能把高风险任务标成完成">
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title={t('开着时，agent 要先用 ask_decision 请你批准，你回复后才能把高风险任务标成完成')}>
           <Switch
             checked={o.highOwner !== false}
-            onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { highOwner: on }), on ? '高风险任务要你批准' : '高风险任务不用你批准')}
-            aria-label={`${o.name} 的高风险任务要我批准`}
+            onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { highOwner: on }), on ? t('高风险任务要你批准') : t('高风险任务不用你批准'))}
+            aria-label={t('{name} 的高风险任务要我批准', { name: o.name })}
           />
-          高风险任务要我批准
+          {t('高风险任务要我批准')}
         </label>
-        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title="同一个上级下面的同事之间，从上次有人说话起最多互相叫醒几次；上下级之间不限">
-          同级来回
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title={t('同一个上级下面的同事之间，从上次有人说话起最多互相叫醒几次；上下级之间不限')}>
+          {t('同级来回')}
           <Select
             value={String(o.peerLimit ?? 6)}
-            onValueChange={(v) => run(() => api('PATCH', `/orgs/${o.id}`, { peerLimit: Number(v) }), v === '0' ? '同级来回不限次数' : `同级来回最多 ${v} 次`)}
+            onValueChange={(v) => run(() => api('PATCH', `/orgs/${o.id}`, { peerLimit: Number(v) }), v === '0' ? t('同级来回不限次数') : tp('同级来回最多 {n} 次', Number(v)))}
           >
-            <SelectTrigger className="h-7 w-24" aria-label={`${o.name} 的同级来回次数`}>
+            <SelectTrigger className="h-7 w-24" aria-label={t('{name} 的同级来回次数', { name: o.name })}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {[...new Set([3, 6, 10, 20, 0, o.peerLimit ?? 6])].map((n) => (
                 <SelectItem key={n} value={String(n)}>
-                  {n === 0 ? '不限' : `${n} 次`}
+                  {n === 0 ? t('不限') : tp('{n} 次', n)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -279,29 +290,29 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
         </label>
         <Button size="sm" variant="ghost" className="h-7" onClick={() => setEditing(true)}>
           <Pencil />
-          改名字和目标
+          {t('改名字和目标')}
         </Button>
         <Button
           size="sm"
           variant="ghost"
           className="h-7 text-muted-foreground hover:text-destructive"
-          onClick={() => confirm(`删除组织「${o.name}」？里面的 agent 和上下级都保留，只是不再属于这个组织。`) && run(() => api('DELETE', `/orgs/${o.id}`), '已删除组织')}
+          onClick={() => confirm(t('删除组织「{name}」？里面的 agent 和上下级都保留，只是不再属于这个组织。', { name: o.name })) && run(() => api('DELETE', `/orgs/${o.id}`), t('已删除组织'))}
         >
           <Trash2 />
-          删除
+          {t('删除')}
         </Button>
       </div>
     )
   return (
     <div className="flex flex-col gap-2 rounded-control border border-border bg-background p-2.5 animate-fade-in">
-      <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} aria-label="组织名" className="h-8 bg-card" />
-      <Textarea rows={2} maxLength={1000} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder="组织的目标，会写进里面每个 agent 的提示词" aria-label="组织目标" className="bg-card text-[13px]" />
+      <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} aria-label={t('组织名')} className="h-8 bg-card" />
+      <Textarea rows={2} maxLength={1000} value={goal} onChange={(e) => setGoal(e.target.value)} placeholder={t('组织的目标，会写进里面每个 agent 的提示词')} aria-label={t('组织目标')} className="bg-card text-[13px]" />
       <div className="flex gap-1.5">
-        <Button size="sm" onClick={() => run(() => api('PATCH', `/orgs/${o.id}`, { name, goal }), '已保存').then(() => setEditing(false))}>
-          保存
+        <Button size="sm" onClick={() => run(() => api('PATCH', `/orgs/${o.id}`, { name, goal }), t('已保存')).then(() => setEditing(false))}>
+          {t('保存')}
         </Button>
         <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>
-          取消
+          {t('取消')}
         </Button>
       </div>
     </div>
@@ -338,15 +349,15 @@ function Skills() {
   if (!list?.length) return null
   return (
     <Section
-      title="共享 skill"
-      description="所有 agent 都会装上这几个做事方法（Claude Code、Codex，以及有 skill 目录的 pi），需要时自己加载，不占每次运行的提示词。改了以后一小时内同步到各台电脑。"
+      title={t('共享 skill')}
+      description={t('所有 agent 都会装上这几个做事方法（Claude Code、Codex，以及有 skill 目录的 pi），需要时自己加载，不占每次运行的提示词。改了以后一小时内同步到各台电脑。')}
     >
       <ul className="flex flex-col gap-1.5">
         {list.map((sk) => (
           <li key={sk.name} className="flex flex-col gap-1.5 rounded-control border border-border bg-card px-3 py-2 text-[13px]">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-foreground">{sk.title}</span>
-              {sk.custom && <span className="rounded-chip bg-tag px-1.5 text-[11px] leading-5 text-brand">已修改</span>}
+              {sk.custom && <span className="rounded-chip bg-tag px-1.5 text-[11px] leading-5 text-brand">{t('已修改')}</span>}
               <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{sk.description}</span>
               <Button
                 size="sm"
@@ -358,19 +369,19 @@ function Skills() {
                 }}
               >
                 <Pencil />
-                {open === sk.name ? '收起' : '查看和修改'}
+                {open === sk.name ? t('收起') : t('查看和修改')}
               </Button>
             </div>
             {open === sk.name && (
               <div className="flex flex-col gap-2 animate-fade-in">
-                <Textarea rows={14} maxLength={8000} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={`${sk.title} 的内容`} className="bg-background font-mono text-[12.5px]" />
+                <Textarea rows={14} maxLength={8000} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label={t('{title} 的内容', { title: sk.title })} className="bg-background font-mono text-[12.5px]" />
                 <div className="flex gap-1.5">
-                  <Button size="sm" onClick={() => save(sk.name, draft, '已保存，一小时内同步到各台电脑')} disabled={!draft.trim()}>
-                    保存
+                  <Button size="sm" onClick={() => save(sk.name, draft, t('已保存，一小时内同步到各台电脑'))} disabled={!draft.trim()}>
+                    {t('保存')}
                   </Button>
                   {sk.custom && (
-                    <Button size="sm" variant="ghost" onClick={() => save(sk.name, '', '已恢复默认')}>
-                      恢复默认
+                    <Button size="sm" variant="ghost" onClick={() => save(sk.name, '', t('已恢复默认'))}>
+                      {t('恢复默认')}
                     </Button>
                   )}
                 </div>
@@ -409,7 +420,7 @@ export function Org() {
     try {
       await api('POST', '/orgs', { name: newName.trim() })
       setNewName('')
-      notify('已新建组织，给它的负责人点铅笔选这个组织')
+      notify(t('已新建组织，给它的负责人点铅笔选这个组织'))
       load()
     } catch (e) {
       fail(e)
@@ -424,8 +435,8 @@ export function Org() {
   )
   const loose = heads.filter((a) => !a.orgId || !orgs.some((o) => o.id === a.orgId))
   return (
-    <Page title="组织架构" back="#/">
-      {list && list.length === 0 && <Empty icon={<Network />} title="还没有 agent" />}
+    <Page title={t('组织架构')} back="#/">
+      {list && list.length === 0 && <Empty icon={<Network />} title={t('还没有 agent')} />}
       {orgs.map((o) => {
         const ids = new Set(o.agentIds ?? [])
         const top = heads.filter((a) => a.orgId === o.id)
@@ -436,24 +447,24 @@ export function Org() {
               <span>
                 {o.name}
                 <span className="ml-2 text-[12px] font-normal text-muted-foreground">
-                  {ids.size} 个 agent · 今天 {num(tokensOf(ids))} token
+                  {tp('{n} 个 agent · 今天 {tokens} token', ids.size, { tokens: num(tokensOf(ids)) })}
                 </span>
               </span>
             }
-            description={o.goal || '还没写目标。目标会写进这个组织里每个 agent 的提示词。'}
+            description={o.goal || t('还没写目标。目标会写进这个组织里每个 agent 的提示词。')}
           >
             <OrgHeader o={o} onChange={load} />
-            <div className="mt-2">{top.length ? tree(top) : <p className="text-[12.5px] text-muted-foreground">还没有 agent。给负责人点铅笔，选这个组织，它和它下面的 agent 会一起进来。</p>}</div>
+            <div className="mt-2">{top.length ? tree(top) : <p className="text-[12.5px] text-muted-foreground">{t('还没有 agent。给负责人点铅笔，选这个组织，它和它下面的 agent 会一起进来。')}</p>}</div>
           </Section>
         )
       })}
       {loose.length > 0 && (
-        <Section title="不属于任何组织" description="点铅笔给 agent 选上级、职位和职责；没有上级的可以选一个组织。agent 每次运行都会知道自己的职责、该向谁汇报、能派活给谁。">
+        <Section title={t('不属于任何组织')} description={t('点铅笔给 agent 选上级、职位和职责；没有上级的可以选一个组织。agent 每次运行都会知道自己的职责、该向谁汇报、能派活给谁。')}>
           {tree(loose)}
         </Section>
       )}
       <Skills />
-      <Section title="新建组织" description="比如「产品开发」「量化研究」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。">
+      <Section title={t('新建组织')} description={t('比如「产品开发」「量化研究」。组织在服务端，不同电脑上的 agent 都可以放进同一个组织。默认按汇报关系限制 @：agent 只能叫醒自己的上级和直接下属，跨组织只有负责人之间能叫醒；人的 @ 不受限制。')}>
         <form
           className="flex gap-2"
           onSubmit={(e) => {
@@ -461,10 +472,11 @@ export function Org() {
             if (newName.trim()) create()
           }}
         >
-          <Input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={30} placeholder="组织名" aria-label="新组织名" className="h-8 w-56 bg-background" />
+          <Input value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={30} placeholder={t('组织名')} aria-label={t('新组织名')} className="h-8 w-56 bg-background" />
           <Button type="submit" size="sm" variant="outline" className="h-8" disabled={!newName.trim()}>
             <Plus />
-            新建
+            {/* '新建' is also a timeline event ("Created"); here it is the button. */}
+            {t('新建#create')}
           </Button>
         </form>
       </Section>

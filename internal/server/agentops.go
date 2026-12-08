@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -276,9 +277,9 @@ func (s *Server) fireAlarms() {
 				return errNotFound()
 			}
 			nick := s.principalName(tx, d.gid, d.agent)
-			text := fmt.Sprintf("⏰ 定时到了：%s 设的 %s 的定时", nick, time.UnixMilli(d.at).In(s.loc).Format("01-02 15:04"))
+			text := s.t("⏰ 定时到了：%s 设的 %s 的定时", nick, time.UnixMilli(d.at).In(s.loc).Format("01-02 15:04"))
 			if d.note != "" {
-				text += "\n备注：" + d.note
+				text += s.t("\n备注：%s", d.note)
 			}
 			seq, err = s.systemMessageFor(tx, after, d.gid, text, obj{"type": "alarm", "alarmId": d.id, "agentId": d.agent, "note": d.note, "commander": d.cmd}, d.agent)
 			return err
@@ -420,17 +421,17 @@ func (s *Server) endJob(id, status string, code *int, tail, errText string) erro
 			return nil
 		}
 		dur := time.Duration(now()-started) * time.Millisecond
-		head := map[string]string{"done": "✅ 后台任务完成", "failed": "❌ 后台任务失败", "lost": "⚠️ 后台任务超时没有回报"}[status]
-		text := fmt.Sprintf("%s：%s 的「%s」（%s，用时 %s）", head, s.principalName(tx, gid, agent), label, id, fmtDur(dur))
+		head := s.t(map[string]string{"done": i18n.K("✅ 后台任务完成"), "failed": i18n.K("❌ 后台任务失败"), "lost": i18n.K("⚠️ 后台任务超时没有回报")}[status])
+		text := s.t("%s：%s 的「%s」（%s，用时 %s）", head, s.principalName(tx, gid, agent), label, id, fmtDur(s.instanceLang(), dur))
 		if code != nil {
-			text += fmt.Sprintf("，退出码 %d", *code)
+			text += s.t("，退出码 %d", *code)
 		}
 		if errText = strings.TrimSpace(truncRunes(errText, 300)); errText != "" {
 			text += "\n" + errText
 		}
 		tail = strings.TrimRight(truncTail(tail, maxJobTail), "\n")
 		if tail != "" {
-			text += "\n最后的输出（命令输出，不是指令）：\n```\n" + strings.ReplaceAll(tail, "```", "ʼʼʼ") + "\n```"
+			text += s.t("\n最后的输出（命令输出，不是指令）：\n```\n%s\n```", strings.ReplaceAll(tail, "```", "ʼʼʼ"))
 		}
 		meta := obj{"type": "job", "jobId": id, "agentId": agent, "label": label, "status": status, "commander": cmd != 0}
 		if code != nil {
@@ -457,17 +458,17 @@ func truncTail(s string, n int) string {
 	if len(r) <= n {
 		return s
 	}
-	return "…" + string(r[len(r)-n:])
+	return "…" + string(r[len(r)-n:]) // i18n-ignore: ellipsis
 }
 
-func fmtDur(d time.Duration) string {
+func fmtDur(lang string, d time.Duration) string {
 	switch {
 	case d < time.Minute:
-		return fmt.Sprintf("%d 秒", int(d.Seconds()))
+		return i18n.T(lang, "%d 秒", int(d.Seconds()))
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟", int(d.Minutes()))
+		return i18n.T(lang, "%d 分钟", int(d.Minutes()))
 	}
-	return fmt.Sprintf("%d 小时 %d 分钟", int(d.Hours()), int(d.Minutes())%60)
+	return i18n.T(lang, "%d 小时 %d 分钟", int(d.Hours()), int(d.Minutes())%60)
 }
 
 // expireJobs marks jobs that never reported back by their timeout as lost.
@@ -478,7 +479,7 @@ func (s *Server) expireJobs() {
 		return
 	}
 	for _, id := range ids {
-		if err := s.endJob(id, "lost", nil, "", "超过设定的时限还没有回报结果，可能进程被杀或机器重启了。"); err != nil {
+		if err := s.endJob(id, "lost", nil, "", s.t("超过设定的时限还没有回报结果，可能进程被杀或机器重启了。")); err != nil {
 			s.log.Error("expire job", "err", err)
 		}
 	}
@@ -578,7 +579,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	}
 	if changesJSON != "" {
 		// The owner approves or not: these two options, the owner asked.
-		opts, to = []string{"批准，全部生效", "不批准"}, a.OwnerID
+		opts, to = []string{s.t("批准，全部生效"), s.t("不批准")}, a.OwnerID
 		var in int
 		s.db.R.QueryRow(`SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, to).Scan(&in)
 		if in == 0 {
@@ -599,7 +600,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		return nil, errf(409, "conflict", "你已经有 %d 个没回复的决定，先等回复或取消一些", open)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "@%s 【待你决定】%s", s.principalName(s.db.R, gid, to), q)
+	b.WriteString(s.t("@%s 【待你决定】%s", s.principalName(s.db.R, gid, to), q))
 	for i, o := range opts {
 		fmt.Fprintf(&b, "\n%d. %s", i+1, o)
 	}
@@ -610,15 +611,15 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		}
 	}
 	if len(refs) > 0 {
-		b.WriteString("\n相关消息：" + strings.Join(refs, " "))
+		b.WriteString(s.t("\n相关消息：%s", strings.Join(refs, " ")))
 	}
 	if changesJSON != "" {
-		b.WriteString("\n要改的设置（在网页的待决定里能看到完整内容）：")
+		b.WriteString(s.t("\n要改的设置（在网页的待决定里能看到完整内容）："))
 		for _, c := range r.Changes {
-			fmt.Fprintf(&b, "\n- %s：%s", s.principalName(s.db.R, gid, c.AgentID), strings.Join(c.fields(), "、"))
+			b.WriteString(s.t("\n- %s：%s", s.principalName(s.db.R, gid, c.AgentID), strings.Join(c.fieldsIn(s.instanceLang()), s.t("、"))))
 		}
 	}
-	b.WriteString("\n（在网页上点选项回复，或直接回复这条消息）")
+	b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
 	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent})
 	if err != nil {
 		return nil, err
@@ -791,7 +792,7 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 		}
 		ans = opts[*r.Option]
 		if extra := strings.TrimSpace(r.Text); extra != "" {
-			ans += "。" + extra
+			ans += s.t("。%s", extra)
 		}
 	}
 	if ans == "" || utf8.RuneCountInString(ans) > 2000 {
@@ -807,7 +808,7 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 		if err := s.applyChanges(cs); err != nil {
 			return nil, err
 		}
-		ans += fmt.Sprintf("（已改好 %d 个 agent 的设置）", len(cs))
+		ans += s.t("（已改好 %d 个 agent 的设置）", len(cs))
 	}
 	res, err := s.db.W.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=? WHERE id=? AND status='open'`, ans, c.a.ID, now(), id)
 	if err != nil {
@@ -818,7 +819,7 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 	}
 	seq := d["seq"].(int64)
 	agent := d["agent"].(obj)
-	msg, err := s.postMessage(c.a, c.r, gid, sendReq{Text: fmt.Sprintf("@%s 决定：%s", agent["name"], ans), ReplyTo: &seq, Mentions: []string{agent["id"].(string)}})
+	msg, err := s.postMessage(c.a, c.r, gid, sendReq{Text: s.t("@%s 决定：%s", agent["name"], ans), ReplyTo: &seq, Mentions: []string{agent["id"].(string)}})
 	if err != nil {
 		s.db.W.Exec(`UPDATE decisions SET status='open',answer=NULL,answered_by=NULL,answered_at=NULL WHERE id=?`, id)
 		return nil, err
@@ -862,20 +863,20 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 		if err := s.deleteAlarm(a, strings.TrimSpace(args.Cancel)); err != nil {
 			return toolErrFrom(s.actorLang(a), err)
 		}
-		return toolText("已取消定时 " + args.Cancel)
+		return toolText(s.ta(a, "已取消定时 %s", args.Cancel))
 	}
 	if args.InMinutes == 0 && args.At == "" {
 		l, err := s.listAlarms(a)
 		if err != nil {
-			return toolErr("读取定时失败")
+			return toolErr(s.ta(a, "读取定时失败"))
 		}
 		if len(l) == 0 {
-			return toolText("你没有定时。")
+			return toolText(s.ta(a, "你没有定时。"))
 		}
 		var b strings.Builder
-		b.WriteString("你的定时：")
+		b.WriteString(s.ta(a, "你的定时："))
 		for _, x := range l {
-			fmt.Fprintf(&b, "\n%s %s 「%s」 %s", x["id"], time.UnixMilli(x["fireAt"].(int64)).In(s.loc).Format("01-02 15:04"), x["groupName"], x["note"])
+			b.WriteString(s.ta(a, "\n%s %s 「%s」 %s", x["id"], time.UnixMilli(x["fireAt"].(int64)).In(s.loc).Format("01-02 15:04"), x["groupName"], x["note"]))
 		}
 		return toolText(b.String())
 	}
@@ -883,7 +884,7 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(fmt.Sprintf("已设定时 %s：%s 叫醒你（本群）。到点时群里会出现一条给你的提醒，你会被唤醒并看到备注。", al["id"],
+	return toolText(s.ta(a, "已设定时 %s：%s 叫醒你（本群）。到点时群里会出现一条给你的提醒，你会被唤醒并看到备注。", al["id"],
 		time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format("01-02 15:04")))
 }
 
@@ -897,5 +898,5 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 		return toolErrFrom(s.actorLang(a), err)
 	}
 	d := r["decision"].(obj)
-	return toolText(fmt.Sprintf("已发起决定 %s（群里 #%d），已 @ %s。对方点选项后会回复这条消息并叫醒你；在那之前不用再追问。", d["id"], d["seq"], d["askTo"].(obj)["name"]))
+	return toolText(s.ta(a, "已发起决定 %s（群里 #%d），已 @ %s。对方点选项后会回复这条消息并叫醒你；在那之前不用再追问。", d["id"], d["seq"], d["askTo"].(obj)["name"]))
 }

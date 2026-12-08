@@ -2,6 +2,7 @@ import { NOT_WOKEN } from '@/lib/format'
 import type { MentionTarget } from '@/lib/markdown'
 import { plainText } from '@/lib/markdown'
 import { notify } from '@/lib/store'
+import { t } from '@/lib/t'
 import type { FileRef, Group, Member, Message, SendResult } from '@/lib/types'
 
 export const RECALL_MS = 2 * 60 * 1000
@@ -40,13 +41,15 @@ export function mentionTargets(members: Member[], meId: string | undefined): Men
 
 export function snippet(m: Message | null | undefined, max = 60): string {
   if (!m) return ''
-  if (m.recalled) return '[已撤回]'
+  if (m.recalled) return t('[已撤回]')
   if (m.text) return plainText(m.text, max)
-  return m.files?.length ? '[附件]' : ''
+  return m.files?.length ? t('[附件]') : ''
 }
 
 const viaKey = (m: Message) => (m.via ? `${m.via.kind}:${m.via.session ?? ''}:${m.via.host ?? ''}` : '')
 
+// Matches the server's Chinese join notice; collapsed notices are rebuilt in the same language.
+// i18n-ignore
 const JOIN = /^(.+) 加入了群$/
 
 export type Row =
@@ -71,6 +74,7 @@ export function buildRows(msgs: Message[], firstUnread: number | null, keyOf: (s
       if (join && last?.type === 'sys' && lastJoin) {
         const names = last.text.replace(JOIN, '$1')
         last.seqs.push(m.seq)
+        // i18n-ignore
         last.text = `${names}、${join[1]} 加入了群`
         last.createdAt = m.createdAt
       } else {
@@ -101,12 +105,12 @@ export function reportWake(r: SendResult, info: Group) {
   const nick = (id: string) => info.members.find((m) => m.id === id)?.nick || id
   const notes: string[] = []
   if (r.notWoken?.length)
-    notes.push(r.notWoken.map((x) => `${nick(x.id)} 未唤醒（${NOT_WOKEN[x.reason] || x.reason}）`).join('；'))
+    notes.push(r.notWoken.map((x) => t('{name} 未唤醒（{reason}）', { name: nick(x.id), reason: NOT_WOKEN[x.reason] || x.reason })).join(t('；')))
   const h = r.mentionHint
   if (typeof h === 'string' && h) notes.push(h)
   else if (h && typeof h === 'object') {
-    const unknown = h.unknown?.length ? `没有找到 ${h.unknown.map((x) => '@' + x).join('、')}` : '有 @ 没有匹配到成员'
-    notes.push(h.available?.length ? `${unknown}，可以 @：${h.available.join('、')}` : unknown)
+    const unknown = h.unknown?.length ? t('没有找到 {names}', { names: h.unknown.map((x) => '@' + x).join(t('、')) }) : t('有 @ 没有匹配到成员')
+    notes.push(h.available?.length ? t('{unknown}，可以 @：{names}', { unknown, names: h.available.join(t('、')) }) : unknown)
   }
   if (notes.length) notify(notes.join('\n'), 6000)
 }

@@ -5,16 +5,17 @@ import { Input } from '@/components/ui/input'
 import { fmtTime } from '@/lib/format'
 import { answerDecision, cancelDecision, fail, notify, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
+import { t, tk } from '@/lib/t'
 import { cn } from '@/lib/utils'
 
-const FIELD: Record<string, string> = { title: '职位', duty: '职责', soul: '灵魂', ownerNotes: '长期说明' }
+const FIELD: Record<string, string> = { title: tk('职位'), duty: tk('职责'), soul: tk('灵魂'), ownerNotes: tk('长期说明') }
 
 /** v0.9.6: what an approval would change, per agent, each field folded until opened. */
 function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
   const agents = useStore((s) => s.agents) ?? []
   return (
     <div className="flex flex-col gap-1 rounded-control border border-border bg-background p-2 text-[12.5px]">
-      <span className="text-muted-foreground">批准后会改这些设置：</span>
+      <span className="text-muted-foreground">{t('批准后会改这些设置：')}</span>
       {changes.map((c) => (
         <div key={c.agentId} className="flex flex-col gap-0.5">
           <span className="font-medium text-foreground">{agents.find((a) => a.id === c.agentId)?.displayName ?? c.agentId}</span>
@@ -23,15 +24,14 @@ function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
             .map((k) => (
               <details key={k} className="pl-2">
                 <summary className="cursor-pointer text-body">
-                  {FIELD[k]}
-                  {c[k] === '' ? '：清空' : ''}
+                  {c[k] === '' ? t('{field}：清空', { field: t(FIELD[k]) }) : t(FIELD[k])}
                 </summary>
                 {c[k] && <p className="mt-0.5 whitespace-pre-line text-muted-foreground">{c[k]}</p>}
               </details>
             ))}
           {(c.schedules ?? []).map((sc) => (
             <details key={sc.name} className="pl-2">
-              <summary className="cursor-pointer text-body">定时任务「{sc.name}」的要求</summary>
+              <summary className="cursor-pointer text-body">{t('定时任务「{name}」的要求', { name: sc.name })}</summary>
               <p className="mt-0.5 whitespace-pre-line text-muted-foreground">{sc.prompt}</p>
             </details>
           ))}
@@ -57,7 +57,7 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
     setBusy('text')
     try {
       await cancelDecision(d)
-      notify('已撤掉这个决定')
+      notify(t('已撤掉这个决定'))
     } catch (e) {
       fail(e)
     } finally {
@@ -88,21 +88,23 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
             open ? 'bg-brand/10 text-brand' : d.status === 'answered' ? 'bg-accent text-foreground' : 'bg-accent text-muted-foreground',
           )}
         >
-          {open ? '待决定' : d.status === 'answered' ? '已决定' : '已取消'}
+          {open ? t('待决定') : d.status === 'answered' ? t('已决定') : t('已取消')}
         </span>
         <span>
-          问 {d.askTo.id === meId ? '你' : d.askTo.name} · {fmtTime(d.createdAt)}
+          {d.askTo.id === meId ? t('问你') : t('问 {name}', { name: d.askTo.name })} · {fmtTime(d.createdAt)}
         </span>
         {canDrop && (
-          <Button type="button" size="xs" variant="ghost" className="ml-auto text-muted-foreground" disabled={busy !== null} onClick={drop} title="已经不需要决定了：撤掉它，不会通知 agent">
+          <Button type="button" size="xs" variant="ghost" className="ml-auto text-muted-foreground" disabled={busy !== null} onClick={drop} title={t('已经不需要决定了：撤掉它，不会通知 agent')}>
             <X />
-            不需要了
+            {t('不需要了')}
           </Button>
         )}
       </div>
       {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
+          // The server appends the note after a Chinese full stop.
+          // i18n-ignore
           const chosen = d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。'))
           return (
             <Button
@@ -131,18 +133,18 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
           <Input
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="补充说明（可选）"
+            placeholder={t('补充说明（可选）')}
             className="h-8 text-[13px]"
             maxLength={1000}
           />
           <Button type="submit" size="sm" variant="ghost" disabled={!note.trim() || busy !== null}>
-            {busy === 'text' ? <LoaderCircle className="animate-spin" /> : '回复'}
+            {busy === 'text' ? <LoaderCircle className="animate-spin" /> : t('回复')}
           </Button>
         </form>
       )}
       {d.status === 'answered' && d.answer && (
         <p className="text-[12.5px] text-body">
-          回复：{d.answer}
+          {t('回复：{answer}', { answer: d.answer })}
           {d.answeredAt ? <span className="ml-1.5 text-muted-foreground tabular-nums">{fmtTime(d.answeredAt)}</span> : null}
         </p>
       )}

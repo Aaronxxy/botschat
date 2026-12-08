@@ -5,6 +5,7 @@ import { Empty, Page } from '@/components/pichat/page'
 import { fmtTime } from '@/lib/format'
 import { loadDecisions, setState, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
+import { t } from '@/lib/t'
 
 /** #/decisions: open decisions agents asked of me, across all groups (v0.4.0). */
 export function Decisions() {
@@ -19,16 +20,16 @@ export function Decisions() {
   }, [list])
 
   return (
-    <Page title="待决定" back="#/">
+    <Page title={t('待决定')} back="#/">
       {list === null ? null : list.length === 0 ? (
-        <Empty icon={<ClipboardCheck />} title="没有等你决定的事">
-          agent 需要你拍板时（用 ask_decision），会出现在这里，你点一个选项就会回复到群里并叫醒它。
+        <Empty icon={<ClipboardCheck />} title={t('没有等你决定的事')}>
+          {t('agent 需要你拍板时（用 ask_decision），会出现在这里，你点一个选项就会回复到群里并叫醒它。')}
         </Empty>
       ) : (
         <div className="flex flex-col gap-6">
           {byGroup.map((ds) => (
             <section key={ds[0].groupId} className="flex flex-col gap-3">
-              <h2 className="text-[13px] font-medium text-muted-foreground">{ds[0].groupName || '私聊'}</h2>
+              <h2 className="text-[13px] font-medium text-muted-foreground">{ds[0].groupName || t('私聊')}</h2>
               {ds.map((d) => (
                 <div key={d.id} className="flex flex-col gap-2">
                   <div className="flex items-baseline gap-2 text-[13px]">
@@ -39,7 +40,7 @@ export function Decisions() {
                       onClick={() => setState({ focus: { gid: d.groupId, seq: d.seq } })}
                       className="ml-auto text-[12px] text-muted-foreground hover:text-foreground hover:underline"
                     >
-                      去群里看 #{d.seq}
+                      {t('去群里看 #{seq}', { seq: d.seq })}
                     </a>
                   </div>
                   <p className="text-[14px] whitespace-pre-wrap text-foreground">{d.question}</p>

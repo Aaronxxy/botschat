@@ -20,7 +20,8 @@ func (s *Server) getUsage(c *ctx) (any, error) {
 	if !all {
 		cond, args = cond+` AND p.owner_id=?`, append(args, c.a.ID)
 	}
-	const agg = `COUNT(*),SUM(1-r.ok),SUM(r.duration_ms),SUM(r.input_tokens),SUM(r.output_tokens),SUM(r.cache_tokens),SUM(r.cost_usd)`
+	// COALESCE: with no runs in the range the sums are NULL (a fresh instance's usage page).
+	const agg = `COUNT(*),COALESCE(SUM(1-r.ok),0),COALESCE(SUM(r.duration_ms),0),COALESCE(SUM(r.input_tokens),0),COALESCE(SUM(r.output_tokens),0),COALESCE(SUM(r.cache_tokens),0),COALESCE(SUM(r.cost_usd),0)`
 	row := func(scan func(...any) error, extra ...any) (obj, error) {
 		var runs, failed, dur, in, out, cache int64
 		var cost float64
@@ -52,9 +53,14 @@ func (s *Server) getUsage(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	byGroup, err := q(`COALESCE(r.group_id,''), COALESCE(CASE WHEN g.kind='dm' THEN '私聊' ELSE g.name END,'')`, `r.group_id`)
+	byGroup, err := q(`COALESCE(r.group_id,''), COALESCE(CASE WHEN g.kind='dm' THEN '私聊' ELSE g.name END,'')`, `r.group_id`) // i18n-ignore: translated below
 	if err != nil {
 		return nil, err
+	}
+	for _, g := range byGroup {
+		if n, _ := g["name"].(string); n == "私聊" { // i18n-ignore
+			g["name"] = c.t("私聊")
+		}
 	}
 	byDay, err := q(`strftime('%Y-%m-%d', (r.created_at/1000)+`+strconv.Itoa(off)+`, 'unixepoch'), ''`, `1`)
 	if err != nil {

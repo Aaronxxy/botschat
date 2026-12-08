@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { getLang, t, tk } from '../t.ts'
 
 // Minimal typing for the Web Speech API (not in lib.dom for all TS versions).
 interface SpeechResultList {
@@ -26,12 +27,12 @@ const Ctor = (): (new () => SpeechRecognitionLike) | undefined => {
 export const speechSupported = () => !!Ctor() && (typeof window === 'undefined' || window.isSecureContext)
 
 const ERRORS: Record<string, string> = {
-  'not-allowed': '没有麦克风权限：请在浏览器设置里允许这个网站使用麦克风',
-  'service-not-allowed': '浏览器不允许语音识别（可以改用键盘上的语音输入）',
-  'audio-capture': '没有找到麦克风',
-  network: '语音识别服务连不上（Chrome 的语音识别要访问 Google；可以改用键盘上的语音输入）',
-  'no-speech': '没有听到声音',
-  'language-not-supported': '浏览器不支持中文语音识别',
+  'not-allowed': tk('没有麦克风权限：请在浏览器设置里允许这个网站使用麦克风'),
+  'service-not-allowed': tk('浏览器不允许语音识别（可以改用键盘上的语音输入）'),
+  'audio-capture': tk('没有找到麦克风'),
+  network: tk('语音识别服务连不上（Chrome 的语音识别要访问 Google；可以改用键盘上的语音输入）'),
+  'no-speech': tk('没有听到声音'),
+  'language-not-supported': tk('浏览器不支持中文语音识别'),
 }
 
 /**
@@ -49,19 +50,19 @@ export function useSpeech(onText: (text: string) => void, onError: (msg: string)
   // last phrase final, so stop / end commits whatever is still pending instead of dropping it.
   const pending = useRef('')
   const flush = () => {
-    const t = pending.current.trim()
+    const s = pending.current.trim()
     pending.current = ''
-    if (t) cb.current.onText(t)
+    if (s) cb.current.onText(s)
   }
 
   const stop = useCallback(() => rec.current?.stop(), [])
 
   const start = useCallback(() => {
     const C = Ctor()
-    if (!C) return cb.current.onError('这个浏览器不支持语音输入，可以用键盘上的麦克风')
+    if (!C) return cb.current.onError(t('这个浏览器不支持语音输入，可以用键盘上的麦克风'))
     if (rec.current) return
     const r = new C()
-    r.lang = 'zh-CN'
+    r.lang = getLang() === 'en' ? 'en-US' : 'zh-CN'
     r.interimResults = true
     // Keep listening until the user taps stop: one-shot mode ends on the first pause (often before
     // anything is recognized, especially on iOS). Android Chrome repeats earlier text in every
@@ -73,19 +74,19 @@ export function useSpeech(onText: (text: string) => void, onError: (msg: string)
       let live = ''
       for (let i = e.resultIndex; i < e.results.length; i++) {
         if (done.has(i)) continue
-        const t = e.results[i][0].transcript
-        if (t.trim()) heard = true
+        const tr = e.results[i][0].transcript
+        if (tr.trim()) heard = true
         if (e.results[i].isFinal) {
           done.add(i)
-          if (t.trim()) cb.current.onText(t.trim())
-        } else live += t
+          if (tr.trim()) cb.current.onText(tr.trim())
+        } else live += tr
       }
       pending.current = live
       setInterim(live)
     }
     r.onerror = (e) => {
       if (e.error === 'aborted' || (e.error === 'no-speech' && heard)) return
-      cb.current.onError(ERRORS[e.error] || `语音输入出错：${e.error}`)
+      cb.current.onError((ERRORS[e.error] ? t(ERRORS[e.error]) : t('语音输入出错：{error}', { error: e.error })))
     }
     r.onend = () => {
       flush()
@@ -100,7 +101,7 @@ export function useSpeech(onText: (text: string) => void, onError: (msg: string)
       setListening(true)
     } catch {
       rec.current = null
-      cb.current.onError('语音输入启动失败')
+      cb.current.onError(t('语音输入启动失败'))
     }
   }, [])
 

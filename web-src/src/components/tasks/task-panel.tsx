@@ -13,6 +13,7 @@ import { deleteTask, fail, loadTasks, setState, useStore } from '@/lib/store'
 import { openCount, sectionTasks, type Task, type TaskSection } from '@/lib/tasks'
 import type { Group } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t, tk } from '@/lib/t'
 import { TaskDialog, type TaskDraft } from './task-dialog'
 import { TaskRow } from './task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
@@ -58,7 +59,7 @@ function Section({
   const [showDone, setShowDone] = useState(false)
   const a = s.assignee
   const member = a ? info.members.find((m) => m.id === a.id) : undefined
-  const name = a ? (member ? memberName(member) : a.name) : '未指派'
+  const name = a ? (member ? memberName(member) : a.name) : t('未指派')
   const row = (t: Task) => (
     <TaskRow
       key={t.id}
@@ -81,12 +82,12 @@ function Section({
         )}
         <span className="min-w-0 truncate">
           {name}
-          {a?.id === meId ? '（我）' : ''}
+          {a?.id === meId ? t('（我）') : ''}
         </span>
         {working && (
-          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-normal text-brand" title="正在处理">
+          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-normal text-brand" title={t('正在处理')}>
             <LoaderGrid cell={3} />
-            处理中
+            {t('处理中')}
           </span>
         )}
         <span className="ml-auto font-normal text-muted-foreground tabular-nums">{s.open.length}</span>
@@ -101,7 +102,7 @@ function Section({
             className="flex h-7 items-center gap-1 rounded-control px-2 text-left text-[12px] text-muted-foreground hover:bg-accent/60 hover:text-foreground"
           >
             <ChevronRight className={cn('size-3.5 transition-transform', showDone && 'rotate-90')} />
-            已完成 <span className="tabular-nums">{s.done.length}</span>
+            {t('已完成')} <span className="tabular-nums">{s.done.length}</span>
           </button>
           {showDone && <ul className="flex flex-col">{s.done.map(row)}</ul>}
         </>
@@ -129,9 +130,9 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
     setState({ focus: { gid, seq: t.sourceSeq } })
     onPicked?.()
   }
-  const remove = async (t: Task) => {
-    if (!(await ask({ title: '删除这个任务？', description: `「${t.title}」会从任务列表里删除，不能恢复。`, confirmText: '删除', destructive: true }))) return
-    deleteTask(t).catch(fail)
+  const remove = async (task: Task) => {
+    if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return
+    deleteTask(task).catch(fail)
   }
 
   return (
@@ -141,14 +142,14 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
           type="single"
           spacing={0}
           value={view}
-          aria-label="显示方式"
+          aria-label={t('显示方式')}
           onValueChange={(v) => v && setView(v as 'list' | 'timeline')}
           className="h-8 w-fit shrink-0 gap-0.5 rounded-control bg-accent p-0.5"
         >
           {(
             [
-              ['list', '列表'],
-              ['timeline', '时间线'],
+              ['list', tk('列表')],
+              ['timeline', tk('时间线')],
             ] as const
           ).map(([v, label]) => (
             <ToggleGroupItem
@@ -156,13 +157,13 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
               value={v}
               className="h-7 rounded-[6px]! px-3 text-[13px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-hairline"
             >
-              {label}
+              {t(label)}
             </ToggleGroupItem>
           ))}
         </ToggleGroup>
         <Button variant="outline" size="sm" className="flex-1" onClick={onNew}>
           <Plus />
-          新建任务
+          {t('新建任务')}
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-1.5 pt-1 pb-3">
@@ -172,12 +173,12 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
           <p className="px-2 py-6 text-center text-[13px] text-destructive">{err}</p>
         ) : !tasks ? (
           <div className="grid place-items-center py-8">
-            <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label="加载中" />
+            <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t('加载中')} />
           </div>
         ) : !tasks.length ? (
           <div className="flex flex-col items-center gap-2 px-4 py-10 text-center">
             <ListChecks className="size-5 text-muted-foreground" />
-            <p className="text-[13px] text-muted-foreground">还没有任务。可以新建一个，或者在消息上选「转为任务」。</p>
+            <p className="text-[13px] text-muted-foreground">{t('还没有任务。可以新建一个，或者在消息上选「转为任务」。')}</p>
           </div>
         ) : (
           <div className="flex flex-col gap-3">
@@ -222,7 +223,7 @@ export function TaskPanel({
   const count = useOpenTaskCount(info.id)
   const title = (
     <>
-      任务 {count > 0 && <span className="font-normal text-muted-foreground tabular-nums">· {count}</span>}
+      {t('任务')} {count > 0 && <span className="font-normal text-muted-foreground tabular-nums">· {count}</span>}
     </>
   )
   if (wide)
@@ -231,7 +232,7 @@ export function TaskPanel({
         {open && (
           <motion.aside
             key="tasks"
-            aria-label="任务"
+            aria-label={t('任务')}
             initial={reduce ? { opacity: 0 } : { opacity: 0, x: 24, filter: 'blur(4px)' }}
             animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, x: 16, filter: 'blur(2px)', transition: { duration: 0.15, ease: EASE_OUT } }}
@@ -242,7 +243,7 @@ export function TaskPanel({
             <div className="flex h-full flex-col" style={{ width: TASK_PANEL_PX }}>
               <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
                 <h2 className="flex-1 text-[14px] font-medium text-foreground">{title}</h2>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="关闭" onClick={() => onOpenChange(false)}>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t('关闭')} onClick={() => onOpenChange(false)}>
                   <X />
                 </Button>
               </div>
@@ -257,7 +258,7 @@ export function TaskPanel({
       <SheetContent side="right" className="w-full max-w-none gap-0 bg-card p-0 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
         <SheetHeader className="border-b border-border px-4 py-3">
           <SheetTitle className="text-[14px]">{title}</SheetTitle>
-          <SheetDescription className="sr-only">这个群的任务，按负责人分组</SheetDescription>
+          <SheetDescription className="sr-only">{t('这个群的任务，按负责人分组')}</SheetDescription>
         </SheetHeader>
         <TasksBody info={info} meId={meId} onNew={onNew} onPicked={() => onOpenChange(false)} />
       </SheetContent>

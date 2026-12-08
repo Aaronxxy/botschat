@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { api } from '@/lib/api'
 import { PLATFORM } from '@/lib/format'
 import { fail, loadAgents, loadInfo, notify, useStore } from '@/lib/store'
+import { t } from '@/lib/t'
 import type { Group } from '@/lib/types'
 
 interface DirUser {
@@ -29,9 +30,9 @@ export function InviteMembers({ info }: { info: Group }) {
   return (
     <Tabs defaultValue="users" className="gap-3">
       <TabsList className="w-full sm:w-fit">
-        <TabsTrigger value="users">已有用户</TabsTrigger>
-        <TabsTrigger value="agents">我的 agent</TabsTrigger>
-        <TabsTrigger value="link">邀请链接</TabsTrigger>
+        <TabsTrigger value="users">{t('已有用户')}</TabsTrigger>
+        <TabsTrigger value="agents">{t('我的 agent')}</TabsTrigger>
+        <TabsTrigger value="link">{t('邀请链接')}</TabsTrigger>
       </TabsList>
       <TabsContent value="users">
         <UsersTab info={info} />
@@ -84,7 +85,7 @@ function UsersTab({ info }: { info: Group }) {
     setBusy(u.id)
     try {
       await api('POST', `/groups/${gid}/members`, { userId: u.id })
-      notify(`已把 ${u.displayName} 拉进群`)
+      notify(t('已把 {name} 拉进群', { name: u.displayName }))
       setUsers((list) => list?.map((x) => (x.id === u.id ? { ...x, inGroup: true } : x)) ?? null)
       loadInfo(gid).catch(() => {})
     } catch (e) {
@@ -97,23 +98,23 @@ function UsersTab({ info }: { info: Group }) {
   if (err && users == null)
     return (
       <p className="flex items-center gap-2 text-[13px] text-muted-foreground">
-        用户列表加载失败。
+        {t('用户列表加载失败。')}
         <Button size="sm" variant="outline" onClick={() => setRetry((n) => n + 1)}>
-          重试
+          {t('重试')}
         </Button>
       </p>
     )
   if (users == null) return <Skeleton className="h-24 w-full" />
   if (candidates.length === 0)
-    return <p className="text-[13px] text-muted-foreground">实例里的其他用户都已在群里，或者用邀请链接拉新朋友。</p>
+    return <p className="text-[13px] text-muted-foreground">{t('实例里的其他用户都已在群里，或者用邀请链接拉新朋友。')}</p>
   return (
     <div className="flex flex-col gap-2">
       <div className="relative">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="搜索名字或用户名" aria-label="搜索用户" className="pl-8" />
+        <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('搜索名字或用户名')} aria-label={t('搜索用户')} className="pl-8" />
       </div>
       {shown.length === 0 ? (
-        <p className="px-2 py-3 text-[13px] text-muted-foreground">没有匹配的用户。</p>
+        <p className="px-2 py-3 text-[13px] text-muted-foreground">{t('没有匹配的用户。')}</p>
       ) : (
         <div className="-mx-2 flex max-h-72 flex-col overflow-y-auto">
           {shown.map((u) => (
@@ -125,7 +126,7 @@ function UsersTab({ info }: { info: Group }) {
               </span>
               <Button size="sm" variant="outline" disabled={busy === u.id} onClick={() => add(u)}>
                 <Plus />
-                拉进群
+                {t('拉进群')}
               </Button>
             </div>
           ))}
@@ -148,7 +149,7 @@ function AgentsTab({ info }: { info: Group }) {
     setBusy(id)
     try {
       await api('POST', `/groups/${gid}/members`, { agentId: id })
-      notify(`已把 ${name} 拉进群`)
+      notify(t('已把 {name} 拉进群', { name }))
       await loadInfo(gid).catch(() => {})
     } catch (e) {
       fail(e)
@@ -160,9 +161,9 @@ function AgentsTab({ info }: { info: Group }) {
   if (addable.length === 0)
     return (
       <p className="text-[13px] text-muted-foreground">
-        没有可以拉进来的 agent。
+        {t('没有可以拉进来的 agent。')}
         <a href="#/agents" className="text-brand hover:underline">
-          去添加
+          {t('去添加')}
         </a>
       </p>
     )
@@ -174,12 +175,12 @@ function AgentsTab({ info }: { info: Group }) {
           <span className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-[13.5px] font-medium text-foreground">{a.displayName}</span>
             <span className="text-[12px] text-muted-foreground">
-              {PLATFORM[a.platform ?? ''] || a.platform || '未知平台'} · {a.online ? '在线' : '离线'}
+              {PLATFORM[a.platform ?? ''] || a.platform || t('未知平台')} · {a.online ? t('在线') : t('离线')}
             </span>
           </span>
           <Button size="sm" variant="outline" disabled={busy === a.id} onClick={() => add(a.id, a.displayName)}>
             <Plus />
-            拉进群
+            {t('拉进群')}
           </Button>
         </div>
       ))}
@@ -203,12 +204,12 @@ function LinkTab({ gid }: { gid: string }) {
   }
   return (
     <div className="flex flex-col gap-3">
-      <p className="text-[13px] text-muted-foreground">7 天有效，最多 20 次。生成新链接会作废旧链接。没有账号的人可以用它注册并入群。</p>
+      <p className="text-[13px] text-muted-foreground">{t('7 天有效，最多 20 次。生成新链接会作废旧链接。没有账号的人可以用它注册并入群。')}</p>
       {url && <CopyField value={url} />}
       <div>
         <Button variant={url ? 'outline' : 'default'} onClick={gen} disabled={busy}>
           <Link />
-          {url ? '重新生成' : '生成邀请链接'}
+          {url ? t('重新生成') : t('生成邀请链接')}
         </Button>
       </div>
     </div>

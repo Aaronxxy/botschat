@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ChevronLeft } from 'lucide-react'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
+import { t } from '@/lib/t'
 
 /** Standard page for settings-like screens: thin header, centered column. */
 export function Page({
@@ -23,7 +24,7 @@ export function Page({
         {back && (
           <a
             href={back}
-            aria-label="返回"
+            aria-label={t('返回')}
             className="-ml-1.5 grid size-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground min-[900px]:hidden"
           >
             <ChevronLeft className="size-4" />

@@ -1,3 +1,4 @@
+import { t } from './t.ts'
 /** Message search (GET /groups/{id}/search) helpers shared by the chat search panel. */
 
 export interface SearchHit {
@@ -18,7 +19,7 @@ export function normalizeHit(raw: Record<string, unknown>): SearchHit | null {
     typeof a === 'string' ? a : a ? a.name || a.nick || a.id || '' : typeof raw.authorName === 'string' ? raw.authorName : ''
   const createdAt = Number(raw.createdAt) || 0
   const snippet = typeof raw.snippet === 'string' ? raw.snippet : typeof raw.text === 'string' ? raw.text : ''
-  return { seq, author: author || '系统', createdAt, snippet }
+  return { seq, author: author || t('系统'), createdAt, snippet }
 }
 
 export type HighlightPart = { text: string; match: boolean }

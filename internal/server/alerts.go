@@ -9,10 +9,11 @@ package server
 
 import (
 	"database/sql"
-	"fmt"
 	"sort"
 	"strings"
 	"time"
+
+	"pichat/internal/i18n"
 )
 
 const (
@@ -23,25 +24,26 @@ const (
 )
 
 // failKind names a failure from the run's detail (the listener writes its reason there).
+// The patterns match the listener's Chinese text; label and advice are translation keys.
 func failKind(detail string) (key, label, advice string) {
 	d := strings.ToLower(detail)
 	switch {
 	// Not the agent failing: the run was queued again (merged group without a reply, the main
 	// session held by a terminal). They neither alert nor count towards a streak.
-	case strings.Contains(detail, "一起处理时没有回复") || strings.Contains(detail, "被终端进程占用"):
+	case strings.Contains(detail, "一起处理时没有回复") || strings.Contains(detail, "被终端进程占用"): // i18n-ignore
 		return "requeued", "", ""
 	case strings.Contains(d, "no available accounts") || strings.Contains(detail, "5xx") || strings.Contains(d, " 503") || strings.Contains(d, " 502") || strings.Contains(d, " 529") || strings.Contains(d, "overloaded"):
-		return "gateway", "模型网关暂时不可用（5xx / 没有可用账号）", "去模型网关后台看账号和额度；急的话在「我的 agent」里临时换一个别的网关的模型。listener 会每 5 分钟自动重试。"
-	case strings.Contains(detail, "429") || strings.Contains(detail, "限流") || strings.Contains(detail, "额度"):
-		return "ratelimit", "模型额度不足或被限流（429）", "去模型网关后台看额度；或者临时换模型。"
-	case strings.Contains(detail, "（400）") || strings.Contains(d, "api error: 400"):
-		return "rejected", "模型网关拒绝了请求（400）", "换新会话也没好，看看是不是这次的消息内容或网关的问题；可以在「我的 agent」里重置会话后再 @ 它。"
-	case strings.Contains(detail, "超时") || strings.Contains(detail, "无输出"):
-		return "timeout", "运行超时", "长任务应该用 job 放到后台跑；也可以在「我的 agent」里调高单次运行上限。"
-	case strings.Contains(detail, "鉴权") || strings.Contains(detail, "未登录"):
-		return "auth", "模型服务鉴权失败或未登录", "检查这台机器上的模型网关配置。"
+		return "gateway", i18n.K("模型网关暂时不可用（5xx / 没有可用账号）"), i18n.K("去模型网关后台看账号和额度；急的话在「我的 agent」里临时换一个别的网关的模型。listener 会每 5 分钟自动重试。")
+	case strings.Contains(detail, "429") || strings.Contains(detail, "限流") || strings.Contains(detail, "额度"): // i18n-ignore
+		return "ratelimit", i18n.K("模型额度不足或被限流（429）"), i18n.K("去模型网关后台看额度；或者临时换模型。")
+	case strings.Contains(detail, "（400）") || strings.Contains(d, "api error: 400"): // i18n-ignore
+		return "rejected", i18n.K("模型网关拒绝了请求（400）"), i18n.K("换新会话也没好，看看是不是这次的消息内容或网关的问题；可以在「我的 agent」里重置会话后再 @ 它。")
+	case strings.Contains(detail, "超时") || strings.Contains(detail, "无输出"): // i18n-ignore
+		return "timeout", i18n.K("运行超时"), i18n.K("长任务应该用 job 放到后台跑；也可以在「我的 agent」里调高单次运行上限。")
+	case strings.Contains(detail, "鉴权") || strings.Contains(detail, "未登录"): // i18n-ignore
+		return "auth", i18n.K("模型服务鉴权失败或未登录"), i18n.K("检查这台机器上的模型网关配置。")
 	}
-	return "other", "运行出错", "详情在「我的 agent」的最近运行里。"
+	return "other", i18n.K("运行出错"), i18n.K("详情在「我的 agent」的最近运行里。")
 }
 
 // failureAlerts runs after a run report is stored (no cursor of the caller is open).
@@ -51,6 +53,7 @@ func (s *Server) failureAlerts(agent, gid string, ok bool, detail string) {
 		return
 	}
 	streakKey := "fail|" + agent
+	lang := s.langOf(owner)
 	if ok {
 		// Recovered after an alert: say so once.
 		s.hopMu.Lock()
@@ -58,7 +61,7 @@ func (s *Server) failureAlerts(agent, gid string, ok bool, detail string) {
 		delete(s.agentNotice, streakKey)
 		s.hopMu.Unlock()
 		if alerted {
-			s.alertOwner(agent, owner, fmt.Sprintf("✅ %s 恢复正常了：刚才这次运行成功。", s.principalName(s.db.R, gid, agent)), "")
+			s.alertOwner(agent, owner, i18n.T(lang, "✅ %s 恢复正常了：刚才这次运行成功。", s.principalName(s.db.R, gid, agent)), "")
 		}
 		return
 	}
@@ -95,8 +98,8 @@ func (s *Server) failureAlerts(agent, gid string, ok bool, detail string) {
 	}
 	if streak >= failAlertRuns && s.alertDue(streakKey) {
 		name := s.principalName(s.db.R, gid, agent)
-		text := fmt.Sprintf("⚠️ %s 连续 %d 次运行都失败了。\n\n原因：%s\n最近一次：%s\n\n建议：%s", name, failAlertRuns, label, truncRunes(strings.TrimSpace(detail), 300), advice)
-		s.alertOwner(agent, owner, text, name+" 连续失败")
+		text := i18n.T(lang, "⚠️ %s 连续 %d 次运行都失败了。\n\n原因：%s\n最近一次：%s\n\n建议：%s", name, failAlertRuns, i18n.T(lang, label), truncRunes(strings.TrimSpace(detail), 300), i18n.T(lang, advice))
+		s.alertOwner(agent, owner, text, i18n.T(lang, "%s 连续失败", name))
 	}
 	// Several agents of the owner down with the same gateway error: an outage, not one agent.
 	if key != "gateway" && key != "ratelimit" {
@@ -129,8 +132,8 @@ func (s *Server) failureAlerts(agent, gid string, ok bool, detail string) {
 		names = append(names, s.principalName(s.db.R, "", id))
 	}
 	sort.Strings(names)
-	text := fmt.Sprintf("🚨 %d 个 agent 在 %d 分钟内都遇到了同一个问题：%s。\n\n受影响：%s\n\n这是模型网关的问题，不是哪个 agent 自己坏了，换会话没用。%s", len(hit), int(outageWindow.Minutes()), label, strings.Join(names, "、"), advice)
-	s.alertOwner(agent, owner, text, "模型网关故障")
+	text := i18n.T(lang, "🚨 %d 个 agent 在 %d 分钟内都遇到了同一个问题：%s。\n\n受影响：%s\n\n这是模型网关的问题，不是哪个 agent 自己坏了，换会话没用。%s", len(hit), int(outageWindow.Minutes()), i18n.T(lang, label), strings.Join(names, i18n.T(lang, "、")), i18n.T(lang, advice))
+	s.alertOwner(agent, owner, text, i18n.T(lang, "模型网关故障"))
 }
 
 // alertDue reports whether key may alert now, and records it.
@@ -159,6 +162,6 @@ func (s *Server) alertOwner(agent, owner, text, title string) {
 		return
 	}
 	if title != "" {
-		go s.pushTo(owner, pushPayload{Title: "pichat：" + title, Body: truncRunes(strings.ReplaceAll(text, "\n", " "), 140), URL: "/#/g/" + gid, Tag: "alert-" + agent, Group: gid})
+		go s.pushTo(owner, pushPayload{Title: i18n.T(s.langOf(owner), "pichat：%s", title), Body: truncRunes(strings.ReplaceAll(text, "\n", " "), 140), URL: "/#/g/" + gid, Tag: "alert-" + agent, Group: gid})
 	}
 }

@@ -464,3 +464,89 @@ test('job queue: start time, submission order, and free memory decide who goes',
   assert.equal(parseSize('512M'), 512 * 1024 ** 2);
   assert.equal(parseSize('lots'), 0);
 });
+
+// ---- v1.4.0: English prompts for owners who use English ----
+
+function l10nFixture() {
+  const members = [
+    { id: 'u_o', nick: 'olivia', kind: 'human', role: 'owner' },
+    { id: 'a_me', nick: 'cc', kind: 'agent', ownerName: 'Olivia' },
+    { id: 'a_sup', nick: 'supervisor', kind: 'agent', ownerName: 'Bob', role: 'admin' },
+    { id: 'u_b', nick: 'bob', kind: 'human' },
+  ];
+  const group = { id: 'g_1', name: 'Stock', kind: 'group', members, rules: '1. 少说话', commanders: [{ id: 'a_sup', kind: 'agent', nick: 'supervisor' }] };
+  const msgs = [
+    { seq: 1, kind: 'text', author: { id: 'u_b', kind: 'human', name: 'bob' }, text: 'hello\nworld', createdAt: 0, files: [{ id: 'f_1', name: 'a.csv', mime: 'text/csv', size: 2048 }] },
+    { seq: 2, kind: 'text', author: { id: 'a_sup', kind: 'agent', name: 'supervisor', ownerName: 'Bob', canCommandYou: true }, text: 'run it', replyTo: 1, createdAt: 0, new: true },
+    { seq: 3, kind: 'text', author: { id: 'u_o', kind: 'human', name: 'olivia', canCommandYou: true }, text: 'please @cc', createdAt: 0, new: true, recalled: false },
+    { seq: 4, kind: 'system', createdAt: 0, new: true, text: 'sys' },
+  ];
+  const memories = Array.from({ length: 18 }, (_, i) => ({ id: `m${i}`, content: `memory ${i} ` + 'x'.repeat(50), source: i === 17 ? 'owner' : 'agent' }));
+  const bot = {
+    soul: 'be brief', memories, helpers: [{ name: 'h1' }], workspaceId: 'g_ws', bots: [],
+    org: { title: 'CTO', duty: 'code', boss: { name: 'ceo', title: 'CEO', workspaceId: 'g_b' }, reports: [{ name: 'dev', title: 'Dev', duty: 'write\ncode' }], org: { name: 'Eng', goal: 'ship', strict: true } },
+  };
+  const base = { nonce: 'abcd', group, msgs, skipped: 2, trigger: msgs[2], cwd: '/tmp', bindDir: '/srv/p', myNick: 'cc', ownerNotes: 'notes', ownerId: 'u_o', me: 'a_me', tools: true, askers: ['u_b'], bot };
+  const extras = [{ gid: 'g_2', group: { id: 'g_2', name: 'Bob', kind: 'dm', members }, msgs, skipped: 1, trigger: msgs[1] }];
+  const variants = [
+    { tier: 'project', agent: 'claude' },
+    { tier: 'full', agent: 'codex' },
+    { tier: 'project', agent: 'codex' },
+    { tier: 'restricted', agent: 'pi' },
+    { tier: 'project', agent: 'pi', trigger: { seq: 9, kind: 'system', meta: { type: 'hook', hookName: 'gh' } } },
+    { tier: 'project', agent: 'claude', trigger: { seq: 9, kind: 'system', meta: { type: 'schedule', name: 'daily' } } },
+    { tier: 'project', agent: 'claude', trigger: { seq: 9, kind: 'system', meta: { type: 'alarm' } } },
+    { tier: 'project', agent: 'claude', trigger: { seq: 9, kind: 'system', meta: { type: 'job' } } },
+    { tier: 'restricted', agent: 'claude', tools: false, trigger: msgs[1], group: { ...group, kind: 'dm' } },
+  ];
+  return { base, extras, variants };
+}
+// Every prompt text the fixture produces, with the script path normalised.
+function l10nRender(mod, lang) {
+  const { base, extras, variants } = l10nFixture();
+  const L = lang ? { lang } : {};
+  const parts = variants.map((v) => mod.buildPrompt({ ...base, ...v, ...L }));
+  const seen = {};
+  mod.buildPrompt({ ...base, tier: 'project', agent: 'claude', seen, ...L });
+  parts.push(mod.buildPrompt({ ...base, tier: 'project', agent: 'claude', seen, ...L }));
+  parts.push(mod.extraGroupsBlock(extras, 'abcd', 'node X', true, ...(lang ? [lang] : [])));
+  parts.push(mod.botBlocks({ bots: [{ name: 'Boss', workspaceId: 'g_1' }], workspaceId: 'g_1', helpers: [] }, { id: 'g_1' }, 'n', 'project', true, ...(lang ? [lang] : [])).join('\n'));
+  return parts.join('\n=====\n').replace(/node \S+?\.mjs/g, 'node SCRIPT').replace(/\d{1,2}-\d{1,2} \d{2}:\d{2}|\b\d{2}:\d{2}\b/g, 'TIME');
+}
+
+const hasCJK = (t) => /[　-〿一-鿿＀-￯]/.test(t);
+
+test('l10n: the Chinese prompt is unchanged (zh and no lang give the v1.3 text)', async () => {
+  const mod = await import('./pichat-listen.mjs');
+  const crypto = await import('node:crypto');
+  const zh = l10nRender(mod, 'zh');
+  assert.equal(zh, l10nRender(mod));
+  // sha256 of the same fixture rendered by the listener before English was added.
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '4cc216b40c67131d85c74162802fd6f8c993268a9dfdf1c6786941e86213aa04');
+});
+
+test('l10n: an English prompt has no Chinese except quoted user content', async () => {
+  const mod = await import('./pichat-listen.mjs');
+  const en = l10nRender(mod, 'en');
+  // The only Chinese in the fixture is the group's own rules text.
+  assert.ok(!hasCJK(en.replaceAll('1. 少说话', '')), en.split('\n').filter(hasCJK).join('\n'));
+  assert.match(en, /\[commander:abcd\]/);
+  assert.doesNotMatch(en, /指挥者/);
+  assert.match(en, /Your memories/);
+});
+
+test('l10n: langOf, failReason, fmtInbox follow lang', async () => {
+  const { langOf, failReason, fmtInbox } = await import('./pichat-listen.mjs');
+  assert.equal(langOf({}), 'zh');
+  assert.equal(langOf(undefined), 'zh');
+  assert.equal(langOf({ lang: 'en' }), 'en');
+  assert.equal(langOf({ lang: 'fr' }), 'zh');
+  for (const e of ['prompt is too long', 'API Error: 400 invalid_request_error', 'Not logged in', 'unrecognized_model', '超过 60 分钟', 'content safety', '429', '503', '401', 'ECONNREFUSED', 'boom']) {
+    assert.ok(!hasCJK(failReason(e, 'en')), failReason(e, 'en'));
+    assert.ok(hasCJK(failReason(e)));
+  }
+  const inbox = { groups: [{ id: 'g_1', name: 'x', kind: 'group', unread: 3, mentionsMe: 1, repliesToMe: 1, fromCommander: 2 }] };
+  assert.ok(!hasCJK(fmtInbox(inbox, 'en')));
+  assert.ok(!hasCJK(fmtInbox({}, 'en')));
+  assert.equal(fmtInbox({}), '没有未读消息。');
+});

@@ -3,6 +3,7 @@ import { ThumbsDown, ThumbsUp } from 'lucide-react'
 import { api } from '@/lib/api'
 import { fail } from '@/lib/store'
 import type { Message } from '@/lib/types'
+import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
 
 type R = NonNullable<Message['rating']>
@@ -47,8 +48,8 @@ export function Rating({ m }: { m: Message }) {
   )
   return (
     <span className="flex items-center gap-0.5">
-      {btn(1, r.up, ThumbsUp, '答得好')}
-      {btn(-1, r.down, ThumbsDown, '答得不好')}
+      {btn(1, r.up, ThumbsUp, t('答得好'))}
+      {btn(-1, r.down, ThumbsDown, t('答得不好'))}
     </span>
   )
 }

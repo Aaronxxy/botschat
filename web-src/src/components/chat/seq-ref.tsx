@@ -4,6 +4,7 @@ import type { SeqRefOptions } from '@/lib/markdown'
 import { navigate } from '@/lib/router'
 import { seqRefSplitter } from '@/lib/seq-refs'
 import { loadQuote, useStore } from '@/lib/store'
+import { t } from '@/lib/t'
 import { snippet } from './util'
 
 /** The open chat and its scroll-to-message, for "#12" links inside message text. */
@@ -64,15 +65,15 @@ function SeqRefLink({ gid, seq, children }: { gid: string; seq: number; children
         {groupName && <span className="text-[11px] opacity-70">{groupName}</span>}
         {target ? (
           target.recalled ? (
-            <span>这条消息已撤回</span>
+            <span>{t('这条消息已撤回')}</span>
           ) : (
             <span className="min-w-0">
-              <span className="font-medium">{target.author?.name ?? '系统'}：</span>
-              {snippet(target, 80) || '（无文字）'}
+              <span className="font-medium">{t('{name}：', { name: target.author?.name ?? t('系统') })}</span>
+              {snippet(target, 80) || t('（无文字）')}
             </span>
           )
         ) : (
-          <span className="opacity-70">加载中…</span>
+          <span className="opacity-70">{t('加载中…')}</span>
         )}
       </TooltipContent>
     </Tooltip>

@@ -111,7 +111,7 @@ func (s *Server) contextQuality(agent string, days int) []obj {
 		b[i].runs++
 		if ok == 0 {
 			b[i].failed++
-		} else if strings.Contains(detail, "无回复") {
+		} else if strings.Contains(detail, "无回复") { // i18n-ignore: the listener's run detail
 			b[i].silent++
 		}
 		b[i].up += up

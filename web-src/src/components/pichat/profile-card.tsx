@@ -11,6 +11,7 @@ import { useMedia } from '@/lib/hooks/use-media'
 import { navigate } from '@/lib/router'
 import { agentStateOf, fail, terminalModeOf, useStore, workingAgentIds } from '@/lib/store'
 import type { PrincipalProfile } from '@/lib/types'
+import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
 import { AgentStateChip } from './agent-state'
 import { AgentTag, PrincipalAvatar } from './avatar'
@@ -44,7 +45,7 @@ export function ProfileTrigger({
   const trigger = (
     <button
       type="button"
-      aria-label={label ?? `查看 ${seed.name} 的资料`}
+      aria-label={label ?? t('查看 {name} 的资料', { name: seed.name })}
       className={cn('cursor-pointer rounded-chip text-left outline-none focus-visible:ring-2 focus-visible:ring-ring', className)}
       onClick={desktop ? undefined : () => setOpen(true)}
     >
@@ -71,7 +72,7 @@ export function ProfileTrigger({
         <SheetContent side="bottom" className="max-h-[85dvh] gap-0 overflow-y-auto rounded-t-card bg-card p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{seed.name}</SheetTitle>
-            <SheetDescription>资料卡</SheetDescription>
+            <SheetDescription>{t('资料卡')}</SheetDescription>
           </SheetHeader>
           {open && <ProfileBody seed={seed} onDone={() => setOpen(false)} />}
         </SheetContent>
@@ -93,7 +94,7 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
       .then((r) => setP(r.principal ?? (r as PrincipalProfile)))
       .catch((e) => {
         if (ac.signal.aborted) return
-        setErr(e instanceof ApiError && (e.status === 403 || e.status === 404) ? '看不到这个人的资料' : '资料加载失败')
+        setErr(e instanceof ApiError && (e.status === 403 || e.status === 404) ? t('看不到这个人的资料') : t('资料加载失败'))
       })
     return () => ac.abort()
   }, [seed.id])
@@ -126,23 +127,23 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
   const rows: [string, ReactNode][] = []
   if (p && isAgent) {
     if (ownerName) rows.push(['owner', ownerName])
-    if (state) rows.push(['状态', <AgentStateChip state={state} terminal={terminalModeOf(p)} />])
+    if (state) rows.push([t('状态'), <AgentStateChip state={state} terminal={terminalModeOf(p)} />])
     if (p.mainSession)
       rows.push([
-        '主会话',
+        t('主会话'),
         <button
           type="button"
-          onClick={() => copy(p.mainSession!, '已复制会话 ID')}
-          title="复制完整会话 ID"
+          onClick={() => copy(p.mainSession!, t('已复制会话 ID'))}
+          title={t('复制完整会话 ID')}
           className="-mx-1 inline-flex items-center gap-1 rounded-chip px-1 font-mono text-[12px] transition-colors hover:bg-accent"
         >
           {p.mainSession.slice(0, 8)}
           <Copy className="size-3 text-muted-foreground" />
         </button>,
       ])
-    if (p.host) rows.push(['主机', <span className="font-mono text-[12px]">{p.host}</span>])
-    if (p.dirs?.main) rows.push(['工作目录', <span className="font-mono text-[12px]" title={p.dirs.main}>{p.dirs.main}</span>])
-    if (state === 'offline') rows.push(['最后在线', p.lastSeenAt ? fmtTime(p.lastSeenAt) : '从未上线'])
+    if (p.host) rows.push([t('主机'), <span className="font-mono text-[12px]">{p.host}</span>])
+    if (p.dirs?.main) rows.push([t('工作目录'), <span className="font-mono text-[12px]" title={p.dirs.main}>{p.dirs.main}</span>])
+    if (state === 'offline') rows.push([t('最后在线'), p.lastSeenAt ? fmtTime(p.lastSeenAt) : t('从未上线')])
   }
   const common = p?.commonGroups ?? []
 
@@ -167,7 +168,7 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
             )}
           </div>
           {!isAgent && p?.name && <span className="truncate text-[12.5px] text-muted-foreground">@{p.name}</span>}
-          {isAgent && ownerName && !p && <span className="truncate text-[12.5px] text-muted-foreground">owner：{ownerName}</span>}
+          {isAgent && ownerName && !p && <span className="truncate text-[12.5px] text-muted-foreground">{t('owner：{name}', { name: ownerName })}</span>}
         </div>
       </div>
 
@@ -195,7 +196,7 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
         )}
         {p && !self && (
           <div className="flex flex-col gap-1">
-            <span className="text-[12px] text-muted-foreground">共同的群{common.length ? ` · ${common.length}` : ''}</span>
+            <span className="text-[12px] text-muted-foreground">{t('共同的群')}{common.length ? ` · ${common.length}` : ''}</span>
             {common.length ? (
               <div className="flex flex-wrap gap-1">
                 {common.map((g) => (
@@ -205,12 +206,12 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
                     onClick={onDone}
                     className="max-w-full truncate rounded-chip bg-accent px-1.5 py-0.5 text-[12px] text-body transition-colors hover:text-foreground"
                   >
-                    {g.name || '未命名群'}
+                    {g.name || t('未命名群')}
                   </a>
                 ))}
               </div>
             ) : (
-              <span className="text-[12.5px] text-muted-foreground">没有</span>
+              <span className="text-[12.5px] text-muted-foreground">{t('没有')}</span>
             )}
           </div>
         )}
@@ -220,12 +221,12 @@ function ProfileBody({ seed, onDone }: { seed: ProfileSeed; onDone: () => void }
         <div className="flex gap-2 border-t border-border p-3">
           <Button size="sm" className="flex-1" disabled={busy || !!p?.disabled} onClick={dm}>
             <MessageCircle />
-            {p?.disabled ? '已停用' : '私聊'}
+            {p?.disabled ? t('已停用') : t('私聊')}
           </Button>
           {mine && (
             <Button size="sm" variant="outline" className="flex-1" onClick={manage}>
               <Settings2 />
-              管理
+              {t('管理#agent')}
             </Button>
           )}
         </div>

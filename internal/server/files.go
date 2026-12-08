@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -135,23 +136,26 @@ func (t *trackWriter) Write(p []byte) (int, error) {
 // storeErr logs a filesystem or database failure in full and returns a 500
 // whose message names the cause without exposing server paths.
 func (s *Server) storeErr(c *ctx, op string, err error) error {
-	uid := ""
-	if c != nil && c.a != nil {
-		uid = c.a.ID
+	uid, lang := "", "zh"
+	if c != nil {
+		lang = c.lang
+		if c.a != nil {
+			uid = c.a.ID
+		}
 	}
 	s.log.Error("保存附件失败", "op", op, "user", uid, "err", err)
-	return errf(500, "storage", "保存附件失败：%s", storeReason(err))
+	return errf(500, "storage", "保存附件失败：%s", i18n.T(lang, storeReason(err)))
 }
 
-// storeReason maps an error to a short Chinese reason without paths.
+// storeReason maps an error to a short Chinese reason without paths (a translation key).
 func storeReason(err error) string {
 	var errno syscall.Errno
 	if errors.As(err, &errno) {
 		switch errno {
 		case syscall.EACCES, syscall.EPERM, syscall.EROFS:
-			return "数据目录没有写权限"
+			return i18n.K("数据目录没有写权限")
 		case syscall.ENOSPC, syscall.EDQUOT:
-			return "磁盘空间不足"
+			return i18n.K("磁盘空间不足")
 		}
 		return errno.Error()
 	}
@@ -160,20 +164,20 @@ func storeReason(err error) string {
 		// SQLite primary result codes: 8 READONLY, 13 FULL, 10 IOERR, 5 BUSY.
 		switch coder.Code() & 0xff {
 		case 8:
-			return "数据库只读（检查数据目录权限）"
+			return i18n.K("数据库只读（检查数据目录权限）")
 		case 13:
-			return "磁盘空间不足"
+			return i18n.K("磁盘空间不足")
 		case 5:
-			return "数据库忙，稍后重试"
+			return i18n.K("数据库忙，稍后重试")
 		case 10:
-			return "数据库读写出错"
+			return i18n.K("数据库读写出错")
 		}
-		return "数据库错误"
+		return i18n.K("数据库错误")
 	}
 	if errors.Is(err, fs.ErrPermission) {
-		return "数据目录没有写权限"
+		return i18n.K("数据目录没有写权限")
 	}
-	return "文件系统错误"
+	return i18n.K("文件系统错误")
 }
 
 // probeFiles checks that <data>/files accepts create, write, fsync, rename and remove.

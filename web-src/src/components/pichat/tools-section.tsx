@@ -12,6 +12,7 @@ import { api, errorText } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
 import { fail, notify } from '@/lib/store'
 import { cn } from '@/lib/utils'
+import { t, tk, tp } from '@/lib/t'
 
 /** GET /api/v1/admin/tools. Secrets never come back; keyHint is the last 4 characters. */
 export interface AdminTools {
@@ -41,25 +42,26 @@ type ToolsInfo = {
 }
 
 const PROVIDERS: { value: string; label: string; key: boolean; url: boolean }[] = [
-  { value: 'duckduckgo', label: 'DuckDuckGo（免 key）', key: false, url: false },
+  { value: 'duckduckgo', label: tk('DuckDuckGo（免 key）'), key: false, url: false },
   { value: 'brave', label: 'Brave Search', key: true, url: false },
   { value: 'tavily', label: 'Tavily', key: true, url: false },
-  { value: 'bocha', label: '博查', key: true, url: false },
-  { value: 'searxng', label: 'SearXNG（自建）', key: false, url: true },
+  { value: 'bocha', label: tk('博查'), key: true, url: false },
+  { value: 'searxng', label: tk('SearXNG（自建）'), key: false, url: true },
 ]
 
 const BUILTIN_DESC: Record<string, string> = {
-  view_attachment: '查看群里的附件（图片、文本、PDF 等）',
-  web_fetch: '读取网页正文',
-  web_search: '用下面配置的搜索服务搜索网页',
-  search_messages: '搜索群聊的历史消息（只能搜 agent 所在的群）',
+  view_attachment: tk('查看群里的附件（图片、文本、PDF 等）'),
+  web_fetch: tk('读取网页正文'),
+  web_search: tk('用下面配置的搜索服务搜索网页'),
+  search_messages: tk('搜索群聊的历史消息（只能搜 agent 所在的群）'),
 }
 
-const SOURCE: Record<AdminTools['search']['source'], string> = { db: '网页设置', env: '环境变量', default: '默认' }
+const SOURCE: Record<AdminTools['search']['source'], string> = { db: tk('网页设置'), env: tk('环境变量'), default: tk('默认') }
 
 const NAME_RE = /^(?!.*__)(?!.*_$)[a-z0-9_-]{1,32}$/
 
-const hint = (keySet: boolean, keyHint?: string) => (keySet ? `已设置 ${keyHint ? `…${keyHint.replace(/^…/, '')}` : ''}`.trim() : '')
+const hint = (keySet: boolean, keyHint?: string) =>
+  keySet ? (keyHint ? t('已设置 {hint}', { hint: `…${keyHint.replace(/^…/, '')}` }) : t('已设置')) : ''
 
 /** Admin page section: built-in tool switches, web search provider and external MCP servers proxied by pichat. */
 export function ToolsSection() {
@@ -91,7 +93,7 @@ export function ToolsSection() {
     setData((d) => d && { ...d, builtin: d.builtin.map((b) => (b.name === name ? { ...b, enabled } : b)) })
     try {
       await api('PUT', '/admin/tools/builtin', { name, enabled })
-      notify(enabled ? `已启用 ${name}` : `已停用 ${name}`)
+      notify(enabled ? t('已启用 {name}', { name }) : t('已停用 {name}', { name }))
     } catch (e) {
       fail(e)
     }
@@ -111,7 +113,7 @@ export function ToolsSection() {
   const refresh = async (s: McpServer) => {
     try {
       await api('POST', `/admin/tools/servers/${encodeURIComponent(s.id)}/refresh`, {})
-      notify(`已刷新 ${s.name} 的工具列表`)
+      notify(t('已刷新 {name} 的工具列表', { name: s.name }))
     } catch (e) {
       fail(e)
     }
@@ -120,15 +122,15 @@ export function ToolsSection() {
 
   const remove = async (s: McpServer) => {
     const ok = await ask({
-      title: `删除 MCP 服务器 ${s.name}？`,
-      description: '删除后 agent 不能再用它的工具，保存的密钥也会一起删除。',
-      confirmText: '删除',
+      title: t('删除 MCP 服务器 {name}？', { name: s.name }),
+      description: t('删除后 agent 不能再用它的工具，保存的密钥也会一起删除。'),
+      confirmText: t('删除'),
       destructive: true,
     })
     if (!ok) return
     try {
       await api('DELETE', `/admin/tools/servers/${encodeURIComponent(s.id)}`)
-      notify(`已删除 ${s.name}`)
+      notify(t('已删除 {name}', { name: s.name }))
     } catch (e) {
       fail(e)
     }
@@ -137,8 +139,8 @@ export function ToolsSection() {
 
   return (
     <Section
-      title="MCP 工具"
-      description="agent 通过服务器的 MCP 使用这些工具，改动立即生效。外部 MCP 服务器的工具可能有副作用，只开放给 project/full 档和长期 agent token，restricted 档只能用内置的只读工具。"
+      title={t('MCP 工具')}
+      description={t('agent 通过服务器的 MCP 使用这些工具，改动立即生效。外部 MCP 服务器的工具可能有副作用，只开放给 project/full 档和长期 agent token，restricted 档只能用内置的只读工具。')}
     >
       {err ? (
         <p className="text-[13px] text-destructive">{errorText(err)}</p>
@@ -150,26 +152,35 @@ export function ToolsSection() {
         </div>
       ) : (
         <>
-          <Group title="内置工具">
+          <Group title={t('内置工具')}>
             <div className="flex flex-col divide-y divide-border rounded-control border border-border">
               {data.builtin.map((b) => (
                 <label key={b.name} className="flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2">
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="font-mono text-[12.5px] text-foreground">{b.name}</span>
-                    <span className="truncate text-[12px] text-muted-foreground">{BUILTIN_DESC[b.name] || b.description}</span>
+                    <span className="truncate text-[12px] text-muted-foreground">{BUILTIN_DESC[b.name] ? t(BUILTIN_DESC[b.name]) : b.description}</span>
                   </span>
-                  <Switch checked={b.enabled} onCheckedChange={(on) => toggleBuiltin(b.name, on)} aria-label={`启用 ${b.name}`} />
+                  <Switch checked={b.enabled} onCheckedChange={(on) => toggleBuiltin(b.name, on)} aria-label={t('启用 {name}', { name: b.name })} />
                 </label>
               ))}
             </div>
             {info && (
               <p className="text-[12px] text-muted-foreground">
-                MCP 地址 <span className="font-mono">{info.mcp}</span>
+                {t('MCP 地址')} <span className="font-mono">{info.mcp}</span>
                 {info.limits?.searchesPerAgentPerHour != null && (
                   <>
                     {' '}
-                    · 每个 agent 每小时搜索 <span className="font-mono tabular-nums">{info.limits.searchesPerAgentPerHour}</span> 次、读网页{' '}
-                    <span className="font-mono tabular-nums">{info.limits.fetchesPerAgentPerHour}</span> 次
+                    {t('· 每个 agent 每小时搜索 {searches} 次、读网页 {fetches} 次')
+                      .split(/(\{searches\}|\{fetches\})/)
+                      .map((part, i) =>
+                        part === '{searches}' || part === '{fetches}' ? (
+                          <span key={i} className="font-mono tabular-nums">
+                            {part === '{searches}' ? info.limits?.searchesPerAgentPerHour : info.limits?.fetchesPerAgentPerHour}
+                          </span>
+                        ) : (
+                          part
+                        ),
+                      )}
                   </>
                 )}
               </p>
@@ -179,17 +190,17 @@ export function ToolsSection() {
           <SearchSettings search={data.search} error={info?.searchError} onSaved={load} />
 
           <Group
-            title="外部 MCP 服务器"
+            title={t('外部 MCP 服务器')}
             action={
               <Button size="sm" variant="outline" onClick={() => setEditing('new')}>
                 <Plus />
-                添加 MCP 服务器
+                {t('添加 MCP 服务器')}
               </Button>
             }
           >
             {!data.servers.length ? (
               <p className="rounded-control border border-dashed border-border px-3 py-4 text-center text-[13px] text-muted-foreground">
-                还没有外部 MCP 服务器。添加后，它的工具以「服务器名__工具名」出现在 pichat 的 MCP 里。
+                {t('还没有外部 MCP 服务器。添加后，它的工具以「服务器名__工具名」出现在 pichat 的 MCP 里。')}
               </p>
             ) : (
               <div className="flex flex-col divide-y divide-border rounded-control border border-border">
@@ -197,7 +208,7 @@ export function ToolsSection() {
                   <ServerRow
                     key={s.id}
                     s={s}
-                    onToggle={(on) => patchServer(s, { enabled: on }, on ? `已启用 ${s.name}` : `已停用 ${s.name}`)}
+                    onToggle={(on) => patchServer(s, { enabled: on }, on ? t('已启用 {name}', { name: s.name }) : t('已停用 {name}', { name: s.name }))}
                     onRefresh={() => refresh(s)}
                     onEdit={() => setEditing(s)}
                     onDelete={() => remove(s)}
@@ -265,7 +276,7 @@ function SearchSettings({ search, error, onSaved }: { search: AdminTools['search
       // The reset effect only fires when the saved fields change; a new key with the same last 4 chars must still clear.
       setKey('')
       setClearKey(false)
-      notify('搜索设置已保存')
+      notify(t('搜索设置已保存'))
       await onSaved()
     } catch (e) {
       fail(e)
@@ -276,23 +287,23 @@ function SearchSettings({ search, error, onSaved }: { search: AdminTools['search
 
   return (
     <Group
-      title="网页搜索"
+      title={t('网页搜索')}
       action={
-        <span className="rounded-chip bg-tag px-1.5 py-0.5 text-[11.5px] text-brand" title="当前配置的来源：网页设置优先，其次环境变量 PICHAT_SEARCH_*，最后是默认值">
-          {SOURCE[search.source] ?? search.source}
+        <span className="rounded-chip bg-tag px-1.5 py-0.5 text-[11.5px] text-brand" title={t('当前配置的来源：网页设置优先，其次环境变量 PICHAT_SEARCH_*，最后是默认值')}>
+          {SOURCE[search.source] ? t(SOURCE[search.source]) : search.source}
         </span>
       }
     >
       <form onSubmit={save} className="flex flex-col gap-3 rounded-control border border-border p-3">
-        <Field label="搜索服务">
+        <Field label={t('搜索服务')}>
           <Select value={provider} onValueChange={setProvider}>
-            <SelectTrigger className="w-full bg-background sm:w-64" aria-label="搜索服务">
+            <SelectTrigger className="w-full bg-background sm:w-64" aria-label={t('搜索服务')}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent position="popper">
               {PROVIDERS.map((x) => (
                 <SelectItem key={x.value} value={x.value}>
-                  {x.label}
+                  {t(x.label)}
                 </SelectItem>
               ))}
               {!PROVIDERS.some((x) => x.value === provider) && <SelectItem value={provider}>{provider}</SelectItem>}
@@ -305,13 +316,13 @@ function SearchSettings({ search, error, onSaved }: { search: AdminTools['search
             hint={
               keySet && !key ? (
                 <>
-                  留空则保留原来的 key。
+                  {t('留空则保留原来的 key。')}
                   <button type="button" className="ml-1 text-brand underline-offset-2 hover:underline" onClick={() => setClearKey((c) => !c)}>
-                    {clearKey ? '不清除' : '清除 key'}
+                    {clearKey ? t('不清除') : t('清除 key')}
                   </button>
                 </>
               ) : (
-                (sameProvider ? '' : '换了搜索服务，需要重新填写 key。') + 'key 加密保存在服务器上，不会再显示出来。'
+                (sameProvider ? '' : t('换了搜索服务，需要重新填写 key。')) + t('key 加密保存在服务器上，不会再显示出来。')
               )
             }
           >
@@ -323,20 +334,20 @@ function SearchSettings({ search, error, onSaved }: { search: AdminTools['search
                 setKey(e.target.value)
                 if (e.target.value) setClearKey(false)
               }}
-              placeholder={clearKey && keySet ? '保存后清除' : (keySet && hint(search.keySet, search.keyHint)) || '未设置'}
+              placeholder={clearKey && keySet ? t('保存后清除') : (keySet && hint(search.keySet, search.keyHint)) || t('未设置')}
               className={cn('bg-background', clearKey && 'placeholder:text-destructive')}
             />
           </Field>
         )}
         {p?.url && (
-          <Field label="SearXNG 地址" hint="需要开启 JSON 输出（settings.yml 的 search.formats 加上 json）。">
+          <Field label={t('SearXNG 地址')} hint={t('需要开启 JSON 输出（settings.yml 的 search.formats 加上 json）。')}>
             <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://searx.example.com" className="bg-background font-mono text-[12.5px]" />
           </Field>
         )}
-        {error && <p className="text-[12.5px] text-destructive">未生效：{error}</p>}
+        {error && <p className="text-[12.5px] text-destructive">{t('未生效：{error}', { error })}</p>}
         <div>
           <Button type="submit" size="sm" disabled={busy || !dirty}>
-            保存
+            {t('保存')}
           </Button>
         </div>
       </form>
@@ -373,8 +384,8 @@ function ServerRow({
           variant="ghost"
           size="icon-sm"
           className="text-muted-foreground"
-          aria-label="刷新工具列表"
-          title="刷新工具列表"
+          aria-label={t('刷新工具列表')}
+          title={t('刷新工具列表')}
           disabled={busy}
           onClick={async () => {
             setBusy(true)
@@ -384,13 +395,13 @@ function ServerRow({
         >
           <RefreshCw className={cn(busy && 'animate-spin')} />
         </Button>
-        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="编辑" title="编辑" onClick={onEdit}>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t('编辑')} title={t('编辑')} onClick={onEdit}>
           <Pencil />
         </Button>
-        <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" aria-label="删除" title="删除" onClick={onDelete}>
+        <Button variant="ghost" size="icon-sm" className="text-muted-foreground hover:text-destructive" aria-label={t('删除')} title={t('删除')} onClick={onDelete}>
           <Trash2 />
         </Button>
-        <Switch checked={s.enabled} onCheckedChange={onToggle} aria-label={`启用 ${s.name}`} className="ml-1" />
+        <Switch checked={s.enabled} onCheckedChange={onToggle} aria-label={t('启用 {name}', { name: s.name })} className="ml-1" />
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
         <button
@@ -401,15 +412,15 @@ function ServerRow({
           className="inline-flex items-center gap-0.5 hover:text-foreground disabled:hover:text-muted-foreground"
         >
           {tools.length > 0 && <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />}
-          <span className="tabular-nums">{tools.length}</span> 个工具
+          <span className="tabular-nums">{tools.length}</span> {tp('个工具', tools.length)}
         </button>
         <span>
           {s.headerName || 'Authorization'}
-          {s.keySet ? `：${hint(true, s.keyHint)}` : '：未设置'}
+          {s.keySet ? t('：{hint}', { hint: hint(true, s.keyHint) }) : t('：未设置')}
         </span>
-        {s.updatedAt ? <span className="tabular-nums">更新于 {fmtDateTime(s.updatedAt)}</span> : null}
+        {s.updatedAt ? <span className="tabular-nums">{t('更新于 {time}', { time: fmtDateTime(s.updatedAt) })}</span> : null}
       </div>
-      {s.error && <p className="text-[12px] break-words text-destructive">上次出错：{s.error}</p>}
+      {s.error && <p className="text-[12px] break-words text-destructive">{t('上次出错：{error}', { error: s.error })}</p>}
       {open && tools.length > 0 && (
         <ul className="flex flex-col gap-1 rounded-control bg-background px-2.5 py-2">
           {tools.map((t) => (
@@ -458,7 +469,7 @@ function ServerDialog({ server, onClose, onSaved }: { server: McpServer | 'new' 
         const body: Record<string, string> = { name, url: url.trim(), headerName: headerName.trim() || 'Authorization' }
         if (headerValue) body.headerValue = headerValue
         await api('POST', '/admin/tools/servers', body)
-        notify(`已添加 ${name}`)
+        notify(t('已添加 {name}', { name }))
       } else if (s) {
         const body: Record<string, string> = {}
         if (url.trim() !== s.url) body.url = url.trim()
@@ -466,7 +477,7 @@ function ServerDialog({ server, onClose, onSaved }: { server: McpServer | 'new' 
         if (hn !== (s.headerName || 'Authorization')) body.headerName = hn
         if (headerValue) body.headerValue = headerValue
         if (Object.keys(body).length) await api('PATCH', `/admin/tools/servers/${encodeURIComponent(s.id)}`, body)
-        notify(`已保存 ${s.name}`)
+        notify(t('已保存 {name}', { name: s.name }))
       }
       await onSaved()
     } catch (e) {
@@ -481,13 +492,13 @@ function ServerDialog({ server, onClose, onSaved }: { server: McpServer | 'new' 
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>{isNew ? '添加 MCP 服务器' : `编辑 ${s?.name ?? ''}`}</DialogTitle>
+            <DialogTitle>{isNew ? t('添加 MCP 服务器') : t('编辑 {name}', { name: s?.name ?? '' })}</DialogTitle>
             <DialogDescription className="text-[13px]">
-              pichat 用 Streamable HTTP 连接这个服务器，把它的工具转给 agent。只支持 https 地址。
+              {t('pichat 用 Streamable HTTP 连接这个服务器，把它的工具转给 agent。只支持 https 地址。')}
             </DialogDescription>
           </DialogHeader>
           {isNew && (
-            <Field label="名称" hint="小写字母、数字、_ 和 -，最多 32 个字符，不能有连续两个 _，也不能以 _ 结尾。工具名会变成「名称__工具名」。">
+            <Field label={t('名称')} hint={t('小写字母、数字、_ 和 -，最多 32 个字符，不能有连续两个 _，也不能以 _ 结尾。工具名会变成「名称__工具名」。')}>
               <Input
                 autoFocus
                 value={name}
@@ -499,7 +510,7 @@ function ServerDialog({ server, onClose, onSaved }: { server: McpServer | 'new' 
               />
             </Field>
           )}
-          <Field label="地址">
+          <Field label={t('地址')}>
             <Input
               autoFocus={!isNew}
               value={url}
@@ -509,26 +520,26 @@ function ServerDialog({ server, onClose, onSaved }: { server: McpServer | 'new' 
               className="bg-background font-mono text-[12.5px]"
             />
           </Field>
-          <Field label="认证请求头">
+          <Field label={t('认证请求头')}>
             <Input value={headerName} onChange={(e) => setHeaderName(e.target.value)} placeholder="Authorization" className="bg-background font-mono text-[12.5px]" />
           </Field>
-          <Field label="请求头的值" hint={s?.keySet ? '留空则保留原来的值。' : '例如 Bearer xxx，加密保存，不会再显示出来。'}>
+          <Field label={t('请求头的值')} hint={s?.keySet ? t('留空则保留原来的值。') : t('例如 Bearer xxx，加密保存，不会再显示出来。')}>
             <Input
               type="password"
               autoComplete="new-password"
               value={headerValue}
               onChange={(e) => setHeaderValue(e.target.value)}
-              placeholder={s?.keySet ? hint(true, s.keyHint) : '可选'}
+              placeholder={s?.keySet ? hint(true, s.keyHint) : t('可选')}
               className="bg-background"
             />
           </Field>
           {err && <p className="text-[12.5px] text-destructive">{err}</p>}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
-              取消
+              {t('取消')}
             </Button>
             <Button type="submit" disabled={busy || !nameOk || !urlOk}>
-              {isNew ? '添加' : '保存'}
+              {isNew ? t('添加') : t('保存')}
             </Button>
           </DialogFooter>
         </form>

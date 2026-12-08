@@ -119,7 +119,7 @@ func (s *Server) getPrincipal(c *ctx) (any, error) {
 		p["dirs"] = s.dirsJSON(rt.Dirs)
 		p["notice"] = nullable(rt.Notice)
 	} else {
-		p["notice"] = nullable(publicNotice(rt.Notice))
+		p["notice"] = nullable(c.t(publicNotice(rt.Notice)))
 	}
 	return obj{"principal": p}, nil
 }

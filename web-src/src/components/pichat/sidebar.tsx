@@ -22,6 +22,7 @@ import { navigate } from '@/lib/router'
 import { fail, loadAgents, loadGroups, notify, useStore, workingAgentIds } from '@/lib/store'
 import type { GroupSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t, tp } from '@/lib/t'
 import { PLATFORM } from '@/lib/format'
 import { PrincipalAvatar } from './avatar'
 import { NewDmDialog } from './new-dm-dialog'
@@ -95,7 +96,7 @@ export function Sidebar({ className }: { className?: string }) {
       <div className="flex h-12 shrink-0 items-center gap-2 px-3">
         <span className="grid size-6 place-items-center rounded-[7px] bg-foreground font-serif text-[14px] text-background italic">π</span>
         <span className="flex-1 font-serif text-[17px] tracking-tight">pichat</span>
-        <Button variant="ghost" size="icon-sm" aria-label="新建群" title="新建群" onClick={() => setCreating(true)}>
+        <Button variant="ghost" size="icon-sm" aria-label={t('新建群')} title={t('新建群')} onClick={() => setCreating(true)}>
           <Plus />
         </Button>
       </div>
@@ -108,8 +109,8 @@ export function Sidebar({ className }: { className?: string }) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && (setQ(''), e.currentTarget.blur())}
-            placeholder="搜索会话"
-            aria-label="搜索会话"
+            placeholder={t('搜索会话')}
+            aria-label={t('搜索会话')}
             className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           <kbd className="pointer-coarse:hidden rounded-[4px] border border-border bg-background px-1 font-sans text-[10.5px] leading-4 text-muted-foreground">
@@ -120,13 +121,13 @@ export function Sidebar({ className }: { className?: string }) {
           open={navOpen}
           onToggle={() => setNavOpen((v) => !v)}
           items={[
-            { href: '#/', icon: <MessagesSquare />, label: '消息', active: route.name === 'home' || route.name === 'chat' },
-            { href: '#/tasks', icon: <ListChecks />, label: '任务', active: route.name === 'tasks' },
-            { href: '#/decisions', icon: <ClipboardCheck />, label: '待决定', active: route.name === 'decisions', count: decisionCount },
-            { href: '#/agents', icon: <Bot />, label: '我的 agent', active: route.name === 'agents' },
-            { href: '#/org', icon: <Network />, label: '组织架构', active: route.name === 'org' },
-            { href: '#/usage', icon: <BarChart3 />, label: '用量', active: route.name === 'usage' },
-            ...(me?.isAdmin ? [{ href: '#/admin', icon: <Shield />, label: '管理', active: route.name === 'admin', dot: updateAvailable }] : []),
+            { href: '#/', icon: <MessagesSquare />, label: t('消息'), active: route.name === 'home' || route.name === 'chat' },
+            { href: '#/tasks', icon: <ListChecks />, label: t('任务'), active: route.name === 'tasks' },
+            { href: '#/decisions', icon: <ClipboardCheck />, label: t('待决定'), active: route.name === 'decisions', count: decisionCount },
+            { href: '#/agents', icon: <Bot />, label: t('我的 agent'), active: route.name === 'agents' },
+            { href: '#/org', icon: <Network />, label: t('组织架构'), active: route.name === 'org' },
+            { href: '#/usage', icon: <BarChart3 />, label: t('用量'), active: route.name === 'usage' },
+            ...(me?.isAdmin ? [{ href: '#/admin', icon: <Shield />, label: t('管理'), active: route.name === 'admin', dot: updateAvailable }] : []),
           ]}
         />
       </div>
@@ -146,21 +147,21 @@ export function Sidebar({ className }: { className?: string }) {
           </div>
         ) : (
           <>
-            {groups.length === 0 && <p className="px-3 pt-6 text-[13px] text-muted-foreground">还没有群。点右上角 + 建一个。</p>}
-            <ListSection title="群聊" items={rooms} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} onAdd={() => setCreating(true)} />
-            <ListSection title="工作区" items={workspaces} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} />
+            {groups.length === 0 && <p className="px-3 pt-6 text-[13px] text-muted-foreground">{t('还没有群。点右上角 + 建一个。')}</p>}
+            <ListSection title={t('群聊')} items={rooms} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} onAdd={() => setCreating(true)} />
+            <ListSection title={t('工作区')} items={workspaces} current={current} isWorking={isWorking} platformOf={platformOf} onlineOf={onlineOf} />
             <ListSection
-              title="私聊"
+              title={t('私聊')}
               items={dms}
               current={current}
               isWorking={isWorking}
               platformOf={platformOf}
               onlineOf={onlineOf}
               onAdd={() => setDming(true)}
-              addLabel="发起私聊"
+              addLabel={t('发起私聊')}
               keep={!q}
             />
-            {q && !rooms.length && !dms.length && <p className="px-3 pt-6 text-[13px] text-muted-foreground">没有匹配的会话</p>}
+            {q && !rooms.length && !dms.length && <p className="px-3 pt-6 text-[13px] text-muted-foreground">{t('没有匹配的会话')}</p>}
           </>
         )}
       </div>
@@ -185,20 +186,20 @@ export function Sidebar({ className }: { className?: string }) {
             <DropdownMenuContent side="top" className="min-w-56">
               <DropdownMenuLabel>
                 {me.name}
-                {me.isAdmin ? '（管理员）' : ''}
+                {me.isAdmin ? t('（管理员）') : ''}
               </DropdownMenuLabel>
               <DropdownMenuItem onSelect={() => navigate('#/me')}>
                 <UserRound className="size-4" />
-                我的账号
+                {t('我的账号')}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate('#/agents')}>
                 <Settings2 className="size-4" />
-                管理我的 agent
+                {t('管理我的 agent')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem tone="destructive" onSelect={logout}>
                 <LogOut className="size-4" />
-                退出登录
+                {t('退出登录')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -230,8 +231,8 @@ function Nav({ items, open, onToggle }: { items: NavLink[]; open: boolean; onTog
           <a
             key={it.href}
             href={it.href}
-            title={it.count ? `${it.label}（${it.count}）` : it.label}
-            aria-label={it.count ? `${it.label}（${it.count}）` : it.label}
+            title={it.count ? t('{label}（{n}）', { label: it.label, n: it.count }) : it.label}
+            aria-label={it.count ? t('{label}（{n}）', { label: it.label, n: it.count }) : it.label}
             aria-current={it.active ? 'page' : undefined}
             className={cn(
               'relative grid size-8 place-items-center rounded-control text-body transition-colors hover:bg-sidebar-accent hover:text-foreground [&_svg]:size-4',
@@ -250,8 +251,8 @@ function Nav({ items, open, onToggle }: { items: NavLink[]; open: boolean; onTog
         <button
           type="button"
           onClick={onToggle}
-          title="展开导航"
-          aria-label="展开导航"
+          title={t('展开导航')}
+          aria-label={t('展开导航')}
           aria-expanded={false}
           className="ml-auto grid size-8 place-items-center rounded-control text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground [&_svg]:size-4"
         >
@@ -267,7 +268,7 @@ function Nav({ items, open, onToggle }: { items: NavLink[]; open: boolean; onTog
           {!!it.count && (
             <span className="ml-auto min-w-5 rounded-full bg-brand px-1.5 text-center text-[11px] leading-5 font-medium text-white tabular-nums">{it.count}</span>
           )}
-          {it.dot && <span className="ml-auto size-1.5 rounded-full bg-brand" title="有新版本" aria-label="有新版本" />}
+          {it.dot && <span className="ml-auto size-1.5 rounded-full bg-brand" title={t('有新版本')} aria-label={t('有新版本')} />}
         </NavItem>
       ))}
       <button
@@ -277,7 +278,7 @@ function Nav({ items, open, onToggle }: { items: NavLink[]; open: boolean; onTog
         className="flex h-6 items-center gap-1 self-start rounded-control px-2 text-[12px] text-muted-foreground transition-colors hover:text-foreground [&_svg]:size-3.5"
       >
         <ChevronUp />
-        收起导航
+        {t('收起导航')}
       </button>
     </>
   )
@@ -306,7 +307,7 @@ function ListSection({
   platformOf,
   onlineOf,
   onAdd,
-  addLabel = '新建群',
+  addLabel = t('新建群'),
   keep,
 }: {
   title: string
@@ -373,9 +374,9 @@ function ConversationRow({
   platformOf: (id: string) => string | null | undefined
   onlineOf: (id: string) => boolean | undefined
 }) {
-  const name = g.name || (g.kind === 'dm' ? '私聊' : '未命名群')
+  const name = g.name || (g.kind === 'dm' ? t('私聊') : t('未命名群'))
   const last = g.lastMessage
-  const preview = last ? `${g.kind === 'dm' ? '' : last.authorName + '：'}${plainText(last.text)}` : g.topic
+  const preview = last ? `${g.kind === 'dm' ? '' : t('{name}：', { name: last.authorName })}${plainText(last.text)}` : g.topic
   const hot = g.unread > 0 || g.mentionsMe > 0
   const peer = g.peer
   return (
@@ -404,7 +405,7 @@ function ConversationRow({
         <span className="flex items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">{preview || ' '}</span>
           {g.mentionsMe > 0 && (
-            <span className="shrink-0 rounded-full bg-mention-me-light px-1.5 text-[10.5px] leading-4 font-semibold text-mention-me">@我</span>
+            <span className="shrink-0 rounded-full bg-mention-me-light px-1.5 text-[10.5px] leading-4 font-semibold text-mention-me">{t('@我')}</span>
           )}
           {g.unread > 0 && (
             <span className="min-w-4 shrink-0 rounded-full bg-brand px-1 text-center text-[10.5px] leading-4 font-medium text-primary-foreground tabular-nums">
@@ -446,7 +447,7 @@ function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
         [...picked].map((agentId) => api('POST', `/groups/${group.id}/members`, { agentId })),
       )
       const failed = results.filter((r) => r.status === 'rejected').length
-      if (failed) notify(`有 ${failed} 个 agent 没能拉进群，可以在群设置里重试`)
+      if (failed) notify(tp('有 {n} 个 agent 没能拉进群，可以在群设置里重试', failed))
       setName('')
       setTopic('')
       setPicked(new Set())
@@ -465,33 +466,33 @@ function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
       <DialogContent className="gap-0 p-0 sm:max-w-md">
         <form onSubmit={submit} className="flex flex-col">
           <DialogHeader className="gap-1 px-5 pt-5">
-            <DialogTitle className="font-serif text-[20px] font-normal text-foreground">新建群</DialogTitle>
-            <DialogDescription className="text-[13px]">建好后可以生成邀请链接，邀请别人和他们的 agent。</DialogDescription>
+            <DialogTitle className="font-serif text-[20px] font-normal text-foreground">{t('新建群')}</DialogTitle>
+            <DialogDescription className="text-[13px]">{t('建好后可以生成邀请链接，邀请别人和他们的 agent。')}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 px-5 py-4">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ng-name" className="text-[13px] font-medium text-body">
-                群名
+                {t('群名')}
               </Label>
               <Input id="ng-name" autoFocus value={name} maxLength={64} onChange={(e) => setName(e.target.value)} />
             </div>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="ng-topic" className="text-[13px] font-medium text-body">
-                话题<span className="ml-1 font-normal text-muted-foreground">（可选）</span>
+                {t('话题')}<span className="ml-1 font-normal text-muted-foreground">{t('（可选）')}</span>
               </Label>
               <Textarea
                 id="ng-topic"
                 rows={2}
                 value={topic}
                 onChange={(e) => setTopic(e.target.value)}
-                placeholder="这个群用来做什么"
+                placeholder={t('这个群用来做什么')}
                 className="min-h-0"
               />
             </div>
             {!!agents?.length && (
               <div className="flex flex-col gap-1.5">
                 <span className="text-[13px] font-medium text-body">
-                  拉我的 agent 进群<span className="ml-1 font-normal text-muted-foreground">（可选）</span>
+                  {t('拉我的 agent 进群')}<span className="ml-1 font-normal text-muted-foreground">{t('（可选）')}</span>
                 </span>
                 <div className="flex max-h-44 flex-col gap-px overflow-y-auto rounded-control border border-border p-1">
                   {agents.map((a) => (
@@ -511,10 +512,10 @@ function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (
           </div>
           <DialogFooter className="mx-0 mb-0 border-t border-border px-5 py-3">
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
-              取消
+              {t('取消')}
             </Button>
             <Button type="submit" disabled={!name.trim() || busy}>
-              创建
+              {t('创建')}
             </Button>
           </DialogFooter>
         </form>

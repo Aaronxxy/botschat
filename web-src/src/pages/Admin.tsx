@@ -14,6 +14,7 @@ import { api, errorText } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
 import { fail, useStore } from '@/lib/store'
 import type { AdminUser } from '@/lib/types'
+import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
 
 type Users = { loading: boolean; users?: AdminUser[]; error?: unknown }
@@ -38,8 +39,8 @@ export function Admin() {
 
   if (!isAdmin)
     return (
-      <Page title="管理" back="#/">
-        <Empty>只有管理员可以访问</Empty>
+      <Page title={t('管理')} back="#/">
+        <Empty>{t('只有管理员可以访问')}</Empty>
       </Page>
     )
 
@@ -56,21 +57,21 @@ export function Admin() {
 
   return (
     <Page
-      title="管理"
+      title={t('管理')}
       back="#/"
       actions={
         <Button variant="ghost" size="sm" onClick={reload} disabled={st.loading}>
           <RefreshCw className={cn(st.loading && 'animate-spin')} />
-          刷新
+          {t('刷新')}
         </Button>
       }
     >
-      <Section title="用户邀请链接" description="24 小时内有效，只能注册 1 个账号。">
+      <Section title={t('用户邀请链接')} description={t('24 小时内有效，只能注册 1 个账号。')}>
         {invite && <CopyField value={invite.url} />}
         <div>
           <Button onClick={gen} disabled={busy}>
             <Link />
-            {invite ? '再生成一个' : '生成邀请链接'}
+            {invite ? t('再生成一个') : t('生成邀请链接')}
           </Button>
         </div>
       </Section>
@@ -84,7 +85,7 @@ export function Admin() {
       <Section className="p-0">
         <div className="flex items-center px-4 pt-4 pb-2">
           <h2 className="text-[14px] font-medium text-foreground">
-            用户{st.users && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{st.users.length}</span>}
+            {t('用户')}{st.users && <span className="ml-1.5 font-normal text-muted-foreground tabular-nums">{st.users.length}</span>}
           </h2>
         </div>
         {st.error ? (
@@ -99,10 +100,10 @@ export function Admin() {
           <Table className="text-[13px]">
             <TableHeader>
               <TableRow className="hover:bg-transparent">
-                <TableHead className="pl-4 text-[12px] font-normal text-muted-foreground">用户</TableHead>
-                <TableHead className="text-[12px] font-normal text-muted-foreground">登录名</TableHead>
-                <TableHead className="text-[12px] font-normal text-muted-foreground">角色</TableHead>
-                <TableHead className="pr-4 text-right text-[12px] font-normal text-muted-foreground">注册时间</TableHead>
+                <TableHead className="pl-4 text-[12px] font-normal text-muted-foreground">{t('用户')}</TableHead>
+                <TableHead className="text-[12px] font-normal text-muted-foreground">{t('登录名')}</TableHead>
+                <TableHead className="text-[12px] font-normal text-muted-foreground">{t('角色')}</TableHead>
+                <TableHead className="pr-4 text-right text-[12px] font-normal text-muted-foreground">{t('注册时间')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

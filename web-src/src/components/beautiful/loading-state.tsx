@@ -2,6 +2,7 @@
 // Copied via the site's Copy button; restyled to pichat tokens. See THIRD_PARTY_NOTICES.md.
 
 import { useEffect, useState } from "react";
+import { t } from "@/lib/t";
 
 /* ─────────────────────────────────────────────────────────
  * LOADING STATE — pixel-grid loader for long-running work
@@ -73,8 +74,8 @@ function useElapsed(startedAt?: number) {
   const [now, setNow] = useState(() => Date.now());
   const [origin] = useState(() => startedAt ?? Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), startedAt ? 1000 : 100);
-    return () => clearInterval(t);
+    const timer = setInterval(() => setNow(Date.now()), startedAt ? 1000 : 100);
+    return () => clearInterval(timer);
   }, [startedAt]);
   const total = Math.max(0, (now - (startedAt ?? origin)) / 1000);
   if (startedAt) {
@@ -86,7 +87,7 @@ function useElapsed(startedAt?: number) {
 }
 
 export default function LoadingState({
-  label = "正在处理…",
+  label = t("正在处理…"),
   variant = "Drive",
   startedAt,
   showGrid = true,

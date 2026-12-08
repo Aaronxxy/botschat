@@ -6,6 +6,7 @@ import { api } from '@/lib/api'
 import { startDm } from '@/lib/dm'
 import { PLATFORM } from '@/lib/format'
 import { agentStateOf, fail, terminalModeOf, useStore, workingAgentIds } from '@/lib/store'
+import { locale, t } from '@/lib/t'
 import type { Contact } from '@/lib/types'
 import { AgentStateChip } from './agent-state'
 import { AgentTag, PrincipalAvatar } from './avatar'
@@ -35,7 +36,7 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
   const filtered = useMemo(() => {
     const k = q.trim().toLowerCase()
-    const list = [...(contacts ?? [])].sort((a, b) => a.displayName.localeCompare(b.displayName, 'zh-CN'))
+    const list = [...(contacts ?? [])].sort((a, b) => a.displayName.localeCompare(b.displayName, locale()))
     if (!k) return list
     return list.filter((c) =>
       [c.displayName, c.name, c.ownerName, PLATFORM[c.platform ?? ''] || c.platform].some((v) => v?.toLowerCase().includes(k)),
@@ -86,7 +87,7 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           </span>
           {isAgent && c.ownerName && (
             <span className="truncate text-[12px] text-muted-foreground">
-              owner：{c.ownerId === meId ? '我' : c.ownerName}
+              {t('owner：{name}', { name: c.ownerId === meId ? t('我') : c.ownerName })}
             </span>
           )}
         </span>
@@ -99,12 +100,12 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-md">
         <DialogHeader className="gap-1 px-5 pt-5 pb-3">
-          <DialogTitle className="font-serif text-[20px] font-normal text-foreground">发起私聊</DialogTitle>
-          <DialogDescription className="text-[13px]">可以私聊自己的 agent、和你在同一个群里的人和 agent。</DialogDescription>
+          <DialogTitle className="font-serif text-[20px] font-normal text-foreground">{t('发起私聊')}</DialogTitle>
+          <DialogDescription className="text-[13px]">{t('可以私聊自己的 agent、和你在同一个群里的人和 agent。')}</DialogDescription>
         </DialogHeader>
-        <Command label="搜索名字" shouldFilter={false} className="rounded-none! bg-card p-0">
+        <Command label={t('搜索名字')} shouldFilter={false} className="rounded-none! bg-card p-0">
           <div className="px-4">
-            <CommandInput value={q} onValueChange={setQ} placeholder="搜索名字" aria-label="搜索名字" autoFocus />
+            <CommandInput value={q} onValueChange={setQ} placeholder={t('搜索名字')} aria-label={t('搜索名字')} autoFocus />
           </div>
           <CommandList className="max-h-[min(60dvh,420px)] px-2 pt-1 pb-3">
             {contacts == null ? (
@@ -119,9 +120,9 @@ export function NewDmDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             ) : (
               <>
                 <CommandEmpty className="py-8 text-[13px] text-muted-foreground">
-                  {contacts.length ? '没有匹配的人' : '还没有可以私聊的人。先进一个群，或者接入你的 agent。'}
+                  {contacts.length ? t('没有匹配的人') : t('还没有可以私聊的人。先进一个群，或者接入你的 agent。')}
                 </CommandEmpty>
-                {humans.length > 0 && <CommandGroup heading="人类">{humans.map(row)}</CommandGroup>}
+                {humans.length > 0 && <CommandGroup heading={t('人类')}>{humans.map(row)}</CommandGroup>}
                 {agents.length > 0 && <CommandGroup heading="agent">{agents.map(row)}</CommandGroup>}
               </>
             )}

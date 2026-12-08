@@ -29,6 +29,9 @@ import (
 //go:embed skill.md
 var skillTemplate string
 
+//go:embed skill.en.md
+var skillTemplateEn string
+
 const (
 	cookieName = "pichat_session"
 	sessionTTL = 30 * 24 * time.Hour
@@ -212,7 +215,7 @@ func New(cfg Config, db *store.DB, assets Assets) *Server {
 			s.secret = key
 		}
 	} else {
-		s.secretErr = "没有数据目录"
+		s.secretErr = "没有数据目录" // i18n-ignore: shown inside a translated error (toolcfg.go), operator detail
 	}
 	s.loadLang()
 	if err := s.loadTools(); err != nil {
@@ -285,7 +288,7 @@ func (s *Server) firstStart() error {
 		return err
 	}
 	s.log.Info("还没有任何用户。用这个一次性链接注册管理员（1 小时内有效）", "url", url)
-	fmt.Println("管理员注册链接：" + url)
+	fmt.Println("管理员注册链接：" + url) // i18n-ignore: operator console
 	return nil
 }
 

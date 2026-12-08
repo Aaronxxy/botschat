@@ -29,6 +29,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { groupAgents, type MachineGroup, type ProjectGroup } from '@/lib/agent-groups'
 import { api, ApiError } from '@/lib/api'
+import { getLang, t, tk, tp } from '@/lib/t'
 import { copy, fmtTime, PLATFORM, PLATFORM_LIMITS } from '@/lib/format'
 import { agentStateOf, terminalModeOf, fail, getState, loadAgents, loadGroups, loadInfo, notify, setState, useStore, workingAgentIds } from '@/lib/store'
 import type { Agent, Grant, Member } from '@/lib/types'
@@ -60,12 +61,12 @@ export function Agents() {
 
   return (
     <Page
-      title="我的 agent"
+      title={t('我的 agent')}
       back="#/"
       actions={
         <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing}>
           <RefreshCw className={cn(refreshing && 'animate-spin')} />
-          刷新
+          {t('刷新')}
         </Button>
       }
     >
@@ -74,7 +75,7 @@ export function Agents() {
       {agents == null ? (
         <Skeleton className="h-64 w-full rounded-card" />
       ) : agents.length === 0 ? (
-        <Empty className="py-10">还没有 agent。生成配对码，让你的 Claude Code、pi 或 Codex 接进来。</Empty>
+        <Empty className="py-10">{t('还没有 agent。生成配对码，让你的 Claude Code、pi 或 Codex 接进来。')}</Empty>
       ) : (
         <AgentGroups agents={agents} />
       )}
@@ -99,7 +100,7 @@ function useGroupNames() {
     try {
       const r = await api<{ names?: Record<string, string> }>('PUT', '/agent-groups', { key, name })
       setNames(r.names ?? {})
-      notify(name ? '已改名' : '已恢复默认名称')
+      notify(name ? t('已改名') : t('已恢复默认名称'))
       return true
     } catch (e) {
       fail(e)
@@ -128,19 +129,19 @@ function AgentGroups({ agents }: { agents: Agent[] }) {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => e.key === 'Escape' && setQ('')}
-            placeholder="按名字搜索 agent"
-            aria-label="按名字搜索 agent"
+            placeholder={t('按名字搜索 agent')}
+            aria-label={t('按名字搜索 agent')}
             className="h-full min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground"
           />
           {q && (
-            <button type="button" aria-label="清除搜索" onClick={() => setQ('')} className="grid size-5 place-items-center rounded-chip hover:bg-accent hover:text-foreground">
+            <button type="button" aria-label={t('清除搜索')} onClick={() => setQ('')} className="grid size-5 place-items-center rounded-chip hover:bg-accent hover:text-foreground">
               <X className="size-3.5" />
             </button>
           )}
         </label>
       )}
       {machines.length === 0 ? (
-        <Empty className="py-6">没有名字包含「{q.trim()}」的 agent</Empty>
+        <Empty className="py-6">{t('没有名字包含「{q}」的 agent', { q: q.trim() })}</Empty>
       ) : (
         machines.map((m) => (
           <MachineSection
@@ -201,13 +202,13 @@ function MachineSection({
               {m.label}
             </span>
             <span className="shrink-0 text-[12.5px] text-muted-foreground tabular-nums">
-              {m.agents.length} 个 · {m.online} 个在线
+              {tp('{n} 个', m.agents.length)} · {tp('{n} 个在线', m.online)}
             </span>
             <CollapsibleIndicator className="ml-0" />
           </CollapsibleTrigger>
         )}
         {!editing && rename && !m.unknown && (
-          <RenameButton label={`重命名电脑「${m.label}」`} onClick={() => setEditing(true)} />
+          <RenameButton label={t('重命名电脑「{name}」', { name: m.label })} onClick={() => setEditing(true)} />
         )}
       </div>
       <CollapsibleContent>
@@ -240,7 +241,7 @@ function ProjectBlock({ p, rename }: { p: ProjectGroup<Agent>; rename?: (key: st
               {p.label}
             </span>
             <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{p.agents.length}</span>
-            {rename && p.key && <RenameButton label={`重命名项目分组「${p.label}」`} onClick={() => setEditing(true)} />}
+            {rename && p.key && <RenameButton label={t('重命名项目分组「{name}」', { name: p.label })} onClick={() => setEditing(true)} />}
           </>
         )}
       </div>
@@ -256,7 +257,7 @@ function RenameButton({ label, onClick }: { label: string; onClick: () => void }
     <button
       type="button"
       aria-label={label}
-      title="重命名"
+      title={t('重命名')}
       onClick={onClick}
       className="grid size-6 shrink-0 place-items-center rounded-chip text-muted-foreground opacity-0 transition-opacity group-hover/head:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 [@media(hover:none)]:opacity-100 [&_svg]:size-3.5"
     >
@@ -301,15 +302,15 @@ function InlineRename({
         onChange={(e) => setName(e.target.value)}
         onKeyDown={onKey}
         maxLength={40}
-        placeholder={`${placeholder}（留空恢复默认）`}
-        aria-label="分组名称"
+        placeholder={t('{name}（留空恢复默认）', { name: placeholder })}
+        aria-label={t('分组名称')}
         className="h-7 max-w-72 bg-card text-[13px]"
         disabled={busy}
       />
-      <Button variant="ghost" size="icon-sm" aria-label="保存" onClick={save} disabled={busy}>
+      <Button variant="ghost" size="icon-sm" aria-label={t('保存')} onClick={save} disabled={busy}>
         <Check />
       </Button>
-      <Button variant="ghost" size="icon-sm" aria-label="取消" onClick={onCancel} disabled={busy}>
+      <Button variant="ghost" size="icon-sm" aria-label={t('取消')} onClick={onCancel} disabled={busy}>
         <X />
       </Button>
     </div>
@@ -368,18 +369,18 @@ function PairSection() {
   }
   return (
     <Section
-      title="添加 agent"
-      description="生成配对码，把下面这段话发给你的 agent（Claude Code、pi 或 Codex），它会自己完成接入。配对码 30 分钟内有效，只能用一次。"
+      title={t('添加 agent')}
+      description={t('生成配对码，把下面这段话发给你的 agent（Claude Code、pi 或 Codex），它会自己完成接入。配对码 30 分钟内有效，只能用一次。')}
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1">
-          <Field label="配对后自动加入群（可选）">
-            <GroupSelect value={gid} onChange={setGid} placeholder="不加入" extra={[{ value: NONE, label: '不加入' }]} />
+          <Field label={t('配对后自动加入群（可选）')}>
+            <GroupSelect value={gid} onChange={setGid} placeholder={t('不加入')} extra={[{ value: NONE, label: t('不加入') }]} />
           </Field>
         </div>
         <Button onClick={gen} disabled={busy}>
           <Plus />
-          {pair ? '重新生成' : '生成配对码'}
+          {pair ? t('重新生成') : t('生成配对码')}
         </Button>
       </div>
       {pair && <PairCodeView pair={pair} />}
@@ -392,17 +393,17 @@ function PairCodeView({ pair }: { pair: PairCode }) {
     <div className="flex flex-col gap-3 animate-fade-up">
       <div className="flex items-center gap-3 rounded-card bg-brand-light px-4 py-3">
         <div className="flex min-w-0 flex-1 flex-col">
-          <span className="text-[12px] text-brand">配对码</span>
+          <span className="text-[12px] text-brand">{t('配对码')}</span>
           <span className="font-mono text-[22px] tracking-[0.12em] text-foreground tabular-nums">{pair.code}</span>
         </div>
-        {pair.expiresAt && <span className="text-[12px] text-muted-foreground">{fmtTime(pair.expiresAt)} 前有效</span>}
+        {pair.expiresAt && <span className="text-[12px] text-muted-foreground">{t('{time} 前有效', { time: fmtTime(pair.expiresAt) })}</span>}
       </div>
       {pair.instruction && (
         <CodeBlock
-          filename="发给 agent 的话"
+          filename={t('发给 agent 的话')}
           lines={pair.instruction.split('\n')}
           code={pair.instruction}
-          labels={{ copy: '复制', copied: '已复制' }}
+          labels={{ copy: t('复制'), copied: t('已复制') }}
           className="max-w-none"
         />
       )}
@@ -423,12 +424,12 @@ function AgentCard({ a }: { a: Agent }) {
     if (!focused) return
     setOpen(true)
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
-    const t = setTimeout(() => card.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' }), 50)
-    return () => clearTimeout(t)
+    const id = setTimeout(() => card.current?.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' }), 50)
+    return () => clearTimeout(id)
   }, [focused])
-  const platform = PLATFORM[a.platform ?? ''] || a.platform || '未知平台'
+  const platform = PLATFORM[a.platform ?? ''] || a.platform || t('未知平台')
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = '已保存') => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -445,21 +446,21 @@ function AgentCard({ a }: { a: Agent }) {
     if (
       tier === 'full' &&
       !(await ask({
-        title: `把「${a.displayName}」设为 full 档？`,
-        description: '指挥者 @ 它时，它会拥有所在机器上当前用户的完整权限：读写全部目录、执行任意命令。请只授权你信任的人。',
-        confirmText: '设为 full',
+        title: t('把「{name}」设为 full 档？', { name: a.displayName }),
+        description: t('指挥者 @ 它时，它会拥有所在机器上当前用户的完整权限：读写全部目录、执行任意命令。请只授权你信任的人。'),
+        confirmText: t('设为 full'),
         destructive: true,
       }))
     )
       return
-    patch({ commanderTier: tier as Agent['commanderTier'] }, tier === 'full' ? '已切换到 full' : '已切换到 project')
+    patch({ commanderTier: tier as Agent['commanderTier'] }, tier === 'full' ? t('已切换到 full') : t('已切换到 project'))
   }
 
   const resetToken = async () => {
     const yes = await ask({
-      title: '重置 token？',
-      description: '旧 token 立即失效，需要用新的配对码重新接入。',
-      confirmText: '重置',
+      title: t('重置 token？'),
+      description: t('旧 token 立即失效，需要用新的配对码重新接入。'),
+      confirmText: t('重置'),
       destructive: true,
     })
     if (!yes) return
@@ -473,16 +474,16 @@ function AgentCard({ a }: { a: Agent }) {
 
   const del = async () => {
     const yes = await ask({
-      title: `删除「${a.displayName}」？`,
-      description: '会吊销它的 token，并把它移出所有群。',
-      confirmText: '删除',
+      title: t('删除「{name}」？', { name: a.displayName }),
+      description: t('会吊销它的 token，并把它移出所有群。'),
+      confirmText: t('删除'),
       destructive: true,
     })
     if (!yes) return
     try {
       await api('DELETE', `/agents/${a.id}`)
       await loadAgents()
-      notify('已删除')
+      notify(t('已删除'))
     } catch (e) {
       fail(e)
     }
@@ -491,7 +492,7 @@ function AgentCard({ a }: { a: Agent }) {
   const state = agentStateOf({ online: a.online, state: a.runtime?.state }, working)
   const terminal = terminalModeOf({ online: a.online, state: a.runtime?.state })
   const status =
-    state !== 'offline' ? '' : a.lastSeenAt ? `最后在线 ${fmtTime(a.lastSeenAt)}` : '从未上线'
+    state !== 'offline' ? '' : a.lastSeenAt ? t('最后在线 {time}', { time: fmtTime(a.lastSeenAt) }) : t('从未上线')
 
   return (
     <Collapsible
@@ -512,12 +513,12 @@ function AgentCard({ a }: { a: Agent }) {
             {a.runtime?.listener?.forward && (
               <span
                 className="rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground"
-                title="转交模式：被 @ 时把消息交给外部 bot 处理，上下文由外部 bot 自己管"
+                title={t('转交模式：被 @ 时把消息交给外部 bot 处理，上下文由外部 bot 自己管')}
               >
-                {a.runtime.listener.forward === 'orca' ? 'Orca bot' : '外部 bot'}
+                {a.runtime.listener.forward === 'orca' ? 'Orca bot' : t('外部 bot')}
               </span>
             )}
-            {a.disabled && <span className="rounded-chip bg-destructive/10 px-1.5 py-px text-[11px] text-destructive">已停用</span>}
+            {a.disabled && <span className="rounded-chip bg-destructive/10 px-1.5 py-px text-[11px] text-destructive">{t('已停用')}</span>}
           </div>
           <div className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
             <AgentStateChip state={state} terminal={terminal} terminalOffline={a.terminalOffline} className="text-[12.5px]" />
@@ -529,28 +530,28 @@ function AgentCard({ a }: { a: Agent }) {
         <CollapsibleIndicator className="ml-0" />
         </CollapsibleTrigger>
         <label className="flex shrink-0 items-center gap-2 text-[12.5px] text-muted-foreground">
-          <span className="max-sm:sr-only">启用</span>
-          <Switch checked={!a.disabled} onCheckedChange={(on) => patch({ disabled: !on }, on ? '已启用' : '已停用')} aria-label="启用" />
+          <span className="max-sm:sr-only">{t('启用')}</span>
+          <Switch checked={!a.disabled} onCheckedChange={(on) => patch({ disabled: !on }, on ? t('已启用') : t('已停用'))} aria-label={t('启用')} />
         </label>
         <DropdownMenu>
           <DropdownMenuTrigger>
-            <Button variant="ghost" size="icon-sm" aria-label="更多操作">
+            <Button variant="ghost" size="icon-sm" aria-label={t('更多操作')}>
               <Ellipsis />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-40">
             <DropdownMenuItem onSelect={() => setRenaming(true)}>
               <Pencil className="size-4" />
-              改名
+              {t('改名')}
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={resetToken}>
               <KeyRound className="size-4" />
-              重置 token
+              {t('重置 token')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem tone="destructive" onSelect={del}>
               <Trash2 className="size-4" />
-              删除
+              {t('删除')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -559,20 +560,27 @@ function AgentCard({ a }: { a: Agent }) {
       <CollapsibleContent>
       {reset && (
         <div className="flex flex-col gap-2 px-4 pb-4">
-          <p className="text-[13px] text-body">把下面这段话发给 {a.displayName}，它会用新配对码重新接入。</p>
+          <p className="text-[13px] text-body">{t('把下面这段话发给 {name}，它会用新配对码重新接入。', { name: a.displayName })}</p>
           <PairCodeView pair={reset} />
         </div>
       )}
 
       <Separator />
       <div className="flex flex-col gap-5 p-4">
-        <Row label="指挥档位" hint={`${a.commanderTier === 'full' ? '指挥者 @ 它时：完整权限，读写全部目录、执行任意命令。' : '指挥者 @ 它时：只在绑定的项目目录里工作。'}其他人 @ 它只能让它回话。`}>
+        <Row
+          label={t('指挥档位')}
+          hint={
+            a.commanderTier === 'full'
+              ? t('指挥者 @ 它时：完整权限，读写全部目录、执行任意命令。其他人 @ 它只能让它回话。')
+              : t('指挥者 @ 它时：只在绑定的项目目录里工作。其他人 @ 它只能让它回话。')
+          }
+        >
           <Segmented
             value={a.commanderTier}
             onValueChange={setTier}
             options={[
-              { value: 'project', label: '项目内', hint: 'project' },
-              { value: 'full', label: '完整权限', hint: 'full' },
+              { value: 'project', label: t('项目内'), hint: 'project' },
+              { value: 'full', label: t('完整权限'), hint: 'full' },
             ]}
           />
         </Row>
@@ -580,20 +588,20 @@ function AgentCard({ a }: { a: Agent }) {
         {PLATFORM_LIMITS[a.platform ?? ''] && (
           <p className="rounded-control bg-accent/60 px-3 py-2 text-[12.5px] leading-relaxed text-body">{PLATFORM_LIMITS[a.platform ?? '']}</p>
         )}
-        <ModelEffort a={a} onSave={(body) => patch(body, '已保存，下一次运行生效')} />
-        <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, '已保存单次运行上限')} />
-        <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, '已保存上下文上限')} />
-        <WakeRules a={a} onSave={(body) => patch(body, '已保存唤醒规则')} />
+        <ModelEffort a={a} onSave={(body) => patch(body, t('已保存，下一次运行生效'))} />
+        <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, t('已保存单次运行上限'))} />
+        <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, t('已保存上下文上限'))} />
+        <WakeRules a={a} onSave={(body) => patch(body, t('已保存唤醒规则'))} />
         <Runtime a={a} state={state} />
         <NotesEditor a={a} onSave={(ownerNotes) => patch({ ownerNotes })} />
-        <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, '已保存，下一次运行生效')} />
+        <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, t('已保存，下一次运行生效'))} />
         <Grants a={a} />
         <WakeEditor a={a} />
         <Runs a={a} />
       </div>
       </CollapsibleContent>
 
-      <RenameDialog a={a} open={renaming} onOpenChange={setRenaming} onSave={(displayName) => patch({ displayName }, '已改名')} />
+      <RenameDialog a={a} open={renaming} onOpenChange={setRenaming} onSave={(displayName) => patch({ displayName }, t('已改名'))} />
       {dialog}
     </Collapsible>
   )
@@ -633,11 +641,11 @@ function Segmented({
 }
 
 const EFFORTS = [
-  { value: 'low', label: '低（low）' },
-  { value: 'medium', label: '中（medium）' },
-  { value: 'high', label: '高（high）' },
-  { value: 'xhigh', label: '很高（xhigh）' },
-  { value: 'max', label: '最高（max）' },
+  { value: 'low', label: tk('低（low）') },
+  { value: 'medium', label: tk('中（medium）') },
+  { value: 'high', label: tk('高（high）') },
+  { value: 'xhigh', label: tk('很高（xhigh）') },
+  { value: 'max', label: tk('最高（max）') },
 ]
 const DEFAULT = '__default'
 
@@ -664,26 +672,26 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
   const opts = a.model && !models.includes(a.model) ? [a.model, ...models] : models
   return (
     <Row
-      label="模型和推理档位"
+      label={t('模型和推理档位')}
       hint={
         models.length
-          ? '模型列表来自这个 agent 所在机器上的网关和设置，按 provider 分组：标「（默认）」的一组是 Claude 的 settings.json 或 Codex 当前的 model_provider；其他组来自同目录的 settings.<名字>.json 或 config.toml 里别的 [model_providers.<名字>]，选了就用那个 provider 的地址和密钥跑。选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。'
-          : '这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。'
+          ? t('模型列表来自这个 agent 所在机器上的网关和设置，按 provider 分组：标「（默认）」的一组是 Claude 的 settings.json 或 Codex 当前的 model_provider；其他组来自同目录的 settings.<名字>.json 或 config.toml 里别的 [model_providers.<名字>]，选了就用那个 provider 的地址和密钥跑。选「默认」就用那台机器原来的设置。改完下一次运行生效。Codex 没有「最高」，会按「很高」运行。')
+          : t('这个 agent 的 listener 还没上报可用模型（需要 0.7.0 以上，更新后会自动出现）。选「默认」就用那台机器原来的设置。')
       }
     >
       <div className="flex flex-wrap items-center gap-2">
         <Select value={a.model || DEFAULT} onValueChange={(v) => onSave({ model: v === DEFAULT ? '' : v })}>
-          <SelectTrigger className="h-8 w-72 font-mono text-[12.5px]" aria-label="模型">
+          <SelectTrigger className="h-8 w-72 font-mono text-[12.5px]" aria-label={t('模型')}>
             {/* Items show the bare model name under their provider's heading; the trigger shows both. */}
-            <SelectValue>{a.model ? a.model.replace(PROVIDER_SEP, ' · ') : '默认模型'}</SelectValue>
+            <SelectValue>{a.model ? a.model.replace(PROVIDER_SEP, ' · ') : t('默认模型')}</SelectValue>
           </SelectTrigger>
           <SelectContent className="max-h-80">
             <SelectItem value={DEFAULT} className="font-sans">
-              默认模型
+              {t('默认模型')}
             </SelectItem>
             {groupByProvider(opts).map(([prov, ms]) => (
               <SelectGroup key={prov || DEFAULT}>
-                <SelectLabel className="font-sans text-[12px] text-muted-foreground">{prov || `${a.runtime?.listener?.provider || '本机默认'}（默认）`}</SelectLabel>
+                <SelectLabel className="font-sans text-[12px] text-muted-foreground">{prov || t('{provider}（默认）', { provider: a.runtime?.listener?.provider || t('本机默认') })}</SelectLabel>
                 {ms.map((m) => (
                   <SelectItem key={m} value={m} className="font-mono text-[12.5px]">
                     {prov ? m.slice(prov.length + PROVIDER_SEP.length) : m}
@@ -694,14 +702,14 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
           </SelectContent>
         </Select>
         <Select value={a.effort || DEFAULT} onValueChange={(v) => onSave({ effort: v === DEFAULT ? '' : v })}>
-          <SelectTrigger className="h-8 w-36" aria-label="推理档位">
+          <SelectTrigger className="h-8 w-36" aria-label={t('推理档位')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT}>默认档位</SelectItem>
+            <SelectItem value={DEFAULT}>{t('默认档位')}</SelectItem>
             {EFFORTS.map((e) => (
               <SelectItem key={e.value} value={e.value}>
-                {e.label}
+                {t(e.label)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -719,28 +727,28 @@ function WakeRules({ a, onSave }: { a: Agent; onSave: (body: Pick<Agent, 'wakeBa
   const opts = BATCHES.includes(batch) ? BATCHES : [...BATCHES, batch]
   return (
     <Row
-      label="唤醒规则"
-      hint="适合 CEO、主管这类不该被频繁叫醒的 agent。人的 @ 总是立刻叫醒。没叫醒的消息不会丢，下次运行时一起看到。"
+      label={t('唤醒规则')}
+      hint={t('适合 CEO、主管这类不该被频繁叫醒的 agent。人的 @ 总是立刻叫醒。没叫醒的消息不会丢，下次运行时一起看到。')}
     >
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <Select value={a.wakeFrom || 'any'} onValueChange={(v) => onSave({ wakeFrom: v === 'chain' ? 'chain' : '' })}>
-          <SelectTrigger className="h-8 w-64" aria-label="谁能叫醒它">
+          <SelectTrigger className="h-8 w-64" aria-label={t('谁能叫醒它')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="any">谁 @ 都叫醒</SelectItem>
-            <SelectItem value="chain">只有人、上级和手下能叫醒</SelectItem>
+            <SelectItem value="any">{t('谁 @ 都叫醒')}</SelectItem>
+            <SelectItem value="chain">{t('只有人、上级和手下能叫醒')}</SelectItem>
           </SelectContent>
         </Select>
-        <span className="text-muted-foreground">其他 agent 的 @ 和交付</span>
+        <span className="text-muted-foreground">{t('其他 agent 的 @ 和交付')}</span>
         <Select value={String(batch)} onValueChange={(v) => Number(v) !== batch && onSave({ wakeBatchMin: Number(v) })}>
-          <SelectTrigger className="h-8 w-40" aria-label="合并唤醒">
+          <SelectTrigger className="h-8 w-40" aria-label={t('合并唤醒')}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
             {opts.map((m) => (
               <SelectItem key={m} value={String(m)}>
-                {m === 0 ? '立刻叫醒' : `攒 ${m} 分钟叫醒一次`}
+                {m === 0 ? t('立刻叫醒') : tp('攒 {n} 分钟叫醒一次', m)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -751,14 +759,14 @@ function WakeRules({ a, onSave }: { a: Agent; onSave: (body: Pick<Agent, 'wakeBa
 }
 
 const CONTEXT_LIMITS = [100000, 200000, 400000, 800000, -1]
-const ctxLabel = (n: number) => (n < 0 ? '不限' : `${n / 10000} 万 token`)
+const ctxLabel = (n: number) => (n < 0 ? t('不限') : getLang() === 'en' ? `${n / 1000}K tokens` : `${n / 10000} 万 token`) // i18n-ignore: Chinese-only number units
 
 /** v0.8.8: when the session's context passes this, the next run starts in a fresh session. */
 function ContextLimit({ a, onSave }: { a: Agent; onSave: (n: number) => void }) {
   if (a.runtime?.listener?.forward) {
     return (
-      <Row label="上下文上限" hint="转交模式的外部 bot 自己管上下文，pichat 不会替它换会话。">
-        <span className="text-[13px] text-muted-foreground">由外部 bot 管理</span>
+      <Row label={t('上下文上限')} hint={t('转交模式的外部 bot 自己管上下文，pichat 不会替它换会话。')}>
+        <span className="text-[13px] text-muted-foreground">{t('由外部 bot 管理')}</span>
       </Row>
     )
   }
@@ -768,8 +776,8 @@ function ContextLimit({ a, onSave }: { a: Agent; onSave: (n: number) => void }) 
   const pct = cur > 0 && used > 0 ? Math.round((used / cur) * 100) : null
   return (
     <Row
-      label="上下文上限"
-      hint="一次运行结束时，如果会话的上下文超过这个大小，下一次运行就换新会话（灵魂、长期记忆、任务和最近的群消息都会带上）。会话越长越费 token，也越容易答偏。每晚整理记忆后也会换新会话。"
+      label={t('上下文上限')}
+      hint={t('一次运行结束时，如果会话的上下文超过这个大小，下一次运行就换新会话（灵魂、长期记忆、任务和最近的群消息都会带上）。会话越长越费 token，也越容易答偏。每晚整理记忆后也会换新会话。')}
     >
       <div className="flex flex-wrap items-center gap-2">
         <Select value={String(cur)} onValueChange={(v) => Number(v) !== cur && onSave(Number(v))}>
@@ -780,14 +788,14 @@ function ContextLimit({ a, onSave }: { a: Agent; onSave: (n: number) => void }) 
             {opts.map((m) => (
               <SelectItem key={m} value={String(m)}>
                 {ctxLabel(m)}
-                {m === 200000 ? '（默认）' : ''}
+                {m === 200000 ? t('（默认）') : ''}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
         {used > 0 && (
           <span className={cn('text-[12.5px]', pct !== null && pct >= 80 ? 'text-warning' : 'text-muted-foreground')}>
-            现在约 {Math.round(used / 1000)}K{pct !== null ? `（${pct}%）` : ''}
+            {pct !== null ? t('现在约 {k}K（{pct}%）', { k: Math.round(used / 1000), pct }) : t('现在约 {k}K', { k: Math.round(used / 1000) })}
           </span>
         )}
       </div>
@@ -822,17 +830,17 @@ function ContextQuality({ id }: { id: string }) {
   return (
     <div className="flex flex-col gap-1.5">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="w-fit text-[12.5px] text-brand hover:underline">
-        {open ? '收起' : '看不同上下文大小下的表现'}
+        {open ? t('收起') : t('看不同上下文大小下的表现')}
       </button>
       {open &&
         (rows === null ? null : rows.length === 0 ? (
-          <p className="text-[12px] text-muted-foreground">还没有数据：listener 更新到 1.0.0 后开始记录，过几天再来看。给它的回答点 👍 / 👎 能让数据更准。</p>
+          <p className="text-[12px] text-muted-foreground">{t('还没有数据：listener 更新到 1.0.0 后开始记录，过几天再来看。给它的回答点 👍 / 👎 能让数据更准。')}</p>
         ) : (
           <div className="overflow-x-auto">
             <table className="text-[12px] tabular-nums">
               <thead className="text-muted-foreground">
                 <tr>
-                  {['上下文', '运行', '失败', '没回复', '👍', '👎'].map((h) => (
+                  {[t('上下文'), t('运行'), t('失败'), t('没回复'), '👍', '👎'].map((h) => (
                     <th key={h} className="px-2 py-1 text-left font-normal">
                       {h}
                     </th>
@@ -842,7 +850,7 @@ function ContextQuality({ id }: { id: string }) {
               <tbody>
                 {rows.map((r) => (
                   <tr key={r.from} className="border-t border-border">
-                    <td className="px-2 py-1 whitespace-nowrap">{r.to < 0 ? `${k(r.from)} 以上` : `${k(r.from)}–${k(r.to)}`}</td>
+                    <td className="px-2 py-1 whitespace-nowrap">{r.to < 0 ? t('{k} 以上', { k: k(r.from) }) : `${k(r.from)}–${k(r.to)}`}</td>
                     <td className="px-2 py-1">{r.runs}</td>
                     <td className="px-2 py-1">{pct(r.failed, r.runs)}</td>
                     <td className="px-2 py-1">{pct(r.silent, r.runs)}</td>
@@ -852,7 +860,7 @@ function ContextQuality({ id }: { id: string }) {
                 ))}
               </tbody>
             </table>
-            <p className="mt-1 text-[11.5px] text-muted-foreground">最近 14 天。哪一档开始失败多、👎 多，就把上限设在它前面。</p>
+            <p className="mt-1 text-[11.5px] text-muted-foreground">{t('最近 14 天。哪一档开始失败多、👎 多，就把上限设在它前面。')}</p>
           </div>
         ))}
     </div>
@@ -866,7 +874,7 @@ function RunLimit({ a, onSave }: { a: Agent; onSave: (m: number) => void }) {
   const cur = a.runMaxMinutes ?? 60
   const opts = RUN_LIMITS.includes(cur) ? RUN_LIMITS : [...RUN_LIMITS, cur].sort((x, y) => x - y)
   return (
-    <Row label="单次运行上限" hint="一次被叫醒后最多跑多久，超时会被停掉。更长的命令让 agent 用 job 放到后台跑，跑完自动叫醒它。需要 listener 0.4.0 以上。">
+    <Row label={t('单次运行上限')} hint={t('一次被叫醒后最多跑多久，超时会被停掉。更长的命令让 agent 用 job 放到后台跑，跑完自动叫醒它。需要 listener 0.4.0 以上。')}>
       <Select value={String(cur)} onValueChange={(v) => Number(v) !== cur && onSave(Number(v))}>
         <SelectTrigger className="h-8 w-40">
           <SelectValue />
@@ -874,8 +882,8 @@ function RunLimit({ a, onSave }: { a: Agent; onSave: (m: number) => void }) {
         <SelectContent>
           {opts.map((m) => (
             <SelectItem key={m} value={String(m)}>
-              {m < 60 ? `${m} 分钟` : `${m / 60} 小时`}
-              {m === 60 ? '（默认）' : ''}
+              {m < 60 ? tp('{n} 分钟', m) : tp('{n} 小时', m / 60)}
+              {m === 60 ? t('（默认）') : ''}
             </SelectItem>
           ))}
         </SelectContent>
@@ -918,12 +926,12 @@ function RenameDialog({
       <DialogContent className="sm:max-w-sm">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
-            <DialogTitle>给 agent 改名</DialogTitle>
+            <DialogTitle>{t('给 agent 改名')}</DialogTitle>
           </DialogHeader>
-          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={64} aria-label="名字" />
+          <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} maxLength={64} aria-label={t('名字')} />
           <DialogFooter>
             <Button type="submit" disabled={!name.trim() || name.trim() === a.displayName}>
-              保存
+              {t('保存')}
             </Button>
           </DialogFooter>
         </form>
@@ -938,14 +946,14 @@ function NotesEditor({ a, onSave }: { a: Agent; onSave: (v: string) => Promise<b
   useEffect(() => setNotes(a.ownerNotes || ''), [a.ownerNotes])
   const dirty = notes !== (a.ownerNotes || '')
   return (
-    <Row label="长期说明" hint="写给 agent 的固定要求，每次唤醒都会带上。">
+    <Row label={t('长期说明')} hint={t('写给 agent 的固定要求，每次唤醒都会带上。')}>
       <div className="relative">
         <Textarea
           rows={3}
           maxLength={2000}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="例如：回复保持简短；改代码前先说明计划"
+          placeholder={t('例如：回复保持简短；改代码前先说明计划')}
           className="bg-background pb-6"
         />
         <span className="pointer-events-none absolute right-2.5 bottom-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -963,10 +971,10 @@ function NotesEditor({ a, onSave }: { a: Agent; onSave: (v: string) => Promise<b
               setBusy(false)
             }}
           >
-            保存说明
+            {t('保存说明')}
           </Button>
           <Button size="sm" variant="ghost" onClick={() => setNotes(a.ownerNotes || '')}>
-            还原
+            {t('还原')}
           </Button>
         </div>
       )}
@@ -1009,9 +1017,9 @@ function Grants({ a }: { a: Agent }) {
 
   const own = (a.grants ?? []).filter((g) => !g.fromOrg)
   const fromOrg = (a.grants ?? []).length - own.length
-  const userName = (g: Grant) => (g.userId === ALL ? '所有人类' : g.userName || findHuman(g.userId) || g.userId)
+  const userName = (g: Grant) => (g.userId === ALL ? t('所有人类') : g.userName || findHuman(g.userId) || g.userId)
   const groupName = (g: Grant) =>
-    g.groupId === ALL ? '所有群' : g.groupName || groups.find((x) => x.id === g.groupId)?.name || g.groupId
+    g.groupId === ALL ? t('所有群') : g.groupName || groups.find((x) => x.id === g.groupId)?.name || g.groupId
 
   const change = async (method: 'PUT' | 'DELETE', body: { userId: string; groupId: string }) => {
     setBusy(true)
@@ -1020,8 +1028,8 @@ function Grants({ a }: { a: Agent }) {
       replaceAgent(a.id, { grants: grants ?? [] })
       if (method === 'PUT') {
         setUid('')
-        notify('已授权')
-      } else notify('已撤销')
+        notify(t('已授权'))
+      } else notify(t('已撤销'))
     } catch (e) {
       fail(e)
     } finally {
@@ -1030,7 +1038,7 @@ function Grants({ a }: { a: Agent }) {
   }
 
   return (
-    <Row label="指挥者授权" hint="你本人永远是指挥者。被授权的人或 agent 在对应的群里 @ 它时，它会按上面的档位执行任务。授权 agent 后，agent 之间的接力仍受 6 跳上限和每小时唤醒次数限制；被授权的 agent 被非指挥者叫醒时写的消息不算指令。">
+    <Row label={t('指挥者授权')} hint={t('你本人永远是指挥者。被授权的人或 agent 在对应的群里 @ 它时，它会按上面的档位执行任务。授权 agent 后，agent 之间的接力仍受 6 跳上限和每小时唤醒次数限制；被授权的 agent 被非指挥者叫醒时写的消息不算指令。')}>
       {own.length ? (
         <ul className="flex flex-col divide-y divide-border rounded-control border border-border">
           {own.map((g) => (
@@ -1038,7 +1046,7 @@ function Grants({ a }: { a: Agent }) {
               <span className="min-w-0 flex-1 truncate">
                 <span className="font-medium text-foreground">{userName(g)}</span>
                 {g.userKind === 'agent' && <AgentTag className="ml-1 align-middle" />}
-                <span className="mx-1.5 text-muted-foreground">在</span>
+                <span className="mx-1.5 text-muted-foreground">{t('在')}</span>
                 <span className="text-body">{groupName(g)}</span>
               </span>
               <Button
@@ -1049,31 +1057,31 @@ function Grants({ a }: { a: Agent }) {
                 onClick={() => change('DELETE', { userId: g.userId, groupId: g.groupId })}
               >
                 <X />
-                撤销
+                {t('撤销')}
               </Button>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="text-[12.5px] text-muted-foreground">暂无授权</p>
+        <p className="text-[12.5px] text-muted-foreground">{t('暂无授权')}</p>
       )}
       {fromOrg > 0 && (
         <p className="text-[12px] text-muted-foreground">
-          另有 {fromOrg} 条由组织架构自动产生（上级在工作区里指挥下属），在
+          {tp('另有 {n} 条由组织架构自动产生（上级在工作区里指挥下属），在', fromOrg)}
           <a href="#/org" className="mx-0.5 text-brand hover:underline">
-            组织架构
+            {t('组织架构')}
           </a>
-          里改上下级就会跟着变。
+          {t('里改上下级就会跟着变。')}
         </p>
       )}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <GroupSelect value={gid} onChange={setGid} placeholder="选择群" extra={[{ value: ALL, label: '所有群' }]} className="sm:flex-1" />
+        <GroupSelect value={gid} onChange={setGid} placeholder={t('选择群')} extra={[{ value: ALL, label: t('所有群') }]} className="sm:flex-1" />
         <Select value={uid} onValueChange={setUid} disabled={!gid}>
           <SelectTrigger className="w-full bg-background sm:flex-1">
-            <SelectValue placeholder="选择人或 agent" />
+            <SelectValue placeholder={t('选择人或 agent')} />
           </SelectTrigger>
           <SelectContent position="popper">
-            {gid && gid !== ALL && <SelectItem value={ALL}>该群所有人类</SelectItem>}
+            {gid && gid !== ALL && <SelectItem value={ALL}>{t('该群所有人类')}</SelectItem>}
             {people.map((m) => (
               <SelectItem key={m.id} value={m.id}>
                 {m.displayName || m.nick}
@@ -1083,7 +1091,7 @@ function Grants({ a }: { a: Agent }) {
           </SelectContent>
         </Select>
         <Button disabled={!gid || !uid || busy} onClick={() => change('PUT', { userId: uid, groupId: gid })}>
-          授权
+          {t('授权')}
         </Button>
       </div>
     </Row>
@@ -1091,9 +1099,9 @@ function Grants({ a }: { a: Agent }) {
 }
 
 const WAKE_HINT: Record<Agent['wake']['kind'], string> = {
-  listener: '本机常驻的 pichat-listen 被 @ 时自动唤醒 agent。',
-  webhook: '被 @ 时向这个地址发 POST（带签名），内容包括触发的消息、群和回复用的地址，外部 bot 收到后用 agent token 调回复地址即可。',
-  none: '不主动唤醒，agent 自己定期查看。',
+  listener: tk('本机常驻的 pichat-listen 被 @ 时自动唤醒 agent。'),
+  webhook: tk('被 @ 时向这个地址发 POST（带签名），内容包括触发的消息、群和回复用的地址，外部 bot 收到后用 agent token 调回复地址即可。'),
+  none: tk('不主动唤醒，agent 自己定期查看。'),
 }
 
 function WakeEditor({ a }: { a: Agent }) {
@@ -1108,13 +1116,13 @@ function WakeEditor({ a }: { a: Agent }) {
   const dirty = kind !== (a.wake?.kind || 'listener') || (kind === 'webhook' && url !== (a.wake?.url || ''))
 
   const save = async () => {
-    if (kind === 'webhook' && !/^https?:\/\//.test(url)) return notify('webhook 地址必须是 http(s)')
+    if (kind === 'webhook' && !/^https?:\/\//.test(url)) return notify(t('webhook 地址必须是 http(s)'))
     setBusy(true)
     try {
       const r = await api<{ secret?: string }>('PUT', `/agents/${a.id}/wake`, kind === 'webhook' ? { kind, url } : { kind })
       setSecret(r.secret || '')
       await loadAgents()
-      notify('唤醒方式已保存')
+      notify(t('唤醒方式已保存'))
     } catch (e) {
       fail(e)
     } finally {
@@ -1123,15 +1131,15 @@ function WakeEditor({ a }: { a: Agent }) {
   }
 
   return (
-    <Row label="唤醒方式" hint={WAKE_HINT[kind]}>
+    <Row label={t('唤醒方式')} hint={t(WAKE_HINT[kind])}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Segmented
           value={kind}
           onValueChange={(v) => setKind(v as Agent['wake']['kind'])}
           options={[
-            { value: 'listener', label: '本机常驻', hint: 'listener' },
+            { value: 'listener', label: t('本机常驻'), hint: 'listener' },
             { value: 'webhook', label: 'Webhook' },
-            { value: 'none', label: '不唤醒' },
+            { value: 'none', label: t('不唤醒') },
           ]}
         />
         {kind === 'webhook' && (
@@ -1140,12 +1148,12 @@ function WakeEditor({ a }: { a: Agent }) {
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             className="h-7 bg-background font-mono text-[12.5px] sm:flex-1"
-            aria-label="webhook 地址"
+            aria-label={t('webhook 地址')}
           />
         )}
         {(dirty || kind === 'webhook') && (
           <Button size="sm" variant={dirty ? 'default' : 'outline'} disabled={busy} onClick={save}>
-            {kind === 'webhook' && !dirty ? '重新生成密钥' : '保存'}
+            {kind === 'webhook' && !dirty ? t('重新生成密钥') : t('保存')}
           </Button>
         )}
         {kind === 'webhook' && !dirty && a.wake?.kind === 'webhook' && (
@@ -1156,20 +1164,20 @@ function WakeEditor({ a }: { a: Agent }) {
             onClick={async () => {
               try {
                 const r = await api<{ ok: boolean; error?: string }>('POST', `/agents/${a.id}/wake/test`)
-                notify(r.ok ? '测试唤醒已送达' : `测试失败：${r.error}`, 6000)
+                notify(r.ok ? t('测试唤醒已送达') : t('测试失败：{error}', { error: r.error ?? '' }), 6000)
               } catch (e) {
                 fail(e)
               }
             }}
           >
-            发测试
+            {t('发测试')}
           </Button>
         )}
       </div>
       {(a.wake?.failStreak > 0 || a.wake?.lastError) && (
         <p className="text-[12px] text-destructive">
-          {a.wake.failStreak > 0 && `连续失败 ${a.wake.failStreak} 次`}
-          {a.wake.failStreak > 0 && a.wake.lastError && '：'}
+          {a.wake.failStreak > 0 && tp('连续失败 {n} 次', a.wake.failStreak)}
+          {a.wake.failStreak > 0 && a.wake.lastError && t('：')}
           {a.wake.lastError}
         </p>
       )}
@@ -1177,7 +1185,7 @@ function WakeEditor({ a }: { a: Agent }) {
         <Alert variant="warning" className="p-3" onOpenChange={(o) => !o && setSecret('')}>
           <AlertIcon />
           <AlertContent className="flex min-w-0 flex-1 flex-col gap-2">
-            <AlertDescription className="text-[12.5px]">webhook 密钥只显示这一次，请现在复制保存。</AlertDescription>
+            <AlertDescription className="text-[12.5px]">{t('webhook 密钥只显示这一次，请现在复制保存。')}</AlertDescription>
             <CopyField value={secret} />
           </AlertContent>
         </Alert>
@@ -1193,7 +1201,7 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
   const rt = a.runtime
   const main = rt?.session || ''
   const localName = rt?.name || ''
-  const attachCmd = `node ~/.pichat/pichat-listen.mjs attach --name ${localName || '<本地名>'}`
+  const attachCmd = `node ~/.pichat/pichat-listen.mjs attach --name ${localName || t('<本地名>')}`
   const sessions = a.sessions ?? []
   const notice = rt?.notice || ''
 
@@ -1209,18 +1217,19 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
 
   const reset = async () => {
     const yes = await ask({
-      title: `重置「${a.displayName}」的会话？`,
-      description:
+      title: t('重置「{name}」的会话？', { name: a.displayName }),
+      description: t(
         '下次被唤醒时，listener 会开一个全新的主会话，agent 会丢失之前的全部上下文（对话记忆、读过的文件、做到一半的计划）。旧会话的记录还在本机，但不再被使用。',
-      confirmText: '重置会话',
+      ),
+      confirmText: t('重置会话'),
       destructive: true,
     })
     if (!yes) return
     setBusy(true)
     try {
       const r = await api<{ delivered?: boolean }>('POST', `/agents/${a.id}/reset-session`, {})
-      if (r.delivered === false) notify('listener 不在线，没有重置。等它上线后再点一次', 6000)
-      else notify('已通知 listener，下次运行会用新会话')
+      if (r.delivered === false) notify(t('listener 不在线，没有重置。等它上线后再点一次'), 6000)
+      else notify(t('已通知 listener，下次运行会用新会话'))
       loadAgents().catch(() => {})
     } catch (e) {
       fail(e)
@@ -1238,8 +1247,8 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
 
   return (
     <Row
-      label="运行状态"
-      hint="listener 对这个 agent 只用一个主会话：所有群、私聊和档位共用同一段上下文。在终端里 attach 时，后台唤醒会排队，退出后再处理。"
+      label={t('运行状态')}
+      hint={t('listener 对这个 agent 只用一个主会话：所有群、私聊和档位共用同一段上下文。在终端里 attach 时，后台唤醒会排队，退出后再处理。')}
     >
       {notice && (
         <Alert key={`${notice}-${rt?.noticeAt ?? ''}`} variant="warning" className="p-3">
@@ -1248,52 +1257,52 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
             <AlertDescription className="text-[12.5px] break-words">{notice}</AlertDescription>
             {rt?.noticeAt ? <span className="text-[11.5px] text-muted-foreground tabular-nums">{fmtTime(rt.noticeAt)}</span> : null}
           </AlertContent>
-          <AlertClose aria-label="知道了，清除提示" title="知道了" onClick={dismissNotice} />
+          <AlertClose aria-label={t('知道了，清除提示')} title={t('知道了')} onClick={dismissNotice} />
         </Alert>
       )}
       <div className="flex flex-col divide-y divide-border rounded-control border border-border px-3">
-        {kv('状态', <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} terminalOffline={a.terminalOffline} className="text-[13px]" />)}
-        {kv('主机', rt?.host || <span className="text-muted-foreground">未知</span>)}
-        {kv('本地名', localName ? <span className="font-mono text-[12.5px]">{localName}</span> : <span className="text-muted-foreground">未知</span>)}
+        {kv(t('状态'), <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} terminalOffline={a.terminalOffline} className="text-[13px]" />)}
+        {kv(t('主机'), rt?.host || <span className="text-muted-foreground">{t('未知')}</span>)}
+        {kv(t('本地名'), localName ? <span className="font-mono text-[12.5px]">{localName}</span> : <span className="text-muted-foreground">{t('未知')}</span>)}
         {kv(
-          '主会话',
+          t('主会话'),
           main ? (
             <button
               type="button"
-              onClick={() => copy(main, '已复制会话 ID')}
-              title="复制完整会话 ID"
+              onClick={() => copy(main, t('已复制会话 ID'))}
+              title={t('复制完整会话 ID')}
               className="-mx-1 inline-flex max-w-full items-center gap-1.5 rounded-chip px-1 font-mono text-[12.5px] transition-colors hover:bg-accent"
             >
               <span className="truncate">{main}</span>
               <Copy className="size-3 shrink-0 text-muted-foreground" />
             </button>
           ) : (
-            <span className="text-muted-foreground">还没有（第一次运行时创建）</span>
+            <span className="text-muted-foreground">{t('还没有（第一次运行时创建）')}</span>
           ),
         )}
         {rt?.listener ? kv('listener', <ListenerVersion l={rt.listener} name={localName} />) : null}
         <WorkDirs dirs={rt?.dirs} />
-        {rt?.at ? kv('更新于', fmtTime(rt.at)) : null}
+        {rt?.at ? kv(t('更新于'), fmtTime(rt.at)) : null}
       </div>
       <div className="flex flex-col gap-1.5">
-        <span className="text-[12.5px] text-muted-foreground">在那台机器的终端里接管主会话：</span>
+        <span className="text-[12.5px] text-muted-foreground">{t('在那台机器的终端里接管主会话：')}</span>
         <CopyField value={attachCmd} />
       </div>
       {sessions.length > 0 && (
         <div className="flex flex-col gap-1">
-          <span className="text-[12.5px] text-muted-foreground">会话历史（最近 5 个）</span>
+          <span className="text-[12.5px] text-muted-foreground">{t('会话历史（最近 5 个）')}</span>
           <ul className="flex flex-col divide-y divide-border rounded-control border border-border">
             {sessions.map((x) => (
               <li key={x.session + x.startedAt} className="flex items-center gap-2 px-3 py-1.5 text-[12.5px]">
                 <button
                   type="button"
-                  onClick={() => copy(x.session, '已复制会话 ID')}
+                  onClick={() => copy(x.session, t('已复制会话 ID'))}
                   title={x.session}
                   className="font-mono text-body tabular-nums transition-colors hover:text-foreground"
                 >
                   {x.session.slice(0, 8)}
                 </button>
-                {x.session === main && <span className="rounded-chip bg-tag px-1 text-[10.5px] leading-4 text-brand">当前</span>}
+                {x.session === main && <span className="rounded-chip bg-tag px-1 text-[10.5px] leading-4 text-brand">{t('当前')}</span>}
                 <span className="min-w-0 flex-1 truncate text-muted-foreground">{x.host}</span>
                 <span className="shrink-0 text-muted-foreground tabular-nums">{fmtTime(x.startedAt)}</span>
               </li>
@@ -1304,7 +1313,7 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
       <div>
         <Button variant="outline" size="sm" disabled={busy} onClick={reset}>
           <RotateCcw />
-          重置会话
+          {t('重置会话')}
         </Button>
       </div>
       {dialog}
@@ -1316,8 +1325,8 @@ function DirValue({ dir }: { dir: string }) {
   return (
     <button
       type="button"
-      onClick={() => copy(dir, '已复制目录')}
-      title={`复制 ${dir}`}
+      onClick={() => copy(dir, t('已复制目录'))}
+      title={t('复制 {dir}', { dir })}
       className="-mx-1 inline-flex max-w-full items-center gap-1.5 rounded-chip px-1 font-mono text-[12.5px] transition-colors hover:bg-accent"
     >
       <span className="truncate">{dir}</span>
@@ -1335,18 +1344,18 @@ function WorkDirs({ dirs }: { dirs?: NonNullable<Agent['runtime']>['dirs'] }) {
       <span className="min-w-0 flex-1 text-body">{value}</span>
     </div>
   )
-  if (!dirs) return row('工作目录', <span className="text-muted-foreground">未知（listener 版本较旧）</span>)
+  if (!dirs) return row(t('工作目录'), <span className="text-muted-foreground">{t('未知（listener 版本较旧）')}</span>)
   const main = dirs.main || ''
   const def = dirs.default || ''
   const binds = Object.entries(dirs.binds ?? {}).filter(([, d]) => typeof d === 'string' && d)
   const groupName = (gid: string) => groups.find((g) => g.id === gid)?.name || gid
   return (
     <>
-      {row('工作目录', main ? <DirValue dir={main} /> : <span className="text-muted-foreground">未知</span>)}
-      {def && def !== main ? row('默认目录', <DirValue dir={def} />) : null}
+      {row(t('工作目录'), main ? <DirValue dir={main} /> : <span className="text-muted-foreground">{t('未知')}</span>)}
+      {def && def !== main ? row(t('默认目录'), <DirValue dir={def} />) : null}
       {binds.length > 0 &&
         row(
-          '群绑定目录',
+          t('群绑定目录'),
           <ul className="flex min-w-0 flex-col gap-1">
             {binds.map(([gid, d]) => (
               <li key={gid} className="flex min-w-0 items-center gap-2">
@@ -1365,31 +1374,33 @@ function WorkDirs({ dirs }: { dirs?: NonNullable<Agent['runtime']>['dirs'] }) {
 }
 
 function ListenerVersion({ l, name }: { l: NonNullable<NonNullable<Agent['runtime']>['listener']>; name: string }) {
-  const title = `脚本 sha256 ${l.sha256}，来自服务端 ${l.version}`
-  if (l.latest) return <span title={title}>最新</span>
+  const title = t('脚本 sha256 {sha}，来自服务端 {version}', { sha: l.sha256, version: l.version })
+  if (l.latest) return <span title={title}>{t('最新')}</span>
   if (l.autoUpdate && l.skip)
     return (
       <span className="whitespace-normal break-all text-warning" title={title}>
-        旧版本（不会自动更新：{l.skip === 'git' ? '脚本在开发目录（git 仓库）里' : '脚本文件或目录不可写'}）
+        {l.skip === 'git' ? t('旧版本（不会自动更新：脚本在开发目录（git 仓库）里）') : t('旧版本（不会自动更新：脚本文件或目录不可写）')}
       </span>
     )
   if (l.autoUpdate)
     return (
       <span className="text-warning" title={title}>
-        旧版本（等待空闲后自动更新）
+        {t('旧版本（等待空闲后自动更新）')}
       </span>
     )
   return (
     <span className="whitespace-normal break-all text-warning" title={title}>
-      旧版本（自动更新已关闭：
-      <span className="font-mono text-[12px]">node ~/.pichat/pichat-listen.mjs config --name {name || '<本地名>'} --auto-update on</span>）
+      {t('旧版本（自动更新已关闭：')}
+      <span className="font-mono text-[12px]">node ~/.pichat/pichat-listen.mjs config --name {name || t('<本地名>')} --auto-update on</span>
+      {t('）')}
     </span>
   )
 }
 
 const tok = (n?: number) => {
   const v = n ?? 0
-  return v >= 1e8 ? `${(v / 1e8).toFixed(1)} 亿` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : String(Math.round(v))
+  if (getLang() === 'en') return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(v)
+  return v >= 1e8 ? `${(v / 1e8).toFixed(1)} 亿` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : String(Math.round(v)) // i18n-ignore: Chinese-only number units
 }
 
 function Runs({ a }: { a: Agent }) {
@@ -1397,22 +1408,22 @@ function Runs({ a }: { a: Agent }) {
   const runs = a.recentRuns ?? []
   const rows: TaskRow[] = runs.map((r, i) => ({
     key: `${r.createdAt}-${i}`,
-    label: groups.find((g) => g.id === r.groupId)?.name || r.groupId || '（无群）',
+    label: groups.find((g) => g.id === r.groupId)?.name || r.groupId || t('（无群）'),
     amount: fmtTime(r.createdAt),
     status: r.ok ? 'done' : 'failed',
     details: [
       // v0.8.14: which provider and model the run went to, and how many tokens it used.
-      ...(r.model || r.provider ? [{ label: `${r.provider ? `${r.provider} · ` : ''}${r.model || '默认模型'}`, meta: '模型' }] : []),
-      ...(r.promptMode ? [{ label: `${r.promptMode === 'lean' ? '精简（只发有变化的部分）' : '全量'}，${r.promptChars ?? 0} 字`, meta: '提示词' }] : []),
+      ...(r.model || r.provider ? [{ label: `${r.provider ? `${r.provider} · ` : ''}${r.model || t('默认模型')}`, meta: t('模型') }] : []),
+      ...(r.promptMode ? [{ label: r.promptMode === 'lean' ? tp('精简（只发有变化的部分），{n} 字', r.promptChars ?? 0) : tp('全量，{n} 字', r.promptChars ?? 0), meta: t('提示词') }] : []),
       ...(r.inputTokens || r.outputTokens || r.cacheTokens
         ? [
             {
-              label: `输入 ${tok(r.inputTokens)} · 输出 ${tok(r.outputTokens)} · 缓存 ${tok(r.cacheTokens)}`,
+              label: t('输入 {input} · 输出 {output} · 缓存 {cache}', { input: tok(r.inputTokens), output: tok(r.outputTokens), cache: tok(r.cacheTokens) }),
               meta: r.costUsd ? `$${r.costUsd.toFixed(r.costUsd < 1 ? 3 : 2)}` : 'token',
             },
           ]
         : []),
-      ...(r.detail || (r.ok ? '完成' : '失败'))
+      ...(r.detail || (r.ok ? t('完成') : t('失败')))
         .split('\n')
         .filter(Boolean)
         .slice(0, 8)
@@ -1420,11 +1431,11 @@ function Runs({ a }: { a: Agent }) {
     ],
   }))
   return (
-    <Row label={`最近运行${runs.length ? `（${runs.length}）` : ''}`} hint="点开一条可以看它用的 provider、模型和 token。">
+    <Row label={runs.length ? t('最近运行（{n}）', { n: runs.length }) : t('最近运行')} hint={t('点开一条可以看它用的 provider、模型和 token。')}>
       {rows.length ? (
-        <TaskRows variant="List" rows={rows} labels={{ completed: '完成', failed: '失败' }} className="max-w-none" />
+        <TaskRows variant="List" rows={rows} labels={{ completed: t('完成'), failed: t('失败') }} className="max-w-none" />
       ) : (
-        <p className="text-[12.5px] text-muted-foreground">暂无记录</p>
+        <p className="text-[12.5px] text-muted-foreground">{t('暂无记录')}</p>
       )}
     </Row>
   )

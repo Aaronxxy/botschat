@@ -9,11 +9,11 @@ package server
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -238,15 +238,15 @@ func (s *Server) orgBlockNotice(gid, author, target, why string) {
 	s.agentNotice[key] = time.Now()
 	s.hopMu.Unlock()
 	an, tn := s.principalName(s.db.R, gid, author), s.principalName(s.db.R, gid, target)
-	via := "它的上级"
+	via := s.t("它的上级")
 	if b := s.bossOf(author); b != "" {
 		via = s.principalName(s.db.R, gid, b)
 	}
 	var text string
 	if why == "same" {
-		text = fmt.Sprintf("按组织架构，%s 的 @ 没有叫醒 %s：agent 只能叫醒自己的上级、直接下属和同一个上级下面的同事。这件事请交给 %s 协调；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
+		text = s.t("按组织架构，%s 的 @ 没有叫醒 %s：agent 只能叫醒自己的上级、直接下属和同一个上级下面的同事。这件事请交给 %s 协调；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
 	} else {
-		text = fmt.Sprintf("按组织架构，%s 的 @ 没有叫醒 %s：两人不在同一个组织，跨组织只有负责人之间能互相叫醒。请交给 %s 处理；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
+		text = s.t("按组织架构，%s 的 @ 没有叫醒 %s：两人不在同一个组织，跨组织只有负责人之间能互相叫醒。请交给 %s 处理；%s 下次运行时仍会看到这条消息。", an, tn, via, tn)
 	}
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error { return s.systemMessage(tx, after, gid, text) }); err != nil {
 		s.log.Error("org notice", "err", err)
@@ -332,11 +332,11 @@ func (s *Server) pingPongStop(gid, a, b string, limit int) {
 		}
 	}
 	an, bn := s.principalName(s.db.R, gid, a), s.principalName(s.db.R, gid, b)
-	text := fmt.Sprintf("%s 和 %s 已经来回 %d 次了，自动停下，不再互相叫醒。", an, bn, limit)
+	text := s.t("%s 和 %s 已经来回 %d 次了，自动停下，不再互相叫醒。", an, bn, limit)
 	if boss != "" {
-		text += fmt.Sprintf("@%s 请看一下：是方案有问题、要求不清楚，还是可以先这样收尾。", s.principalName(s.db.R, gid, boss))
+		text += s.t("@%s 请看一下：是方案有问题、要求不清楚，还是可以先这样收尾。", s.principalName(s.db.R, gid, boss))
 	} else {
-		text += "需要人来决定下一步；人 @ 它们之后会重新计数。"
+		text += s.t("需要人来决定下一步；人 @ 它们之后会重新计数。")
 	}
 	var seq int64
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
@@ -370,18 +370,21 @@ type scheduleChange struct {
 	Prompt string `json:"prompt"`
 }
 
-func (c settingChange) fields() []string {
+func (c settingChange) fields() []string { return c.fieldsIn("zh") }
+
+// fieldsIn names the changed settings in lang (for the decision message).
+func (c settingChange) fieldsIn(lang string) []string {
 	var f []string
 	for _, x := range []struct {
 		v    *string
 		name string
-	}{{c.Soul, "灵魂"}, {c.OwnerNotes, "长期说明"}, {c.Title, "职位"}, {c.Duty, "职责"}} {
+	}{{c.Soul, i18n.K("灵魂")}, {c.OwnerNotes, i18n.K("长期说明")}, {c.Title, i18n.K("职位")}, {c.Duty, i18n.K("职责")}} {
 		if x.v != nil {
-			f = append(f, x.name)
+			f = append(f, i18n.T(lang, x.name))
 		}
 	}
 	for _, sc := range c.Schedules {
-		f = append(f, "定时任务「"+sc.Name+"」")
+		f = append(f, i18n.T(lang, "定时任务「%s」", sc.Name))
 	}
 	return f
 }
@@ -411,10 +414,10 @@ func (s *Server) checkChanges(a *actor, cs []settingChange) (string, error) {
 			v    *string
 			max  int
 			name string
-		}{{c.Soul, maxSoulChars, "灵魂"}, {c.OwnerNotes, 2000, "长期说明"}, {c.Title, maxOrgTitle, "职位"}, {c.Duty, maxOrgDuty, "职责"}}
+		}{{c.Soul, maxSoulChars, i18n.K("灵魂")}, {c.OwnerNotes, 2000, i18n.K("长期说明")}, {c.Title, maxOrgTitle, i18n.K("职位")}, {c.Duty, maxOrgDuty, i18n.K("职责")}}
 		for _, l := range lim {
 			if l.v != nil && utf8.RuneCountInString(strings.TrimSpace(*l.v)) > l.max {
-				return "", badRequest("%s 的%s最多 %d 字", s.principalName(s.db.R, "", c.AgentID), l.name, l.max)
+				return "", badRequest("%s 的%s最多 %d 字", s.principalName(s.db.R, "", c.AgentID), s.ta(a, l.name), l.max)
 			}
 		}
 		for _, sc := range c.Schedules {
@@ -461,6 +464,7 @@ func (s *Server) applyChanges(cs []settingChange) error {
 // checkup: today's numbers for one agent, and the warnings they suggest.
 func (s *Server) checkup(id string, dayStart int64) obj {
 	var runs, silent int
+	// i18n-ignore: matches the listener's run detail
 	s.db.R.QueryRow(`SELECT COUNT(*),COALESCE(SUM(detail LIKE '%无回复%'),0) FROM runs WHERE agent_id=? AND created_at>=?`, id, dayStart).Scan(&runs, &silent)
 	var delegated, done, open, rejected, blocked int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks WHERE created_by=? AND assignee_id IS NOT NULL AND assignee_id<>? AND created_at>=?`, id, id, dayStart).Scan(&delegated)
@@ -470,20 +474,21 @@ func (s *Server) checkup(id string, dayStart int64) obj {
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM agent_events WHERE agent_id=? AND kind='org_blocked' AND at>=?`, id, dayStart).Scan(&blocked)
 	reports := len(s.helpersOf(id))
 	warn := []string{}
+	lang := s.langOf(id) // shown to the agent's owner
 	if reports > 0 && runs >= 8 && delegated == 0 {
-		warn = append(warn, "有下属但今天一个活没派，自己跑了很多次：可能在自己干活")
+		warn = append(warn, i18n.T(lang, "有下属但今天一个活没派，自己跑了很多次：可能在自己干活"))
 	}
 	if reports == 0 && runs >= 5 && done == 0 && open == 0 {
-		warn = append(warn, "今天跑了不少次，但手上没有任务：可能在做职责外的事")
+		warn = append(warn, i18n.T(lang, "今天跑了不少次，但手上没有任务：可能在做职责外的事"))
 	}
 	if runs >= 6 && silent*2 > runs {
-		warn = append(warn, "一半以上的运行最后没回复：被叫醒得太多，可以设合并唤醒")
+		warn = append(warn, i18n.T(lang, "一半以上的运行最后没回复：被叫醒得太多，可以设合并唤醒"))
 	}
 	if blocked >= 3 {
-		warn = append(warn, "多次越级或跨线 @ 被拦：还没按汇报关系做事")
+		warn = append(warn, i18n.T(lang, "多次越级或跨线 @ 被拦：还没按汇报关系做事"))
 	}
 	if rejected >= 3 {
-		warn = append(warn, "今天被打回好几轮：交付前的自查可能没做")
+		warn = append(warn, i18n.T(lang, "今天被打回好几轮：交付前的自查可能没做"))
 	}
 	return obj{"runs": runs, "silentRuns": silent, "delegated": delegated, "doneToday": done, "openTasks": open,
 		"rejectedRounds": rejected, "orgBlocked": blocked, "warnings": warn}

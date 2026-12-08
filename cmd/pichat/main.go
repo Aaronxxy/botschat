@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -26,6 +27,7 @@ func env(k, def string) string {
 }
 
 func usage() {
+	// i18n-ignore: operator console
 	fmt.Fprint(os.Stderr, `用法：
   pichat serve [--listen 0.0.0.0:8080] [--data ./data] [--public-url http://localhost:8080]
   pichat admin-link [--data ./data] [--public-url ...]   打印一次性管理员注册链接（1 小时）
@@ -89,7 +91,7 @@ func main() {
 	switch cmd {
 	case "serve":
 		if upd != "on" && upd != "off" {
-			check(fmt.Errorf("--update / PICHAT_UPDATE 只能是 on 或 off"))
+			check(errors.New("--update / PICHAT_UPDATE 只能是 on 或 off")) // i18n-ignore: operator console
 		}
 		self := update.Detect(version.Version)
 		// May exec an installed newer release (never returns then).
@@ -115,7 +117,7 @@ func main() {
 			usage()
 		}
 		check(store.Backup(cfg.Data, pos[0]))
-		fmt.Println("备份完成：" + pos[0])
+		fmt.Println("备份完成：" + pos[0]) // i18n-ignore: operator console
 	default:
 		usage()
 	}
@@ -123,7 +125,7 @@ func main() {
 
 func check(err error) {
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "错误：", err)
+		fmt.Fprintln(os.Stderr, "错误：", err) // i18n-ignore: operator console
 		os.Exit(1)
 	}
 }

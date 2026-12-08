@@ -167,7 +167,7 @@ func (s *Server) routes() {
 	})
 	s.mux.HandleFunc("GET /skill.md", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-		w.Write([]byte(strings.ReplaceAll(skillTemplate, "{{URL}}", s.cfg.PublicURL)))
+		w.Write([]byte(s.skillDoc(r)))
 	})
 	s.mux.HandleFunc("GET /pichat-listen.mjs", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

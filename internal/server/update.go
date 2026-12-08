@@ -80,7 +80,7 @@ func (s *Server) checkPassword(c *ctx, pw string) error {
 func (s *Server) getUpdate(c *ctx) (any, error) {
 	ctx, cancel := context.WithTimeout(c.r.Context(), 20*time.Second)
 	defer cancel()
-	return s.updater().Status(ctx, c.r.URL.Query().Get("refresh") == "1"), nil
+	return s.updater().StatusIn(c.lang, ctx, c.r.URL.Query().Get("refresh") == "1"), nil
 }
 
 func (s *Server) postUpdate(c *ctx) (any, error) {
@@ -93,16 +93,16 @@ func (s *Server) postUpdate(c *ctx) (any, error) {
 	}
 	u := s.updater()
 	if !u.Enabled() {
-		return nil, errf(409, "update_disabled", "%s", u.Status(c.r.Context(), false).DisabledReason)
+		return nil, errf(409, "update_disabled", "%s", u.StatusIn(c.lang, c.r.Context(), false).DisabledReason)
 	}
 	if err := u.Install(strings.TrimSpace(req.Tag)); err != nil {
 		if errors.Is(err, update.ErrBusy) {
-			return nil, errf(409, "busy", "%s", err.Error())
+			return nil, errf(409, "busy", "%s", update.Text(c.lang, err))
 		}
-		return nil, badRequest("%s", err.Error())
+		return nil, badRequest("%s", update.Text(c.lang, err))
 	}
 	s.log.Info("管理员开始在线更新", "by", c.a.Name, "tag", req.Tag)
-	writeJSON(c.w, 202, u.Status(c.r.Context(), false))
+	writeJSON(c.w, 202, u.StatusIn(c.lang, c.r.Context(), false))
 	return nil, nil
 }
 
@@ -117,9 +117,9 @@ func (s *Server) postRollback(c *ctx) (any, error) {
 	path, err := s.updater().Rollback()
 	if err != nil {
 		if errors.Is(err, update.ErrBusy) {
-			return nil, errf(409, "busy", "%s", err.Error())
+			return nil, errf(409, "busy", "%s", update.Text(c.lang, err))
 		}
-		return nil, badRequest("%s", err.Error())
+		return nil, badRequest("%s", update.Text(c.lang, err))
 	}
 	if path == "" {
 		s.log.Info("管理员清除了没有运行的已安装版本", "by", c.a.Name)

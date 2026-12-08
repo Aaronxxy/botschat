@@ -463,3 +463,23 @@ func TestCheckCancelNotCached(t *testing.T) {
 		t.Fatalf("cancel was cached: %v %v", r, err)
 	}
 }
+
+func TestReleaseNotesInLanguage(t *testing.T) {
+	r := &Release{Tag: "v1.4.0", Notes: "- 中文说明\n\n<!-- en -->\n\n- English notes\n"}
+	if got := r.in("en").Notes; got != "- English notes" {
+		t.Fatalf("en: %q", got)
+	}
+	if got := r.in("zh").Notes; got != "- 中文说明" {
+		t.Fatalf("zh: %q", got)
+	}
+	if r.Notes == "- English notes" {
+		t.Fatal("in() changed the cached release")
+	}
+	old := &Release{Notes: "- 旧版本只有中文"}
+	if old.in("en").Notes != old.Notes {
+		t.Fatal("notes without the marker are shown whole")
+	}
+	if (*Release)(nil).in("en") != nil {
+		t.Fatal("nil release")
+	}
+}

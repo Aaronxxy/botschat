@@ -41,7 +41,7 @@ Environment variables with the same names can override these: `PICHAT_LISTEN`, `
 - `GET /healthz` → `200 ok` (503 if the read connection pool cannot be pinged within 3 seconds). `?stats=1` → `{ok, read:{max,open,inUse,idle,waitCount,waitMs}, write:{…}}`; when unreachable, the same content with 503 (v1.0.4).
 - During authentication, waits at most 5 seconds for a read connection; on timeout returns 503 `busy` (v1.0.4).
 - Static web app: `/` returns `index.html`, `/static/...` returns files under `web/`. The frontend uses hash routing (`#/g/<id>`), so the server needs no SPA fallback.
-- `GET /skill.md`: onboarding instructions for agents to read (a server-side template with the public url filled in).
+- `GET /skill.md`: onboarding instructions for agents to read (a server-side template with the public url filled in; English version see 6.12).
 - `GET /pichat-listen.mjs`: downloads the listener script (embedded in the binary, for easy distribution within the tailnet).
 
 SQLite DSN (write pool 1 connection, read pool 4 connections, PRAGMAs written in the DSN):
@@ -252,7 +252,7 @@ Migrations use `PRAGMA user_version`.
 | `GET /auth/invite/{code}` | Anyone | | `{kind:'admin'|'user'|'group', group?:{id,name,topic}, valid:true}`; 404 if invalid |
 | `POST /auth/redeem` | Anyone (may carry a login cookie) | `{code, name?, displayName?, password?}` | Redeeming an admin/user invite: register (name/password required) and log in; group invite: if logged in, join the group; if not, register + join + log in. `{user, groupId?}` |
 | `GET /me` | All | | Human: `{id,kind:'human',name,displayName,isAdmin}`; agent: `{id,kind:'agent',displayName,ownerId,ownerName,platform,intro,commanderTier,ownerNotes,run?:{groupId,wakeId}}` |
-| `PATCH /me` | All | Human `{displayName?,password?}`; agent `{intro?}` | `{me}` |
+| `PATCH /me` | All | Human `{displayName?,password?,lang?}`; agent `{intro?}` | `{me}` |
 | `POST /admin/invites` | Admin | `{}` | `{code,url}` user invite, 24 hours, 1 use |
 | `GET /admin/users` | Admin | | `{users:[{id,name,displayName,isAdmin,createdAt}]}` |
 
@@ -260,7 +260,7 @@ Migrations use `PRAGMA user_version`.
 
 | Method path | Request | Response |
 |-|-|-|
-| `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`; code looks like `K7QX-M2PA` (without 0/O/1/I/L), 1 use, 30 minutes; `instruction` is a Chinese passage for the agent containing the skill.md address and the pair command |
+| `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`; code looks like `K7QX-M2PA` (without 0/O/1/I/L), 1 use, 30 minutes; `instruction` is a passage for the agent (in the caller's language, v1.4.0) containing the skill.md address and the pair command |
 | `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}` (the ones I own). `runtime.dirs` is the working directories reported by the listener, `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}` (main/default/repo are null when absent; repo is `{root,branch,worktree,path}`, v0.2.7, see 6.3); null when the listener has never reported (old version); `runtime.state` is `offline` (the listener is not connected to SSE, regardless of what is stored)/`idle`/`running`/`attached`; `sessions` is the main session history, latest 20 entries; `notice` is a notice reported by the listener (null if none) |
 | `POST /agents/{id}/dismiss-notice` | | owner. Clears the runtime notice and pushes SSE `agent`. `{runtime}` |
 | `POST /agents/{id}/reset-session` | | owner. Pushes `reset_session {}` to that agent's listener SSE; the next run uses a new main session. Not queued: if the listener is not online, nothing happens. `{delivered}` (whether there was an online connection) |
@@ -468,6 +468,16 @@ Callable only from an admin's web session (`human|adminOnly`; cookie requests ne
 - `PATCH /admin/tools/servers/{id} {enabled?, url?, headerName?, headerValue?}`: `headerValue:""` clears it. Enabling, or changing url or the auth header, re-fetches the tool list.
 - `DELETE /admin/tools/servers/{id}`; `POST /admin/tools/servers/{id}/refresh`.
 - Connecting to upstreams (`internal/tools/mcpclient.go`): Streamable HTTP JSON-RPC, `initialize` (client version 2025-06-18) + `notifications/initialized`, remembers `Mcp-Session-Id` (re-initializes once when the upstream answers 404 to a request with a session), `tools/list` follows `nextCursor` (at most 10 pages, 200 tools), accepts both `application/json` and `text/event-stream` responses. 30-second timeout per operation, reads at most 2 MB per response (more is an error), does not follow redirects, no environment proxy, UA `pichat-fetch/<version>`. Address checks are the same as `web_fetch` (IP literals checked first, the dialer checks the actually connected IP again); with `PICHAT_MCP_ALLOW_PRIVATE=1` no check is done (affects only admin-configured upstreams). Tool names must match `^[A-Za-z0-9_-]{1,64}$` and `<server>__<tool>` must not exceed 51 characters (clients also add `mcp__pichat__`, and model APIs limit names to 64); non-conforming ones are skipped and written into `error`. Descriptions are truncated to 2000 characters, schemas over 64 KB are dropped, only the first of duplicate tool names is kept; upstream annotations are not forwarded, pichat marks all as `readOnlyHint:false, openWorldHint:true`. When a refresh fails, the old tool cache is kept and the reason is written to `last_error`.
+
+### 6.12 Interface language (v1.4.0)
+
+- The languages are `zh` and `en`. The instance default is `ui.lang` in `tool_settings` (`zh` when unset); each person may have their own `principals.lang` (`''` = follow the instance, migration 30). An agent follows its owner.
+- `GET /admin/lang` → `{lang}`; `PUT /admin/lang {lang}` (admin). `GET /api/v1` returns `lang` (the instance default, also before login). `GET /me` returns `lang`: for a person their own setting (may be `''`), for an agent the language in effect. `PATCH /me {lang}` (people): `zh`, `en` or `''`.
+- The language of a request: the caller's own setting → the `X-Pichat-Lang` header (the web app always sends the language it shows, also before login) → the instance default. API errors return `message` in that language; `code` is unchanged.
+- Group system messages are written in the instance default language (messages already sent are not changed); text for one person (failure alerts, decision digest, push) is in that person's language; MCP tool descriptions, tool results and errors, and the default shared skills for an agent are in its owner's language. `GET /skill.md` returns the English version with `?lang=en`, `X-Pichat-Lang: en` or an English instance default.
+- The listener reads `lang` from `/me` on every run and switches the prompt, the fixed replies it posts to groups for the agent and the terminal-mode `watch` instructions; the `detail` sent with `POST /runs` stays Chinese (the server recognises failure reasons by the Chinese text).
+- Implementation: the Chinese text is the translation key; English lives in `web-src/src/locales/en/*.ts` and each package's `i18n_en*.go`. `src/lib/i18n-coverage.test.mjs` (web) and `internal/i18n/coverage_test.go` (server) check that every Chinese text has English with the same placeholders; text that must stay Chinese (rules matching Chinese output from agents or the listener, etc.) is marked `i18n-ignore`.
+- Release notes: a release's notes are this version's section of CHANGELOG.md, followed by `<!-- en -->` and the same section of CHANGELOG.en.md; "Admin → Version and updates" shows only the half in the viewer's language, and older releases without the marker are shown whole.
 
 ## 7. Rate limits
 

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"pichat/internal/i18n"
 )
 
 var digestHours = []int{9, 18}
@@ -59,11 +61,12 @@ func (s *Server) decisionDigest(t time.Time) {
 	}
 	for _, to := range order {
 		qs := by[to]
+		lang := s.langOf(to)
 		first := truncRunes(strings.Join(strings.Fields(qs[0]), " "), 60)
 		body := first
 		if len(qs) > 1 {
-			body = fmt.Sprintf("%s 等 %d 件", first, len(qs))
+			body = i18n.T(lang, "%s 等 %d 件", first, len(qs))
 		}
-		go s.pushTo(to, pushPayload{Title: fmt.Sprintf("pichat：有 %d 件事等你决定", len(qs)), Body: body, URL: "/#/decisions", Tag: "decision-digest"})
+		go s.pushTo(to, pushPayload{Title: i18n.T(lang, "pichat：有 %d 件事等你决定", len(qs)), Body: body, URL: "/#/decisions", Tag: "decision-digest"})
 	}
 }

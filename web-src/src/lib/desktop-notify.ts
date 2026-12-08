@@ -4,6 +4,7 @@ import { plainText } from './markdown'
 import { navigate } from './router'
 import { getState, loadInfo, notify, routeGid, setState } from './store'
 import type { Message } from './types'
+import { t } from './t.ts'
 
 // ---- preference (localStorage) + permission, as one tiny external store ----
 
@@ -52,13 +53,13 @@ if (typeof document !== 'undefined') document.addEventListener('visibilitychange
 /** Must run from a user click: browsers ignore or penalize permission prompts without a gesture. */
 export async function enableDesktopNotify(): Promise<boolean> {
   if (!notifySupported() || !notifySecure()) {
-    notify('桌面通知需要 HTTPS 或 localhost 访问（例如 tailscale serve 或 ssh -L）', 6000)
+    notify(t('桌面通知需要 HTTPS 或 localhost 访问（例如 tailscale serve 或 ssh -L）'), 6000)
     return false
   }
   let p = Notification.permission
   if (p === 'default') p = await Notification.requestPermission()
   if (p !== 'granted') {
-    notify(p === 'denied' ? '浏览器已拒绝通知，请在地址栏的网站设置里允许通知' : '没有开启桌面通知')
+    notify(p === 'denied' ? t('浏览器已拒绝通知，请在地址栏的网站设置里允许通知') : t('没有开启桌面通知'))
     emit()
     return false
   }
@@ -139,12 +140,12 @@ export async function maybeNotify(m: Message) {
   if (!reason) return
   shown.add(key)
   const g = getState().groups.find((x) => x.id === m.groupId) ?? getState().info[m.groupId]
-  const who = m.author?.name || '有人'
-  const where = reason === 'dm' ? '' : ` · ${g?.name || '群聊'}`
-  const verb = reason === 'reply' ? '回复了你' : reason === 'mention' ? '@了你' : '私聊你'
-  const body = plainText(m.text, 140) || (m.files?.length ? '[附件]' : '')
+  const who = m.author?.name || t('有人')
+  const where = reason === 'dm' ? '' : ` · ${g?.name || t('群聊')}`
+  const title = reason === 'reply' ? t('{who} 回复了你', { who }) : reason === 'mention' ? t('{who} @了你', { who }) : t('{who} 私聊你', { who })
+  const body = plainText(m.text, 140) || (m.files?.length ? t('[附件]') : '')
   try {
-    const n = new Notification(`${who} ${verb}${where}`, { body, tag: key, icon: await pngIcon() })
+    const n = new Notification(`${title}${where}`, { body, tag: key, icon: await pngIcon() })
     n.onclick = () => {
       window.focus()
       n.close()

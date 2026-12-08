@@ -48,11 +48,19 @@ jobs:
         id: notes
         run: |
           # The "## vX.Y.Z" section of CHANGELOG.md, up to the next "## " heading.
-          awk -v tag="## ${GITHUB_REF_NAME}" '
-            $0 == tag { found = 1; next }
-            found && /^## / { exit }
-            found { print }
-          ' CHANGELOG.md > notes.md
+          # Since v1.4.0 the English section from CHANGELOG.en.md follows after a "<!-- en -->"
+          # marker: the admin page shows the half in the viewer's language (GitHub hides the marker).
+          section() {
+            awk -v tag="## ${GITHUB_REF_NAME}" '
+              $0 == tag { found = 1; next }
+              found && /^## / { exit }
+              found { print }
+            ' "$1"
+          }
+          section CHANGELOG.md > notes.md
+          if [ -s notes.md ] && section CHANGELOG.en.md | grep -q '[^[:space:]]'; then
+            { echo; echo '<!-- en -->'; echo; section CHANGELOG.en.md; } >> notes.md
+          fi
           if [ -s notes.md ] && grep -q '[^[:space:]]' notes.md; then
             echo "from_changelog=true" >> "$GITHUB_OUTPUT"
           else

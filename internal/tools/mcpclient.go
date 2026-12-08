@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"pichat/internal/i18n"
 )
 
 // Client side of MCP Streamable HTTP, used to proxy tools of external MCP servers that the
@@ -60,12 +62,15 @@ type RPCError struct {
 	Message string `json:"message"`
 }
 
-func (e *RPCError) Error() string {
-	return fmt.Sprintf("上游返回错误 %d：%s", e.Code, e.Message)
+func (e *RPCError) Error() string { return e.Unwrap().Error() }
+
+// Unwrap gives the translatable message (i18n.Text finds it).
+func (e *RPCError) Unwrap() error {
+	return i18n.Errorf("上游返回错误 %d：%s", e.Code, e.Message)
 }
 
 // ErrSessionExpired: the upstream answered 404 to a request carrying a session id; initialize again.
-var ErrSessionExpired = errors.New("上游会话已过期")
+var ErrSessionExpired = i18n.Errorf("上游会话已过期")
 
 // MCPClient talks to external MCP servers. Connections to blocked addresses are refused on
 // the address actually dialed (like web_fetch); redirects are not followed and no
@@ -109,7 +114,7 @@ func (c *MCPClient) Initialize(ctx context.Context, up MCPUpstream) (*MCPSession
 		ProtocolVersion string `json:"protocolVersion"`
 	}
 	if err := json.Unmarshal(res, &r); err != nil {
-		return nil, errors.New("上游 initialize 的返回格式不对")
+		return nil, i18n.Errorf("上游 initialize 的返回格式不对")
 	}
 	s := &MCPSession{ID: hdr.Get("Mcp-Session-Id"), Version: r.ProtocolVersion}
 	if s.Version == "" {
@@ -137,7 +142,7 @@ func (c *MCPClient) ListTools(ctx context.Context, up MCPUpstream, s *MCPSession
 			NextCursor string         `json:"nextCursor"`
 		}
 		if err := json.Unmarshal(res, &r); err != nil {
-			return nil, errors.New("上游 tools/list 的返回格式不对")
+			return nil, i18n.Errorf("上游 tools/list 的返回格式不对")
 		}
 		out = append(out, r.Tools...)
 		if len(out) >= mcpMaxTools {
@@ -163,7 +168,7 @@ func (c *MCPClient) CallTool(ctx context.Context, up MCPUpstream, s *MCPSession,
 func (c *MCPClient) request(ctx context.Context, up MCPUpstream, s *MCPSession, body []byte) (*http.Request, error) {
 	u, err := url.Parse(up.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("上游地址无效")
+		return nil, i18n.Errorf("上游地址无效")
 	}
 	if err := literalBlocked(u, c.blocked); err != nil {
 		return nil, err
@@ -215,7 +220,7 @@ func (c *MCPClient) rpc(ctx context.Context, up MCPUpstream, s *MCPSession, meth
 		return nil, nil, ErrSessionExpired
 	}
 	if resp.StatusCode/100 != 2 {
-		return nil, nil, fmt.Errorf("上游返回 HTTP %d", resp.StatusCode)
+		return nil, nil, i18n.Errorf("上游返回 HTTP %d", resp.StatusCode)
 	}
 	lr := &capReader{r: resp.Body, n: MCPMaxBody}
 	ct, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
@@ -226,7 +231,7 @@ func (c *MCPClient) rpc(ctx context.Context, up MCPUpstream, s *MCPSession, meth
 		msg, err = io.ReadAll(lr)
 	}
 	if lr.over {
-		return nil, nil, errors.New("上游返回内容超过 2 MB")
+		return nil, nil, i18n.Errorf("上游返回内容超过 2 MB")
 	}
 	if err != nil {
 		return nil, nil, mcpErr(ctx, err)
@@ -237,7 +242,7 @@ func (c *MCPClient) rpc(ctx context.Context, up MCPUpstream, s *MCPSession, meth
 		Error  *RPCError       `json:"error"`
 	}
 	if err := json.Unmarshal(msg, &r); err != nil {
-		return nil, nil, errors.New("上游返回的不是 JSON-RPC 消息")
+		return nil, nil, i18n.Errorf("上游返回的不是 JSON-RPC 消息")
 	}
 	if r.Error != nil {
 		if len(r.Error.Message) > 500 {
@@ -246,7 +251,7 @@ func (c *MCPClient) rpc(ctx context.Context, up MCPUpstream, s *MCPSession, meth
 		return nil, nil, r.Error
 	}
 	if len(r.Result) == 0 || string(r.Result) == "null" {
-		return nil, nil, errors.New("上游的返回里没有 result")
+		return nil, nil, i18n.Errorf("上游的返回里没有 result")
 	}
 	return r.Result, resp.Header, nil
 }
@@ -290,7 +295,7 @@ func sseResponse(r io.Reader, id int64) ([]byte, error) {
 	if err := sc.Err(); err != nil {
 		return nil, err
 	}
-	return nil, errors.New("上游的事件流里没有对应的返回")
+	return nil, i18n.Errorf("上游的事件流里没有对应的返回")
 }
 
 // capReader reads at most n bytes and records whether there was more.
@@ -322,20 +327,20 @@ func mcpErr(ctx context.Context, err error) error {
 		return be
 	}
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("上游超时（%d 秒）", int(MCPTimeout.Seconds()))
+		return i18n.Errorf("上游超时（%d 秒）", int(MCPTimeout.Seconds()))
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		if ue.Timeout() {
-			return fmt.Errorf("上游超时（%d 秒）", int(MCPTimeout.Seconds()))
+			return i18n.Errorf("上游超时（%d 秒）", int(MCPTimeout.Seconds()))
 		}
 		var dnsErr *net.DNSError
 		if errors.As(err, &dnsErr) {
-			return errors.New("域名解析失败：" + dnsErr.Name)
+			return i18n.Errorf("域名解析失败：%s", dnsErr.Name)
 		}
 		if ue.Err != nil {
-			return errors.New("连接上游失败：" + ue.Err.Error())
+			return i18n.Errorf("连接上游失败：%s", ue.Err.Error())
 		}
 	}
-	return errors.New("连接上游失败：" + err.Error())
+	return i18n.Errorf("连接上游失败：%s", err.Error())
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -186,7 +187,7 @@ func (w *waker) fire(p *pendingWake) {
 	case "webhook":
 		payload["agentId"] = p.agentID
 		payload["inboxUrl"] = s.cfg.PublicURL + "/api/v1/inbox"
-		payload["text"] = "你在 pichat 有新的消息需要处理。用你的 agent token 调 GET " + s.cfg.PublicURL + "/api/v1/inbox 查看。"
+		payload["text"] = i18n.T(s.langOf(p.agentID), "你在 pichat 有新的消息需要处理。用你的 agent token 调 GET %s/api/v1/inbox 查看。", s.cfg.PublicURL)
 		// v0.8.0: the message that woke it and the group, so a receiver (e.g. an external bot) can act
 		// without a round trip. The receiver still answers with POST /groups/{id}/messages.
 		payload["sendUrl"] = s.cfg.PublicURL + "/api/v1/groups/" + p.groupID + "/messages"
@@ -255,7 +256,7 @@ func (s *Server) hopLimitNotice(gid string, limit int) {
 	s.hopNotice[gid] = time.Now()
 	s.hopMu.Unlock()
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		return s.systemMessage(tx, after, gid, fmt.Sprintf("agent 之间的接力已到上限（%d 跳），需要人类 @ 才能继续；群主或管理员可以在群设置里调整上限", limit))
+		return s.systemMessage(tx, after, gid, s.t("agent 之间的接力已到上限（%d 跳），需要人类 @ 才能继续；群主或管理员可以在群设置里调整上限", limit))
 	}); err != nil {
 		s.log.Error("hop notice", "err", err)
 	}
@@ -274,7 +275,7 @@ func (s *Server) agentBudgetNotice(gid, agentID, nick string, limit int) {
 	s.agentNotice[key] = time.Now()
 	s.hopMu.Unlock()
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		return s.systemMessage(tx, after, gid, fmt.Sprintf("%s 这一小时被其他 agent 唤醒的次数到上限了（%d 次），需要人类 @ 才能继续；群主或管理员可以在群设置里调整", nick, limit))
+		return s.systemMessage(tx, after, gid, s.t("%s 这一小时被其他 agent 唤醒的次数到上限了（%d 次），需要人类 @ 才能继续；群主或管理员可以在群设置里调整", nick, limit))
 	}); err != nil {
 		s.log.Error("agent budget notice", "err", err)
 	}

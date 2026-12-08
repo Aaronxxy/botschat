@@ -104,38 +104,38 @@ type Decision struct {
 func Decide(data, builtin, boot string) Decision {
 	c := ReadCurrent(data)
 	if c == nil {
-		return Decision{Reason: "没有已安装的新版本，运行内置版本 " + builtin}
+		return Decision{Reason: "没有已安装的新版本，运行内置版本 " + builtin} // i18n-ignore: launcher log text
 	}
 	d := Decision{Path: c.Path, Version: c.Version}
 	switch {
 	case !ValidVersion(c.Version):
-		d.Reason = fmt.Sprintf("current.json 里的版本 %q 无效，运行内置版本 %s", c.Version, builtin)
+		d.Reason = fmt.Sprintf("current.json 里的版本 %q 无效，运行内置版本 %s", c.Version, builtin) // i18n-ignore: launcher log text
 	case Compare(builtin, c.Version) >= 0:
-		d.Reason = fmt.Sprintf("内置版本 %s 不低于已安装的 %s，运行内置版本", builtin, c.Version)
+		d.Reason = fmt.Sprintf("内置版本 %s 不低于已安装的 %s，运行内置版本", builtin, c.Version) // i18n-ignore: launcher log text
 	case boot == c.Version:
-		d.Reason = fmt.Sprintf("已经从 %s 启动过（%s=%s），不再切换，运行内置版本 %s", c.Version, EnvBoot, boot, builtin)
+		d.Reason = fmt.Sprintf("已经从 %s 启动过（%s=%s），不再切换，运行内置版本 %s", c.Version, EnvBoot, boot, builtin) // i18n-ignore: launcher log text
 	case c.Failed:
-		d.Reason = fmt.Sprintf("新版本 %s 之前连续启动失败，运行内置版本 %s", c.Version, builtin)
+		d.Reason = fmt.Sprintf("新版本 %s 之前连续启动失败，运行内置版本 %s", c.Version, builtin) // i18n-ignore: launcher log text
 	case !samePath(c.Path, filepath.Join(binDir(data), "pichat-"+c.Version)):
 		d.MarkFailed = true
-		d.Reason = fmt.Sprintf("current.json 指向的程序 %s 不在 %s 里，不运行它，改用内置版本 %s", c.Path, binDir(data), builtin)
+		d.Reason = fmt.Sprintf("current.json 指向的程序 %s 不在 %s 里，不运行它，改用内置版本 %s", c.Path, binDir(data), builtin) // i18n-ignore: launcher log text
 	default:
 		fi, err := os.Lstat(c.Path)
 		switch {
 		case err != nil:
-			d.Reason = fmt.Sprintf("已安装的程序 %s 不存在（%v），运行内置版本 %s", c.Path, err, builtin)
+			d.Reason = fmt.Sprintf("已安装的程序 %s 不存在（%v），运行内置版本 %s", c.Path, err, builtin) // i18n-ignore: launcher log text
 		case !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0:
-			d.Reason = fmt.Sprintf("已安装的程序 %s 不是可执行的普通文件，运行内置版本 %s", c.Path, builtin)
+			d.Reason = fmt.Sprintf("已安装的程序 %s 不是可执行的普通文件，运行内置版本 %s", c.Path, builtin) // i18n-ignore: launcher log text
 		case !shaMatches(c.Path, c.Sha256):
 			d.MarkFailed = true
-			d.Reason = fmt.Sprintf("已安装的程序 %s 的 sha256 和安装时不一致（文件被改动或损坏），不运行它，改用内置版本 %s", c.Path, builtin)
+			d.Reason = fmt.Sprintf("已安装的程序 %s 的 sha256 和安装时不一致（文件被改动或损坏），不运行它，改用内置版本 %s", c.Path, builtin) // i18n-ignore: launcher log text
 		default:
 			if b := readBoot(data); b.Version == c.Version && b.Attempts >= maxBootAttempts {
 				d.MarkFailed = true
-				d.Reason = fmt.Sprintf("新版本 %s 连续 %d 次启动失败，改用内置版本 %s", c.Version, maxBootAttempts, builtin)
+				d.Reason = fmt.Sprintf("新版本 %s 连续 %d 次启动失败，改用内置版本 %s", c.Version, maxBootAttempts, builtin) // i18n-ignore: launcher log text
 			} else {
 				d.Exec = true
-				d.Reason = fmt.Sprintf("启动已安装的新版本 %s（%s），内置版本 %s", c.Version, c.Path, builtin)
+				d.Reason = fmt.Sprintf("启动已安装的新版本 %s（%s），内置版本 %s", c.Version, c.Path, builtin) // i18n-ignore: launcher log text
 			}
 		}
 	}
@@ -212,7 +212,7 @@ func Launch(data string, self Self, log *slog.Logger) {
 		}
 	}
 	if !d.Exec {
-		log.Info("pichat "+self.Version+"（内置版本）："+d.Reason, "pid", os.Getpid())
+		log.Info("pichat "+self.Version+"（内置版本）："+d.Reason, "pid", os.Getpid()) // i18n-ignore: launcher log text
 		return
 	}
 	n, err := countBoot(data, d.Version)

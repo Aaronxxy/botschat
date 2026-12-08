@@ -20,6 +20,7 @@ import { fail, updateTask } from '@/lib/store'
 import { RISK_LABEL, STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } from '@/lib/tasks'
 import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t } from '@/lib/t'
 
 const CHIP: Record<TaskStatus, string> = {
   doing: 'bg-brand-light text-brand',
@@ -45,14 +46,14 @@ function StatusMenu({ task, disabled }: { task: Task; disabled?: boolean }) {
     <button
       type="button"
       disabled={disabled}
-      aria-label={`状态：${STATUS_LABEL[task.status]}，点击修改`}
+      aria-label={t('状态：{status}，点击修改', { status: t(STATUS_LABEL[task.status]) })}
       className={cn(
         'inline-flex h-5 shrink-0 items-center gap-1 rounded-chip px-1.5 text-[11.5px] leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-80 disabled:cursor-default disabled:hover:opacity-100',
         CHIP[task.status],
       )}
     >
       <span className={cn('size-1.5 rounded-full', DOT[task.status])} />
-      {STATUS_LABEL[task.status]}
+      {t(STATUS_LABEL[task.status])}
     </button>
   )
   if (disabled) return chip
@@ -64,7 +65,7 @@ function StatusMenu({ task, disabled }: { task: Task; disabled?: boolean }) {
           {TASK_STATUSES.map((s) => (
             <DropdownMenuRadioItem key={s} value={s} closeOnSelect>
               <span className={cn('size-1.5 rounded-full', DOT[s])} />
-              {STATUS_LABEL[s]}
+              {t(STATUS_LABEL[s])}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -126,12 +127,12 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                   task.risk === 'high' ? 'bg-destructive/10 text-destructive' : task.risk === 'medium' ? 'bg-warning/15 text-warning' : 'bg-accent text-muted-foreground',
                 )}
               >
-                {RISK_LABEL[task.risk]}
+                {t(RISK_LABEL[task.risk])}
               </span>
             )}
             {task.reviewRounds > 0 && (
-              <span className="mt-0.5 shrink-0 text-[11px] leading-4 text-muted-foreground" title="审核没通过的次数，第 3 次会自动停下">
-                打回 {task.reviewRounds}
+              <span className="mt-0.5 shrink-0 text-[11px] leading-4 text-muted-foreground" title={t('审核没通过的次数，第 3 次会自动停下')}>
+                {t('打回 {n}', { n: task.reviewRounds })}
               </span>
             )}
             {task.note &&
@@ -142,15 +143,15 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
               ))}
           </button>
           {task.progress && task.status !== 'done' && (
-            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 break-words text-body" title={`进度，更新于 ${fmtTime(task.progressAt)}`}>
-              <span className="text-muted-foreground">进度：</span>
+            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 break-words text-body" title={t('进度，更新于 {time}', { time: fmtTime(task.progressAt) })}>
+              <span className="text-muted-foreground">{t('进度：')}</span>
               {task.progress}
               <span className="ml-1.5 text-[11.5px] text-muted-foreground tabular-nums">{fmtShort(task.progressAt)}</span>
             </p>
           )}
           <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-muted-foreground">
             {showGroup && task.groupName && (
-              <button type="button" onClick={() => onGroup?.(task)} className="max-w-40 truncate font-medium text-body hover:underline" title="打开这个群的任务">
+              <button type="button" onClick={() => onGroup?.(task)} className="max-w-40 truncate font-medium text-body hover:underline" title={t('打开这个群的任务')}>
                 {task.groupName}
               </button>
             )}
@@ -160,11 +161,11 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 <span className="max-w-28 truncate">{assigneeName}</span>
               </span>
             )}
-            <span className="tabular-nums" title={`${who ? `${who} 更新于 ` : '更新于 '}${fmtTime(task.updatedAt)}`}>
+            <span className="tabular-nums" title={who ? t('{who} 更新于 {time}', { who, time: fmtTime(task.updatedAt) }) : t('更新于 {time}', { time: fmtTime(task.updatedAt) })}>
               {fmtShort(task.updatedAt)}
             </span>
             {task.sourceSeq && (
-              <button type="button" onClick={() => onJump(task)} className="font-mono tabular-nums hover:text-brand hover:underline" title="跳到来源消息">
+              <button type="button" onClick={() => onJump(task)} className="font-mono tabular-nums hover:text-brand hover:underline" title={t('跳到来源消息')}>
                 #{task.sourceSeq}
               </button>
             )}
@@ -177,7 +178,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
           <DropdownMenuTrigger>
             <button
               type="button"
-              aria-label="任务操作"
+              aria-label={t('任务操作')}
               className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/task:opacity-100 hover:bg-accent hover:text-foreground focus-visible:opacity-100 aria-expanded:opacity-100 pointer-coarse:opacity-100"
             >
               <Ellipsis className="size-4" />
@@ -186,12 +187,12 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
           <DropdownMenuContent align="end" className="min-w-44">
             <DropdownMenuItem onSelect={() => onEdit(task)}>
               <Pencil />
-              编辑
+              {t('编辑')}
             </DropdownMenuItem>
             <DropdownMenuSub>
               <DropdownMenuSubTrigger>
                 <UserRound />
-                重新指派
+                {t('重新指派')}
               </DropdownMenuSubTrigger>
               <DropdownMenuSubContent className="max-h-72 min-w-44 overflow-y-auto">
                 {members ? (
@@ -201,16 +202,16 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                         <PrincipalAvatar id={m.id} name={memberName(m)} kind={m.kind} platform={m.platform} size="xs" />
                         <span className="min-w-0 truncate">
                           {memberName(m)}
-                          {m.id === meId ? '（我）' : ''}
+                          {m.id === meId ? t('（我）') : ''}
                         </span>
                       </DropdownMenuRadioItem>
                     ))}
                     <DropdownMenuRadioItem value="" closeOnSelect>
-                      不指派
+                      {t('不指派')}
                     </DropdownMenuRadioItem>
                   </DropdownMenuRadioGroup>
                 ) : (
-                  <DropdownMenuLabel>加载成员中…</DropdownMenuLabel>
+                  <DropdownMenuLabel>{t('加载成员中…')}</DropdownMenuLabel>
                 )}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
@@ -219,7 +220,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 <DropdownMenuSeparator />
                 <DropdownMenuItem tone="destructive" onSelect={() => onDelete(task)}>
                   <Trash2 />
-                  删除
+                  {t('删除')}
                 </DropdownMenuItem>
               </>
             )}

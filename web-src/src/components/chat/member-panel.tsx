@@ -8,6 +8,7 @@ import { EASE_OUT } from '@/lib/ease'
 import { navigate } from '@/lib/router'
 import { fail } from '@/lib/store'
 import type { Group, Member } from '@/lib/types'
+import { locale, t } from '@/lib/t'
 import { MemberLine } from './composer'
 
 const ORDER = { owner: 0, admin: 1, member: 2 } as const
@@ -18,7 +19,7 @@ function sortMembers(list: Member[]) {
       ORDER[a.role] - ORDER[b.role] ||
       (a.kind === b.kind ? 0 : a.kind === 'human' ? -1 : 1) ||
       Number(!!b.online) - Number(!!a.online) ||
-      (a.nick || '').localeCompare(b.nick || '', 'zh-CN'),
+      (a.nick || '').localeCompare(b.nick || '', locale()),
   )
 }
 
@@ -51,8 +52,8 @@ export function MemberList({ info, meId, workingIds, onDone }: { info: Group; me
               <Button
                 variant="ghost"
                 size="icon-xs"
-                aria-label={`和 ${m.nick} 私聊`}
-                title="私聊"
+                aria-label={t('和 {name} 私聊', { name: m.nick })}
+                title={t('私聊')}
                 disabled={busy === m.id}
                 onClick={() => startDm(m.id)}
                 className="shrink-0 text-muted-foreground opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"
@@ -66,7 +67,7 @@ export function MemberList({ info, meId, workingIds, onDone }: { info: Group; me
     )
   return (
     <div className="flex flex-col gap-2 p-2">
-      {section('成员', humans)}
+      {section(t('成员'), humans)}
       {section('Agent', agents)}
     </div>
   )
@@ -95,7 +96,7 @@ export function MemberPanel({
         {open && (
           <motion.aside
             key="members"
-            aria-label="群成员"
+            aria-label={t('群成员')}
             initial={reduce ? { opacity: 0 } : { opacity: 0, x: 24, filter: 'blur(4px)' }}
             animate={{ opacity: 1, x: 0, filter: 'blur(0px)' }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, x: 16, filter: 'blur(2px)', transition: { duration: 0.15, ease: EASE_OUT } }}
@@ -105,9 +106,9 @@ export function MemberPanel({
             <div className="flex h-full w-[280px] flex-col">
               <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
                 <h2 className="flex-1 text-[14px] font-medium text-foreground">
-                  群成员 <span className="font-normal text-muted-foreground tabular-nums">· {info.members.length}</span>
+                  {t('群成员')} <span className="font-normal text-muted-foreground tabular-nums">· {info.members.length}</span>
                 </h2>
-                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="关闭" onClick={() => onOpenChange(false)}>
+                <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t('关闭')} onClick={() => onOpenChange(false)}>
                   <X />
                 </Button>
               </div>
@@ -124,9 +125,9 @@ export function MemberPanel({
       <SheetContent side="right" className="w-[86vw] max-w-sm gap-0 bg-card p-0">
         <SheetHeader className="border-b border-border px-4 py-3">
           <SheetTitle className="text-[14px]">
-            群成员 <span className="font-normal text-muted-foreground tabular-nums">· {info.members.length}</span>
+            {t('群成员')} <span className="font-normal text-muted-foreground tabular-nums">· {info.members.length}</span>
           </SheetTitle>
-          <SheetDescription className="sr-only">群里的成员和 agent</SheetDescription>
+          <SheetDescription className="sr-only">{t('群里的成员和 agent')}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <MemberList info={info} meId={meId} workingIds={workingIds} onDone={() => onOpenChange(false)} />

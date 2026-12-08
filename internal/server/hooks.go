@@ -13,13 +13,13 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -216,7 +216,10 @@ func (s *Server) deleteHook(c *ctx) (any, error) {
 
 // hookText turns an incoming body into message text: JSON {text|message|content|title+body} (and a
 // few GitHub/Alertmanager shapes), or the raw body as plain text.
-func hookText(body []byte, ct string) string {
+func hookText(body []byte, ct string) string { return hookTextIn("zh", body, ct) }
+
+// hookTextIn is hookText with its own words in lang (the group's instance language).
+func hookTextIn(lang string, body []byte, ct string) string {
 	t := strings.TrimSpace(string(body))
 	if !strings.Contains(ct, "json") && !strings.HasPrefix(t, "{") {
 		return t
@@ -255,9 +258,9 @@ func hookText(body []byte, ct string) string {
 			if repo != "" {
 				parts = append(parts, repo)
 			}
-			parts = append(parts, strings.ReplaceAll(k, "_", " ")+" "+str(m["action"])+"："+title)
+			parts = append(parts, strings.ReplaceAll(k, "_", " ")+" "+str(m["action"])+i18n.T(lang, "：")+title)
 			if c := str(o["conclusion"]); c != "" {
-				parts = append(parts, "结果 "+c)
+				parts = append(parts, i18n.T(lang, "结果 %s", c))
 			}
 			if u := str(o["html_url"]); u != "" {
 				parts = append(parts, u)
@@ -267,7 +270,7 @@ func hookText(body []byte, ct string) string {
 	}
 	// Alertmanager: alerts[].annotations.summary.
 	if as, ok := m["alerts"].([]any); ok && len(as) > 0 {
-		lines := []string{fmt.Sprintf("告警 %s（%d 条）", str(m["status"]), len(as))}
+		lines := []string{i18n.T(lang, "告警 %s（%d 条）", str(m["status"]), len(as))}
 		for i, x := range as {
 			if i >= 10 {
 				break
@@ -328,18 +331,18 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, s.reqLang(r, nil), badRequest("读取请求失败"))
 		return
 	}
-	text := hookText(body, r.Header.Get("Content-Type"))
+	text := hookTextIn(s.instanceLang(), body, r.Header.Get("Content-Type"))
 	if ev := r.Header.Get("X-GitHub-Event"); ev == "ping" {
-		text = "GitHub 接入测试（ping）成功"
+		text = s.t("GitHub 接入测试（ping）成功")
 	}
 	if text == "" {
 		s.writeErr(w, s.reqLang(r, nil), badRequest("内容是空的"))
 		return
 	}
 	if utf8.RuneCountInString(text) > maxHookText {
-		text = string([]rune(text)[:maxHookText]) + "\n…（太长，已截断）"
+		text = string([]rune(text)[:maxHookText]) + s.t("\n…（太长，已截断）")
 	}
-	full := "📥 " + name + "：\n" + text
+	full := "📥 " + name + s.t("：") + "\n" + text
 	delivery := deliveryID(r.Header)
 	var seq int64
 	var dup bool
@@ -409,7 +412,7 @@ func (s *Server) testWake(c *ctx) (any, error) {
 		return nil, errf(429, "rate_limited", "测试太频繁，每小时最多 20 次")
 	}
 	body, _ := json.Marshal(obj{"test": true, "agentId": id, "groupId": "", "wakeId": "w_test", "reason": "test", "seq": 0, "hop": 0, "commander": false,
-		"inboxUrl": s.cfg.PublicURL + "/api/v1/inbox", "text": "这是 pichat 发来的测试唤醒。", "message": nil})
+		"inboxUrl": s.cfg.PublicURL + "/api/v1/inbox", "text": c.t("这是 pichat 发来的测试唤醒。"), "message": nil})
 	if err := s.deliverOnce(url, secret, body); err != nil {
 		return obj{"ok": false, "error": truncRunes(err.Error(), 300)}, nil
 	}

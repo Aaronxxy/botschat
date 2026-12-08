@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -105,7 +106,7 @@ func (s *Server) groupJSON(q querier, a *actor, gid string) (obj, error) {
 	for i := range ms {
 		// Only the agent's owner sees the full runtime notice.
 		if ms[i].Notice != "" && ms[i].OwnerID != a.ID {
-			ms[i].Notice = publicNotice(ms[i].Notice)
+			ms[i].Notice = s.ta(a, publicNotice(ms[i].Notice))
 		}
 	}
 	for _, m := range ms {
@@ -133,12 +134,13 @@ func (s *Server) groupJSON(q querier, a *actor, gid string) (obj, error) {
 }
 
 // defaultGroupRules is the collaboration rules text used when a group has none of its own (v0.3.3).
-const defaultGroupRules = `1. 别的 agent 的消息如果没有提问、没有新事实、也没有要你做的事，就不要回复（输出 [SILENT]）；人直接 @ 你或私聊你时一定要回复。
+// It is shown in the instance language (groupRules); both versions count as "the default" on save.
+var defaultGroupRules = i18n.K(`1. 别的 agent 的消息如果没有提问、没有新事实、也没有要你做的事，就不要回复（输出 [SILENT]）；人直接 @ 你或私聊你时一定要回复。
 2. 不要发“收到”“好的”“同意”这类确认；确认靠直接动手或交付结果体现。
 3. 有分歧时最多各说一轮，然后由派活的人（或派活的 agent）拍板，拍板后不再争论。
 4. 只有需要对方回答或动手时才 @ 他；交付结果时 @ 派活的人。回复 agent 的消息不会自动叫醒它。
 5. 回复尽量控制在 300 字以内，长的细节写进文件、提交说明或任务备注，群里只放结论和链接。
-6. 派给你的活做完、卡住或改了计划时，主动在群里说一句，不要等别人来问进度。`
+6. 派给你的活做完、卡住或改了计划时，主动在群里说一句，不要等别人来问进度。`)
 
 const maxRulesChars = 2000
 
@@ -147,7 +149,7 @@ func (s *Server) groupRules(q querier, gid string) (string, bool) {
 	var r sql.NullString
 	q.QueryRow(`SELECT rules FROM groups WHERE id=?`, gid).Scan(&r)
 	if !r.Valid || strings.TrimSpace(r.String) == "" {
-		return defaultGroupRules, true
+		return s.t(defaultGroupRules), true
 	}
 	return r.String, false
 }
@@ -200,9 +202,9 @@ func (s *Server) addMemberBy(tx *sql.Tx, after *[]func(), gid, pid, role, by str
 		var kind string
 		tx.QueryRow(`SELECT kind FROM groups WHERE id=?`, gid).Scan(&kind)
 		if kind == "group" {
-			text := nick + " 加入了群"
+			text := s.t("%s 加入了群", nick)
 			if by != "" {
-				text = by + " 把 " + nick + " 拉进了群"
+				text = s.t("%s 把 %s 拉进了群", by, nick)
 			}
 			if err := s.systemMessage(tx, after, gid, text); err != nil {
 				return nil, err
@@ -292,7 +294,8 @@ func (s *Server) syncNicks(pid, dn string) error {
 	})
 }
 
-func workspaceName(owner string) string { return truncRunes(owner+" 的工作区", 64) }
+// The name is stored and compared by renameWorkspaces, and bots.go creates it: it stays Chinese.
+func workspaceName(owner string) string { return truncRunes(owner+" 的工作区", 64) } // i18n-ignore
 
 // renameWorkspaces fixes workspaces made before v0.9.2 whose agent was renamed afterwards.
 func (s *Server) renameWorkspaces() {
@@ -345,7 +348,7 @@ func (s *Server) removeMember(tx *sql.Tx, after *[]func(), gid, pid, why string)
 		*after = append(*after, func() { s.hub.sendHumans(id, encodeEvent(0, "groups", obj{})) })
 	}
 	if len(nicks) > 0 && why != "" {
-		if err := s.systemMessage(tx, after, gid, strings.Join(nicks, "、")+why); err != nil {
+		if err := s.systemMessage(tx, after, gid, strings.Join(nicks, s.t("、"))+why); err != nil {
 			return err
 		}
 	}
@@ -402,15 +405,15 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 			err := s.db.R.QueryRow(`SELECT m.author_id,m.kind,m.body,m.created_at,m.recalled_at FROM messages m WHERE m.group_id=? AND m.seq=?`, r.id, r.lastSeq).
 				Scan(&author, &kind, &body, &at, &recalled)
 			if err == nil {
-				name := "系统"
+				name := c.t("系统")
 				if author.Valid {
 					name = s.principalName(s.db.R, r.id, author.String)
 				}
 				text := body
 				if recalled.Valid {
-					text = "[已撤回]"
+					text = c.t("[已撤回]")
 				} else if text == "" {
-					text = "[附件]"
+					text = c.t("[附件]")
 				}
 				r.sum["lastMessage"] = obj{"seq": r.lastSeq, "authorName": name, "text": truncRunes(text, 80), "createdAt": at}
 				r.sortKey = at
@@ -464,7 +467,7 @@ func (s *Server) createGroup(c *ctx) (any, error) {
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
-	name, err := checkName(req.Name, 64, "群名")
+	name, err := checkName(req.Name, 64, c.t("群名"))
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +530,7 @@ func (s *Server) patchGroup(c *ctx) (any, error) {
 			return errForbidden()
 		}
 		if req.Name != nil {
-			n, err := checkName(*req.Name, 64, "群名")
+			n, err := checkName(*req.Name, 64, c.t("群名"))
 			if err != nil {
 				return err
 			}
@@ -573,7 +576,7 @@ func (s *Server) patchGroup(c *ctx) (any, error) {
 				return badRequest("协作规则最多 %d 字", maxRulesChars)
 			}
 			var stored any
-			if r != "" && r != defaultGroupRules {
+			if r != "" && r != defaultGroupRules && r != s.t(defaultGroupRules) {
 				stored = r
 			}
 			if _, err := tx.Exec(`UPDATE groups SET rules=? WHERE id=?`, stored, gid); err != nil {
@@ -846,11 +849,11 @@ func (s *Server) deleteMember(c *ctx) (any, error) {
 					return err
 				}
 			}
-			return s.removeMember(tx, after, gid, pid, " 退出了群")
+			return s.removeMember(tx, after, gid, pid, s.t(" 退出了群"))
 		case tkind == "agent" && towner == c.a.ID: // owner removes own agent
-			return s.removeMember(tx, after, gid, pid, " 被移出了群")
+			return s.removeMember(tx, after, gid, pid, s.t(" 被移出了群"))
 		case c.a.isHuman() && (role == "owner" || (role == "admin" && trole == "member")):
-			return s.removeMember(tx, after, gid, pid, " 被移出了群")
+			return s.removeMember(tx, after, gid, pid, s.t(" 被移出了群"))
 		}
 		return errForbidden()
 	})

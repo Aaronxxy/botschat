@@ -10,6 +10,7 @@ import { copy, fmtTime } from '@/lib/format'
 import type { MentionTarget } from '@/lib/markdown'
 import { fail, loadOlder, loadQuote, notify, setState, useStore, type ChatState } from '@/lib/store'
 import type { Group, Message } from '@/lib/types'
+import { t, tp } from '@/lib/t'
 import { cn } from '@/lib/utils'
 import { MessageItem } from './message-item'
 import { SeqRefContext, useSeqRefs } from './seq-ref'
@@ -64,7 +65,7 @@ export function MessageList(props: MessageListProps) {
       initial={landOnDivider ? false : 'instant'}
       resize="smooth"
       className="min-h-0 flex-1"
-      aria-label="消息"
+      aria-label={t('消息')}
     >
       <ConversationContent scrollClassName="overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
         <Rows {...props} ctx={ctx} />
@@ -104,7 +105,7 @@ function Rows({
   const [sheet, setSheet] = useState<{ m: Message; canRecall: boolean } | null>(null)
   const onActions = useCallback((m: Message, canRecall: boolean) => setSheet({ m, canRecall }), [])
   const seqRefs = useSeqRefs(gid)
-  const me = useMemo(() => ({ id: meId, name: info.members.find((x) => x.id === meId)?.nick || '我' }), [meId, info.members])
+  const me = useMemo(() => ({ id: meId, name: info.members.find((x) => x.id === meId)?.nick || t('我') }), [meId, info.members])
 
   // Fetch reply targets that fall outside the loaded window.
   useEffect(() => {
@@ -159,14 +160,14 @@ function Rows({
         await new Promise((r) => requestAnimationFrame(r))
       }
       requestAnimationFrame(() => {
-        const t = scrollRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
-        if (!t) {
-          notify('找不到这条消息')
+        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
+        if (!el) {
+          notify(t('找不到这条消息'))
           return
         }
         ctx.current?.stopScroll()
-        t.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
-        t.animate(
+        el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+        el.animate(
           [{ backgroundColor: 'color-mix(in oklab, var(--mention-me-light) 90%, transparent)' }, { backgroundColor: 'transparent' }],
           { duration: reduce ? 1 : 1600, easing: 'ease-out' },
         )
@@ -190,23 +191,23 @@ function Rows({
       <div className="flex h-8 items-center justify-center text-[12px] text-muted-foreground">
         {chat.hasMore ? (
           chat.loading ? (
-            <LoaderCircle className="size-4 animate-spin" aria-label="加载中" />
+            <LoaderCircle className="size-4 animate-spin" aria-label={t('加载中')} />
           ) : (
-            '上滑加载更早的消息'
+            t('上滑加载更早的消息')
           )
         ) : msgs.length ? (
-          '没有更早的消息了'
+          t('没有更早的消息了')
         ) : null}
       </div>
       {!msgs.length && !pending.length && (
-        <div className="py-16 text-center text-[13px] text-muted-foreground">还没有消息，说点什么吧</div>
+        <div className="py-16 text-center text-[13px] text-muted-foreground">{t('还没有消息，说点什么吧')}</div>
       )}
       {[...rows.map((r, i) => {
         if (r.type === 'divider')
           return (
             <div key={r.key} ref={divider} data-unread-divider className="my-4 flex items-center gap-3 text-[12px] font-medium text-brand">
               <span className="h-px flex-1 bg-brand/30" />
-              以下为新消息
+              {t('以下为新消息')}
               <span className="h-px flex-1 bg-brand/30" />
             </div>
           )
@@ -289,20 +290,20 @@ function Rows({
             <div className="flex flex-col">
               {sheet.m.text && (
                 <SheetAction icon={<Copy />} onClick={() => (copy(sheet.m.text), setSheet(null))}>
-                  复制
+                  {t('复制')}
                 </SheetAction>
               )}
               <SheetAction icon={<CornerUpLeft />} onClick={() => (onReply(sheet.m), setSheet(null))}>
-                回复
+                {t('回复')}
               </SheetAction>
               {onToTask && sheet.m.kind === 'text' && (
                 <SheetAction icon={<ListPlus />} onClick={() => (onToTask(sheet.m), setSheet(null))}>
-                  转为任务
+                  {t('转为任务')}
                 </SheetAction>
               )}
               {sheet.canRecall && (
                 <SheetAction danger icon={<MessageSquareX />} onClick={() => (onRecall(sheet.m), setSheet(null))}>
-                  撤回（2 分钟内）
+                  {t('撤回（2 分钟内）')}
                 </SheetAction>
               )}
             </div>
@@ -363,7 +364,7 @@ function NewMessagesPill({ chat, meId, sentTick }: { gid: string; chat: ChatStat
       )}
     >
       <ArrowDown className="size-3.5" />
-      {unseen > 0 ? `${unseen} 条新消息` : '回到底部'}
+      {unseen > 0 ? tp('{n} 条新消息', unseen) : t('回到底部')}
     </button>
   )
 }

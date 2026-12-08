@@ -25,6 +25,7 @@ import { api, ApiError, errorText } from '@/lib/api'
 import { randId } from '@/lib/format'
 import { agentStateOf, fail, getState, loadTasks, markRead, mergeMsgs, openChat, patchChat, patchMessage, setState, useStore } from '@/lib/store'
 import { taskTitleFrom } from '@/lib/tasks'
+import { t } from '@/lib/t'
 import type { Message, SendResult } from '@/lib/types'
 
 const EMPTY_WORKING: Record<string, number> = {}
@@ -42,7 +43,7 @@ function useWide() {
 }
 
 function sendError(e: unknown) {
-  if (e instanceof ApiError && e.code === 'reply_not_found') return '被回复的消息不存在或已撤回'
+  if (e instanceof ApiError && e.code === 'reply_not_found') return t('被回复的消息不存在或已撤回')
   return errorText(e)
 }
 
@@ -214,7 +215,7 @@ export function Chat({ gid }: { gid: string }) {
       patchMessage(gid, m.seq, { recalled: true, text: '', files: [] })
       if (reply?.seq === m.seq) setReply(null)
     } catch (e) {
-      fail(e instanceof ApiError && e.code === 'recall_expired' ? new Error('超过 2 分钟，不能撤回了') : e)
+      fail(e instanceof ApiError && e.code === 'recall_expired' ? new Error(t('超过 2 分钟，不能撤回了')) : e)
     }
   }
 
@@ -302,7 +303,7 @@ export function Chat({ gid }: { gid: string }) {
                 <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-card border-2 border-dashed border-brand/50 bg-brand-light/80 animate-fade-in">
                   <div className="flex flex-col items-center gap-2 text-brand">
                     <ImageUp className="size-6" />
-                    <span className="text-[13px] font-medium">松开即可添加附件</span>
+                    <span className="text-[13px] font-medium">{t('松开即可添加附件')}</span>
                   </div>
                 </div>
               )}
@@ -330,13 +331,13 @@ export function Chat({ gid }: { gid: string }) {
       <AlertDialog open={!!recalling} onOpenChange={(o) => !o && setRecalling(null)}>
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
-            <AlertDialogTitle>撤回这条消息？</AlertDialogTitle>
-            <AlertDialogDescription>群里所有人都会看到"你撤回了一条消息"。</AlertDialogDescription>
+            <AlertDialogTitle>{t('撤回这条消息？')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('群里所有人都会看到"你撤回了一条消息"。')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
             <AlertDialogAction variant="destructive" onClick={recall}>
-              撤回
+              {t('撤回')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -347,7 +348,7 @@ export function Chat({ gid }: { gid: string }) {
 
 function ChatSkeleton() {
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col justify-end gap-5 px-4 pb-6" aria-label="加载中">
+    <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col justify-end gap-5 px-4 pb-6" aria-label={t('加载中')}>
       {[0.6, 0.4, 0.75].map((w, i) => (
         <div key={i} className={i === 1 ? 'flex justify-end' : 'flex gap-2'}>
           {i !== 1 && <Skeleton className="size-8 rounded-full" />}

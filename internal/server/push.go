@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 	"pichat/internal/webpush"
 )
@@ -70,7 +71,7 @@ func (s *Server) vapid() (*webpush.VAPID, error) {
 func (s *Server) pushKey(c *ctx) (any, error) {
 	v, err := s.vapid()
 	if err != nil {
-		return nil, errf(500, "push_unavailable", "推送不可用：%s", err.Error())
+		return nil, errf(500, "push_unavailable", "推送不可用：%s", i18n.Text(c.lang, err))
 	}
 	var n int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM push_subs WHERE user_id=?`, c.a.ID).Scan(&n)
@@ -83,22 +84,23 @@ func pushEndpointOK(e string) bool {
 	return err == nil && u.Scheme == "https" && u.Host != "" && len(e) <= 1000 && !strings.ContainsAny(u.Host, "@")
 }
 
-func uaLabel(ua string) string {
+// uaLabel names a device in lang (the label is stored when the device subscribes).
+func uaLabel(lang, ua string) string {
 	l := strings.ToLower(ua)
-	dev := "电脑"
+	dev := i18n.T(lang, "电脑")
 	switch {
 	case strings.Contains(l, "iphone"):
 		dev = "iPhone"
 	case strings.Contains(l, "ipad"):
 		dev = "iPad"
 	case strings.Contains(l, "android"):
-		dev = "安卓"
+		dev = i18n.T(lang, "安卓")
 	case strings.Contains(l, "mac os"):
 		dev = "Mac"
 	case strings.Contains(l, "windows"):
 		dev = "Windows"
 	}
-	br := "浏览器"
+	br := i18n.T(lang, "浏览器")
 	switch {
 	case strings.Contains(l, "edg/"):
 		br = "Edge"
@@ -128,9 +130,9 @@ func (s *Server) postPushSub(c *ctx) (any, error) {
 		return nil, badRequest("推送地址无效（必须是 https）")
 	}
 	if err := sub.Validate(); err != nil {
-		return nil, badRequest("订阅无效：%s", err.Error())
+		return nil, badRequest("订阅无效：%s", i18n.Text(c.lang, err))
 	}
-	label := uaLabel(c.r.Header.Get("User-Agent"))
+	label := uaLabel(c.lang, c.r.Header.Get("User-Agent"))
 	id := store.NewID("ps_")
 	err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
 		// The same browser re-subscribing (or a shared device after a different person logged in)
@@ -195,7 +197,7 @@ func (s *Server) pushTest(c *ctx) (any, error) {
 	if !s.rl.allow("pushtest:"+c.a.ID, 10, time.Hour) {
 		return nil, errf(429, "rate_limited", "测试太频繁，每小时最多 10 次")
 	}
-	res := s.pushTo(c.a.ID, pushPayload{Title: "pichat 推送测试", Body: "能看到这条，说明这台设备的推送已经开好了。", URL: "/#/me", Tag: "test"})
+	res := s.pushTo(c.a.ID, pushPayload{Title: c.t("pichat 推送测试"), Body: c.t("能看到这条，说明这台设备的推送已经开好了。"), URL: "/#/me", Tag: "test"})
 	return obj{"results": res}, nil
 }
 
@@ -231,6 +233,7 @@ func (s *Server) pushTo(user string, p pushPayload) []obj {
 	}
 	rows.Close()
 	body, _ := json.Marshal(p)
+	lang := s.langOf(user)
 	out := []obj{}
 	for _, d := range devs {
 		r := v.Send(s.pushClient, d.sub, body, pushTTL, "high")
@@ -238,9 +241,9 @@ func (s *Server) pushTo(user string, p pushPayload) []obj {
 		switch {
 		case r.Gone:
 			s.db.W.Exec(`DELETE FROM push_subs WHERE id=?`, d.id)
-			res["error"] = "订阅已失效，已删除"
+			res["error"] = i18n.T(lang, "订阅已失效，已删除")
 		case r.Err != nil:
-			msg := truncRunes(r.Err.Error(), 300)
+			msg := truncRunes(i18n.Text(lang, r.Err), 300)
 			res["error"] = msg
 			s.db.W.Exec(`UPDATE push_subs SET fail_count=fail_count+1,last_error=? WHERE id=?`, msg, d.id)
 			// A device that kept failing for a long time is gone in practice.
@@ -272,9 +275,7 @@ func (s *Server) schedulePush(author *actor, gid string, seq int64, text string,
 	var gname, gkind string
 	s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, gid).Scan(&gname, &gkind)
 	who := s.principalName(s.db.R, gid, author.ID)
-	if who == "" {
-		who = "有人"
-	}
+	anon := who == ""
 	body := pushBody(text)
 	time.AfterFunc(s.PushDelay, func() {
 		for _, t := range people {
@@ -288,11 +289,16 @@ func (s *Server) schedulePush(author *actor, gid string, seq int64, text string,
 			if read >= seq {
 				continue
 			}
-			verb := map[string]string{"mention": "@了你", "reply": "回复了你", "dm": "私聊你"}[t.reason]
-			if strings.Contains(text, "【待你决定】") {
-				verb = "请你决定"
+			lang := s.langOf(t.id)
+			who := who
+			if anon {
+				who = i18n.T(lang, "有人")
 			}
-			title := who + " " + verb
+			verb := map[string]string{"mention": i18n.K("@了你"), "reply": i18n.K("回复了你"), "dm": i18n.K("私聊你")}[t.reason]
+			if isDecisionText(text) {
+				verb = i18n.K("请你决定")
+			}
+			title := who + " " + i18n.T(lang, verb)
 			if gkind != "dm" && gname != "" {
 				title += " · " + gname
 			}
@@ -301,12 +307,18 @@ func (s *Server) schedulePush(author *actor, gid string, seq int64, text string,
 	})
 }
 
+// isDecisionText: an ask_decision message, posted with the Chinese or the English marker
+// (agentops.go writes it in the instance language).
+func isDecisionText(text string) bool {
+	return strings.Contains(text, "【待你决定】") || strings.Contains(text, "[Needs your decision]") // i18n-ignore
+}
+
 // pushBody: a short plain-text preview (push payloads are small and shown on lock screens).
 func pushBody(text string) string {
 	t := strings.NewReplacer("**", "", "`", "", "#", "", ">", "").Replace(text)
 	t = strings.Join(strings.Fields(t), " ")
 	if utf8.RuneCountInString(t) > 140 {
-		t = string([]rune(t)[:139]) + "…"
+		t = string([]rune(t)[:139]) + "…" // i18n-ignore: ellipsis
 	}
 	return t
 }

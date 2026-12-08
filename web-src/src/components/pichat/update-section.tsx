@@ -21,11 +21,12 @@ import { MarkdownText } from '@/lib/markdown'
 import { setState } from '@/lib/store'
 import type { UpdateStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t, tk } from '@/lib/t'
 
 const PHASE: Record<string, string> = {
-  downloading: '正在下载…',
-  verifying: '正在校验…',
-  restarting: '正在重启…',
+  downloading: tk('正在下载…'),
+  verifying: tk('正在校验…'),
+  restarting: tk('正在重启…'),
 }
 
 const busyPhase = (p?: string) => p === 'downloading' || p === 'verifying' || p === 'restarting'
@@ -115,13 +116,13 @@ export function UpdateSection() {
 
   if (err && !st)
     return (
-      <Section title="版本与更新">
+      <Section title={t('版本与更新')}>
         <p className="text-[13px] text-destructive">{errorText(err)}</p>
       </Section>
     )
   if (!st)
     return (
-      <Section title="版本与更新">
+      <Section title={t('版本与更新')}>
         <Skeleton className="h-5 w-48" />
         <Skeleton className="h-5 w-64" />
       </Section>
@@ -138,11 +139,11 @@ export function UpdateSection() {
 
   return (
     <Section
-      title="版本与更新"
+      title={t('版本与更新')}
       description={
         st.enabled
-          ? `从 GitHub 上 ${st.repo} 的发布页检查新版本，每 12 小时自动检查一次。`
-          : `在线更新已关闭：${st.disabledReason || '未知原因'}`
+          ? t('从 GitHub 上 {repo} 的发布页检查新版本，每 12 小时自动检查一次。', { repo: st.repo })
+          : t('在线更新已关闭：{reason}', { reason: st.disabledReason || t('未知原因') })
       }
     >
       {st.installed?.failed && (
@@ -150,12 +151,12 @@ export function UpdateSection() {
           <AlertIcon />
           <AlertContent>
             <AlertDescription className="text-[12.5px]">
-              新版本 {st.installed.version} 连续 3 次启动失败，已改用内置版本 {st.builtin}。查看服务器日志后可以重新更新。
+              {t('新版本 {version} 连续 3 次启动失败，已改用内置版本 {builtin}。查看服务器日志后可以重新更新。', { version: st.installed.version, builtin: st.builtin })}
             </AlertDescription>
             {st.running === 'builtin' && (
               <div>
                 <Button variant="outline" size="sm" className="mt-2" onClick={() => open({ kind: 'clear' })} disabled={busy}>
-                  清除这个版本
+                  {t('清除这个版本')}
                 </Button>
               </div>
             )}
@@ -164,32 +165,32 @@ export function UpdateSection() {
       )}
 
       <div className="flex flex-col divide-y divide-border rounded-control border border-border px-3">
-        {kv('当前版本', <span className="font-mono text-[12.5px]">v{st.current}</span>)}
+        {kv(t('当前版本'), <span className="font-mono text-[12.5px]">v{st.current}</span>)}
         {kv(
-          '运行的程序',
+          t('运行的程序'),
           st.running === 'installed' ? (
             <>
-              在线更新安装的版本 <span className="text-muted-foreground">（内置版本 v{st.builtin}）</span>
+              {t('在线更新安装的版本')} <span className="text-muted-foreground">{t('（内置版本 v{version}）', { version: st.builtin })}</span>
             </>
           ) : (
-            '内置版本'
+            t('内置版本')
           ),
         )}
-        {kv('平台', <span className="font-mono text-[12.5px]">{st.platform}</span>)}
-        {st.checkedAt ? kv('上次检查', fmtDateTime(st.checkedAt)) : null}
+        {kv(t('平台'), <span className="font-mono text-[12.5px]">{st.platform}</span>)}
+        {st.checkedAt ? kv(t('上次检查'), fmtDateTime(st.checkedAt)) : null}
       </div>
 
       {st.enabled && latest && (
         <div className="flex flex-col gap-2 rounded-control border border-border p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13.5px] font-medium text-foreground">最新版本 {latest.tag}</span>
+            <span className="text-[13.5px] font-medium text-foreground">{t('最新版本 {tag}', { tag: latest.tag })}</span>
             {latest.publishedAt && (
               <span className="text-[12px] text-muted-foreground tabular-nums">{fmtDateTime(Date.parse(latest.publishedAt))}</span>
             )}
             {st.available ? (
-              <span className="rounded-chip bg-brand-light px-1.5 text-[11.5px] leading-5 text-brand">可以更新</span>
+              <span className="rounded-chip bg-brand-light px-1.5 text-[11.5px] leading-5 text-brand">{t('可以更新')}</span>
             ) : (
-              <span className="rounded-chip bg-tag px-1.5 text-[11.5px] leading-5 text-muted-foreground">已是最新</span>
+              <span className="rounded-chip bg-tag px-1.5 text-[11.5px] leading-5 text-muted-foreground">{t('已是最新')}</span>
             )}
             {latest.htmlUrl && (
               <a
@@ -198,7 +199,7 @@ export function UpdateSection() {
                 rel="noreferrer noopener"
                 className="ml-auto inline-flex items-center gap-1 text-[12.5px] text-brand hover:underline"
               >
-                发布页
+                {t('发布页')}
                 <ExternalLink className="size-3" />
               </a>
             )}
@@ -216,7 +217,7 @@ export function UpdateSection() {
       {busy && (
         <div className="flex flex-col gap-1.5" aria-live="polite">
           <div className="flex items-center justify-between text-[12.5px]">
-            <span className="text-body">{PHASE[phase!]}</span>
+            <span className="text-body">{t(PHASE[phase!])}</span>
             {st.state.total > 0 && (
               <span className="font-mono text-muted-foreground tabular-nums">
                 {mb(st.state.bytes)} / {mb(st.state.total)}
@@ -231,25 +232,25 @@ export function UpdateSection() {
           </div>
         </div>
       )}
-      {phase === 'error' && st.state.error && <p className="text-[12.5px] text-destructive">更新失败：{st.state.error}</p>}
+      {phase === 'error' && st.state.error && <p className="text-[12.5px] text-destructive">{t('更新失败：{error}', { error: st.state.error })}</p>}
 
       <div className="flex flex-wrap gap-2">
         {st.enabled && (
           <Button variant="outline" size="sm" onClick={check} disabled={checking || busy}>
             <RefreshCw className={cn(checking && 'animate-spin')} />
-            检查更新
+            {t('检查更新')}
           </Button>
         )}
         {st.enabled && st.available && latest && (
           <Button size="sm" onClick={() => open({ kind: 'install', tag: latest.tag })} disabled={busy}>
             <ArrowUpCircle />
-            更新到 {latest.tag}
+            {t('更新到 {tag}', { tag: latest.tag })}
           </Button>
         )}
         {st.running === 'installed' && (
           <Button variant="outline" size="sm" onClick={() => open({ kind: 'rollback' })} disabled={busy}>
             <Undo2 />
-            恢复内置版本
+            {t('恢复内置版本')}
           </Button>
         )}
       </div>
@@ -262,22 +263,22 @@ export function UpdateSection() {
             <AlertDialogHeader>
               <AlertDialogTitle>
                 {pending?.kind === 'install'
-                  ? `更新到 ${pending.tag}？`
+                  ? t('更新到 {tag}？', { tag: pending.tag })
                   : pending?.kind === 'clear'
-                    ? `清除启动失败的 v${st.installed?.version}？`
-                    : `恢复内置版本 v${st.builtin}？`}
+                    ? t('清除启动失败的 v{version}？', { version: st.installed?.version ?? '' })
+                    : t('恢复内置版本 v{version}？', { version: st.builtin })}
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {pending?.kind === 'install'
-                  ? `服务器会下载并运行 GitHub 上 ${st.repo} 发布的程序，期间网页会断开几秒。`
+                  ? t('服务器会下载并运行 GitHub 上 {repo} 发布的程序，期间网页会断开几秒。', { repo: st.repo })
                   : pending?.kind === 'clear'
-                    ? '服务器会删除这个版本的程序和启动记录，不会重启。'
-                    : '服务器会删除在线更新安装的版本记录并重启到内置版本，期间网页会断开几秒。'}
+                    ? t('服务器会删除这个版本的程序和启动记录，不会重启。')
+                    : t('服务器会删除在线更新安装的版本记录并重启到内置版本，期间网页会断开几秒。')}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="update-pw" className="text-[13px] font-medium text-body">
-                输入你的登录密码确认
+                {t('输入你的登录密码确认')}
               </Label>
               <Input
                 id="update-pw"
@@ -291,10 +292,10 @@ export function UpdateSection() {
             </div>
             <AlertDialogFooter>
               <AlertDialogCancel type="button" disabled={submitting}>
-                取消
+                {t('取消')}
               </AlertDialogCancel>
               <Button type="submit" disabled={submitting || !pw}>
-                {pending?.kind === 'install' ? '开始更新' : pending?.kind === 'clear' ? '清除' : '恢复'}
+                {pending?.kind === 'install' ? t('开始更新') : pending?.kind === 'clear' ? t('清除') : t('恢复')}
               </Button>
             </AlertDialogFooter>
           </form>

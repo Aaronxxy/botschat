@@ -6,8 +6,11 @@ package server
 // pi when it has a skills folder), so they load when needed instead of sitting in every prompt.
 
 import (
+	"net/http"
 	"strings"
 	"unicode/utf8"
+
+	"pichat/internal/i18n"
 )
 
 const maxSkillBody = 8000
@@ -15,7 +18,7 @@ const maxSkillBody = 8000
 type skillDef struct{ name, title, desc, body string }
 
 var builtinSkills = []skillDef{
-	{"self-check", "交付前自查", "写代码、改配置、出报告时边做边查；交付或提交前跑测试、实际运行、改了页面要截图对比，并对照验收清单逐条打勾附证据。交付任何改动前用。", `# 交付前自查
+	{"self-check", i18n.K("交付前自查"), i18n.K("写代码、改配置、出报告时边做边查；交付或提交前跑测试、实际运行、改了页面要截图对比，并对照验收清单逐条打勾附证据。交付任何改动前用。"), i18n.K(`# 交付前自查
 
 审核要提前到开发过程中。别人验收前，你自己先把能发现的问题发现掉。
 
@@ -38,8 +41,8 @@ var builtinSkills = []skillDef{
 - 结果在哪（文件、提交号、报告位置）
 - 已知问题或没做的部分（没有就写「无」）
 
-没做自检的不要交付。高风险任务交付前，再按「独立复查」找一个没参与开发的 subagent 看一遍。`},
-	{"review", "审核规则", "审核别人交付的代码、方案或报告时用：第 2 轮起只看新改的，不重复报已指出的问题，同类问题一次报完，按风险决定审核深度，3 轮不过就停。", `# 审核规则
+没做自检的不要交付。高风险任务交付前，再按「独立复查」找一个没参与开发的 subagent 看一遍。`)},
+	{"review", i18n.K("审核规则"), i18n.K("审核别人交付的代码、方案或报告时用：第 2 轮起只看新改的，不重复报已指出的问题，同类问题一次报完，按风险决定审核深度，3 轮不过就停。"), i18n.K(`# 审核规则
 
 审核是为了发现真正会出错的问题，不是为了挑刺。来回次数多，发现的问题不会更多。
 
@@ -62,8 +65,8 @@ var builtinSkills = []skillDef{
 
 ## 结论
 - 用 task_update 给结论：review=pass 通过；review=reject 打回，note 里只列没通过的条目，每条写清楚怎么算通过。
-- 同一任务第 3 次打回会被自动停下。到这一步不要再来回：换方案、拆小，或者交给上级决定。`},
-	{"independent-check", "独立复查", "高风险改动（交易、实盘、数据、权限、全局机制）交付前用：开一个没参与开发的 subagent，只看这次改动，独立找问题。", `# 独立复查
+- 同一任务第 3 次打回会被自动停下。到这一步不要再来回：换方案、拆小，或者交给上级决定。`)},
+	{"independent-check", i18n.K("独立复查"), i18n.K("高风险改动（交易、实盘、数据、权限、全局机制）交付前用：开一个没参与开发的 subagent，只看这次改动，独立找问题。"), i18n.K(`# 独立复查
 
 自己写的东西自己很难看出问题。高风险的改动交付前，找一个没参与开发的人再看一遍。
 
@@ -76,10 +79,26 @@ var builtinSkills = []skillDef{
 2. 只给它这些：任务目标、验收标准、这次改动的 diff、相关的测试结果。不给你的分析过程。
 3. 让它回答：会不会出错、哪里可能出错、有没有漏掉的情况、怎么回滚。
 4. 它指出的问题：确实存在的改掉；你认为不是问题的，在交付里写一句为什么。
-5. 把复查结论附在交付里。`},
+5. 把复查结论附在交付里。`)},
 }
 
-func (s *Server) ownerSkillsFor(owner string) []obj {
+// skillDoc is the agent connection guide for GET /skill.md: English with ?lang=en, the
+// X-Pichat-Lang header or an English instance, Chinese otherwise.
+func (s *Server) skillDoc(r *http.Request) string {
+	doc := skillTemplate
+	l := i18n.Norm(r.URL.Query().Get("lang"))
+	if l == "" {
+		l = s.reqLang(r, nil)
+	}
+	if l == "en" {
+		doc = skillTemplateEn
+	}
+	return strings.ReplaceAll(doc, "{{URL}}", s.cfg.PublicURL)
+}
+
+// ownerSkillsFor lists an owner's shared skills; pichat's defaults are in lang, a body the owner
+// rewrote is served as stored.
+func (s *Server) ownerSkillsFor(owner, lang string) []obj {
 	over := map[string]string{}
 	rows, err := s.db.R.Query(`SELECT name,body FROM owner_skills WHERE owner_id=?`, owner)
 	if err == nil {
@@ -92,22 +111,23 @@ func (s *Server) ownerSkillsFor(owner string) []obj {
 	}
 	out := []obj{}
 	for _, d := range builtinSkills {
+		dflt := i18n.T(lang, d.body)
 		body, custom := over[d.name]
 		if !custom {
-			body = d.body
+			body = dflt
 		}
-		out = append(out, obj{"name": d.name, "title": d.title, "description": d.desc, "body": body, "custom": custom, "default": d.body})
+		out = append(out, obj{"name": d.name, "title": i18n.T(lang, d.title), "description": i18n.T(lang, d.desc), "body": body, "custom": custom, "default": dflt})
 	}
 	return out
 }
 
-// GET /skills (owner) and GET /me/skills (agent: its owner's).
+// GET /skills (owner) and GET /me/skills (agent: its owner's), in the owner's language.
 func (s *Server) getSkills(c *ctx) (any, error) {
 	owner := c.a.ID
 	if c.a.isAgent() {
 		owner = c.a.OwnerID
 	}
-	return obj{"skills": s.ownerSkillsFor(owner)}, nil
+	return obj{"skills": s.ownerSkillsFor(owner, s.actorLang(c.a))}, nil
 }
 
 // PUT /skills/{name} {body}: "" goes back to pichat's default.
@@ -137,5 +157,5 @@ func (s *Server) putSkill(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"skills": s.ownerSkillsFor(c.a.ID)}, nil
+	return obj{"skills": s.ownerSkillsFor(c.a.ID, s.actorLang(c.a))}, nil
 }

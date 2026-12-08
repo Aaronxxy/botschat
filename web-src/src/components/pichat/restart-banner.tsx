@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { Loader2 } from 'lucide-react'
 import { getState, useStore } from '@/lib/store'
+import { t } from '@/lib/t'
 
 const POLL_MS = 1500
 // Restart into the same version (e.g. the new binary failed and the old one came back): reload anyway.
@@ -45,7 +46,7 @@ export function RestartBanner() {
       className="fixed inset-x-0 top-0 z-50 flex items-center justify-center gap-2 bg-brand px-4 py-2 text-[13px] text-primary-foreground shadow-raised"
     >
       <Loader2 className="size-4 animate-spin" />
-      服务器正在更新…页面会在服务器恢复后自动刷新
+      {t('服务器正在更新…页面会在服务器恢复后自动刷新')}
     </div>
   )
 }

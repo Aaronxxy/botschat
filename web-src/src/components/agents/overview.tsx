@@ -5,6 +5,7 @@ import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { Section } from '@/components/pichat/page'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
+import { getLang, t, tp } from '@/lib/t'
 import { useStore } from '@/lib/store'
 import type { AgentState } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -43,18 +44,21 @@ interface Overview {
   now: number
 }
 
-const num = (n: number) => (n >= 1e8 ? `${(n / 1e8).toFixed(1)} 亿` : n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : String(n))
+const num = (n: number) =>
+  getLang() === 'en'
+    ? new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
+    : n >= 1e8 ? `${(n / 1e8).toFixed(1)} 亿` : n >= 1e4 ? `${(n / 1e4).toFixed(1)} 万` : String(n) // i18n-ignore: Chinese-only number units
 const mins = (ms: number) => {
   const m = Math.max(0, Math.round(ms / 60000))
-  return m < 60 ? `${m} 分钟` : `${Math.floor(m / 60)} 小时 ${m % 60} 分`
+  return m < 60 ? tp('{n} 分钟', m) : t('{h} 小时 {m} 分', { h: Math.floor(m / 60), m: m % 60 })
 }
 
 /** Live "12 分钟" since t, ticking every 20 s. */
 function useNow(every = 20000) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), every)
-    return () => clearInterval(t)
+    const id = setInterval(() => setNow(Date.now()), every)
+    return () => clearInterval(id)
   }, [every])
   return now
 }
@@ -63,25 +67,25 @@ function useNow(every = 20000) {
 function Doing({ a, now }: { a: OverviewAgent; now: number }) {
   if (a.state === 'offline') {
     const last = a.runs.at(-1)
-    return <span className="text-muted-foreground">listener 没有连上服务器{last ? `，上次运行 ${fmtTime(last.end)}` : ''}</span>
+    return <span className="text-muted-foreground">{last ? t('listener 没有连上服务器，上次运行 {time}', { time: fmtTime(last.end) }) : t('listener 没有连上服务器')}</span>
   }
-  if (a.terminalOffline) return <span className="text-warning">终端模式，但终端没有在监听，@ 会排队</span>
+  if (a.terminalOffline) return <span className="text-warning">{t('终端模式，但终端没有在监听，@ 会排队')}</span>
   if (a.working.length) {
     const w = a.working[0]
     const stale = !!w.activityAt && now - w.activityAt > 10 * 60000
     return (
       <span className={stale ? 'text-warning' : 'text-brand'}>
-        在「{w.groupName}」处理中 · {mins(now - w.startedAt)}
-        {a.working.length > 1 && `（还有 ${a.working.length - 1} 个群）`}
-        {w.activity && (stale ? ` · ${mins(now - w.activityAt!)}没有新动作，可能卡住了` : ` · ${w.activity}`)}
+        {t('在「{group}」处理中 · {time}', { group: w.groupName, time: mins(now - w.startedAt) })}
+        {a.working.length > 1 && tp('（还有 {n} 个群）', a.working.length - 1)}
+        {w.activity && (stale ? ` · ${t('{time}没有新动作，可能卡住了', { time: mins(now - w.activityAt!) })}` : ` · ${w.activity}`)}
       </span>
     )
   }
   const runningJob = a.jobs.find((j) => !j.queued)
-  if (runningJob) return <span>后台任务「{runningJob.label}」运行中 · {mins(now - runningJob.startedAt)}</span>
-  if (a.jobs.length) return <span>后台任务「{a.jobs[0].label}」排队中{a.jobs[0].wait ? `（等${a.jobs[0].wait}）` : ''}</span>
+  if (runningJob) return <span>{t('后台任务「{label}」运行中 · {time}', { label: runningJob.label, time: mins(now - runningJob.startedAt) })}</span>
+  if (a.jobs.length) return <span>{a.jobs[0].wait ? t('后台任务「{label}」排队中（等{wait}）', { label: a.jobs[0].label, wait: a.jobs[0].wait }) : t('后台任务「{label}」排队中', { label: a.jobs[0].label })}</span>
   const last = a.runs.at(-1)
-  return <span className="text-muted-foreground">空闲{last ? `，上次运行 ${fmtTime(last.end)}` : '，今天还没运行过'}</span>
+  return <span className="text-muted-foreground">{last ? t('空闲，上次运行 {time}', { time: fmtTime(last.end) }) : t('空闲，今天还没运行过')}</span>
 }
 
 function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
@@ -102,12 +106,12 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">{a.name}</span>
             <AgentStateChip state={a.working.length ? 'running' : a.state} terminal={a.state === 'attached'} terminalOffline={a.terminalOffline} />
-            {a.forward && <span className="shrink-0 rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground">{a.forward === 'orca' ? 'Orca bot' : '外部 bot'}</span>}
+            {a.forward && <span className="shrink-0 rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground">{a.forward === 'orca' ? 'Orca bot' : t('外部 bot')}</span>}
             <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums max-sm:basis-full sm:ml-auto">
-              今天 {a.runs.length} 次{failed ? `，失败 ${failed}` : ''} · {num(a.tokensToday)} token
+              {tp('今天 {n} 次', a.runs.length)}{failed ? t('，失败 {n}', { n: failed }) : ''} · {tp('{tokens} token', a.tokensToday, { tokens: num(a.tokensToday) })}
               {!a.forward && !!a.contextTokens && (
                 <span className={a.contextMax && a.contextMax > 0 && a.contextTokens >= a.contextMax * 0.8 ? 'text-warning' : ''}>
-                  {' '}· 上下文 {Math.round(a.contextTokens / 1000)}K{a.contextMax && a.contextMax > 0 ? `/${Math.round(a.contextMax / 1000)}K` : ''}
+                  {' '}· {t('上下文')} {Math.round(a.contextTokens / 1000)}K{a.contextMax && a.contextMax > 0 ? `/${Math.round(a.contextMax / 1000)}K` : ''}
                 </span>
               )}
             </span>
@@ -119,25 +123,25 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
             {doing && (
               <span className="flex min-w-0 items-center gap-1">
                 <Workflow className="size-3 shrink-0" />
-                <span className="truncate">{doing.status === 'blocked' ? '受阻：' : '进行中：'}{doing.title}</span>
+                <span className="truncate">{doing.status === 'blocked' ? t('受阻：{title}', { title: doing.title }) : t('进行中：{title}', { title: doing.title })}</span>
               </span>
             )}
             {next && (
               <span className="flex min-w-0 items-center gap-1">
                 <ListTodo className="size-3 shrink-0" />
-                <span className="truncate">下一步：{next.title}</span>
+                <span className="truncate">{t('下一步：{title}', { title: next.title })}</span>
               </span>
             )}
             {a.alarms[0] && (
               <span className="flex items-center gap-1">
                 <Clock className="size-3 shrink-0" />
-                {fmtTime(a.alarms[0].fireAt)} 定时
+                {t('{time} 定时', { time: fmtTime(a.alarms[0].fireAt) })}
               </span>
             )}
             {a.lastFailure && (
               <span className="flex min-w-0 items-center gap-1 text-destructive">
                 <TriangleAlert className="size-3 shrink-0" />
-                <span className="truncate">{fmtTime(a.lastFailure.end)} 失败</span>
+                <span className="truncate">{t('{time} 失败', { time: fmtTime(a.lastFailure.end) })}</span>
               </span>
             )}
           </div>
@@ -146,37 +150,42 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
       </button>
       {open && (
         <div className="flex flex-col gap-1.5 pb-3 pl-12 text-[12.5px]">
-          {a.model && <div className="text-muted-foreground">模型：{a.model}</div>}
+          {a.model && <div className="text-muted-foreground">{t('模型：{model}', { model: a.model })}</div>}
           {a.tasks.length > 0 && (
             <div className="flex flex-col gap-0.5">
-              <div className="text-muted-foreground">任务</div>
-              {a.tasks.map((t) => (
-                <div key={t.id} className="truncate text-body">
-                  [{{ doing: '进行中', blocked: '受阻', todo: '待办' }[t.status] ?? t.status}] {t.title}
-                  <span className="text-muted-foreground"> · {t.groupName}</span>
+              <div className="text-muted-foreground">{t('任务')}</div>
+              {a.tasks.map((tsk) => (
+                <div key={tsk.id} className="truncate text-body">
+                  [{{ doing: t('进行中'), blocked: t('受阻'), todo: t('待办') }[tsk.status] ?? tsk.status}] {tsk.title}
+                  <span className="text-muted-foreground"> · {tsk.groupName}</span>
                 </div>
               ))}
             </div>
           )}
           {a.jobs.map((j) => (
             <div key={j.id} className="text-body">
-              后台任务「{j.label}」· {j.groupName} · {j.queued ? `排队中${j.wait ? `，等${j.wait}` : ''}，已等 ${mins(now - j.startedAt)}` : `已跑 ${mins(now - j.startedAt)}`}
+              {t('后台任务「{label}」', { label: j.label })} · {j.groupName} ·{' '}
+              {j.queued
+                ? j.wait
+                  ? t('排队中，等{wait}，已等 {time}', { wait: j.wait, time: mins(now - j.startedAt) })
+                  : t('排队中，已等 {time}', { time: mins(now - j.startedAt) })
+                : t('已跑 {time}', { time: mins(now - j.startedAt) })}
             </div>
           ))}
           {a.alarms.map((x) => (
             <div key={x.id} className="truncate text-body">
-              定时 {fmtTime(x.fireAt)} · {x.groupName}
-              {x.note ? `：${x.note}` : ''}
+              {t('定时 {time}', { time: fmtTime(x.fireAt) })} · {x.groupName}
+              {x.note ? t('：{note}', { note: x.note }) : ''}
             </div>
           ))}
-          <div className="text-muted-foreground">今天最近的运行</div>
-          {a.runs.length === 0 && <div className="text-muted-foreground">还没有</div>}
+          <div className="text-muted-foreground">{t('今天最近的运行')}</div>
+          {a.runs.length === 0 && <div className="text-muted-foreground">{t('还没有')}</div>}
           {a.runs
             .slice(-5)
             .reverse()
             .map((r, i) => (
               <div key={i} className={cn('truncate', r.ok ? 'text-body' : 'text-destructive')}>
-                {fmtTime(r.start)}–{fmtTime(r.end)} · {r.groupName || '（无群）'} · {r.detail}
+                {fmtTime(r.start)}–{fmtTime(r.end)} · {r.groupName || t('（无群）')} · {r.detail}
               </div>
             ))}
         </div>
@@ -197,7 +206,7 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
   for (let h = Math.ceil(from / 3600e3) * 3600e3; h <= now; h += 3600e3) hours.push(h)
   const step = Math.max(1, Math.ceil(hours.length / 8))
   return (
-    <div className="flex flex-col gap-1.5" role="img" aria-label="今天每个 agent 的运行时间线">
+    <div className="flex flex-col gap-1.5" role="img" aria-label={t('今天每个 agent 的运行时间线')}>
       {o.agents.map((a) => (
         <div key={a.id} className="flex items-center gap-2">
           <span className="w-24 shrink-0 truncate text-[12px] text-body">{a.name}</span>
@@ -205,7 +214,7 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
             {a.runs.map((r, i) => (
               <span
                 key={i}
-                title={`${fmtTime(r.start)}–${fmtTime(r.end)} ${r.groupName} ${r.ok ? '' : '失败'}\n${r.detail}`}
+                title={`${fmtTime(r.start)}–${fmtTime(r.end)} ${r.groupName} ${r.ok ? '' : t('失败')}\n${r.detail}`}
                 className={cn('absolute inset-y-0 min-w-[2px] rounded-[2px]', r.ok ? 'bg-brand/70' : 'bg-destructive')}
                 style={{ left: pct(r.start), width: `calc(${pct(r.end)} - ${pct(r.start)})` }}
               />
@@ -213,7 +222,7 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
             {a.working.map((w) => (
               <span
                 key={w.groupId}
-                title={`在「${w.groupName}」处理中`}
+                title={t('在「{group}」处理中', { group: w.groupName })}
                 className="absolute inset-y-0 min-w-[2px] rounded-[2px] bg-brand motion-safe:animate-pulse"
                 style={{ left: pct(w.startedAt), width: `calc(100% - ${pct(w.startedAt)})` }}
               />
@@ -221,7 +230,7 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
             {a.alarms
               .filter((x) => x.fireAt <= now + span)
               .map((x) => (
-                <span key={x.id} title={`定时 ${fmtTime(x.fireAt)}`} className="absolute -top-0.5 h-5 w-px bg-warning" style={{ left: pct(x.fireAt) }} />
+                <span key={x.id} title={t('定时 {time}', { time: fmtTime(x.fireAt) })} className="absolute -top-0.5 h-5 w-px bg-warning" style={{ left: pct(x.fireAt) }} />
               ))}
           </div>
         </div>
@@ -232,7 +241,7 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
           .map((h) => (
             <span key={h}>{new Date(h).getHours()}:00</span>
           ))}
-        <span>现在</span>
+        <span>{t('现在')}</span>
       </div>
     </div>
   )
@@ -248,7 +257,7 @@ function OrgTimelines({ o, now }: { o: Overview; now: number }) {
   const known = new Set(orgs.map((x) => x.id))
   const blocks = [
     ...orgs.map((g) => ({ key: g.id, name: g.name, agents: o.agents.filter((a) => a.orgId === g.id), open: true })),
-    { key: 'none', name: orgs.length ? '不属于任何组织' : '全部 agent', agents: o.agents.filter((a) => !a.orgId || !known.has(a.orgId)), open: !orgs.length },
+    { key: 'none', name: orgs.length ? t('不属于任何组织') : t('全部 agent'), agents: o.agents.filter((a) => !a.orgId || !known.has(a.orgId)), open: !orgs.length },
   ].filter((b) => b.agents.length)
   return (
     <>
@@ -269,7 +278,7 @@ function TimelineBlock({ name, agents, o, now, defaultOpen }: { name: string; ag
         <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
         <span className="font-medium">{name}</span>
         <span className="text-muted-foreground tabular-nums">
-          {agents.length} 个 agent · 今天 {runs} 次 · {num(tokens)} token
+          {tp('{n} 个 agent', agents.length)} · {tp('今天 {n} 次', runs)} · {tp('{tokens} token', tokens, { tokens: num(tokens) })}
         </span>
       </button>
       {open && <Timeline o={{ ...o, agents }} now={now} />}
@@ -289,7 +298,7 @@ function NowSection({ o, now }: { o: Overview; now: number }) {
   const rest = o.agents.filter((a) => !needsLook(a, now))
   const offline = rest.filter((a) => a.state === 'offline').length
   return (
-    <Section title={`现在在做什么${busy.length ? `（${busy.length} 个在忙或要看一下）` : ''}`}>
+    <Section title={busy.length ? tp('现在在做什么（{n} 个在忙或要看一下）', busy.length) : t('现在在做什么')}>
       {busy.length > 0 ? (
         <ul className="mt-1 flex flex-col">
           {busy.map((a) => (
@@ -297,7 +306,7 @@ function NowSection({ o, now }: { o: Overview; now: number }) {
           ))}
         </ul>
       ) : (
-        <p className="mt-1 text-[12.5px] text-muted-foreground">现在没有 agent 在干活，也没有卡住或失败的。</p>
+        <p className="mt-1 text-[12.5px] text-muted-foreground">{t('现在没有 agent 在干活，也没有卡住或失败的。')}</p>
       )}
       {rest.length > 0 && (
         <div className="mt-1">
@@ -308,7 +317,9 @@ function NowSection({ o, now }: { o: Overview; now: number }) {
             className="flex items-center gap-1 rounded-chip px-1 py-1 text-[12.5px] text-muted-foreground hover:text-foreground"
           >
             <ChevronRight className={cn('size-3.5 transition-transform', showRest && 'rotate-90')} />
-            {rest.length} 个空闲{offline ? `（其中 ${offline} 个离线）` : ''}：{rest.slice(0, 6).map((a) => a.name).join('、')}
+            {offline ? tp('{n} 个空闲（其中 {offline} 个离线）', rest.length, { offline }) : tp('{n} 个空闲', rest.length)}
+            {t('：')}
+            {rest.slice(0, 6).map((a) => a.name).join(t('、'))}
             {rest.length > 6 ? ' …' : ''}
           </button>
           {showRest && (
@@ -360,11 +371,11 @@ export function AgentOverview() {
   return (
     <>
       <NowSection o={o} now={now} />
-      <Section title="今天的时间线">
+      <Section title={t('今天的时间线')}>
         <div className="mt-2 flex flex-col gap-1">
           <OrgTimelines o={o} now={now} />
         </div>
-        <p className="mt-2 text-[11.5px] text-muted-foreground">蓝色是一次运行，红色是失败，闪动的是正在运行，黄线是定时。终端模式下在终端里处理的消息不会画在这里。</p>
+        <p className="mt-2 text-[11.5px] text-muted-foreground">{t('蓝色是一次运行，红色是失败，闪动的是正在运行，黄线是定时。终端模式下在终端里处理的消息不会画在这里。')}</p>
       </Section>
     </>
   )

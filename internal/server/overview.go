@@ -5,7 +5,6 @@ package server
 
 import (
 	"database/sql"
-	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -51,7 +50,7 @@ func (s *Server) terminalOfflineNotice(gid, agentID, nick string) {
 	s.agentNotice[key] = time.Now()
 	s.hopMu.Unlock()
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		return s.systemMessage(tx, after, gid, fmt.Sprintf("%s 在终端模式，但终端现在没有在监听，消息已排队；终端开始监听或关掉终端后才会处理", nick))
+		return s.systemMessage(tx, after, gid, s.t("%s 在终端模式，但终端现在没有在监听，消息已排队；终端开始监听或关掉终端后才会处理", nick))
 	}); err != nil {
 		s.log.Error("terminal offline notice", "err", err)
 	}
@@ -139,7 +138,7 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 			var n, k string
 			s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, gid).Scan(&n, &k)
 			if k == "dm" {
-				n = "私聊"
+				n = c.t("私聊")
 			}
 			gnames[gid] = n
 			return n

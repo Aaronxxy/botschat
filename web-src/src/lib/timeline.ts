@@ -1,5 +1,6 @@
 /** v1.1.0 timelines: types and pure helpers for the group panel and the #/tasks timeline. */
 import type { Task } from './tasks'
+import { getLang, locale, t, tk } from './t.ts'
 
 export type TimelineKind = 'created' | 'status' | 'assigned' | 'rejected' | 'passed' | 'deleted' | 'asked' | 'answered'
 
@@ -62,15 +63,16 @@ export interface TaskSpan {
 
 export const TIMELINE_DAYS = [3, 7, 14, 30] as const
 
+/** Translation keys: show with t(). */
 export const KIND_LABEL: Record<TimelineKind, string> = {
-  created: '新建',
-  status: '改状态',
-  assigned: '换负责人',
-  rejected: '打回',
-  passed: '审核通过',
-  deleted: '删除',
-  asked: '请人决定',
-  answered: '已决定',
+  created: tk('新建'),
+  status: tk('改状态'),
+  assigned: tk('换负责人'),
+  rejected: tk('打回'),
+  passed: tk('审核通过'),
+  deleted: tk('删除'),
+  asked: tk('请人决定'),
+  answered: tk('已决定'),
 }
 
 export const isDone = (e: TimelineEvent) => e.kind === 'passed' || (e.kind === 'status' && e.status === 'done')
@@ -123,10 +125,25 @@ export function normalizeTimeline(raw: Record<string, unknown>): TimelineData {
   }
 }
 
-/** "12/5 周五" for a day start. */
+/** "12/5 周五" for a day start ("12/5 Fri" in English). */
 export function dayLabel(ms: number): { date: string; week: string } {
   const d = new Date(ms)
-  return { date: `${d.getMonth() + 1}/${d.getDate()}`, week: '周' + '日一二三四五六'[d.getDay()] }
+  if (getLang() === 'en') {
+    return {
+      date: new Intl.DateTimeFormat(locale(), { month: 'numeric', day: 'numeric' }).format(d),
+      week: new Intl.DateTimeFormat(locale(), { weekday: 'short' }).format(d),
+    }
+  }
+  return { date: `${d.getMonth() + 1}/${d.getDate()}`, week: '周' + '日一二三四五六'[d.getDay()] } // i18n-ignore: Chinese rendering
+}
+
+/** Column heads for the month grid, Sunday first: 日 一 … 六 (Sun Mon … Sat in English). */
+export function weekHeads(): string[] {
+  if (getLang() === 'en') {
+    const f = new Intl.DateTimeFormat(locale(), { weekday: 'short' })
+    return Array.from({ length: 7 }, (_, i) => f.format(new Date(2024, 0, 7 + i))) // 2024-01-07 is a Sunday
+  }
+  return '日一二三四五六'.split('') // i18n-ignore: Chinese rendering
 }
 
 export interface OrgPeople {
@@ -166,9 +183,9 @@ export function orgSections(tasks: Task[], orgs: { id: string; name: string }[],
   }
   const rest = [...by.entries()]
     .filter(([k]) => !placed.has(k))
-    .map(([k, ts]) => ({ key: k || '-', name: k ? ts[0].assignee!.name + (k === meId ? '（我）' : '') : '未指派', depth: 0, tasks: ts }))
-    .sort((a, b) => (a.key === '-' ? 1 : b.key === '-' ? -1 : a.key === meId ? -1 : b.key === meId ? 1 : a.name.localeCompare(b.name, 'zh-CN')))
-  if (rest.length) out.push({ key: 'other', name: out.length ? '组织之外' : '全部', count: rest.reduce((n, p) => n + p.tasks.length, 0), people: rest })
+    .map(([k, ts]) => ({ key: k || '-', name: k ? ts[0].assignee!.name + (k === meId ? t('（我）') : '') : t('未指派'), depth: 0, tasks: ts }))
+    .sort((a, b) => (a.key === '-' ? 1 : b.key === '-' ? -1 : a.key === meId ? -1 : b.key === meId ? 1 : a.name.localeCompare(b.name, locale())))
+  if (rest.length) out.push({ key: 'other', name: out.length ? t('组织之外') : t('全部'), count: rest.reduce((n, p) => n + p.tasks.length, 0), people: rest })
   return out
 }
 

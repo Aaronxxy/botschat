@@ -1,4 +1,4 @@
-import { getLang } from './t'
+import { getLang, t } from './t.ts'
 
 export class ApiError extends Error {
   status: number
@@ -6,7 +6,7 @@ export class ApiError extends Error {
   data: Record<string, unknown>
 
   constructor(status: number, err?: { code?: string; message?: string; [k: string]: unknown }) {
-    super(err?.message || `请求失败（${status}）`)
+    super(err?.message || t('请求失败 ({status})', { status }))
     this.status = status
     this.code = err?.code || ''
     this.data = err || {}
@@ -22,8 +22,8 @@ type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'
 
 /** Messages for error responses without a JSON body (proxies, gateways). */
 function nonJsonError(status: number): string | undefined {
-  if (status === 413) return '文件太大（如果前面有 nginx，默认只允许 1 MB：调大 client_max_body_size）'
-  if (status === 502 || status === 503 || status === 504) return '服务器暂时不可用，稍后重试'
+  if (status === 413) return t('文件太大（如果前面有 nginx，默认只允许 1 MB：调大 client_max_body_size）')
+  if (status === 502 || status === 503 || status === 504) return t('服务器暂时不可用，稍后重试')
   return undefined
 }
 
@@ -45,7 +45,7 @@ export async function api<T = Record<string, unknown>>(
     r = await fetch('/api/v1' + path, init)
   } catch (e) {
     if (opts?.signal?.aborted) throw e
-    const message = body instanceof FormData ? '网络错误，上传没有完成' : '网络连接失败'
+    const message = body instanceof FormData ? t('网络错误，上传没有完成') : t('网络连接失败')
     throw new ApiError(0, { code: 'network', message })
   }
   let text: string

@@ -1,5 +1,6 @@
 package store
 
+// Schema migrations; the Chinese text is SQL comments, not UI. i18n-ignore: SQL
 var migrations = []string{`
 CREATE TABLE principals (
   id TEXT PRIMARY KEY,
@@ -154,7 +155,7 @@ CREATE INDEX ix_files_unbound ON files(created_at) WHERE group_id IS NULL;
 CREATE INDEX ix_tokens_p ON tokens(principal_id);
 CREATE INDEX ix_runs_agent ON runs(agent_id, created_at);
 `,
-	// 2: message provenance (via), run token session/host/tier, agent runtime state and main-session history.
+	// 2: message provenance (via), run token session/host/tier, agent runtime state and main-session history. i18n-ignore: SQL
 	`
 ALTER TABLE messages ADD COLUMN via TEXT;
 ALTER TABLE tokens ADD COLUMN run_session TEXT;
@@ -204,7 +205,7 @@ ALTER TABLE groups ADD COLUMN agent_wakes_per_hour INTEGER;
 `,
 	// 8: admin tool settings (DB values override the PICHAT_SEARCH_* env vars; secrets are AES-GCM
 	// sealed with <data>/secret.key) and external MCP servers proxied on /mcp. The message search
-	// index (messages_fts) is created by ensureFTS, not here, so a SQLite without trigram still opens.
+	// index (messages_fts) is created by ensureFTS, not here, so a SQLite without trigram still opens. i18n-ignore: SQL
 	`
 CREATE TABLE tool_settings (
   key TEXT PRIMARY KEY,          -- builtin.<tool> ('on'/'off')，search.provider / search.url（value），search.key（secret）
@@ -225,7 +226,7 @@ CREATE TABLE mcp_servers (
   updated_at INTEGER NOT NULL
 ) STRICT;
 `,
-	// 9: group tasks (v0.3.2). Deleting a group deletes its tasks; principals are never hard-deleted.
+	// 9: group tasks (v0.3.2). Deleting a group deletes its tasks; principals are never hard-deleted. i18n-ignore: SQL
 	`
 CREATE TABLE tasks (
   id TEXT PRIMARY KEY,                 -- t_...
@@ -303,7 +304,7 @@ CREATE INDEX ix_decisions_to ON decisions(ask_to, status);
 CREATE INDEX ix_decisions_group ON decisions(group_id, seq);
 `,
 	// 12: v0.5.0. push_subs are a person's browsers subscribed to Web Push (the VAPID key is in
-	// tool_settings 'push.vapid', sealed). runs gain the token usage the listener reports.
+	// tool_settings 'push.vapid', sealed). runs gain the token usage the listener reports. i18n-ignore: SQL
 	`
 CREATE TABLE push_subs (
   id TEXT PRIMARY KEY,                 -- ps_...
@@ -334,7 +335,7 @@ ALTER TABLE principals ADD COLUMN run_effort TEXT;
 	// 14: v0.7.0 bots. A bot is an agent with a soul (persona, in every prompt), long-term memory kept
 	// here and helpers: other agents of the same owner that work in the bot's private workspace
 	// (groups.work_of = the bot) instead of in the groups. runtime_models is the model list the
-	// listener reports for the web page's dropdown.
+	// listener reports for the web page's dropdown. i18n-ignore: SQL
 	`
 ALTER TABLE principals ADD COLUMN soul TEXT NOT NULL DEFAULT '';
 ALTER TABLE principals ADD COLUMN runtime_models TEXT;

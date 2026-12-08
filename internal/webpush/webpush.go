@@ -15,8 +15,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -24,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pichat/internal/i18n"
 )
 
 // MaxPayload is the largest plaintext that fits one 4096-byte record (RFC 8291 section 4).
@@ -53,13 +53,13 @@ type Subscription struct {
 func (s Subscription) Validate() error {
 	pub, err := decode(s.P256dh)
 	if err != nil || len(pub) != 65 || pub[0] != 4 {
-		return errors.New("p256dh 不是 65 字节的 P-256 公钥")
+		return i18n.Errorf("p256dh 不是 65 字节的 P-256 公钥")
 	}
 	if _, err := ecdh.P256().NewPublicKey(pub); err != nil {
-		return errors.New("p256dh 不是有效的 P-256 公钥")
+		return i18n.Errorf("p256dh 不是有效的 P-256 公钥")
 	}
 	if a, err := decode(s.Auth); err != nil || len(a) != 16 {
-		return errors.New("auth 不是 16 字节")
+		return i18n.Errorf("auth 不是 16 字节")
 	}
 	return nil
 }
@@ -68,7 +68,7 @@ func (s Subscription) Validate() error {
 // fixed values to compare against the RFC's example.
 func Encrypt(plaintext []byte, sub Subscription, salt []byte, asKey *ecdh.PrivateKey) ([]byte, error) {
 	if len(plaintext) > MaxPayload {
-		return nil, fmt.Errorf("payload 太大（%d 字节，最多 %d）", len(plaintext), MaxPayload)
+		return nil, i18n.Errorf("payload 太大（%d 字节，最多 %d）", len(plaintext), MaxPayload)
 	}
 	uaPubBytes, err := decode(sub.P256dh)
 	if err != nil {
@@ -80,7 +80,7 @@ func Encrypt(plaintext []byte, sub Subscription, salt []byte, asKey *ecdh.Privat
 	}
 	auth, err := decode(sub.Auth)
 	if err != nil || len(auth) != 16 {
-		return nil, errors.New("auth 无效")
+		return nil, i18n.Errorf("auth 无效")
 	}
 	if salt == nil {
 		salt = make([]byte, 16)
@@ -152,7 +152,7 @@ func GenerateVAPID() (*ecdsa.PrivateKey, error) {
 func ParseVAPID(priv string) (*ecdsa.PrivateKey, error) {
 	d, err := decode(priv)
 	if err != nil || len(d) != 32 {
-		return nil, errors.New("VAPID 私钥无效")
+		return nil, i18n.Errorf("VAPID 私钥无效")
 	}
 	return ecdsa.ParseRawPrivateKey(elliptic.P256(), d)
 }
@@ -179,7 +179,7 @@ func (v VAPID) PublicKey() string {
 func (v VAPID) header(endpoint string, now time.Time) (string, error) {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return "", errors.New("endpoint 无效")
+		return "", i18n.Errorf("endpoint 无效")
 	}
 	head := b64.EncodeToString([]byte(`{"typ":"JWT","alg":"ES256"}`))
 	claims, _ := json.Marshal(map[string]any{"aud": u.Scheme + "://" + u.Host, "exp": now.Add(12 * time.Hour).Unix(), "sub": v.Subject})
@@ -245,7 +245,7 @@ func (v VAPID) Send(c *http.Client, sub Subscription, payload []byte, ttl time.D
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 	res := Result{Status: resp.StatusCode, Gone: resp.StatusCode == 404 || resp.StatusCode == 410}
 	if resp.StatusCode/100 != 2 {
-		res.Err = fmt.Errorf("推送服务返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		res.Err = i18n.Errorf("推送服务返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	return res
 }

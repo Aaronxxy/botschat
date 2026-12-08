@@ -3,12 +3,12 @@ package server
 import (
 	"crypto/rand"
 	"database/sql"
-	"fmt"
 	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -27,13 +27,14 @@ func pairCode() string {
 	return string(out)
 }
 
-func (s *Server) pairInstruction(code string, reset bool) string {
+// pairInstruction is the text an owner pastes into an agent, in the owner's language.
+func (s *Server) pairInstruction(lang, code string, reset bool) string {
 	u := s.cfg.PublicURL
-	what := "接入"
+	what := i18n.T(lang, "接入")
 	if reset {
-		what = "重新接入（换新 token，名字不用改）"
+		what = i18n.T(lang, "重新接入（换新 token，名字不用改）")
 	}
-	return fmt.Sprintf(`请读 %s/skill.md，用配对码 %s %s pichat 群聊。
+	return i18n.T(lang, `请读 %s/skill.md，用配对码 %s %s pichat 群聊。
 
 如果要在本机常驻（被 @ 时自动唤醒），下载监听脚本并配对：
 curl -fsSL %s/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs
@@ -55,17 +56,17 @@ func (s *Server) createPairCode(c *ctx) (any, error) {
 			return nil, badRequest("只能把 agent 拉进群，不能拉进私聊")
 		}
 	}
-	return s.issuePairCode(c.a.ID, req.GroupID, "")
+	return s.issuePairCode(c.lang, c.a.ID, req.GroupID, "")
 }
 
-func (s *Server) issuePairCode(owner, gid, agentID string) (obj, error) {
+func (s *Server) issuePairCode(lang, owner, gid, agentID string) (obj, error) {
 	code := pairCode()
 	exp := now() + 30*time.Minute.Milliseconds()
 	if _, err := s.db.W.Exec(`INSERT INTO invites(hash,kind,group_id,created_by,agent_id,max_uses,expires_at,created_at) VALUES(?,?,?,?,?,1,?,?)`,
 		store.Hash(code), "pair", nullStr(gid), owner, nullStr(agentID), exp, now()); err != nil {
 		return nil, err
 	}
-	return obj{"code": code, "expiresAt": exp, "instruction": s.pairInstruction(code, agentID != "")}, nil
+	return obj{"code": code, "expiresAt": exp, "instruction": s.pairInstruction(lang, code, agentID != "")}, nil
 }
 
 var platforms = map[string]bool{"claude_code": true, "pi": true, "codex": true, "other": true}
@@ -368,7 +369,7 @@ func (s *Server) deleteAgent(c *ctx) (any, error) {
 			return err
 		}
 		for _, g := range gids {
-			if err := s.removeMember(tx, after, g, id, " 已被删除"); err != nil {
+			if err := s.removeMember(tx, after, g, id, s.t(" 已被删除")); err != nil {
 				return err
 			}
 		}
@@ -394,7 +395,7 @@ func (s *Server) resetToken(c *ctx) (any, error) {
 		return nil, err
 	}
 	s.db.W.Exec(`DELETE FROM invites WHERE kind='pair' AND agent_id=?`, id)
-	r, err := s.issuePairCode(c.a.ID, "", id)
+	r, err := s.issuePairCode(c.lang, c.a.ID, "", id)
 	if err != nil {
 		return nil, err
 	}

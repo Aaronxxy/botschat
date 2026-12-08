@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { agentStateOf, terminalModeOf, useStore } from '@/lib/store'
 import { openCount } from '@/lib/tasks'
 import type { Group, GroupSummary } from '@/lib/types'
+import { t, tp } from '@/lib/t'
 import { memberName } from './util'
 
 export function ChatHeader({
@@ -36,8 +37,8 @@ export function ChatHeader({
   const [inviteOpen, setInviteOpen] = useState(false)
   const openTasks = useStore((s) => openCount(s.tasks[gid]))
   const isDm = (info?.kind ?? summary?.kind) === 'dm'
-  const name = summary?.name || info?.name || (isDm ? '私聊' : '')
-  const sub = isDm ? (summary?.peer?.kind === 'agent' ? 'agent 私聊' : '私聊') : info?.topic
+  const name = summary?.name || info?.name || (isDm ? t('私聊') : '')
+  const sub = isDm ? (summary?.peer?.kind === 'agent' ? t('agent 私聊') : t('私聊')) : info?.topic
   const byId = new Map(info?.members.map((m) => [m.id, m]))
   const people = [...(info?.members ?? [])]
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'human' ? -1 : 1))
@@ -50,7 +51,7 @@ export function ChatHeader({
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-2 min-[900px]:px-4">
       <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground min-[900px]:hidden">
-        <a href="#/" aria-label="返回">
+        <a href="#/" aria-label={t('返回')}>
           <ChevronLeft />
         </a>
       </Button>
@@ -65,9 +66,9 @@ export function ChatHeader({
               variant="ghost"
               size="icon-sm"
               className="text-muted-foreground aria-pressed:bg-accent aria-pressed:text-foreground"
-              aria-label="搜索消息"
+              aria-label={t('搜索消息')}
               aria-pressed={!!searchOpen}
-              title="搜索消息"
+              title={t('搜索消息')}
               onClick={onSearch}
             >
               <Search />
@@ -78,9 +79,9 @@ export function ChatHeader({
               variant="ghost"
               size="xs"
               className="h-7 min-w-7 px-1.5 text-muted-foreground tabular-nums aria-pressed:bg-accent aria-pressed:text-foreground [&_svg:not([class*='size-'])]:size-4"
-              aria-label={openTasks ? `任务（${openTasks} 个未完成）` : '任务'}
+              aria-label={openTasks ? tp('任务（{n} 个未完成）', openTasks) : t('任务')}
               aria-pressed={!!tasksOpen}
-              title="任务"
+              title={t('任务')}
               onClick={onTasks}
             >
               <ListChecks />
@@ -93,7 +94,7 @@ export function ChatHeader({
               max={4}
               size="sm"
               overlap={5}
-              label="群成员"
+              label={t('群成员')}
               renderAvatar={(p) => {
                 const m = byId.get(p.id)!
                 return (
@@ -113,22 +114,22 @@ export function ChatHeader({
                 )
               }}
             />
-            <Button variant="ghost" size="xs" className="text-muted-foreground tabular-nums" aria-label={`群成员（${info.members.length} 人）`} onClick={onMembers}>
+            <Button variant="ghost" size="xs" className="text-muted-foreground tabular-nums" aria-label={tp('群成员（{n} 人）', info.members.length)} onClick={onMembers}>
               <Users />
               {info.members.length}
             </Button>
           </div>
-          <Button variant="ghost" size="icon-sm" className="text-muted-foreground sm:hidden" aria-label="群成员" onClick={onMembers}>
+          <Button variant="ghost" size="icon-sm" className="text-muted-foreground sm:hidden" aria-label={t('群成员')} onClick={onMembers}>
             <Users />
           </Button>
           {info.kind !== 'dm' && (
-            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label="邀请成员" title="邀请成员" onClick={() => setInviteOpen(true)}>
+            <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t('邀请成员')} title={t('邀请成员')} onClick={() => setInviteOpen(true)}>
               <UserPlus />
             </Button>
           )}
           {info.kind !== 'dm' && (
             <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground">
-              <a href={`#/g/${gid}/settings`} aria-label="群设置" title="群设置">
+              <a href={`#/g/${gid}/settings`} aria-label={t('群设置')} title={t('群设置')}>
                 <Settings />
               </a>
             </Button>
@@ -137,9 +138,9 @@ export function ChatHeader({
             <Dialog open={inviteOpen} onOpenChange={setInviteOpen}>
               <DialogContent className="gap-0 p-0 sm:max-w-md">
                 <DialogHeader className="gap-1 px-5 pt-5">
-                  <DialogTitle className="font-serif text-[20px] font-normal text-foreground">邀请成员</DialogTitle>
+                  <DialogTitle className="font-serif text-[20px] font-normal text-foreground">{t('邀请成员')}</DialogTitle>
                   <DialogDescription className="text-[13px]">
-                    {info.myRole === 'owner' || info.myRole === 'admin' ? '拉已有用户、你的 agent 进群，或者生成邀请链接。' : '把你的 agent 拉进群。邀请其他人请找群主或管理员。'}
+                    {info.myRole === 'owner' || info.myRole === 'admin' ? t('拉已有用户、你的 agent 进群，或者生成邀请链接。') : t('把你的 agent 拉进群。邀请其他人请找群主或管理员。')}
                   </DialogDescription>
                 </DialogHeader>
                 <div className="px-5 pt-4 pb-5">

@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { fail, notify, useStore } from '@/lib/store'
+import { t, tp } from '@/lib/t'
 import type { Group } from '@/lib/types'
 
 interface Hook {
@@ -49,7 +50,7 @@ export function GroupHooks({ info }: { info: Group }) {
       setName('')
       setWake(NONE)
       setCmd(false)
-      notify('已添加接入')
+      notify(t('已添加接入'))
       load()
     } catch (e) {
       fail(e)
@@ -67,8 +68,8 @@ export function GroupHooks({ info }: { info: Group }) {
 
   return (
     <Section
-      title="外部接入"
-      description="GitHub、CI、告警或任何能发 HTTP 请求的系统，往接入地址 POST 一条消息（JSON 的 text 字段，或纯文本；GitHub webhook 和 Alertmanager 的格式会自动整理），就会出现在群里，并可以叫醒一个 agent 去处理。"
+      title={t('外部接入')}
+      description={t('GitHub、CI、告警或任何能发 HTTP 请求的系统，往接入地址 POST 一条消息（JSON 的 text 字段，或纯文本；GitHub webhook 和 Alertmanager 的格式会自动整理），就会出现在群里，并可以叫醒一个 agent 去处理。')}
     >
       <div className="flex flex-col gap-3">
         {hooks && hooks.length > 0 && (
@@ -77,17 +78,17 @@ export function GroupHooks({ info }: { info: Group }) {
               <li key={h.id} className="flex flex-wrap items-center gap-2 rounded-control border border-border bg-background px-2.5 py-1.5 text-[13px]">
                 <span className="font-medium text-foreground">{h.name}</span>
                 <span className="text-muted-foreground">
-                  {h.wakeAgent ? `叫醒 ${h.wakeAgent.name}${h.commander ? '（当作指令）' : '（只读）'}` : '只发到群里'}
+                  {h.wakeAgent ? (h.commander ? t('叫醒 {name}（当作指令）', { name: h.wakeAgent.name }) : t('叫醒 {name}（只读）', { name: h.wakeAgent.name })) : t('只发到群里')}
                 </span>
                 <span className="text-[12px] text-muted-foreground">
-                  · 收到 {h.count} 条{h.lastAt ? `，最近 ${fmtTime(h.lastAt)}` : ''}
+                  · {h.lastAt ? tp('收到 {n} 条，最近 {time}', h.count, { time: fmtTime(h.lastAt) }) : tp('收到 {n} 条', h.count)}
                 </span>
-                <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={`删除接入 ${h.name}`} onClick={() => remove(h)}>
+                <Button size="icon-sm" variant="ghost" className="ml-auto" aria-label={t('删除接入 {name}', { name: h.name })} onClick={() => remove(h)}>
                   <Trash2 />
                 </Button>
                 {fresh?.id === h.id && (
                   <div className="flex w-full flex-col gap-1">
-                    <p className="text-[12px] text-warning">接入地址里带着密钥，只显示这一次，请现在复制。地址泄露了就删掉重建。</p>
+                    <p className="text-[12px] text-warning">{t('接入地址里带着密钥，只显示这一次，请现在复制。地址泄露了就删掉重建。')}</p>
                     <CopyField value={fresh.url} />
                   </div>
                 )}
@@ -103,30 +104,30 @@ export function GroupHooks({ info }: { info: Group }) {
           }}
         >
           <div className="flex flex-wrap items-center gap-2">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder="名字，例如 GitHub、告警" aria-label="接入名字" className="h-8 w-48 bg-background" />
+            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={32} placeholder={t('名字，例如 GitHub、告警')} aria-label={t('接入名字')} className="h-8 w-48 bg-background" />
             <Select value={wake} onValueChange={(v) => setWake(v)}>
-              <SelectTrigger className="h-8 w-48" aria-label="叫醒哪个 agent">
+              <SelectTrigger className="h-8 w-48" aria-label={t('叫醒哪个 agent')}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={NONE}>不叫醒 agent</SelectItem>
+                <SelectItem value={NONE}>{t('不叫醒 agent')}</SelectItem>
                 {agents.map((a) => (
                   <SelectItem key={a.id} value={a.id}>
-                    叫醒 {a.nick}
+                    {t('叫醒 {name}', { name: a.nick })}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
             <Button type="submit" size="sm" variant="outline" className="h-8" disabled={!name.trim()}>
               <Plus />
-              添加接入
+              {t('添加接入')}
             </Button>
           </div>
           {wake !== NONE && (
             <label className="flex items-center gap-2 text-[12.5px] text-body">
-              <Switch checked={canCommand && cmd} disabled={!canCommand} onCheckedChange={setCmd} aria-label="当作指令" />
-              当作指令：agent 可以按事件动手（改代码、重跑任务）。关掉时它只能用文字回复。
-              {!canCommand && meId && <span className="text-muted-foreground">只有 agent 的 owner 能打开</span>}
+              <Switch checked={canCommand && cmd} disabled={!canCommand} onCheckedChange={setCmd} aria-label={t('当作指令')} />
+              {t('当作指令：agent 可以按事件动手（改代码、重跑任务）。关掉时它只能用文字回复。')}
+              {!canCommand && meId && <span className="text-muted-foreground">{t('只有 agent 的 owner 能打开')}</span>}
             </label>
           )}
         </form>

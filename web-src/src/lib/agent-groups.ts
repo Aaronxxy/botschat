@@ -1,5 +1,6 @@
 // Grouping on the agents page (#/agents): machine (runtime.host), then git checkout (runtime.dirs.repo).
 // Pure so `node --test` can run src/lib/agent-groups.test.mjs against it.
+import { locale, t, tk } from './t.ts'
 
 export interface GroupableAgent {
   id: string
@@ -33,8 +34,8 @@ export interface MachineGroup<A> {
   projects: ProjectGroup<A>[]
 }
 
-export const UNKNOWN_HOST = '未知电脑'
-export const OTHER_DIRS = '其他目录'
+export const UNKNOWN_HOST = tk('未知电脑')
+export const OTHER_DIRS = tk('其他目录')
 
 const basename = (p: string) => {
   const parts = p.replace(/[\\/]+$/, '').split(/[\\/]/)
@@ -54,7 +55,7 @@ export function projectLabel(repo: { root: string; branch?: string | null; workt
   return repo.branch ? `${name} · ${repo.branch}` : name
 }
 
-const cmp = (a: string, b: string) => a.localeCompare(b, 'zh-CN')
+const cmp = (a: string, b: string) => a.localeCompare(b, locale())
 
 /** Machines sorted by name (unknown last); projects by label (其他目录 last); agents keep their input order. */
 export function groupAgents<A extends GroupableAgent>(agents: A[], names: Record<string, string> = {}): MachineGroup<A>[] {
@@ -64,7 +65,7 @@ export function groupAgents<A extends GroupableAgent>(agents: A[], names: Record
     const key = hostKey(host)
     let m = machines.get(key)
     if (!m) {
-      const defaultLabel = host || UNKNOWN_HOST
+      const defaultLabel = host || t(UNKNOWN_HOST)
       m = { key, label: names[key] || defaultLabel, defaultLabel, unknown: !host, agents: [], online: 0, projects: [] }
       machines.set(key, m)
     }
@@ -74,12 +75,12 @@ export function groupAgents<A extends GroupableAgent>(agents: A[], names: Record
     const pkey = repo?.root ? projectKey(host, repo) : null
     let p = m.projects.find((x) => x.key === pkey)
     if (!p) {
-      const defaultLabel = repo?.root ? projectLabel(repo) : OTHER_DIRS
+      const defaultLabel = repo?.root ? projectLabel(repo) : t(OTHER_DIRS)
       p = {
         key: pkey,
         label: (pkey && names[pkey]) || defaultLabel,
         defaultLabel,
-        title: repo?.root ? (repo.worktree && repo.path ? `${repo.path}（${repo.root} 的 worktree）` : repo.root) : '',
+        title: repo?.root ? (repo.worktree && repo.path ? t('{path}（{root} 的 worktree）', { path: repo.path, root: repo.root }) : repo.root) : '',
         agents: [],
       }
       m.projects.push(p)

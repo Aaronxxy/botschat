@@ -6,11 +6,11 @@ package server
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -44,7 +44,8 @@ func (s *Server) nextFire(at string, every int, t time.Time) int64 {
 	return t.Add(time.Duration(every) * time.Minute).UnixMilli()
 }
 
-func (s *Server) scheduleJSON(q querier, id string) (obj, error) {
+// lang is the caller's language (for the DM's name).
+func (s *Server) scheduleJSON(q querier, id, lang string) (obj, error) {
 	var agent, gid, name, prompt, model string
 	var at sql.NullString
 	var every, last sql.NullInt64
@@ -57,7 +58,7 @@ func (s *Server) scheduleJSON(q querier, id string) (obj, error) {
 	var gname, gkind string
 	q.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, gid).Scan(&gname, &gkind)
 	if gkind == "dm" {
-		gname = "私聊"
+		gname = i18n.T(lang, "私聊")
 	}
 	o := obj{"id": id, "agentId": agent, "groupId": gid, "groupName": gname, "name": name, "prompt": prompt, "at": nil, "everyMin": nil,
 		"enabled": enabled != 0, "nextAt": next, "lastAt": nil, "createdAt": created, "model": model}
@@ -140,7 +141,7 @@ func (s *Server) getSchedules(c *ctx) (any, error) {
 	}
 	out := []obj{}
 	for _, id := range ids {
-		o, err := s.scheduleJSON(s.db.R, id)
+		o, err := s.scheduleJSON(s.db.R, id, c.lang)
 		if err != nil {
 			return nil, err
 		}
@@ -195,7 +196,7 @@ func (s *Server) postSchedule(c *ctx) (any, error) {
 		id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model); err != nil {
 		return nil, err
 	}
-	o, err := s.scheduleJSON(s.db.R, id)
+	o, err := s.scheduleJSON(s.db.R, id, c.lang)
 	return obj{"schedule": o}, err
 }
 
@@ -221,7 +222,7 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 	if err := c.decode(&r); err != nil {
 		return nil, err
 	}
-	cur, err := s.scheduleJSON(s.db.R, id)
+	cur, err := s.scheduleJSON(s.db.R, id, c.lang)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +272,7 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 		gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, id); err != nil {
 		return nil, err
 	}
-	o, err := s.scheduleJSON(s.db.R, id)
+	o, err := s.scheduleJSON(s.db.R, id, c.lang)
 	return obj{"schedule": o}, err
 }
 
@@ -326,6 +327,7 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 			since = lastAt.Int64
 		}
 		var ran int
+		// i18n-ignore: matches the listener's run detail
 		s.db.R.QueryRow(`SELECT COUNT(*) FROM runs WHERE agent_id=? AND created_at>? AND detail NOT LIKE '%无回复%'`, agent, since).Scan(&ran)
 		if ran == 0 {
 			_, err := s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=? AND next_at<=?`, s.nextFire(at.String, int(every.Int64), time.Now()), id, now())
@@ -350,10 +352,10 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		if in == 0 {
 			return nil
 		}
-		text := fmt.Sprintf("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
+		text := s.t("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
 		var err error
 		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
-		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": name == defaultTidyName, "runModel": model}, agent)
+		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": isTidyName(name), "runModel": model}, agent)
 		return err
 	})
 	if err != nil {
@@ -405,10 +407,15 @@ func (s *Server) ensureOwnerDM(agent string) (string, error) {
 	return gid, err
 }
 
-const defaultTidyName = "整理记忆"
+const defaultTidyName = "整理记忆" // i18n-ignore: key, English in i18n_en_work.go
 
-// defaultTidyPrompt: about what happened in pichat. Bots with their own memory (an external bot in
-// forward mode) keep that; this is only about the groups.
+// isTidyName: the default tidy is created in its owner's language, so its name is either version.
+func isTidyName(name string) bool {
+	return name == defaultTidyName || name == i18n.T("en", defaultTidyName)
+}
+
+// defaultTidyPrompt (a translation key, English in i18n_en_work.go): about what happened in pichat. Bots with their own memory (an external bot in
+// forward mode) keep that; this is only about the groups. i18n-ignore
 const defaultTidyPrompt = `每晚整理你在 pichat 的长期记忆（只管群里的事；你自己平台上的记忆不归这里管）：
 1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
 2. 把新定下的规矩、决定和原因、owner 和群里人的偏好、踩过的坑，用 memory_write 各记成一条。
@@ -426,12 +433,13 @@ func (s *Server) ensureDefaultSchedule(agent string) error {
 	if err != nil {
 		return err
 	}
+	lang := s.langOf(agent)
 	return s.tx(func(tx *sql.Tx, _ *[]func()) error {
 		var n int
-		tx.QueryRow(`SELECT COUNT(*) FROM agent_schedules WHERE agent_id=? AND name=?`, agent, defaultTidyName).Scan(&n)
+		tx.QueryRow(`SELECT COUNT(*) FROM agent_schedules WHERE agent_id=? AND name IN (?,?)`, agent, defaultTidyName, i18n.T("en", defaultTidyName)).Scan(&n)
 		if n == 0 {
 			if _, err := tx.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,next_at,created_at,skip_idle) VALUES(?,?,?,?,?,?,?,?,1)`,
-				store.NewID("sc_"), agent, gid, defaultTidyName, defaultTidyPrompt, "02:00", s.nextFire("02:00", 0, time.Now()), now()); err != nil {
+				store.NewID("sc_"), agent, gid, i18n.T(lang, defaultTidyName), i18n.T(lang, defaultTidyPrompt), "02:00", s.nextFire("02:00", 0, time.Now()), now()); err != nil {
 				return err
 			}
 		}
@@ -456,7 +464,8 @@ func (s *Server) backfillDefaultSchedules() {
 
 // scheduleGroups: where agent's schedules may run, for the web page's picker.
 func (s *Server) scheduleGroups(agent string) []obj {
-	out := []obj{{"id": ownerDMKey, "name": "和 owner 的私聊", "kind": "dm"}}
+	lang := s.langOf(agent)
+	out := []obj{{"id": ownerDMKey, "name": i18n.T(lang, "和 owner 的私聊"), "kind": "dm"}}
 	rows, err := s.db.R.Query(`SELECT g.id,g.kind,COALESCE(g.name,''),COALESCE(g.work_of,'') FROM members m JOIN groups g ON g.id=m.group_id
 		WHERE m.principal_id=? ORDER BY g.work_of IS NULL, g.created_at`, agent)
 	if err != nil {
@@ -473,9 +482,9 @@ func (s *Server) scheduleGroups(agent string) []obj {
 		if workOf != "" {
 			o["workOf"] = workOf
 			if workOf == agent {
-				o["name"] = "它的工作区"
+				o["name"] = i18n.T(lang, "它的工作区")
 			} else {
-				o["name"] = name + "（工作区）"
+				o["name"] = i18n.T(lang, "%s（工作区）", name)
 			}
 		}
 		out = append(out, o)

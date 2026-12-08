@@ -5,9 +5,10 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
+
+	"pichat/internal/i18n"
 )
 
 // SecretFile is the instance secret under the data dir. It encrypts secrets stored in the
@@ -23,7 +24,7 @@ func LoadOrCreateSecret(dataDir string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err == nil {
 		if len(b) != 32 {
-			return nil, fmt.Errorf("%s 应该是 32 字节，实际 %d 字节", path, len(b))
+			return nil, i18n.Errorf("%s 应该是 32 字节，实际 %d 字节", path, len(b))
 		}
 		return b, nil
 	}
@@ -79,19 +80,19 @@ func Unseal(key, blob []byte, aad string) (string, error) {
 		return "", err
 	}
 	if len(blob) < 1+g.NonceSize()+g.Overhead() || blob[0] != secretVersion {
-		return "", errors.New("密文格式不对")
+		return "", i18n.Errorf("密文格式不对")
 	}
 	n := 1 + g.NonceSize()
 	plain, err := g.Open(nil, blob[1:n], blob[n:], []byte(aad))
 	if err != nil {
-		return "", errors.New("无法解密（secret.key 换过了？）")
+		return "", i18n.Errorf("无法解密（secret.key 换过了？）")
 	}
 	return string(plain), nil
 }
 
 func gcm(key []byte) (cipher.AEAD, error) {
 	if len(key) != 32 {
-		return nil, errors.New("实例密钥不可用（secret.key）")
+		return nil, i18n.Errorf("实例密钥不可用（secret.key）")
 	}
 	b, err := aes.NewCipher(key)
 	if err != nil {

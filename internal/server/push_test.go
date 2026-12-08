@@ -124,3 +124,12 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("bob: %v", b)
 	}
 }
+
+// A fresh instance has no runs: the usage totals are zero, not an internal error.
+func TestUsageWithoutRuns(t *testing.T) {
+	e := newEnv(t)
+	tot := e.human("alice").ok("GET", "/usage?days=7&scope=all", nil)["total"].(map[string]any)
+	if tot["runs"].(float64) != 0 || tot["failed"].(float64) != 0 || tot["costUsd"].(float64) != 0 {
+		t.Fatalf("total: %v", tot)
+	}
+}

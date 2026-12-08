@@ -1,4 +1,5 @@
 /** Group tasks (v0.3.2): types and pure helpers shared by the chat task panel and the #/tasks board. */
+import { locale, tk } from './t.ts'
 
 export type TaskStatus = 'todo' | 'doing' | 'blocked' | 'done'
 
@@ -31,11 +32,13 @@ export interface Task {
   progressAt: number
 }
 
-export const RISK_LABEL = { low: '低风险', medium: '中风险', high: '高风险' } as const
+/** Translation keys: show with t(). */
+export const RISK_LABEL = { low: tk('低风险'), medium: tk('中风险'), high: tk('高风险') } as const
 
 export const TASK_STATUSES: TaskStatus[] = ['doing', 'blocked', 'todo', 'done']
 export const OPEN_STATUSES: TaskStatus[] = ['doing', 'blocked', 'todo']
-export const STATUS_LABEL: Record<TaskStatus, string> = { todo: '待办', doing: '进行中', blocked: '受阻', done: '已完成' }
+/** Translation keys: show with t(). */
+export const STATUS_LABEL: Record<TaskStatus, string> = { todo: tk('待办'), doing: tk('进行中'), blocked: tk('受阻'), done: tk('已完成') }
 export const TITLE_MAX = 200
 export const NOTE_MAX = 4000
 
@@ -135,7 +138,7 @@ export function sectionTasks(list: Task[], meId?: string, nameOf?: (id: string) 
   return [...by.values()].sort((a, b) => {
     if (!a.key !== !b.key) return a.key ? -1 : 1
     if (meId && (a.key === meId) !== (b.key === meId)) return a.key === meId ? -1 : 1
-    return (a.assignee?.name ?? '').localeCompare(b.assignee?.name ?? '', 'zh-CN')
+    return (a.assignee?.name ?? '').localeCompare(b.assignee?.name ?? '', locale())
   })
 }
 

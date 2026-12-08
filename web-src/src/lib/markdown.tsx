@@ -3,6 +3,7 @@ import Markdown, { type Components, type Options, defaultUrlTransform } from 're
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import type { SeqPart } from './seq-refs'
+import { t } from './t.ts'
 import { cn } from './utils'
 
 export type MentionKind = 'human' | 'agent' | 'me' | 'all'
@@ -140,9 +141,9 @@ const LOCAL_PATH = /^(?:file:|~\/|\/(?!api\/v1\/files\/|static\/|#))/i
 
 const ExternalLink = ({ href, children }: ComponentProps<'a'>) =>
   href && LOCAL_PATH.test(href) ? (
-    <span title={`这是 agent 那台机器上的文件，网页上打不开：${href}`} className="rounded-[4px] bg-accent px-1 text-[0.92em]">
+    <span title={t('这是 agent 那台机器上的文件，网页上打不开：{path}', { path: href })} className="rounded-[4px] bg-accent px-1 text-[0.92em]">
       {children}
-      <span className="ml-1 text-[0.85em] text-muted-foreground">（本机文件）</span>
+      <span className="ml-1 text-[0.85em] text-muted-foreground">{t('（本机文件）')}</span>
     </span>
   ) : (
     <a href={href} target="_blank" rel="noopener noreferrer nofollow">
@@ -158,11 +159,11 @@ const components = {
     // A relative path ("assets/nav.svg"): the picture stayed on the agent's machine (v0.9.8).
     if (s && !/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith('/'))
       return (
-        <span title={`图片还在 agent 的机器上，没有一起上传：${s}`} className="rounded-[4px] bg-accent px-1 text-[0.92em] text-muted-foreground">
-          [图片：{alt || s}，没有一起上传]
+        <span title={t('图片还在 agent 的机器上，没有一起上传：{path}', { path: s })} className="rounded-[4px] bg-accent px-1 text-[0.92em] text-muted-foreground">
+          {t('[图片：{name}，没有一起上传]', { name: alt || s })}
         </span>
       )
-    return <ExternalLink href={s}>[图片：{alt || s}]</ExternalLink>
+    return <ExternalLink href={s}>{t('[图片：{name}]', { name: alt || s })}</ExternalLink>
   },
   mention: ({ kind, children }: { kind: MentionKind; children: ReactNode }) => <MentionPill kind={kind}>{children}</MentionPill>,
 } as Components

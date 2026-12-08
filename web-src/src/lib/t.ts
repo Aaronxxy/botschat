@@ -61,12 +61,21 @@ export const subscribeLang = (f: () => void) => {
  * version the Chinese text is shown (the coverage test lists missing ones).
  */
 export function t(zh: string, values?: Record<string, string | number>): string {
-  return format(current === 'en' ? (en[zh] ?? zh) : zh, values)
+  return format(current === 'en' ? (en[zh] ?? bare(zh)) : bare(zh), values)
+}
+
+/**
+ * A key may end in '#context' when the same Chinese needs different English
+ * ('管理#agent' → 'Manage', while '管理' is 'Admin'); the context is not shown in Chinese.
+ */
+const bare = (zh: string) => {
+  const i = zh.indexOf('#')
+  return i > 0 && /^#[a-z-]+$/.test(zh.slice(i)) ? zh.slice(0, i) : zh
 }
 
 /** t() for a given language. */
 export function tIn(lang: Lang, zh: string, values?: Record<string, string | number>): string {
-  return format(lang === 'en' ? (en[zh] ?? zh) : zh, values)
+  return format(lang === 'en' ? (en[zh] ?? bare(zh)) : bare(zh), values)
 }
 
 function format(s: string, values?: Record<string, string | number>) {
@@ -89,7 +98,7 @@ export const tk = (zh: string) => zh
  * the singular is used when n is 1. `n` is passed to the text as {n}.
  */
 export function tp(zh: string, n: number, values?: Record<string, string | number>): string {
-  const s = current === 'en' ? (en[zh] ?? zh) : zh
+  const s = current === 'en' ? (en[zh] ?? bare(zh)) : bare(zh)
   const forms = s.split('|')
   return format(forms.length === 2 ? forms[n === 1 ? 0 : 1] : s, { n, ...values })
 }

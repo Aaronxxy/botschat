@@ -23,6 +23,7 @@ import { randId } from '@/lib/format'
 import { agentStateOf, terminalModeOf, notify } from '@/lib/store'
 import type { FileRef, Group, Member, Message } from '@/lib/types'
 import { cn } from '@/lib/utils'
+import { t, tp } from '@/lib/t'
 import { speechSupported, useSpeech } from '@/lib/hooks/use-speech'
 import { isCoarse, MAX_FILE_SIZE, MAX_FILES, memberName, snippet } from './util'
 
@@ -135,20 +136,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     (files: File[]) => {
       const room = MAX_FILES - itemsRef.current.length
       if (room <= 0) {
-        notify(`一条消息最多 ${MAX_FILES} 个附件`)
+        notify(tp('一条消息最多 {n} 个附件', MAX_FILES))
         return
       }
-      if (files.length > room) notify(`一条消息最多 ${MAX_FILES} 个附件`)
+      if (files.length > room) notify(tp('一条消息最多 {n} 个附件', MAX_FILES))
       const added: AttachmentUploadItem[] = []
       for (const file of files.slice(0, room)) {
         if (file.size > MAX_FILE_SIZE) {
-          notify(`${file.name} 超过 10 MB`)
+          notify(t('{name} 超过 10 MB', { name: file.name }))
           continue
         }
         const image = file.type.startsWith('image/')
         added.push({
           id: randId(),
-          name: file.name || '图片.png',
+          name: file.name || t('图片.png'),
           kind: image ? 'image' : 'file',
           size: file.size,
           previewUrl: image ? URL.createObjectURL(file) : undefined,
@@ -248,9 +249,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   const canSpeak = useMemo(speechSupported, [])
   const speech = useSpeech(
-    (t) => {
+    (heard) => {
       const el = ta.current
-      const add = t.trim()
+      const add = heard.trim()
       if (!add) return
       const v = el ? el.value : text
       const s = el ? el.selectionStart : v.length
@@ -277,11 +278,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const send = () => {
     const body = text.trim()
     if (uploading) {
-      notify('附件上传中')
+      notify(t('附件上传中'))
       return
     }
     if (failed) {
-      notify(`有 ${failed} 个附件上传失败：删除或重试后再发送`)
+      notify(tp('有 {n} 个附件上传失败：删除或重试后再发送', failed))
       return
     }
     if (!body && !ready.length) return
@@ -322,20 +323,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const agents = info.members.filter((m) => m.kind === 'agent')
   const online = agents.filter((m) => m.online).length
 
+  // The author's name is bold, so the reply line is split around it.
+  const replyTo = t('回复 {name}：', { name: '\u0000' }).split('\u0000')
   const header = (
     <>
       {speech.listening && (
         <div className="mx-1 mb-1 flex items-center gap-2 rounded-control bg-destructive/5 py-1 pr-1 pl-2.5 text-[12.5px] text-muted-foreground animate-fade-up" aria-live="polite">
           <span className="size-1.5 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse" />
-          <span className="min-w-0 truncate">{speech.interim || '正在听…说完点停止，文字会填进输入框'}</span>
+          <span className="min-w-0 truncate">{speech.interim || t('正在听…说完点停止，文字会填进输入框')}</span>
         </div>
       )}
       {reply && (
         <div className="mx-1 mb-1 flex items-center gap-2 rounded-control bg-accent/70 py-1 pr-1 pl-2.5 text-[12.5px] text-muted-foreground animate-fade-up">
           <span className="min-w-0 flex-1 truncate">
-            回复 <b className="font-medium text-body">{reply.author?.name}</b>：{snippet(reply)}
+            {replyTo[0]}
+            <b className="font-medium text-body">{reply.author?.name}</b>
+            {replyTo[1]}
+            {snippet(reply)}
           </span>
-          <Button type="button" variant="ghost" size="icon-xs" aria-label="取消回复" onClick={onClearReply}>
+          <Button type="button" variant="ghost" size="icon-xs" aria-label={t('取消回复')} onClick={onClearReply}>
             <X />
           </Button>
         </div>
@@ -384,8 +390,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               maxRows={8}
               textareaRef={ta}
               header={header}
-              placeholder={coarse ? '输入消息' : '输入消息，Enter 发送，Shift+Enter 换行，@ 提及'}
-              aria-label="消息"
+              placeholder={coarse ? t('输入消息') : t('输入消息，Enter 发送，Shift+Enter 换行，@ 提及')}
+              aria-label={t('消息')}
               onKeyDown={onKeyDown}
               onClick={(e) => detect(e.currentTarget)}
               // Close only if focus really left: the @ button blurs the textarea, then refocuses it and opens the popup.
@@ -398,8 +404,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 }
               }}
               actions={[
-                { value: 'file', label: '上传附件', description: `单个 10 MB 以内，最多 ${MAX_FILES} 个`, icon: <Paperclip /> },
-                { value: 'image', label: '上传图片', description: '也可以直接粘贴或拖进来', icon: <ImageIcon /> },
+                { value: 'file', label: t('上传附件'), description: tp('单个 10 MB 以内，最多 {n} 个', MAX_FILES), icon: <Paperclip /> },
+                { value: 'image', label: t('上传图片'), description: t('也可以直接粘贴或拖进来'), icon: <ImageIcon /> },
               ]}
               onAction={(v) => (v === 'image' ? imageIn : fileIn).current?.click()}
               leadingAction={
@@ -409,8 +415,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     size="icon-sm"
                     className="rounded-control text-muted-foreground hover:bg-accent"
                     type="button"
-                    aria-label="提及成员"
-                    title="提及成员"
+                    aria-label={t('提及成员')}
+                    title={t('提及成员')}
                     onClick={insertAt}
                   >
                     <AtSign />
@@ -424,9 +430,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         'rounded-control text-muted-foreground hover:bg-accent',
                         speech.listening && 'bg-destructive/10 text-destructive hover:bg-destructive/15',
                       )}
-                      aria-label={speech.listening ? '停止语音输入' : '语音输入'}
+                      aria-label={speech.listening ? t('停止语音输入') : t('语音输入')}
                       aria-pressed={speech.listening}
-                      title={speech.listening ? '停止语音输入' : '语音输入（说完点停止）'}
+                      title={speech.listening ? t('停止语音输入') : t('语音输入（说完点停止）')}
                       onClick={() => (speech.listening ? speech.stop() : speech.start())}
                     >
                       {speech.listening ? <Square className="size-3.5 fill-current" /> : <Mic />}
@@ -441,14 +447,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         >
                           <span className={cn('size-1.5 rounded-full', online ? 'bg-online' : 'bg-muted-foreground/40')} />
                           <span className="tabular-nums">
-                            {online}/{agents.length}
+                            {tp('{online}/{n} 个 agent 在线', agents.length, { online })}
                           </span>
-                          个 agent 在线
                           <ChevronDown className="size-3.5" />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent side="top" className="min-w-64">
-                        <DropdownMenuLabel>群里的 agent</DropdownMenuLabel>
+                        <DropdownMenuLabel>{t('群里的 agent')}</DropdownMenuLabel>
                         {agents.map((m) => (
                           <DropdownMenuItem key={m.id} textValue={memberName(m)} onSelect={() => mention(m)}>
                             <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -467,7 +472,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                           </DropdownMenuItem>
                         ))}
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem onSelect={onShowMembers}>查看全部成员</DropdownMenuItem>
+                        <DropdownMenuItem onSelect={onShowMembers}>{t('查看全部成员')}</DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -481,12 +486,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <TooltipTrigger asChild>
                   <span
                     role="img"
-                    aria-label="附件上传中"
+                    aria-label={t('附件上传中')}
                     data-testid="send-uploading"
                     className="absolute right-2 bottom-1.5 size-8 cursor-not-allowed rounded-full"
                   />
                 </TooltipTrigger>
-                <TooltipContent side="top">附件上传中</TooltipContent>
+                <TooltipContent side="top">{t('附件上传中')}</TooltipContent>
               </Tooltip>
             )}
           </div>
@@ -504,7 +509,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           <Command value={sel} onValueChange={setSel} shouldFilter={false} className="rounded-card! bg-card p-1">
             <div className="flex items-center justify-between px-2 pt-1 pb-1.5 text-[11.5px] text-muted-foreground">
-              <span>提及成员</span>
+              <span>{t('提及成员')}</span>
               {!coarse && (
                 <span className="flex items-center gap-1">
                   <Kbd>↑↓</Kbd>
@@ -527,7 +532,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                         <AtSign className="size-3.5" />
                       </span>
                       <span className="text-[13.5px] font-medium">all</span>
-                      <span className="truncate text-[12px] text-muted-foreground">唤醒群里所有 agent</span>
+                      <span className="truncate text-[12px] text-muted-foreground">{t('唤醒群里所有 agent')}</span>
                     </>
                   ) : (
                     <MemberLine m={c.member!} working={workingIds.has(c.id)} />
@@ -588,7 +593,7 @@ export function MemberLine({ m, working, stacked, profile }: { m: Member; workin
           {m.kind === 'agent' && (
             <span className="flex min-w-0 items-center gap-1.5 text-[12px] text-muted-foreground">
               {state && <AgentStateChip state={state} terminal={terminalModeOf(m)} terminalOffline={m.terminalOffline} />}
-              {m.ownerName && <span className="min-w-0 truncate">· owner：{m.ownerName}</span>}
+              {m.ownerName && <span className="min-w-0 truncate">· {t('owner：{name}', { name: m.ownerName })}</span>}
               {m.notice && (
                 <Tooltip>
                   <TooltipTrigger asChild>
@@ -615,7 +620,7 @@ export function MemberLine({ m, working, stacked, profile }: { m: Member; workin
       {avatar}
       <span className="max-w-[60%] shrink-0 truncate text-[13.5px] font-medium text-foreground">{name}</span>
       {m.kind === 'agent' && <AgentTag className="shrink-0" />}
-      {m.kind === 'agent' && m.ownerName && <span className="min-w-0 truncate text-[12px] text-muted-foreground">owner：{m.ownerName}</span>}
+      {m.kind === 'agent' && m.ownerName && <span className="min-w-0 truncate text-[12px] text-muted-foreground">{t('owner：{name}', { name: m.ownerName })}</span>}
       {state && state !== 'idle' && <AgentStateChip state={state} className="shrink-0" />}
       {m.role !== 'member' && <RoleBadge role={m.role} className="ml-auto" />}
     </>

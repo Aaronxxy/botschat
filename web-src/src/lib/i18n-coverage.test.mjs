@@ -105,6 +105,7 @@ test('every key has an English version', () => {
 test('English versions keep the placeholders', () => {
   const bad = []
   for (const [zh, e] of Object.entries(en)) {
+    if (/#[a-z-]+$/.test(zh) && e.includes('#')) bad.push(`${zh} → ${e} (context suffix leaked)`)
     const ph = (s) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(',')
     // A "singular|plural" pair may drop {n} in the singular ("one message|{n} messages").
     const forms = e.split('|')

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"pichat/internal/i18n"
 )
 
 // Agent runtime: which local session the listener runs the agent in, and whether
@@ -340,17 +342,18 @@ func (s *Server) effectiveState(id, stored string) string {
 }
 
 // publicNotice is what group members other than the agent's owner see: the full notice can hold a
-// local command line (paths, prompt text) and pid.
+// local command line (paths, prompt text) and pid. It matches the listener's Chinese notice and
+// returns a translation key: show it with i18n.T / c.t.
 func publicNotice(n string) string {
 	switch {
 	case n == "":
 		return ""
-	case strings.HasPrefix(n, "主会话正在被"):
-		return "主会话正在被终端使用，群消息已排队"
-	case strings.Contains(n, "分叉"):
-		return "检测到会话分叉"
+	case strings.HasPrefix(n, "主会话正在被"): // i18n-ignore
+		return i18n.K("主会话正在被终端使用，群消息已排队")
+	case strings.Contains(n, "分叉"): // i18n-ignore
+		return i18n.K("检测到会话分叉")
 	default:
-		return "agent 有一条运行提示"
+		return i18n.K("agent 有一条运行提示")
 	}
 }
 
@@ -396,7 +399,7 @@ func (s *Server) broadcastAgent(id string) {
 	full := encodeEvent(0, "agent", obj{"agentId": id, "state": rt.State, "session": nullable(rt.Session), "host": nullable(rt.Host), "name": nullable(rt.Name),
 		"notice": nullable(rt.Notice), "noticeAt": rt.noticeAt(), "dirs": s.dirsJSON(rt.Dirs)})
 	public := encodeEvent(0, "agent", obj{"agentId": id, "state": rt.State, "session": nullable(rt.Session),
-		"notice": nullable(publicNotice(rt.Notice)), "noticeAt": rt.noticeAt()})
+		"notice": nullable(s.t(publicNotice(rt.Notice))), "noticeAt": rt.noticeAt()})
 	for _, pid := range humans {
 		if pid == owner {
 			s.hub.sendHumans(pid, full)

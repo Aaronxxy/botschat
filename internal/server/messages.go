@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -715,7 +714,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 					nicks = append(nicks, m.nick)
 				}
 			}
-			hint = fmt.Sprintf("没有找到成员：%s。可用的昵称：%s", strings.Join(unmatched, "、"), strings.Join(nicks, "、"))
+			sep := s.ta(a, "、")
+			hint = s.ta(a, "没有找到成员：%s。可用的昵称：%s", strings.Join(unmatched, sep), strings.Join(nicks, sep))
 		}
 		// hop
 		if a.isAgent() {
@@ -821,6 +821,7 @@ func cloneMsg(m obj) obj {
 }
 
 // questionWords mark a request for an answer even without a question mark.
+// i18n-ignore: matched against Chinese message text.
 var questionWords = []string{"请确认", "请回复", "请决定", "请拍板", "请答复", "请告知", "是否", "要不要", "能不能", "可不可以", "行不行"}
 
 // isQuestionText reports whether text asks something: a question mark or a question word
@@ -842,7 +843,7 @@ func isQuestionText(text string) bool {
 			t = strings.Replace(t, f, " ", 1)
 		}
 	}
-	if strings.ContainsAny(t, "?？") {
+	if strings.ContainsAny(t, "?？") { // i18n-ignore
 		return true
 	}
 	for _, w := range questionWords {
@@ -855,7 +856,7 @@ func isQuestionText(text string) bool {
 
 // silentPrefixes mark an agent's "no reply" answer (v0.3.3); matched after trimming and after
 // stripping leading "（回复 #n）" prefixes. The listener applies the same rule before posting.
-var silentPrefixes = []string{"[SILENT]", "[silent]", "[静默]", "【静默】"}
+var silentPrefixes = []string{"[SILENT]", "[silent]", "[静默]", "【静默】"} // i18n-ignore: protocol markers
 
 // isSilentText reports whether text is an agent's silent marker rather than a real message.
 // unescapeNewlines (v1.2.3): an agent that sends with `send "a\n\nb"` from a shell gets the two
@@ -900,18 +901,18 @@ func isSilentText(text string) bool {
 func stripReplyPrefix(t string) (string, bool) {
 	var close string
 	switch {
-	case strings.HasPrefix(t, "（"):
-		t, close = t[len("（"):], "）"
+	case strings.HasPrefix(t, "（"): // i18n-ignore: protocol prefix
+		t, close = t[len("（"):], "）" // i18n-ignore
 	case strings.HasPrefix(t, "("):
 		t, close = t[1:], ")"
 	default:
 		return "", false
 	}
 	t = strings.TrimLeft(t, " ")
-	if !strings.HasPrefix(t, "回复") {
+	if !strings.HasPrefix(t, "回复") { // i18n-ignore
 		return "", false
 	}
-	t = strings.TrimLeft(t[len("回复"):], " ")
+	t = strings.TrimLeft(t[len("回复"):], " ") // i18n-ignore
 	if !strings.HasPrefix(t, "#") {
 		return "", false
 	}
