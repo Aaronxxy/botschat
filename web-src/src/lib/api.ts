@@ -1,3 +1,5 @@
+import { getLang } from './t'
+
 export class ApiError extends Error {
   status: number
   code: string
@@ -31,7 +33,7 @@ export async function api<T = Record<string, unknown>>(
   body?: unknown,
   opts?: { signal?: AbortSignal },
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', 'X-Pichat-Lang': getLang() }
   const init: RequestInit = { method, credentials: 'same-origin', headers, signal: opts?.signal }
   if (body instanceof FormData) init.body = body
   else if (method !== 'GET') {

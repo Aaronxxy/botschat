@@ -12,6 +12,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -30,6 +31,7 @@ type actor struct {
 	Commander                   bool   // run token issued for a commander wake
 	RunSession, RunHost         string // run token: listener main session and host (for message provenance)
 	RunTier                     string // run token: tier it was issued with
+	Lang                        string // v1.4.0: the person's language, or for an agent its owner's ('' = instance default)
 }
 
 func (a *actor) isHuman() bool { return a.Kind == "human" }
@@ -74,9 +76,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*actor, e
 	// gets a quick 503 instead of queueing forever (issue #2).
 	qctx, cancel := context.WithTimeout(r.Context(), authWait)
 	defer cancel()
-	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier
+	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier,
+		CASE WHEN p.kind='human' THEN p.lang ELSE COALESCE((SELECT o.lang FROM principals o WHERE o.id=p.owner_id),'') END
 		FROM tokens t JOIN principals p ON p.id=t.principal_id WHERE t.hash=?`, hash).
-		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier)
+		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier, &a.Lang)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errUnauthorized()
@@ -163,13 +166,14 @@ type userJSON struct {
 	Name        string `json:"name"`
 	DisplayName string `json:"displayName"`
 	IsAdmin     bool   `json:"isAdmin"`
+	Lang        string `json:"lang"` // v1.4.0: '' follows the instance default
 	CreatedAt   int64  `json:"createdAt,omitempty"`
 }
 
 func (s *Server) loadUser(q querier, id string) (*userJSON, error) {
 	u := &userJSON{Kind: "human"}
 	var admin int
-	err := q.QueryRow(`SELECT id,name,display_name,is_admin FROM principals WHERE id=? AND kind='human'`, id).Scan(&u.ID, &u.Name, &u.DisplayName, &admin)
+	err := q.QueryRow(`SELECT id,name,display_name,is_admin,lang FROM principals WHERE id=? AND kind='human'`, id).Scan(&u.ID, &u.Name, &u.DisplayName, &admin, &u.Lang)
 	u.IsAdmin = admin != 0
 	return u, notFoundIf(err)
 }
@@ -373,7 +377,7 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	}
 	m := obj{"id": a.ID, "kind": "agent", "displayName": a.DisplayName, "ownerId": a.OwnerID, "ownerName": ownerName.String,
 		"platform": platform.String, "intro": intro, "commanderTier": tier, "ownerNotes": notes, "runMaxMinutes": runMaxOf(runMax),
-		"runModel": runModel.String, "runEffort": runEffort.String}
+		"runModel": runModel.String, "runEffort": runEffort.String, "lang": s.actorLang(a)}
 	// v0.7.0: the bot's soul, recent memories, helpers and workspace go into every prompt.
 	var soul string
 	s.db.R.QueryRow(`SELECT soul FROM principals WHERE id=?`, a.ID).Scan(&soul)
@@ -394,13 +398,22 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 
 func (s *Server) patchMe(c *ctx) (any, error) {
 	var req struct {
-		DisplayName, Password, Intro *string
-		CurrentPassword              string `json:"currentPassword"`
+		DisplayName, Password, Intro, Lang *string
+		CurrentPassword                    string `json:"currentPassword"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
 	if c.a.isHuman() {
+		if req.Lang != nil {
+			l := i18n.Norm(*req.Lang)
+			if l == "" && *req.Lang != "" {
+				return nil, badRequest("语言只能是 zh、en 或留空（跟随实例默认）")
+			}
+			if _, err := s.db.W.Exec(`UPDATE principals SET lang=? WHERE id=?`, l, c.a.ID); err != nil {
+				return nil, err
+			}
+		}
 		if req.DisplayName != nil {
 			dn := cleanName(*req.DisplayName)
 			if dn == "" || utf8.RuneCountInString(dn) > 32 {

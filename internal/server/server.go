@@ -19,6 +19,7 @@ import (
 	"syscall"
 	"time"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 	"pichat/internal/tools"
 	"pichat/internal/update"
@@ -168,6 +169,8 @@ type Server struct {
 	search    searchState
 	disabled  map[string]bool // built-in tools switched off on the admin page
 
+	uiLang atomic.Value // string: the instance's default language, zh | en (tool_settings 'ui.lang')
+
 	upMu   sync.Mutex
 	upSess map[string]*tools.MCPSession // external MCP server id -> session
 }
@@ -211,6 +214,7 @@ func New(cfg Config, db *store.DB, assets Assets) *Server {
 	} else {
 		s.secretErr = "没有数据目录"
 	}
+	s.loadLang()
 	if err := s.loadTools(); err != nil {
 		s.log.Error("读取工具设置失败", "err", err)
 	}
@@ -301,14 +305,24 @@ func now() int64 { return time.Now().UnixMilli() }
 
 type apiError struct {
 	status    int
-	code, msg string
+	code, msg string // msg is the Chinese text; text(lang) translates it
+	format    string
+	args      []any
 	extra     map[string]any
 }
 
 func (e *apiError) Error() string { return e.code + ": " + e.msg }
 
+// text is the message in lang (v1.4.0): the format string is looked up in the English messages.
+func (e *apiError) text(lang string) string {
+	if e.format == "" || lang != "en" {
+		return e.msg
+	}
+	return i18n.T(lang, e.format, e.args...)
+}
+
 func errf(status int, code, format string, args ...any) *apiError {
-	return &apiError{status: status, code: code, msg: fmt.Sprintf(format, args...)}
+	return &apiError{status: status, code: code, msg: fmt.Sprintf(format, args...), format: format, args: args}
 }
 
 func (e *apiError) with(k string, v any) *apiError {
@@ -336,13 +350,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-func (s *Server) writeErr(w http.ResponseWriter, err error) {
+func (s *Server) writeErr(w http.ResponseWriter, lang string, err error) {
 	var ae *apiError
 	if !errors.As(err, &ae) {
 		s.log.Error("internal error", "err", err)
 		ae = errf(500, "internal", "服务器内部错误")
 	}
-	body := map[string]any{"code": ae.code, "message": ae.msg}
+	body := map[string]any{"code": ae.code, "message": ae.text(lang)}
 	for k, v := range ae.extra {
 		body[k] = v
 	}
@@ -365,10 +379,14 @@ const (
 )
 
 type ctx struct {
-	w http.ResponseWriter
-	r *http.Request
-	a *actor
+	w    http.ResponseWriter
+	r    *http.Request
+	a    *actor
+	lang string // zh | en: the caller's language (v1.4.0)
 }
+
+// t formats a message in the caller's language.
+func (c *ctx) t(format string, args ...any) string { return i18n.T(c.lang, format, args...) }
 
 func (c *ctx) decode(v any) error {
 	if c.r.Body == nil {
@@ -392,27 +410,28 @@ type hfunc func(c *ctx) (any, error)
 func (s *Server) handle(pattern string, access int, f hfunc) {
 	s.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		a, err := s.authenticate(w, r)
+		lang := s.reqLang(r, a)
 		if err != nil && access&pub == 0 {
-			s.writeErr(w, err)
+			s.writeErr(w, lang, err)
 			return
 		}
 		if a == nil && access&pub == 0 {
-			s.writeErr(w, errUnauthorized())
+			s.writeErr(w, lang, errUnauthorized())
 			return
 		}
 		if a != nil && access&pub == 0 && !a.allowed(access) {
-			s.writeErr(w, errForbidden())
+			s.writeErr(w, lang, errForbidden())
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			if err := checkCSRF(r); err != nil {
-				s.writeErr(w, err)
+				s.writeErr(w, lang, err)
 				return
 			}
 		}
-		res, err := f(&ctx{w: w, r: r, a: a})
+		res, err := f(&ctx{w: w, r: r, a: a, lang: lang})
 		if err != nil {
-			s.writeErr(w, err)
+			s.writeErr(w, lang, err)
 			return
 		}
 		if res != nil {

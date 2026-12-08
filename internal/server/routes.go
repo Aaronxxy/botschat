@@ -35,6 +35,8 @@ func (s *Server) routes() {
 	h("GET "+p+"/admin/update", human|adminOnly, s.getUpdate)
 	h("POST "+p+"/admin/update", human|adminOnly, s.postUpdate)
 	h("POST "+p+"/admin/update/rollback", human|adminOnly, s.postRollback)
+	h("GET "+p+"/admin/lang", human|adminOnly, s.adminLang)
+	h("PUT "+p+"/admin/lang", human|adminOnly, s.putAdminLang)
 	h("GET "+p+"/admin/tools", human|adminOnly, s.adminTools)
 	h("PUT "+p+"/admin/tools/builtin", human|adminOnly, s.putBuiltin)
 	h("PUT "+p+"/admin/tools/search", human|adminOnly, s.putSearch)
@@ -218,7 +220,7 @@ func secHeaders(h http.Handler) http.Handler {
 }
 
 func (s *Server) describe(c *ctx) (any, error) {
-	return obj{"name": "pichat", "version": version, "listenerSha256": s.listenerSHA(), "skill": s.cfg.PublicURL + "/skill.md",
+	return obj{"name": "pichat", "version": version, "lang": s.instanceLang(), "listenerSha256": s.listenerSHA(), "skill": s.cfg.PublicURL + "/skill.md",
 		"endpoints": []string{
 			"POST /pair {code,name,platform}",
 			"GET /me", "PATCH /me {intro}",

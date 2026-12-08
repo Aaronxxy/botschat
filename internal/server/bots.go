@@ -325,18 +325,18 @@ func (s *Server) workspaceBot(q querier, gid string) string {
 
 func (s *Server) toolMemoryWrite(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	m, err := s.addMemory(a.ID, args.Content, "agent")
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	return toolText("已记下（" + m.ID + "）。以后每次运行，这条都会出现在你的提示词里。")
 }
 
 func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	ms, err := s.memories(a.ID, maxMemories)
 	if err != nil {
@@ -360,11 +360,11 @@ func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
 
 func (s *Server) toolMemoryForget(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	id := strings.TrimSpace(args.MemoryID)
 	if _, err := s.memoryOwner(a, id); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	if _, err := s.db.W.Exec(`DELETE FROM bot_memories WHERE id=?`, id); err != nil {
 		return toolErr("删除失败")
@@ -376,7 +376,7 @@ func (s *Server) toolMemoryForget(a *actor, args toolArgs) obj {
 // helper as a commander) and records it as a todo task assigned to the helper.
 func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	ws := s.workspaceOf(a.ID)
 	helpers := s.helpersOf(a.ID)
@@ -427,7 +427,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	}
 	res, err := s.postMessage(a, nil, ws, sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true})
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	seq := res["message"].(obj)["seq"].(int64)
 	title := strings.SplitN(task, "\n", 2)[0]
@@ -452,7 +452,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 // agent that needs to say something in another group). Restricted runs never see it.
 func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	gid := strings.TrimSpace(args.GroupID)
 	if gid == "" {
@@ -470,7 +470,7 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 		if errors.As(err, &ae) && ae.code == "silent" {
 			return toolErr("这条是静默标记，没有发出")
 		}
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	return toolText(fmt.Sprintf("已发到 %s，#%d", gid, res["message"].(obj)["seq"]))
 }

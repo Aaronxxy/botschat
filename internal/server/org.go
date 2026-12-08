@@ -159,7 +159,7 @@ func (s *Server) teamOf(agent string) []string {
 
 func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	hours := int(args.Hours)
 	if hours <= 0 || hours > 7*24 {

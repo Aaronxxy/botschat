@@ -254,21 +254,21 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	// DNS-rebinding guard required by the transport spec: browsers send Origin, agents don't.
 	if o := r.Header.Get("Origin"); o != "" {
 		if u, err := url.Parse(o); err != nil || u.Host != r.Host {
-			s.writeErr(w, errf(403, "forbidden", "Origin 不匹配"))
+			s.writeErr(w, s.reqLang(r, nil), errf(403, "forbidden", "Origin 不匹配"))
 			return
 		}
 	}
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-		s.writeErr(w, errUnauthorized())
+		s.writeErr(w, s.reqLang(r, nil), errUnauthorized())
 		return
 	}
 	a, err := s.authenticate(w, r)
 	if err != nil {
-		s.writeErr(w, err)
+		s.writeErr(w, s.reqLang(r, nil), err)
 		return
 	}
 	if a == nil || (a.TokenKind != "agent" && a.TokenKind != "run") {
-		s.writeErr(w, errf(403, "forbidden", "只有 agent token 或 run token 能用 MCP"))
+		s.writeErr(w, s.reqLang(r, nil), errf(403, "forbidden", "只有 agent token 或 run token 能用 MCP"))
 		return
 	}
 	if v := r.Header.Get("MCP-Protocol-Version"); v != "" && !mcpVersions[v] {

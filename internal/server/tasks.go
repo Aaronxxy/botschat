@@ -11,6 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"pichat/internal/i18n"
 	"pichat/internal/store"
 )
 
@@ -839,12 +840,12 @@ func (s *Server) taskGroup(a *actor, gid string) (string, error) {
 	return gid, nil
 }
 
-func toolErrFrom(err error) obj {
+func toolErrFrom(lang string, err error) obj {
 	var ae *apiError
 	if errors.As(err, &ae) {
-		return toolErr(ae.msg)
+		return toolErr(ae.text(lang))
 	}
-	return toolErr("操作失败")
+	return toolErr(i18n.T(lang, "操作失败"))
 }
 
 func fmtTaskLine(b *strings.Builder, t obj) {
@@ -881,7 +882,7 @@ func (s *Server) toolTaskList(a *actor, args toolArgs) obj {
 	if gid != "" || a.TokenKind == "run" {
 		g, err := s.taskGroup(a, gid)
 		if err != nil {
-			return toolErrFrom(err)
+			return toolErrFrom(s.actorLang(a), err)
 		}
 		gid = g
 		conds, qargs = append(conds, "t.group_id=?"), append(qargs, gid)
@@ -896,7 +897,7 @@ func (s *Server) toolTaskList(a *actor, args toolArgs) obj {
 	}
 	cond, cargs, err := statusFilter(st)
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	if cond != "" {
 		conds, qargs = append(conds, cond), append(qargs, cargs...)
@@ -932,7 +933,7 @@ func (s *Server) toolTaskList(a *actor, args toolArgs) obj {
 func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	gid, err := s.taskGroup(a, args.GroupID)
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	who := a.ID
 	if args.Assignee != nil {
@@ -956,7 +957,7 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	}
 	t, err := s.createTask(a, gid, newTask{Title: args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk)})
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	var b strings.Builder
 	b.WriteString(taskListPrefix + "\n已建任务：")
@@ -1003,7 +1004,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
 	t, err := s.updateTask(a, id, p)
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	var b strings.Builder
 	b.WriteString(taskListPrefix + "\n已更新任务：")

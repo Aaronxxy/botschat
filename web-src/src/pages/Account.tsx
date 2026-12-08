@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { LogOut } from 'lucide-react'
 import { Field, Page, Section } from '@/components/pichat/page'
+import { MyLangSection } from '@/components/pichat/lang-section'
 import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { RoleBadge } from '@/components/pichat/role-badge'
 import { logout } from '@/components/pichat/sidebar'
@@ -74,6 +75,7 @@ export function Account() {
         </form>
       </Section>
 
+      <MyLangSection />
       <NotifySection />
       <PushSection />
 

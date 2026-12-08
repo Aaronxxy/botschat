@@ -1,0 +1,85 @@
+// v1.4.0 interface language. Text is written in Chinese in the code and wrapped in t(): the
+// Chinese string is the key, and the English versions live in src/locales/en/*.ts. The app
+// remounts when the language changes (see main.tsx), so plain t() calls in render stay current.
+import { en } from '../locales/en/index.ts'
+
+export type Lang = 'zh' | 'en'
+
+const STORE_KEY = 'pichat:lang'
+
+let current: Lang = initialLang()
+const subs = new Set<() => void>()
+
+function initialLang(): Lang {
+  try {
+    const v = globalThis.localStorage?.getItem(STORE_KEY)
+    if (v === 'zh' || v === 'en') return v
+  } catch {
+    /* storage blocked */
+  }
+  return 'zh'
+}
+
+export const normLang = (v: unknown): Lang | '' => {
+  const s = String(v ?? '').toLowerCase()
+  return s === 'zh' || s.startsWith('zh-') ? 'zh' : s === 'en' || s.startsWith('en-') ? 'en' : ''
+}
+
+export const getLang = () => current
+
+/** Whether this device has a remembered language (set on the login page or by a past session). */
+export function langPicked() {
+  try {
+    return !!globalThis.localStorage?.getItem(STORE_KEY)
+  } catch {
+    return false
+  }
+}
+
+/** Switches the interface language; remembered on this device for the next page load. */
+export function setLang(l: Lang) {
+  try {
+    globalThis.localStorage?.setItem(STORE_KEY, l)
+  } catch {
+    /* storage blocked */
+  }
+  if (l === current) return
+  current = l
+  document.documentElement.lang = l === 'en' ? 'en' : 'zh-CN'
+  subs.forEach((f) => f())
+}
+
+export const subscribeLang = (f: () => void) => {
+  subs.add(f)
+  return () => {
+    subs.delete(f)
+  }
+}
+
+/**
+ * The text in the current language. `{name}` placeholders take `values`. Without an English
+ * version the Chinese text is shown (the coverage test lists missing ones).
+ */
+export function t(zh: string, values?: Record<string, string | number>): string {
+  return format(current === 'en' ? (en[zh] ?? zh) : zh, values)
+}
+
+/** t() for a given language. */
+export function tIn(lang: Lang, zh: string, values?: Record<string, string | number>): string {
+  return format(lang === 'en' ? (en[zh] ?? zh) : zh, values)
+}
+
+function format(s: string, values?: Record<string, string | number>) {
+  if (!values) return s
+  return s.replace(/\{(\w+)\}/g, (m, k: string) => (values[k] === undefined ? m : String(values[k])))
+}
+
+/** BCP 47 locale for Intl and localeCompare. */
+export const locale = () => (current === 'en' ? 'en-US' : 'zh-CN')
+
+/**
+ * Marks a Chinese text as a translation key without translating it yet, for tables built at
+ * module level (which run before the language is known): store tk('…') there and show it with
+ * t(value) at render time.
+ */
+export const tk = (zh: string) => zh

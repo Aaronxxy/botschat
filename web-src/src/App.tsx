@@ -11,7 +11,7 @@ import { setFaviconBadge } from '@/lib/desktop-notify'
 import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
-import { fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
+import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Login, Redeem } from '@/pages/Auth'
@@ -110,6 +110,7 @@ const SESSION_HINT = 'pichat:session'
 function login(me: Me) {
   localStorage.setItem(SESSION_HINT, '1')
   setState({ me })
+  applyLang()
   loadGroups().catch(fail)
   loadDecisions()
   resyncPush()
@@ -168,6 +169,8 @@ export default function App() {
           if (m.kind === 'human') login(m)
         })
       : Promise.resolve()
+    // Before login: the instance default language, unless this device already picked one.
+    if (!localStorage.getItem(SESSION_HINT)) loadServerVersion().catch(() => {})
     probe
       .catch(() => {})
       .finally(() => {

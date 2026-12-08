@@ -7,7 +7,7 @@ import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskRow } from '@/components/tasks/task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { Segmented } from '@/components/pichat/segmented'
 import { api, errorText } from '@/lib/api'
 import { navigate } from '@/lib/router'
 import { deleteTask, fail, loadInfo, setState, useStore } from '@/lib/store'
@@ -17,29 +17,6 @@ import { orgSections, type ChartAgent } from '@/lib/timeline'
 type Scope = 'me' | 'all'
 type View = 'org' | 'list' | 'timeline'
 const ANYONE = '__all'
-
-function Segmented({ value, onValueChange, options, label }: { value: string; onValueChange: (v: string) => void; options: { value: string; label: string }[]; label: string }) {
-  return (
-    <ToggleGroup
-      type="single"
-      spacing={0}
-      value={value}
-      aria-label={label}
-      onValueChange={(v) => v && onValueChange(v)}
-      className="h-8 w-fit gap-0.5 rounded-control bg-accent p-0.5"
-    >
-      {options.map((o) => (
-        <ToggleGroupItem
-          key={o.value}
-          value={o.value}
-          className="h-7 rounded-[6px]! px-3 text-[13px] font-normal text-muted-foreground hover:bg-transparent hover:text-foreground data-[state=on]:bg-card data-[state=on]:text-foreground data-[state=on]:shadow-hairline"
-        >
-          {o.label}
-        </ToggleGroupItem>
-      ))}
-    </ToggleGroup>
-  )
-}
 
 /** #/tasks: tasks across all my groups. */
 export function Tasks() {

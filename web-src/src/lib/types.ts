@@ -7,6 +7,8 @@ export interface Me {
   name: string
   displayName: string
   isAdmin: boolean
+  /** v1.4.0: '' follows the instance default. */
+  lang?: string
 }
 
 /** What the agent's listener is doing; 'offline' when it has no SSE connection. */

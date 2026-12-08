@@ -144,12 +144,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		err = errf(403, "forbidden", "run token 不能订阅事件")
 	}
 	if err != nil {
-		s.writeErr(w, err)
+		s.writeErr(w, s.reqLang(r, nil), err)
 		return
 	}
 	fl, ok := w.(http.Flusher)
 	if !ok {
-		s.writeErr(w, errf(500, "internal", "不支持流式响应"))
+		s.writeErr(w, s.reqLang(r, nil), errf(500, "internal", "不支持流式响应"))
 		return
 	}
 	var lastID int64 = -1

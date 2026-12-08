@@ -316,16 +316,16 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 	var cmd int
 	err := s.db.R.QueryRow(`SELECT group_id,name,token_hash,wake_agent,commander FROM group_hooks WHERE id=?`, id).Scan(&gid, &name, &hash, &wake, &cmd)
 	if err != nil || subtle.ConstantTimeCompare(hash, store.Hash(tok)) != 1 {
-		s.writeErr(w, errf(404, "not_found", "没有这个接入"))
+		s.writeErr(w, s.reqLang(r, nil), errf(404, "not_found", "没有这个接入"))
 		return
 	}
 	if !s.rl.allow("hook:"+id, hookPerHour, time.Hour) {
-		s.writeErr(w, errf(429, "rate_limited", "这个接入每小时最多 %d 条", hookPerHour))
+		s.writeErr(w, s.reqLang(r, nil), errf(429, "rate_limited", "这个接入每小时最多 %d 条", hookPerHour))
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<10))
 	if err != nil {
-		s.writeErr(w, badRequest("读取请求失败"))
+		s.writeErr(w, s.reqLang(r, nil), badRequest("读取请求失败"))
 		return
 	}
 	text := hookText(body, r.Header.Get("Content-Type"))
@@ -333,7 +333,7 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 		text = "GitHub 接入测试（ping）成功"
 	}
 	if text == "" {
-		s.writeErr(w, badRequest("内容是空的"))
+		s.writeErr(w, s.reqLang(r, nil), badRequest("内容是空的"))
 		return
 	}
 	if utf8.RuneCountInString(text) > maxHookText {
@@ -381,7 +381,7 @@ func (s *Server) receiveHook(w http.ResponseWriter, r *http.Request) {
 		return err
 	})
 	if err != nil {
-		s.writeErr(w, err)
+		s.writeErr(w, s.reqLang(r, nil), err)
 		return
 	}
 	if dup {

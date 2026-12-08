@@ -537,4 +537,9 @@ ALTER TABLE jobs ADD COLUMN wait_note TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN progress TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN progress_at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE decisions ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
+`,
+	// 30: v1.4.0 principals.lang: a person's interface language ('' follows the instance default,
+	// tool_settings 'ui.lang'). An agent's prompts and errors follow its owner's language.
+	`
+ALTER TABLE principals ADD COLUMN lang TEXT NOT NULL DEFAULT '';
 `}

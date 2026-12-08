@@ -860,7 +860,7 @@ func (s *Server) cancelDecision(c *ctx) (any, error) {
 func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 	if args.Cancel != "" {
 		if err := s.deleteAlarm(a, strings.TrimSpace(args.Cancel)); err != nil {
-			return toolErrFrom(err)
+			return toolErrFrom(s.actorLang(a), err)
 		}
 		return toolText("已取消定时 " + args.Cancel)
 	}
@@ -881,7 +881,7 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 	}
 	al, err := s.createAlarm(a, alarmReq{GroupID: args.GroupID, InMinutes: args.InMinutes, At: args.At, Note: args.Note})
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	return toolText(fmt.Sprintf("已设定时 %s：%s 叫醒你（本群）。到点时群里会出现一条给你的提醒，你会被唤醒并看到备注。", al["id"],
 		time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format("01-02 15:04")))
@@ -894,7 +894,7 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 	}
 	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes, Urgent: args.Urgent})
 	if err != nil {
-		return toolErrFrom(err)
+		return toolErrFrom(s.actorLang(a), err)
 	}
 	d := r["decision"].(obj)
 	return toolText(fmt.Sprintf("已发起决定 %s（群里 #%d），已 @ %s。对方点选项后会回复这条消息并叫醒你；在那之前不用再追问。", d["id"], d["seq"], d["askTo"].(obj)["name"]))

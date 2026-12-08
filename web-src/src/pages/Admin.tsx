@@ -3,6 +3,7 @@ import { Link, RefreshCw } from 'lucide-react'
 import { CopyField } from '@/components/pichat/copy-field'
 import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { RoleBadge } from '@/components/pichat/role-badge'
+import { InstanceLangSection } from '@/components/pichat/lang-section'
 import { ToolsSection } from '@/components/pichat/tools-section'
 import { UpdateSection } from '@/components/pichat/update-section'
 import { Empty, Page, Section } from '@/components/pichat/page'
@@ -73,6 +74,8 @@ export function Admin() {
           </Button>
         </div>
       </Section>
+
+      <InstanceLangSection />
 
       <UpdateSection />
 

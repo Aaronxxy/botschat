@@ -2,6 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { api, ApiError, errorText } from './api'
 import type { Agent, AgentState, Group, GroupSummary, Me, Member, Message, RuntimeDirs, Working, Decision } from './types'
+import { langPicked, normLang, setLang, type Lang } from './t'
 import { normalizeTask, normalizeTasks, removeTask, upsertTask, type Task } from './tasks'
 
 export type Route =
@@ -261,10 +262,28 @@ export const terminalModeOf = (m: { online?: boolean; state?: AgentState | null 
 // ---- version and online update ----
 
 export async function loadServerVersion(): Promise<string> {
-  const r = await api<{ version?: string }>('GET', '')
+  const r = await api<{ version?: string; lang?: string }>('GET', '')
   const v = r.version || ''
   if (v !== state.serverVersion) setState({ serverVersion: v })
+  instanceLang = normLang(r.lang) || instanceLang
+  applyLang()
   return v
+}
+
+// v1.4.0: the interface language is the person's own setting, else the instance default (from
+// GET /api/v1). Before login the instance default applies unless this device picked one.
+let instanceLang: Lang | '' = ''
+
+export function applyLang() {
+  if (!state.me && langPicked()) return
+  const l = normLang(state.me?.lang) || instanceLang
+  if (l) setLang(l)
+}
+
+/** Sets the instance default the admin page just saved and applies it if the person follows it. */
+export function setInstanceLang(l: Lang) {
+  instanceLang = l
+  applyLang()
 }
 
 /** Admins only: whether the update dot shows on the 管理 nav item. */
