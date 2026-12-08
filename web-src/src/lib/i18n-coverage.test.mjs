@@ -28,7 +28,7 @@ function files(dir) {
 }
 
 const FN = new Set(['FunctionDeclaration', 'FunctionExpression', 'ArrowFunctionExpression', 'ObjectMethod', 'ClassMethod', 'ClassPrivateMethod'])
-const KEY_ARG = { t: 0, tk: 0, tIn: 1 }
+const KEY_ARG = { t: 0, tk: 0, tIn: 1, tp: 0 }
 
 function scan(file) {
   const rel = relative(SRC, file).replaceAll('\\', '/')
@@ -105,8 +105,11 @@ test('every key has an English version', () => {
 test('English versions keep the placeholders', () => {
   const bad = []
   for (const [zh, e] of Object.entries(en)) {
-    const ph = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
-    if (ph(zh) !== ph(e)) bad.push(`${zh} → ${e}`)
+    const ph = (s) => [...new Set([...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]))].sort().join(',')
+    // A "singular|plural" pair may drop {n} in the singular ("one message|{n} messages").
+    const forms = e.split('|')
+    if (forms.length === 2 ? ![ph(zh), ph(zh).replace(/(^|,)n(,|$)/, '$1').replace(/,$/, '')].includes(ph(forms[0])) || ph(forms[1]) !== ph(zh) : ph(zh) !== ph(e))
+      bad.push(`${zh} → ${e}`)
     if (!e.trim()) bad.push(`${zh} → (empty)`)
     if (CJK.test(e)) bad.push(`${zh} → ${e} (still Chinese)`)
   }

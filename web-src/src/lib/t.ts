@@ -83,3 +83,13 @@ export const locale = () => (current === 'en' ? 'en-US' : 'zh-CN')
  * t(value) at render time.
  */
 export const tk = (zh: string) => zh
+
+/**
+ * t() for a count: the English version may hold "singular|plural" (e.g. '{n} message|{n} messages');
+ * the singular is used when n is 1. `n` is passed to the text as {n}.
+ */
+export function tp(zh: string, n: number, values?: Record<string, string | number>): string {
+  const s = current === 'en' ? (en[zh] ?? zh) : zh
+  const forms = s.split('|')
+  return format(forms.length === 2 ? forms[n === 1 ? 0 : 1] : s, { n, ...values })
+}
