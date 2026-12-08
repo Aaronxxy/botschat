@@ -4,6 +4,7 @@ import { motion, useReducedMotion } from 'motion/react'
 import LoadingState from '@/components/beautiful/loading-state'
 import { EASE_OUT } from '@/lib/ease'
 import { t, tp } from '@/lib/t'
+import { activityText } from '@/lib/activity'
 import { PrincipalAvatar } from './avatar'
 
 export interface WorkingAgent {
@@ -68,8 +69,8 @@ function Activity({ a }: { a: WorkingAgent }) {
   const stale = !!a.activityAt && now - a.activityAt > STALE_MS
   const mins = a.activityAt ? Math.round((now - a.activityAt) / 60000) : 0
   return (
-    <span className={`truncate text-[12px] ${stale ? 'text-warning' : 'text-muted-foreground'}`} title={a.activity ?? ''}>
-      {stale ? tp('{n} 分钟没有新动作，可能卡住了 · 最后：{activity}', mins, { activity: a.activity ?? '' }) : a.activity}
+    <span className={`truncate text-[12px] ${stale ? 'text-warning' : 'text-muted-foreground'}`} title={activityText(a.activity)}>
+      {stale ? tp('{n} 分钟没有新动作，可能卡住了 · 最后：{activity}', mins, { activity: activityText(a.activity) }) : activityText(a.activity)}
     </span>
   )
 }

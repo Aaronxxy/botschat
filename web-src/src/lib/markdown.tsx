@@ -3,6 +3,7 @@ import Markdown, { type Components, type Options, defaultUrlTransform } from 're
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import type { SeqPart } from './seq-refs'
+import { ZoomableImage } from '@/components/chat/image-viewer'
 import { t } from './t.ts'
 import { cn } from './utils'
 
@@ -155,7 +156,7 @@ const components = {
   a: ({ node: _node, ...p }) => <ExternalLink {...p} />,
   img: ({ src, alt }) => {
     const s = typeof src === 'string' ? src : ''
-    if (LOCAL_SRC.test(s)) return <img src={s} alt={alt ?? ''} loading="lazy" />
+    if (LOCAL_SRC.test(s)) return <ZoomableImage src={s} alt={alt ?? ''} />
     // A relative path ("assets/nav.svg"): the picture stayed on the agent's machine (v0.9.8).
     if (s && !/^[a-z][a-z0-9+.-]*:/i.test(s) && !s.startsWith('/'))
       return (

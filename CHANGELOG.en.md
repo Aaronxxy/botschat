@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.1
+
+- In the English interface, the line showing what a running agent is doing ("Running: …", "Editing …", "Reading …", "Searching …") is English too, including from listeners that have not updated yet.
+- Clicking an image in a chat opens it in the page instead of a new tab: it fits the screen, one click shows its actual size and another click fits it again; with several images in one message you can move between them (also with ← →), and Esc closes it. You can still download it or open it in a new tab. Images inside message text work the same way.
+
 ## v1.4.0
 
 - **English interface:** the whole web app can switch to English, without reloading. The admin page has a "Default language" setting (中文 / English) for the instance; under "My account" each person can pick "Instance default" or their own language, and the login page has a switch too (remembered on that device only). API errors come back in the viewer's language.

@@ -6,6 +6,7 @@ import { Section } from '@/components/pichat/page'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { getLang, t, tp } from '@/lib/t'
+import { activityText } from '@/lib/activity'
 import { useStore } from '@/lib/store'
 import type { AgentState } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -77,7 +78,7 @@ function Doing({ a, now }: { a: OverviewAgent; now: number }) {
       <span className={stale ? 'text-warning' : 'text-brand'}>
         {t('在「{group}」处理中 · {time}', { group: w.groupName, time: mins(now - w.startedAt) })}
         {a.working.length > 1 && tp('（还有 {n} 个群）', a.working.length - 1)}
-        {w.activity && (stale ? ` · ${t('{time}没有新动作，可能卡住了', { time: mins(now - w.activityAt!) })}` : ` · ${w.activity}`)}
+        {w.activity && (stale ? ` · ${t('{time}没有新动作，可能卡住了', { time: mins(now - w.activityAt!) })}` : ` · ${activityText(w.activity)}`)}
       </span>
     )
   }

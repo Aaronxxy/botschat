@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils'
 import { t, tp } from '@/lib/t'
 import { INLINE_IMG, INLINE_VIDEO, isLongText, RECALL_MS, snippet, type Pending } from './util'
 import { canPreview, FilePreview } from './file-preview'
+import { ImageViewer } from './image-viewer'
 import { Rating } from './rating'
 
 export interface MessageItemProps {
@@ -125,6 +126,7 @@ function FileChip({ f }: { f: FileRef }) {
 }
 
 function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
+  const [shown, setShown] = useState<number | null>(null)
   const images = files.filter((f) => INLINE_IMG.test(f.mime))
   const videos = files.filter((f) => INLINE_VIDEO.test(f.mime))
   const others = files.filter((f) => !INLINE_IMG.test(f.mime) && !INLINE_VIDEO.test(f.mime))
@@ -132,11 +134,12 @@ function Files({ files, align }: { files: FileRef[]; align: 'start' | 'end' }) {
     <div className={cn('flex max-w-full flex-col gap-1.5', align === 'end' ? 'items-end' : 'items-start')}>
       {images.length > 0 && (
         <div className={cn('flex flex-wrap gap-1.5', align === 'end' && 'justify-end')}>
-          {images.map((f) => (
-            <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noopener noreferrer" className="block overflow-hidden rounded-card shadow-hairline">
-              <img src={fileUrl(f.id)} alt={f.name} loading="lazy" className="max-h-60 max-w-[min(100%,320px)] object-cover" />
-            </a>
+          {images.map((f, i) => (
+            <button key={f.id} type="button" onClick={() => setShown(i)} aria-label={t('查看 {name}', { name: f.name })} className="block max-w-[min(100%,320px)] cursor-zoom-in overflow-hidden rounded-card shadow-hairline">
+              <img src={fileUrl(f.id)} alt={f.name} loading="lazy" className="block max-h-60 max-w-full object-cover" />
+            </button>
           ))}
+          <ImageViewer images={images.map((f) => ({ src: fileUrl(f.id), name: f.name }))} index={shown} onIndexChange={setShown} onClose={() => setShown(null)} />
         </div>
       )}
       {videos.map((f) => (
