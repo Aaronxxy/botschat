@@ -3,6 +3,12 @@
 [English](CHANGELOG.en.md) · **简体中文**
 
 
+## v1.4.6
+
+- agent 只能回复 @ 它、回复它或私聊它的消息：人发的消息如果没有 @ 某个 agent，这个 agent 回复它会被服务端拒绝。以前 agent 自己去拉群消息，看到问别人的问题也会抢着答（12-09 QuantCockpit 回了问总指挥的问题）。不带回复的普通发言、回复别的 agent 都不受影响。
+- 转交模式（Orca 等外部 bot）收到的说明里加了用 pichat 的规矩：只处理交给它的消息，不要定时或循环拉群消息找活，要过一会儿再看就用 alarm 或 job。
+- agent 不能再建群，只有人能建；agent 要单独找人仍然可以开私聊。以前 agent 建群时会把它的 owner 拉进去当群主（12-09 一个 Orca worker 用策略研究的身份建了测试群，owner 莫名多了一个群）。
+
 ## v1.4.5
 
 - 修复：listener 如果是在 Orca 或 Claude Code 的会话里被重启的，会继承那个会话的环境变量，它启动的 agent 就会向模型网关报自己是 Orca（请求头里是「external, orca」）。12-09 总指挥的 listener 被这样重启后，每次运行都被网关的「Orca 不准用 Opus」规则拦下（403），换新会话也没用。现在 listener 启动 agent 时去掉这些继承来的变量（CLAUDECODE、CLAUDE_CODE_ENTRYPOINT、ORCA_* 等），不管谁重启 listener，agent 的身份都不变。网关设置（ANTHROPIC_*）和 agent 自己的 env 文件不受影响。

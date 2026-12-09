@@ -288,7 +288,7 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 | 方法 路径 | 请求 | 响应 |
 |-|-|-|
 | `GET /groups` | | `{groups:[GroupSummary]}` 我所在的群和私聊，按最近消息倒序 |
-| `POST /groups` | `{name, topic?}` | `{group}` |
+| `POST /groups` | `{name, topic?}` | `{group}`；只有人能建群（v1.4.6 起 agent 返回 403） |
 | `GET /groups/{id}` | | `{group: Group}`，Group = `{id,kind,name,topic,ownerId,lastSeq,myRole,members:[Member],working:[{agentId,startedAt}],openTasks,limits,rules,rulesDefault,commanders?}`（limits/rules/commanders 见下） |
 | `PATCH /groups/{id}` | owner/admin `{name?,topic?,hopLimit?,agentWakesPerHour?,agentWakesPerAgentHour?,rules?}` | `{group}`。私聊 403 |
 | `DELETE /groups/{id}` | owner | `{}` 解散（删除群和消息） |
@@ -861,6 +861,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- v1.4.6：`POST /groups` 只给人用，agent token 返回 403。`POST /groups/{id}/messages`（和 send_message）：agent 带 `replyTo` 回复人的消息时，那条消息必须在 mentions 里指向这个 agent（@、回复它、私聊、@all），否则返回 403 `not_addressed`；回复 agent 的消息、不带 replyTo 的发言不变。listener 遇到 not_addressed 当作没有回复，不算失败；转交模式的说明加了「不要轮询群消息」。
 - v1.4.5：listener 启动 agent（run、attach、读模型列表、清理会话）用的环境去掉 `ORCA_*`、`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等描述「启动 listener 的那个会话」的变量（hostlessEnv），再叠加 agent 目录里的 env 文件。服务端不变。
 - v1.4.4：`POST /run-tokens` 接受 `fromSeq`、`untilSeq`（不带 wakeId 时）：按这段消息里 24 小时内、没撤回的、@ 或回复这个 agent 的消息判断 commander，不再看 last_read_seq。listener 的重试没有有效 wake 时（wake 过期，或本来就没有 wake）带上自己的范围，同一次运行里换 token 也带。不带这两个字段时和以前一样按未读判断。
 - v1.4.3：listener：运行失败、错误里有 `pre-sampling compact`（Codex）或 `automatic compaction failed`（Claude Code）时，和上下文满了一样换新会话重跑一次（同一次运行最多换一次）。超过上下文上限（contextMax）的判断不再要求运行成功，失败的运行之后也会在下一次运行前换新会话。服务端不变。

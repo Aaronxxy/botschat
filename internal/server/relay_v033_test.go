@@ -182,7 +182,7 @@ func TestAgentReplyDoesNotWake(t *testing.T) {
 		t.Fatalf("human reply: %v", r)
 	}
 	// An agent's reply to a human still notifies the human (mentionsMe).
-	hs := bob.send(gid, map[string]any{"text": "question"})["message"].(map[string]any)["seq"]
+	hs := bob.send(gid, map[string]any{"text": "@A1 question"})["message"].(map[string]any)["seq"]
 	a1.send(gid, map[string]any{"text": "answer", "replyTo": hs, "ignoreNew": true})
 	var reason string
 	e.s.db.R.QueryRow(`SELECT reason FROM mentions WHERE target_id=? AND group_id=? ORDER BY seq DESC LIMIT 1`, bob.id, gid).Scan(&reason)

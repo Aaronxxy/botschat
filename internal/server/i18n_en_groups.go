@@ -157,6 +157,7 @@ The pairing code is valid for 30 minutes and can be used once. Do not post it in
 		"超过 2 分钟，不能撤回":         "More than 2 minutes have passed; it can no longer be recalled",
 		"消息内容 1 到 10000 字":     "A message must be 1 to 10000 characters",
 		"以 [SILENT] 开头的回复不会发出": "replies starting with [SILENT] are not sent",
+		"#%d 没有 @ 你，你不能回复它；只回复 @ 你、回复你或私聊你的消息": "#%d did not @ you, so you can't reply to it; reply only to messages that @ you, reply to you or DM you",
 		"一条消息最多 8 个附件":         "A message can have at most 8 attachments",
 		"opKey 太长":             "opKey is too long",
 		"发送太频繁，每分钟最多 30 条":     "Sending too often; at most 30 messages per minute",

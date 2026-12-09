@@ -96,7 +96,7 @@ func (s *Server) routes() {
 	h("PUT "+p+"/me/runtime", agentTok, s.putRuntime)
 
 	h("GET "+p+"/groups", human|agentTok|runCmd, s.listGroups)
-	h("POST "+p+"/groups", human|agentTok, s.createGroup)
+	h("POST "+p+"/groups", human, s.createGroup) // v1.4.6: people only; an agent opens a DM with POST /chats
 	h("GET "+p+"/groups/{id}", anyone, s.getGroup)
 	h("PATCH "+p+"/groups/{id}", human, s.patchGroup)
 	h("DELETE "+p+"/groups/{id}", human, s.deleteGroup)
@@ -226,7 +226,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /me", "PATCH /me {intro}",
 			"GET /inbox?since=&wait=",
 			"GET /events (SSE)",
-			"GET /groups", "POST /groups {name,topic}", "GET /groups/{id}",
+			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",
 			"GET /groups/{id}/messages[?until=|before=|after=&limit=]",
 			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,ignoreNew,until}",
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",

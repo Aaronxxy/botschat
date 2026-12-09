@@ -633,6 +633,16 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return errf(400, "reply_not_found", "要回复的消息已撤回").with("reason", "recalled")
 			}
 			replyHop, replyAuthor, replyKind = rh, ra.String, rk.String
+			// v1.4.6: an agent may answer a person only if that message was aimed at it (an @, a reply
+			// to it, a DM, or @all). An agent that read the group on its own and answered a question put
+			// to someone else (QuantCockpit, 12-09) is refused; the person is not left with two answers.
+			if a.isAgent() && replyKind == "human" {
+				var aimed int
+				tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions WHERE target_id=? AND group_id=? AND seq=?)`, a.ID, gid, *req.ReplyTo).Scan(&aimed)
+				if aimed == 0 {
+					return errf(403, "not_addressed", "#%d 没有 @ 你，你不能回复它；只回复 @ 你、回复你或私聊你的消息", *req.ReplyTo)
+				}
+			}
 		}
 		if a.isAgent() && !req.IgnoreNew {
 			top := lastSeq

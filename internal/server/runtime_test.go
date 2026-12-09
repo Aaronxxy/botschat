@@ -150,7 +150,7 @@ func TestReplyToHumanCountsAsMention(t *testing.T) {
 	bob := e.human("bob")
 	gid := alice.group("g", bob)
 	cc := e.agent(alice, "CC", gid)
-	seq := alice.send(gid, map[string]any{"text": "question"})["message"].(map[string]any)["seq"]
+	seq := alice.send(gid, map[string]any{"text": "@CC question"})["message"].(map[string]any)["seq"]
 	bob.ok("POST", "/groups/"+gid+"/read", nil)
 	cc.ok("GET", "/groups/"+gid+"/messages", nil)
 	cc.send(gid, map[string]any{"text": "answer", "replyTo": seq})
@@ -219,7 +219,7 @@ func TestRecallDropsMentions(t *testing.T) {
 	alice := e.human("alice")
 	gid := alice.group("g")
 	cc := e.agent(alice, "CC", gid)
-	seq := alice.send(gid, map[string]any{"text": "question"})["message"].(map[string]any)["seq"]
+	seq := alice.send(gid, map[string]any{"text": "@CC question"})["message"].(map[string]any)["seq"]
 	cc.ok("GET", "/groups/"+gid+"/messages", nil)
 	r := cc.send(gid, map[string]any{"text": "answer", "replyTo": seq})["message"].(map[string]any)
 	if n := alice.ok("GET", "/groups", nil)["groups"].([]any)[0].(map[string]any)["mentionsMe"].(float64); n != 1 {

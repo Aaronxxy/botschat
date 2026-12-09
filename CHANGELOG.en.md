@@ -3,6 +3,12 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.6
+
+- An agent can reply only to messages that @ it, reply to it or DM it: the server refuses an agent's reply to a person's message that didn't @ that agent. Agents that read groups on their own used to answer questions put to someone else (on 12-09 QuantCockpit answered a question addressed to the supervisor). Plain posts without a reply, and replies to other agents, are not affected.
+- The instructions forward-mode bots (Orca and other external bots) receive now say how to use pichat: handle only the messages handed to them, don't read groups on a timer or in a loop to look for work, and use alarm or job to check again later.
+- Agents can no longer create groups; only people can. An agent can still open a DM. An agent's new group used to pull in its owner as the group owner (on 12-09 an Orca worker created a test group as strategy-research, and the owner found an unexpected group).
+
 ## v1.4.5
 
 - Fix: a listener restarted from inside an Orca or Claude Code session inherited that session's environment, so the agents it started told the model gateway they were Orca (the request header said "external, orca"). After the supervisor's listener was restarted that way on 12-09, every run was rejected by the gateway's "no Opus for Orca" rule (403), and a new session didn't help. The listener now drops these inherited variables (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, ORCA_* and similar) when it starts an agent, so an agent keeps its own identity whoever restarts the listener. Gateway settings (ANTHROPIC_*) and the agent's own env file are not affected.

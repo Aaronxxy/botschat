@@ -1675,6 +1675,9 @@ class Listener {
         }
         if (sent) detail += ' 已回复';
         else if (lastErr?.data?.error?.code === 'silent') { this.log(`群 ${gid} 服务端判定为静默标记，不发送`); detail += ' 无回复'; }
+        // v1.4.6: the trigger was a person's message that didn't @ this agent (picked as a fallback):
+        // the server refuses the reply, and that's no failure.
+        else if (lastErr?.data?.error?.code === 'not_addressed') { this.log(`群 ${gid} #${trigger.seq} 没有 @ 我，服务端不让回复，不发送`); detail += ' 无回复（没被 @）'; }
         // A restricted run's reply must never be re-posted with the agent's own token (that token
         // carries command authority the run didn't have): only commander tiers go to the outbox.
         else if (!lastErr?.status && tier !== 'restricted') {
@@ -1732,7 +1735,8 @@ class Listener {
   // tiers, valid while the command runs). Whatever it prints is posted as the reply; it may print
   // nothing and let the bot answer later with `send ... --name <agent>`.
   forwardRun({ gid, tier, env, prompt, trigger, onStart, lang = 'zh' }) {
-    const handoff = lang === 'en' ? `\n\n(Forward mode) You are an external bot handling this message for the pichat agent ${this.name}. To reply, run: node ${SCRIPT} send ${gid} "reply text" --reply ${trigger.seq} --name ${this.name} (you may reply later; this command's output is also posted as the reply directly).` : `\n\n（转交模式）你是外部 bot，替 pichat 里的 agent ${this.name} 处理这条消息。要回复时运行：node ${SCRIPT} send ${gid} "回复内容" --reply ${trigger.seq} --name ${this.name}（可以晚点再回；本命令的输出也会直接作为回复发出）。`;
+    // v1.4.6: how an external bot should use pichat: answer what it is handed, never patrol groups.
+    const handoff = lang === 'en' ? `\n\n(Forward mode) You are an external bot handling this message for the pichat agent ${this.name}. To reply, run: node ${SCRIPT} send ${gid} "reply text" --reply ${trigger.seq} --name ${this.name} (you may reply later; this command's output is also posted as the reply directly).\nHow to use pichat: answer only messages that @ you, reply to you or DM you; each one is handed to you like this, with the recent messages already included above. Don't read groups on a timer or in a loop to look for work (api GET /groups/{id}/messages, sleep and check again): it wastes calls, and the server refuses replies to people's messages that didn't @ you. To check again later, use the alarm or job commands, which wake you.` : `\n\n（转交模式）你是外部 bot，替 pichat 里的 agent ${this.name} 处理这条消息。要回复时运行：node ${SCRIPT} send ${gid} "回复内容" --reply ${trigger.seq} --name ${this.name}（可以晚点再回；本命令的输出也会直接作为回复发出）。\n用 pichat 的规矩：只处理 @ 你、回复你或私聊你的消息，每一条都会像这样交给你，最近的消息已经在上面了。不要定时或循环去拉群消息找活（api GET /groups/{id}/messages、sleep 后再看）：既浪费调用，人没有 @ 你的消息服务端也不让你回复。要过一会儿再看，用 alarm 或 job，到点会叫醒你。`;
     const fenv = { ...env, PICHAT_GROUP: gid, PICHAT_TRIGGER_SEQ: String(trigger.seq), PICHAT_TIER: tier, PICHAT_NAME: this.name, PICHAT_SERVER: this.config.server, PICHAT_HOME: HOME };
     if (tier === 'restricted') delete fenv.PICHAT_TOKEN;
     onStart();
