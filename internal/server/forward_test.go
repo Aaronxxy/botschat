@@ -1,0 +1,91 @@
+package server
+
+import (
+	"strings"
+	"testing"
+)
+
+// v1.5.0: forwarding selected messages into another group as one chat-history card.
+func TestForwardMessages(t *testing.T) {
+	e := newEnv(t)
+	alice, bob, carol := e.human("alice"), e.human("bob"), e.human("carol")
+	src := alice.group("src", bob)
+	dst := alice.group("dst", carol)
+	a := e.agent(alice, "AA", src)
+	alice.ok("POST", "/groups/"+dst+"/members", map[string]any{"agentId": a.id})
+	seq := func(r map[string]any) any { return r["message"].(map[string]any)["seq"] }
+
+	fid := uploadAs(t, bob, "notes.txt", []byte("secret notes"))
+	s1 := seq(bob.send(src, map[string]any{"text": "@AA please run the report", "files": []string{fid}}))
+	s2 := seq(alice.send(src, map[string]any{"text": "and @all look at this"}))
+
+	// The card: one message in dst, the note is its text, the snapshot is in meta.
+	r := alice.ok("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s2, s1}, "text": "@AA see these"})
+	m := r["message"].(map[string]any)
+	meta := m["meta"].(map[string]any)
+	if m["text"] != "@AA see these" || meta["type"] != "forward" || meta["fromGroupName"] != "src" || meta["fromGroupId"] != src {
+		t.Fatalf("card: %v", m)
+	}
+	items := meta["items"].([]any)
+	if len(items) != 2 || items[0].(map[string]any)["seq"].(float64) != s1.(float64) {
+		t.Fatalf("items in seq order: %v", items)
+	}
+	first := items[0].(map[string]any)
+	if first["author"].(map[string]any)["name"] != "bob" || !strings.Contains(first["text"].(string), "run the report") || len(first["files"].([]any)) != 1 {
+		t.Fatalf("first item: %v", first)
+	}
+	// Only the note's @ wakes; the @AA and @all inside the forwarded messages don't.
+	if w := strs(r["woken"]); len(w) != 1 || w[0] != a.id {
+		t.Fatalf("woken: %v", r["woken"])
+	}
+	// The snapshot carries no command authority.
+	if _, ok := first["author"].(map[string]any)["canCommandYou"]; ok {
+		t.Fatal("snapshot author carries canCommandYou")
+	}
+
+	// carol (only in dst) can open the forwarded attachment; a stranger can't.
+	if r := carol.do("GET", "/files/"+fid, nil); r.status != 200 || r.raw != "secret notes" {
+		t.Fatalf("carol download: %d %q", r.status, r.raw)
+	}
+	dave := e.human("dave")
+	if r := dave.do("GET", "/files/"+fid, nil); r.status != 404 {
+		t.Fatalf("stranger download: %d", r.status)
+	}
+
+	// carol can't forward from src, which she isn't in; nobody can forward into a group they aren't in.
+	if r := carol.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}}); r.status != 404 {
+		t.Fatalf("forward from a group you aren't in: %d", r.status)
+	}
+	if r := bob.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}}); r.status != 404 {
+		t.Fatalf("forward into a group you aren't in: %d", r.status)
+	}
+	// Bad input.
+	if r := alice.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{}}); r.status != 400 {
+		t.Fatalf("no seqs: %d", r.status)
+	}
+	if r := alice.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{999}}); r.status != 400 {
+		t.Fatalf("missing seq: %d", r.status)
+	}
+	// A card with no note is fine; forwarding a card again flattens it one level.
+	card := seq(alice.ok("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}}))
+	again := alice.ok("POST", "/forward", map[string]any{"fromGroupId": dst, "toGroupId": src, "seqs": []any{card}})["message"].(map[string]any)
+	inner := again["meta"].(map[string]any)["items"].([]any)
+	if len(inner) != 1 || inner[0].(map[string]any)["seq"].(float64) != s1.(float64) {
+		t.Fatalf("re-forwarded card: %v", inner)
+	}
+	// The agent can forward too (it is in both groups).
+	if r := a.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}, "text": "for the record"}); r.status != 200 {
+		t.Fatalf("agent forward: %d %v", r.status, r.body)
+	}
+	// Reading dst returns the card with its meta.
+	ms := carol.ok("GET", "/groups/"+dst+"/messages", nil)["messages"].([]any)
+	found := false
+	for _, x := range ms {
+		if mm, ok := x.(map[string]any)["meta"].(map[string]any); ok && mm["type"] == "forward" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("card not returned with meta")
+	}
+}

@@ -110,6 +110,7 @@ func (s *Server) routes() {
 
 	h("GET "+p+"/groups/{id}/messages", anyone, s.getMessages)
 	h("POST "+p+"/groups/{id}/messages", anyone, s.sendMessage)
+	h("POST "+p+"/forward", human|agentTok|runCmd, s.postForward) // v1.5.0
 	h("POST "+p+"/groups/{id}/read", anyone, s.markRead)
 	h("DELETE "+p+"/groups/{id}/messages/{seq}", anyone, s.recall)
 	h("PUT "+p+"/groups/{id}/messages/{seq}/rating", human, s.rateMessage)
@@ -228,7 +229,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /events (SSE)",
 			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",
 			"GET /groups/{id}/messages[?until=|before=|after=&limit=]",
-			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,ignoreNew,until}",
+			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,ignoreNew,until}", "POST /forward {fromGroupId,toGroupId,seqs,text?,opKey?}",
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
 			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",

@@ -625,7 +625,7 @@ func (s *Server) dissolve(tx *sql.Tx, after *[]func(), gid string) error {
 	if err != nil {
 		return err
 	}
-	for _, q := range []string{`DELETE FROM mentions WHERE group_id=?`, `DELETE FROM files WHERE group_id=?`,
+	for _, q := range []string{`DELETE FROM mentions WHERE group_id=?`, `DELETE FROM files WHERE group_id=?`, `DELETE FROM forwarded_files WHERE group_id=?`,
 		`DELETE FROM invites WHERE group_id=?`, `DELETE FROM grants WHERE group_id=?`, `DELETE FROM groups WHERE id=?`} {
 		if _, err := tx.Exec(q, gid); err != nil {
 			return err

@@ -543,4 +543,15 @@ ALTER TABLE decisions ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;
 	// tool_settings 'ui.lang'). An agent's prompts and errors follow its owner's language.
 	`
 ALTER TABLE principals ADD COLUMN lang TEXT NOT NULL DEFAULT '';
+`,
+	// 31: v1.5.0 forwarding. forwarded_files: an attachment forwarded into another group (as part
+	// of a chat-history card, message (group_id, seq)); members of that group may open it.
+	`
+CREATE TABLE forwarded_files (
+  file_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  PRIMARY KEY (file_id, group_id, seq)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_forwarded_files_group ON forwarded_files(group_id);
 `}

@@ -441,6 +441,10 @@ type sendReq struct {
 	MentionAll bool     `json:"mentionAll"`
 	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
 	noPush bool
+	// meta (v1.5.0, server-side only): stored with the message, e.g. a forwarded chat history;
+	// fwdFiles: attachments of that history the target group may open.
+	meta     obj
+	fwdFiles []string
 }
 
 type gm struct {
@@ -568,13 +572,13 @@ func (s *Server) sendMessage(c *ctx) (any, error) {
 // answering a decision); r only supplies the provenance headers of direct agent tokens.
 func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq) (obj, error) {
 	n := utf8.RuneCountInString(req.Text)
-	if n > 10000 || (n == 0 && len(req.Files) == 0) || strings.TrimSpace(req.Text) == "" && len(req.Files) == 0 {
+	if n > 10000 || req.meta == nil && ((n == 0 && len(req.Files) == 0) || strings.TrimSpace(req.Text) == "" && len(req.Files) == 0) {
 		return nil, badRequest("消息内容 1 到 10000 字")
 	}
 	if a.isAgent() {
 		req.Text = unescapeNewlines(req.Text)
 	}
-	if a.isAgent() && isSilentText(req.Text) {
+	if a.isAgent() && req.meta == nil && isSilentText(req.Text) {
 		return nil, errf(400, "silent", "以 [SILENT] 开头的回复不会发出")
 	}
 	if len(req.Files) > 8 {
@@ -749,9 +753,19 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if req.ReplyTo != nil {
 			replyTo = *req.ReplyTo
 		}
-		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r)); err != nil {
+		var metaJSON any
+		if req.meta != nil {
+			b, _ := json.Marshal(req.meta)
+			metaJSON = string(b)
+		}
+		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r), metaJSON); err != nil {
 			return err
+		}
+		for _, f := range req.fwdFiles {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO forwarded_files(file_id,group_id,seq) VALUES(?,?,?)`, f, gid, seq); err != nil {
+				return err
+			}
 		}
 		for _, t := range targets {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO mentions(target_id,group_id,seq,reason) VALUES(?,?,?,?)`, t.id, gid, seq, t.reason); err != nil {
@@ -803,7 +817,11 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	}
 	woken, notWoken := s.wk.dispatch(a, gid, seq, hop, targets, ms)
 	if !req.noPush {
-		s.schedulePush(a, gid, seq, req.Text, targets, ms)
+		pushText := req.Text
+		if req.meta != nil && req.meta["type"] == "forward" && strings.TrimSpace(pushText) == "" {
+			pushText = s.t("[聊天记录]")
+		}
+		s.schedulePush(a, gid, seq, pushText, targets, ms)
 	}
 	res := obj{"message": msg, "mentioned": mentioned, "woken": woken, "notWoken": notWoken}
 	if hint != "" {

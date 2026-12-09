@@ -235,7 +235,7 @@ func (s *Server) download(c *ctx) (any, error) {
 		if uploader != c.a.ID {
 			return nil, errNotFound()
 		}
-	} else if _, err := s.role(s.db.R, c.a, gid); err != nil {
+	} else if _, err := s.role(s.db.R, c.a, gid); err != nil && !s.fileForwardedTo(s.db.R, c.a, id) {
 		return nil, errNotFound()
 	}
 	f, err := os.Open(s.blobPath(sum))

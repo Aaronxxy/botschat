@@ -526,11 +526,15 @@ func (s *Server) viewAttachment(a *actor, id string) obj {
 			return notFound
 		}
 	} else {
-		// Run tokens only see the group the run is for, even at commander tiers.
-		if a.TokenKind == "run" && gid != a.RunLabel {
-			return notFound
+		// Run tokens only see the group the run is for, even at commander tiers; a file forwarded
+		// into a group the caller can see is visible too (v1.5.0).
+		inGroup := !(a.TokenKind == "run" && gid != a.RunLabel)
+		if inGroup {
+			if _, err := s.role(s.db.R, a, gid); err != nil {
+				inGroup = false
+			}
 		}
-		if _, err := s.role(s.db.R, a, gid); err != nil {
+		if !inGroup && !s.fileForwardedTo(s.db.R, a, id) {
 			return notFound
 		}
 	}
