@@ -89,3 +89,31 @@ func TestForwardMessages(t *testing.T) {
 		t.Fatal("card not returned with meta")
 	}
 }
+
+// v1.5.0: agents forward with the forward_messages tool; a restricted run can't.
+func TestForwardTool(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	g1, g2 := alice.group("g1"), alice.group("g2")
+	cc := e.agent(alice, "CC", g1)
+	alice.ok("POST", "/groups/"+g2+"/members", map[string]any{"agentId": cc.id})
+	s1 := alice.send(g1, map[string]any{"text": "the numbers are in"})["message"].(map[string]any)["seq"]
+
+	// A restricted run (no commander @) can't forward.
+	rt := cc.ok("POST", "/run-tokens", map[string]any{"groupId": g1})["token"].(string)
+	// It isn't even offered the tool, like the other write tools.
+	_, out := mcpPost(t, e, rt, map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": "forward_messages", "arguments": map[string]any{"fromGroupId": g1, "groupId": g2, "seqs": []any{s1}}}})
+	if out["error"] == nil && !isErr(out["result"].(map[string]any)) {
+		t.Fatalf("restricted run forwarded: %v", out)
+	}
+	// The agent's own token can.
+	r := callTool(t, e, cc.token, "forward_messages", map[string]any{"fromGroupId": g1, "groupId": g2, "seqs": []any{s1}, "text": "FYI"})
+	if isErr(r) || !strings.Contains(resultText(r), g2) {
+		t.Fatalf("agent forward: %v", r)
+	}
+	ms := alice.ok("GET", "/groups/"+g2+"/messages", nil)["messages"].([]any)
+	last := ms[len(ms)-1].(map[string]any)
+	if last["text"] != "FYI" || last["meta"].(map[string]any)["type"] != "forward" {
+		t.Fatalf("card in g2: %v", last)
+	}
+}

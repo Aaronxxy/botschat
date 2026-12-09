@@ -18,24 +18,25 @@ import (
 
 // builtinTools are the server's own MCP tools, in tools/list order (all read-only except
 // task_add / task_update, which only write pichat's own task records).
-var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message", "team_report"}
+var builtinTools = []string{"view_attachment", "web_fetch", "web_search", "search_messages", "task_list", "task_add", "task_update", "wake_me", "ask_decision", "memory_write", "memory_list", "memory_forget", "delegate", "send_message", "forward_messages", "team_report"}
 
 var builtinDesc = map[string]string{
-	"team_report":     i18n.K("汇总自己和下属 agent 一段时间内的运行、token 和任务（写日报用）"),
-	"view_attachment": i18n.K("查看群消息里的附件（图片、文本文件等）"),
-	"web_fetch":       i18n.K("读取公开网页的正文"),
-	"web_search":      i18n.K("用配置的搜索服务搜索网页"),
-	"search_messages": i18n.K("搜索群里以前的消息（只能搜 agent 所在的群）"),
-	"task_list":       i18n.K("查看群任务（非指挥者 @ 的受限运行只有这一个任务工具）"),
-	"task_add":        i18n.K("新建群任务"),
-	"task_update":     i18n.K("更新群任务的状态、备注和负责人"),
-	"wake_me":         i18n.K("agent 定时叫醒自己（最早 10 分钟后，每个 agent 最多 5 个）"),
-	"ask_decision":    i18n.K("agent 请人在几个选项里做决定，答案回到群里并叫醒它"),
-	"memory_write":    i18n.K("bot 记下一条长期记忆（存在服务器上，每次运行都放进提示词）"),
-	"memory_list":     i18n.K("bot 查看自己的长期记忆"),
-	"memory_forget":   i18n.K("bot 删除一条长期记忆"),
-	"delegate":        i18n.K("bot 把活派给自己的手下（在私下工作区里做）"),
-	"send_message":    i18n.K("agent 在它所在的某个群里发消息（bot 把结论发回原来的群）"),
+	"team_report":      i18n.K("汇总自己和下属 agent 一段时间内的运行、token 和任务（写日报用）"),
+	"view_attachment":  i18n.K("查看群消息里的附件（图片、文本文件等）"),
+	"web_fetch":        i18n.K("读取公开网页的正文"),
+	"web_search":       i18n.K("用配置的搜索服务搜索网页"),
+	"search_messages":  i18n.K("搜索群里以前的消息（只能搜 agent 所在的群）"),
+	"task_list":        i18n.K("查看群任务（非指挥者 @ 的受限运行只有这一个任务工具）"),
+	"task_add":         i18n.K("新建群任务"),
+	"task_update":      i18n.K("更新群任务的状态、备注和负责人"),
+	"wake_me":          i18n.K("agent 定时叫醒自己（最早 10 分钟后，每个 agent 最多 5 个）"),
+	"ask_decision":     i18n.K("agent 请人在几个选项里做决定，答案回到群里并叫醒它"),
+	"memory_write":     i18n.K("bot 记下一条长期记忆（存在服务器上，每次运行都放进提示词）"),
+	"memory_list":      i18n.K("bot 查看自己的长期记忆"),
+	"memory_forget":    i18n.K("bot 删除一条长期记忆"),
+	"delegate":         i18n.K("bot 把活派给自己的手下（在私下工作区里做）"),
+	"send_message":     i18n.K("agent 在它所在的某个群里发消息（bot 把结论发回原来的群）"),
+	"forward_messages": i18n.K("agent 把一个群里的几条消息作为聊天记录转发到另一个群（两个群它都要在）"),
 }
 
 func isBuiltin(name string) bool {

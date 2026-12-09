@@ -151,3 +151,15 @@ func (s *Server) fileForwardedTo(q querier, a *actor, id string) bool {
 	}
 	return false
 }
+
+func (s *Server) toolForward(a *actor, args toolArgs) obj {
+	seqs := make([]int64, 0, len(args.Seqs))
+	for _, q := range args.Seqs {
+		seqs = append(seqs, int64(q))
+	}
+	res, err := s.forward(a, nil, forwardReq{FromGroupID: args.FromGroupID, ToGroupID: args.GroupID, Seqs: seqs, Text: strings.TrimSpace(args.Text)})
+	if err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	return toolText(s.ta(a, "已转发 %d 条到 %s，#%d", len(seqs), args.GroupID, res["message"].(obj)["seq"]))
+}
