@@ -3,6 +3,10 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.4
+
+- Fix: when a retry after a failed run came late (for example after the listener restarted or updated itself), its wake had expired and the retry was treated as not coming from a commander, so it ran at the restricted tier. A Codex agent doesn't run at that tier and only answers "I'm a Codex agent and only follow instructions from my owner or people they authorised", even for a scheduled task such as the nightly memory tidy. A retry is now judged by its own messages, so retries of a commander's or a schedule's request run at the commander tier as before.
+
 ## v1.4.3
 
 - A session whose context compaction fails is replaced automatically. Once a session is full, the agent compacts it at the start of every run; when that compaction request failed (for example the gateway answered 429), every run used to fail at that step (stock-new-codex, early 12-09: 7 of 10 runs failed in 2 hours). Now it is handled like a full context: a fresh session runs the job again, and earlier details come from long-term memory, tasks and group messages.

@@ -1408,16 +1408,23 @@ class Listener {
     if (ceiling === 'full' && this.config.agent === 'claude' && this.isRoot) ceiling = 'project';
     let tokenSession = main?.id, tokenTier = ceiling, ranSession = main?.id;
     let useWake = wake?.wakeId;
+    // v1.4.4: a retry's messages were already marked read by its first attempt, so without a live
+    // wake it names its range and the server judges commander from those messages (older servers
+    // ignore the range and fall back to unread @s). Kept for every token of this run.
+    const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq } : null;
     const newToken = async () => {
       tokenSession = main ? ranSession : undefined;
-      const body = { groupId: gid, ...(useWake ? { wakeId: useWake } : {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
+      const body = { groupId: gid, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
       try { return await this.call('POST', '/run-tokens', body); }
       catch (e) {
         // The wake expired (e.g. queued during a long attach): the server derives commander from unread @s.
         if (e.status !== 404 || !useWake) throw e;
-        this.log(`wake ${useWake} 已过期，按未读消息重新判断`);
         useWake = undefined;
         delete body.wakeId;
+        if (range) {
+          this.log(`wake 已过期，按重试范围 #${range.fromSeq}–#${range.untilSeq} 的消息重新判断`);
+          Object.assign(body, range);
+        } else this.log(`wake 已过期，按未读消息重新判断`);
         return this.call('POST', '/run-tokens', body);
       }
     };

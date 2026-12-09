@@ -490,7 +490,10 @@ func (s *Server) setWake(c *ctx) (any, error) {
 // ---- agent self ----
 
 func (s *Server) createRunToken(c *ctx) (any, error) {
-	var req struct{ GroupID, WakeID, Session, Host, MaxTier string }
+	var req struct {
+		GroupID, WakeID, Session, Host, MaxTier string
+		FromSeq, UntilSeq                       int64 // v1.4.4: a retry's message range
+	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
@@ -510,12 +513,20 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	} else {
 		// Inbox-discovered job (e.g. after a reconnect): commander if an unread
 		// mention/reply/dm of this agent was written by someone who can command it.
+		// v1.4.4: a retry whose wake has expired names its range instead: its first attempt already
+		// marked those messages read, so "unread" would turn a commander's job into a restricted one.
+		// Only @s from the last day count, which bounds how far back a range can reach; a retry held
+		// up longer than that (e.g. by a day-long attach) runs restricted, as before v1.4.4.
+		inRange, lo, hi := "mn.seq>me.last_read_seq", int64(0), int64(0)
+		if req.UntilSeq > 0 {
+			inRange, lo, hi = "mn.seq BETWEEN ?3 AND ?4 AND m.created_at>?5", max(req.FromSeq, 1), req.UntilSeq
+		}
 		s.db.R.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
 			JOIN messages m ON m.group_id=mn.group_id AND m.seq=mn.seq
-			WHERE mn.target_id=?1 AND mn.group_id=?2 AND mn.seq>me.last_read_seq AND m.recalled_at IS NULL
+			WHERE mn.target_id=?1 AND mn.group_id=?2 AND `+inRange+` AND m.recalled_at IS NULL
 			AND ((m.author_id IS NOT NULL AND `+viaCommandsSQL("m")+` AND `+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(canCommandSQL, "?1", "m.author_id"), "?2", "?1"), "?3", "?2")+`)
 			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1)))`,
-			c.a.ID, req.GroupID).Scan(&commander)
+			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds()).Scan(&commander)
 	}
 	tier := "restricted"
 	scope := req.GroupID
