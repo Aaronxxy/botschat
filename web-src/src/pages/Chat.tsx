@@ -4,6 +4,7 @@ import { ChatHeader } from '@/components/chat/chat-header'
 import { Composer, type ComposerHandle, type Outgoing } from '@/components/chat/composer'
 import { MemberPanel } from '@/components/chat/member-panel'
 import { MessageList } from '@/components/chat/message-list'
+import { ForwardDialog } from '@/components/chat/forward-dialog'
 import { SearchPanel, SEARCH_PANEL_PX } from '@/components/chat/search-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskPanel, TASK_PANEL_PX } from '@/components/tasks/task-panel'
@@ -20,12 +21,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, errorText } from '@/lib/api'
 import { randId } from '@/lib/format'
 import { agentStateOf, fail, getState, loadTasks, markRead, mergeMsgs, openChat, patchChat, patchMessage, setState, useStore } from '@/lib/store'
 import { taskTitleFrom } from '@/lib/tasks'
-import { t } from '@/lib/t'
+import { t, tp } from '@/lib/t'
 import type { Message, SendResult } from '@/lib/types'
 
 const EMPTY_WORKING: Record<string, number> = {}
@@ -201,6 +203,30 @@ export function Chat({ gid }: { gid: string }) {
     [gid],
   )
 
+  // v1.5.0: select messages to forward.
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<number>>(() => new Set())
+  const [forwardOpen, setForwardOpen] = useState(false)
+  const onForward = useCallback((m: Message) => {
+    setSelecting(true)
+    setSelected(new Set(m.seq > 0 ? [m.seq] : []))
+  }, [])
+  const onSelect = useCallback((m: Message) => {
+    if (m.seq <= 0 || m.recalled) return
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(m.seq)) next.delete(m.seq)
+      else if (next.size < 50) next.add(m.seq)
+      return next
+    })
+  }, [])
+  const endSelect = useCallback(() => {
+    setSelecting(false)
+    setSelected(new Set())
+    setForwardOpen(false)
+  }, [])
+  useEffect(endSelect, [gid, endSelect])
+
   const onReply = useCallback((m: Message) => {
     setReply(m)
     composer.current?.focus()
@@ -283,11 +309,28 @@ export function Chat({ gid }: { gid: string }) {
                 workingAgents={workingAgents}
                 onReply={onReply}
                 onToTask={onToTask}
+                onForward={onForward}
+                selecting={selecting}
+                selected={selected}
+                onSelect={onSelect}
                 onRecall={setRecalling}
                 onRetry={onRetry}
                 onDiscard={onDiscard}
                 sentTick={sentTick}
               />
+              {selecting ? (
+                <div className="chat-column flex items-center justify-between gap-3 border-t border-border px-4 py-3">
+                  <span className="text-[13px] text-muted-foreground">{tp('已选 {n} 条（最多 50 条）', selected.size)}</span>
+                  <span className="flex gap-2">
+                    <Button variant="ghost" onClick={endSelect}>
+                      {t('取消')}
+                    </Button>
+                    <Button onClick={() => setForwardOpen(true)} disabled={!selected.size}>
+                      {t('转发')}
+                    </Button>
+                  </span>
+                </div>
+              ) : (
               <Composer
                 ref={composer}
                 gid={gid}
@@ -299,6 +342,8 @@ export function Chat({ gid }: { gid: string }) {
                 onShowMembers={() => setMembersOpen(true)}
                 workingIds={workingIds}
               />
+              )}
+              <ForwardDialog gid={gid} seqs={[...selected].sort((a, b) => a - b)} open={forwardOpen} onOpenChange={setForwardOpen} onDone={endSelect} />
               {dragging && (
                 <div className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-card border-2 border-dashed border-brand/50 bg-brand-light/80 animate-fade-in">
                   <div className="flex flex-col items-center gap-2 text-brand">

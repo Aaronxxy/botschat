@@ -115,6 +115,16 @@ export interface Via {
   host?: string | null
 }
 
+/** v1.5.0: one message inside a forwarded chat history (a snapshot taken when it was forwarded). */
+export interface ForwardItem {
+  seq: number
+  kind: 'text' | 'system'
+  author?: { id: string; kind: 'human' | 'agent'; name: string } | null
+  text: string
+  createdAt: number
+  files?: FileRef[]
+}
+
 export interface Message {
   seq: number
   groupId: string
@@ -131,7 +141,7 @@ export interface Message {
   new?: boolean
   via?: Via | null
   /** Server-written details of a structured system message (v0.4.0). */
-  meta?: { type?: 'alarm' | 'job'; agentId?: string; status?: string } | null
+  meta?: { type?: 'alarm' | 'job' | 'forward'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[] } | null
   /** Who this message's reply woke (a human, or an agent asked a question). */
   replyWakes?: string[]
   /** The decision this message asks (v0.4.0). */

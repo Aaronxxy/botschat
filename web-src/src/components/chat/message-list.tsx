@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { ArrowDown, Copy, CornerUpLeft, ListPlus, LoaderCircle, MessageSquareX } from 'lucide-react'
+import { ArrowDown, Copy, CornerUpLeft, Forward, ListPlus, LoaderCircle, MessageSquareX } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
 import { useStickToBottomContext, type StickToBottomContext } from 'use-stick-to-bottom'
 import { MessageMarker } from '@/components/agents/message'
@@ -29,6 +29,11 @@ export interface MessageListProps {
   onReply: (m: Message) => void
   /** 转为任务: open the new-task dialog prefilled from the message. */
   onToTask?: (m: Message) => void
+  /** v1.5.0: forwarding. onForward starts select mode with this message selected. */
+  onForward?: (m: Message) => void
+  selecting?: boolean
+  selected?: Set<number>
+  onSelect?: (m: Message) => void
   onRecall: (m: Message) => void
   onRetry: (opKey: string) => void
   onDiscard: (opKey: string) => void
@@ -86,6 +91,10 @@ function Rows({
   workingAgents,
   onReply,
   onToTask,
+  onForward,
+  selecting,
+  selected,
+  onSelect,
   onRecall,
   onRetry,
   onDiscard,
@@ -240,6 +249,10 @@ function Rows({
             onActions={onActions}
             onReply={onReply}
             onToTask={onToTask}
+            onForward={onForward}
+            selecting={selecting && m.seq > 0}
+            selected={!!selected?.has(m.seq)}
+            onSelect={onSelect}
             onJump={jump}
             onRecall={onRecall}
             onRetry={onRetry}
@@ -299,6 +312,11 @@ function Rows({
               {onToTask && sheet.m.kind === 'text' && (
                 <SheetAction icon={<ListPlus />} onClick={() => (onToTask(sheet.m), setSheet(null))}>
                   {t('转为任务')}
+                </SheetAction>
+              )}
+              {onForward && sheet.m.seq > 0 && (
+                <SheetAction icon={<Forward />} onClick={() => (onForward(sheet.m), setSheet(null))}>
+                  {t('转发')}
                 </SheetAction>
               )}
               {sheet.canRecall && (

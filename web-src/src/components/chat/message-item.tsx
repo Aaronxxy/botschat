@@ -1,7 +1,7 @@
 import { DecisionCard } from './decision-card'
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
-import { AlertCircle, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText, ListPlus, MessageSquareX, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, Check, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText, Forward, ListPlus, MessageSquareX, RotateCcw, Trash2 } from 'lucide-react'
 import {
   Message,
   MessageAvatar,
@@ -25,6 +25,7 @@ import { t, tp } from '@/lib/t'
 import { INLINE_IMG, INLINE_VIDEO, isLongText, RECALL_MS, snippet, type Pending } from './util'
 import { canPreview, FilePreview } from './file-preview'
 import { ImageViewer } from './image-viewer'
+import { ForwardCard } from './forward-card'
 import { Rating } from './rating'
 
 export interface MessageItemProps {
@@ -47,6 +48,12 @@ export interface MessageItemProps {
   onReply: (m: Msg) => void
   /** 转为任务 (desktop hover row). */
   onToTask?: (m: Msg) => void
+  /** v1.5.0: start selecting messages to forward, with this one selected. */
+  onForward?: (m: Msg) => void
+  /** v1.5.0: select mode: the row toggles its selection instead of showing actions. */
+  selecting?: boolean
+  selected?: boolean
+  onSelect?: (m: Msg) => void
   onJump: (seq: number) => void
   onRecall: (m: Msg) => void
   onRetry: (opKey: string) => void
@@ -278,6 +285,10 @@ export const MessageItem = memo(function MessageItem({
   onActions,
   onReply,
   onToTask,
+  onForward,
+  selecting,
+  selected,
+  onSelect,
   onJump,
   onRecall,
   onRetry,
@@ -321,7 +332,7 @@ export const MessageItem = memo(function MessageItem({
     )
 
   // Desktop hover row. Touch devices use the "⋯" button and the bottom sheet instead and never show it.
-  const actions = !pending && (
+  const actions = !pending && !selecting && (
     <span
       className={cn(
         'flex items-center gap-1 transition-opacity duration-150 pointer-coarse:hidden',
@@ -343,6 +354,11 @@ export const MessageItem = memo(function MessageItem({
           <ListPlus />
         </Action>
       )}
+      {onForward && m.seq > 0 && (
+        <Action label={t('转发')} onClick={() => onForward(m)}>
+          <Forward />
+        </Action>
+      )}
       {canRecall && (
         <Action label={t('撤回（2 分钟内）')} danger onClick={() => onRecall(m)}>
           <MessageSquareX />
@@ -353,7 +369,7 @@ export const MessageItem = memo(function MessageItem({
 
   // Touch only: opens the action sheet. A long press on the text is left to native selection.
   const more =
-    !pending && onActions ? (
+    !pending && !selecting && onActions ? (
       <button
         type="button"
         aria-label={t('消息操作')}
@@ -380,6 +396,7 @@ export const MessageItem = memo(function MessageItem({
   ) : null
   const quote = m.replyTo ? <Quote seq={m.replyTo} quoted={quoted} onJump={onJump} fill={!isAgent} /> : null
   const files = m.files?.length ? <Files files={m.files} align={mine ? 'end' : 'start'} /> : null
+  const card = m.meta?.type === 'forward' ? <ForwardCard from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
 
   return (
     <Message
@@ -391,8 +408,24 @@ export const MessageItem = memo(function MessageItem({
         'relative',
         grouped ? 'mt-1' : 'mt-4',
         pending?.status === 'sending' && 'opacity-60',
+        selecting && 'cursor-pointer rounded-card pl-8',
+        selected && 'bg-brand-light/60',
       )}
+      onClick={selecting && onSelect ? () => onSelect(m) : undefined}
     >
+      {selecting && (
+        <span
+          role="checkbox"
+          aria-checked={!!selected}
+          aria-label={t('选择这条消息')}
+          className={cn(
+            'absolute top-1/2 left-1 grid size-5 -translate-y-1/2 place-items-center rounded-full border',
+            selected ? 'border-brand bg-brand text-white' : 'border-border bg-card',
+          )}
+        >
+          {selected && <Check className="size-3" />}
+        </span>
+      )}
       {grouped ? (
         <span
           aria-hidden="true"
@@ -433,6 +466,7 @@ export const MessageItem = memo(function MessageItem({
               </MessageBubble>
             )}
             {files}
+            {card}
             {!pending && text && <Rating m={m} />}
             {m.decision && (
               <DecisionCard
@@ -457,6 +491,7 @@ export const MessageItem = memo(function MessageItem({
               </MessageBubble>
             )}
             {files}
+            {card}
             {actions}
             {more}
           </div>
