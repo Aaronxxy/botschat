@@ -861,6 +861,7 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- v1.4.2：网页的合并唤醒选项加 2、5 分钟（接口本来就接受 0–120）。listener：运行成功后，最后的回答和本次运行里已经发出的、回复触发消息的某条消息一字不差（去掉回复前缀、空白和 ** / __ 后相等）时不再发送；转交模式、静默标记、还要 @ 其他提问人（askers）时不做这个检查；检查失败照常发送。
 - v1.3.0：迁移 29：`jobs.queued`、`jobs.wait_note`、`tasks.progress`、`tasks.progress_at`、`decisions.urgent`。`POST /jobs` 接受 `queued`、`wait`；新增 `POST /jobs/{id}/started {secret}`（公开，靠 secret），把 queued 清零、started_at 改成现在；排队中的任务不按 timeout_min 判 lost，只在提交满 7 天后判。`PATCH /tasks/{id}` 和 task_update 接受 `progress`（一行，最多 200 字，空字符串清除），任务 JSON 多 `progress`、`progressAt`。决定的 `urgent`（ask_decision / `POST /groups/{id}/decisions`）：false 时决定消息不走单条推送；每天 09:00 和 18:00（服务器时区，前 15 分钟内一次）给每个有 open 且非 urgent 决定的人推一条汇总。listener：`job --after HH:MM --mem SIZE` 在 `$PICHAT_HOME/job-queue/` 排队。
 - v1.2.5：`POST /runs` 之后检查：该 agent 最近的运行（不算终端占用 / 合并未回复的排队记录）连续 3 次失败，或者 15 分钟内同一 owner 的 2 个以上 agent 报同一种网关错误（5xx、429），就在 agent 和 owner 的私聊里发系统消息 `meta {type:'alert'}` 并推送；同一个提醒 2 小时一次；连续失败提醒过之后第一次成功发「恢复正常」。listener：Codex 的上下文大小从 rollout 文件最后一个 token_count 的 `last_token_usage.input_tokens` 取，不再用 turn.completed 的累计值。
 - v1.2.4：网页的 plainText（回复引用、会话列表预览、桌面通知）只在词的边界把 `_` / `__` 当强调去掉。listener 的 watch 说明加上消息格式规范；提示词里最终回答和 send 规范前加写法要求（先结论、分段、列点）。

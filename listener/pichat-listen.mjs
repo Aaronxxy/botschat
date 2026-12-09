@@ -1573,10 +1573,25 @@ class Listener {
       }
       const secs = Math.round((Date.now() - t0) / 1000);
       let text = normalizeMentions((r.text || '').trim(), group.members || [], { ownerId });
+      // v1.4.2: the agent already posted exactly this answer during the run (send --reply): don't post
+      // it twice. Checked before any notice is prepended; a different final answer is still posted,
+      // and so is this one when other people who asked must be @'d by it. Best effort: if the check
+      // fails or misses the earlier reply, the answer is posted as before.
+      if (r.ok && text && !this.config.forward && !askers.length && !isSilentReply(text)) {
+        try {
+          const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
+          if ((res.messages || []).some((m) => m.author?.id === me && m.replyTo === trigger.seq && !m.recalled && repeatsReply(text, m.text))) {
+            this.log(`群 ${gid} 运行中已经发过同样的回复 #${trigger.seq}，最后的回答不再发送：${text.slice(0, 80)}`);
+            text = '';
+            r.repeated = true;
+          }
+        } catch (e) { this.log(`检查群 ${gid} 运行中的回复失败：`, e.message); }
+      }
       if (r.contextReset && text && !isSilentReply(text)) text = (lang === 'en'
         ? `(My previous session ${r.contextReset === 'rejected' ? 'ran into trouble: the model gateway kept rejecting its requests' : 'ran out of context'}, so it was replaced with a new session automatically; I'm picking up the earlier details from memory and task records, so remind me if I miss something.)`
         : `（我之前的会话${r.contextReset === 'rejected' ? '出了问题，模型网关一直拒绝它的请求' : '上下文满了'}，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）`) + `\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
+      if (r.repeated) detail += ' 运行中已回复';
       // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
       const picked = splitModel(this.runConfig(runModel).model);
       const ran = { model: r.model || picked.model, provider: picked.provider || this.models?.provider || '' };
@@ -3302,6 +3317,15 @@ function isAckOnly(text) {
   return core === '' || ACK_RE.test(core);
 }
 
+// v1.4.2: whether a run's final answer only repeats a reply it already posted: the same text once
+// reply prefixes, whitespace and ** / __ emphasis are ignored. Nothing looser: a short final ("可以")
+// inside a longer note ("不可以直接合并") is a different answer and must be posted.
+function repeatsReply(final, posted) {
+  const norm = (t) => stripReplyPrefix(String(t || '')).replace(/\*\*|__/g, '').replace(/\s+/g, '');
+  const a = norm(final);
+  return !!a && a === norm(posted);
+}
+
 // The group's collaboration rules (GET /groups/{id} `rules`, v0.3.3), as a prompt block.
 function rulesBlock(group, nonce, lang = 'zh') {
   const r = typeof group?.rules === 'string' ? group.rules.replaceAll(nonce, '').trim() : '';
@@ -3501,7 +3525,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

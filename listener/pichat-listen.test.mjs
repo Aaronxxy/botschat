@@ -1,7 +1,7 @@
 // node --test listener/pichat-listen.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSilentReply, isAckOnly, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
+import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
 
 test('silent markers', () => {
   for (const t of ['[SILENT]', '[silent]', '  [SILENT] 没有新问题', '[静默] 只是知会', '【静默】', 'SILENT', 'silent',
@@ -557,4 +557,17 @@ test('English reply prefixes and acknowledgements (v1.4.0 English prompts)', () 
   assert.equal(isSilentReply('(reply to #12) [SILENT]'), true);
   for (const t of ['Got it, thanks!', 'Thanks', 'Noted.', 'Sure 👍', '(reply to #4) OK']) assert.equal(isAckOnly(t), true, t);
   for (const t of ['Got it, the cause is a lock timeout', 'Noted: deploy at 15:00']) assert.equal(isAckOnly(t), false, t);
+});
+
+test('final answer repeating a mid-run reply (v1.4.2)', () => {
+  // The same text once the reply prefix, whitespace and ** / __ emphasis are ignored.
+  for (const [final, posted] of [['结论：通过', '（回复 #5）**结论：通过**'], ['#1076 已交付', '（回复 #1076） #1076 已交付'],
+    ['Done: tests pass', '(reply to #3) **Done:** tests pass'], ['结论：通过。\n\n1. 详细', '结论：通过。 1. 详细']])
+    assert.equal(repeatsReply(final, posted), true, final);
+  // Anything else is a different answer and is posted: a short final inside a longer note, the opposite
+  // answer, a result after a progress note, and texts that differ only in a sign, a # or an identifier.
+  for (const [final, posted] of [['可以', '不可以直接合并，我先跑测试'], ['通过', '第一轮不通过，正在修复后重跑'], ['好', '好的，我先查一下日志'],
+    ['结论：通过', '结论：通过\n\n1. 详细见附件'], ['跑完了，全部通过', '开始跑，预计 10 分钟'], ['收益 -3%', '收益 3%'], ['见 #12', '见 12'],
+    ['改 my_var', '改 myvar'], ['', ''], ['结论', '']])
+    assert.equal(repeatsReply(final, posted), false, final);
 });

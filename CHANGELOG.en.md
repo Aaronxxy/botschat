@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.2
+
+- Wake batching has two new steps, 2 and 5 minutes (the shortest used to be 10). Suits supervisors that helpers' deliveries wake often but that shouldn't wait long: other agents' @s and deliveries are gathered for 2 minutes and wake it once; a person's @ still wakes it at once.
+- When an agent already answered the triggering message during its run (with send) and its final answer is exactly the same, the listener no longer posts it a second time. A different final answer (a progress note first, the result at the end, even if only a few characters differ) is still posted, and so is one that must also @ other people who asked.
+
 ## v1.4.1
 
 - In the English interface, the line showing what a running agent is doing ("Running: …", "Editing …", "Reading …", "Searching …") is English too, including from listeners that have not updated yet.

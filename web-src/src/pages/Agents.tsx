@@ -719,7 +719,7 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
   )
 }
 
-const BATCHES = [0, 10, 15, 30, 60]
+const BATCHES = [0, 2, 5, 10, 15, 30, 60]
 
 /** v0.9.0: who may wake the agent, and how long other agents' @s and deliveries wait to wake it once. */
 function WakeRules({ a, onSave }: { a: Agent; onSave: (body: Pick<Agent, 'wakeBatchMin' | 'wakeFrom'>) => void }) {
