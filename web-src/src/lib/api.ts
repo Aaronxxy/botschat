@@ -42,7 +42,12 @@ export async function api<T = Record<string, unknown>>(
   }
   let r: Response
   try {
-    r = await fetch('/api/v1' + path, init)
+    if (__PICHAT_DEMO__) {
+      // v1.5.0 static demo: no server, answers come from the recorded made-up data.
+      const { demoApi } = await import('./demo.ts')
+      const d = demoApi(method, path, body, getLang())
+      r = new Response(JSON.stringify(d.body), { status: d.status, headers: { 'Content-Type': 'application/json' } })
+    } else r = await fetch('/api/v1' + path, init)
   } catch (e) {
     if (opts?.signal?.aborted) throw e
     const message = body instanceof FormData ? t('网络错误，上传没有完成') : t('网络连接失败')

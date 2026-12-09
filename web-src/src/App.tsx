@@ -78,10 +78,24 @@ function Main() {
   }
 }
 
+/** v1.5.0 static demo: says plainly that the data is made up and points to the real thing. */
+function DemoBanner() {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 bg-brand px-3 py-1.5 text-center text-[12.5px] text-white">
+      <span>{t('这是 Pi-Chat 的演示版：数据都是编的，agent 的回复是写好的剧本，改动刷新后就没了。')}</span>
+      <a className="font-medium underline" href="https://github.com/Judioljuse/pi-chat" target="_blank" rel="noreferrer">
+        {t('部署你自己的 Pi-Chat')}
+      </a>
+    </div>
+  )
+}
+
 function Shell() {
   const atHome = useStore((s) => s.route.name === 'home')
   return (
-    <div className="flex h-dvh min-h-0 bg-background">
+    <div className="flex h-dvh min-h-0 flex-col bg-background">
+      {__PICHAT_DEMO__ && <DemoBanner />}
+      <div className="flex min-h-0 flex-1">
       {/* Below 900px the sidebar is the home screen and every other route is full screen. */}
       <div
         className={cn(
@@ -101,6 +115,7 @@ function Shell() {
           <Main />
         </Suspense>
       </main>
+      </div>
     </div>
   )
 }
@@ -165,6 +180,8 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onVisible)
 
+    // The static demo is always "logged in" as its made-up user.
+    if (__PICHAT_DEMO__) localStorage.setItem(SESSION_HINT, '1')
     const probe = localStorage.getItem(SESSION_HINT)
       ? api<Me & { kind: string }>('GET', '/me').then((m) => {
           if (m.kind === 'human') login(m)

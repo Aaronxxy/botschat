@@ -35,6 +35,16 @@ function parse<T>(e: Event): T {
 
 export function connectEvents() {
   closeEvents()
+  if (__PICHAT_DEMO__) {
+    // The static demo has no event stream; scripted replies arrive through this hook.
+    import('./demo').then(({ onDemoMessage }) =>
+      onDemoMessage((m) => {
+        if (getState().chats[m.groupId]?.loaded) patchChat(m.groupId, (c) => ({ msgs: mergeMsgs(c.msgs, [m]) }))
+        refreshGroupsSoon()
+      }),
+    )
+    return
+  }
   const src = new EventSource('/api/v1/events')
   es = src
   const on = <T>(type: string, f: (d: T) => void) => src.addEventListener(type, (e) => f(parse<T>(e)))
@@ -101,4 +111,4 @@ export function closeEvents() {
   }
 }
 
-export const eventsAlive = () => !!es && es.readyState !== EventSource.CLOSED
+export const eventsAlive = () => __PICHAT_DEMO__ || (!!es && es.readyState !== EventSource.CLOSED)
