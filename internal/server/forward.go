@@ -44,9 +44,6 @@ func (s *Server) forward(a *actor, r *http.Request, req forwardReq) (obj, error)
 			return nil, err
 		}
 	}
-	if len(req.Seqs) == 0 || len(req.Seqs) > maxForwardItems {
-		return nil, badRequest("一次转发 1 到 %d 条消息", maxForwardItems)
-	}
 	if _, err := s.role(s.db.R, a, from); err != nil {
 		return nil, err
 	}
@@ -61,6 +58,9 @@ func (s *Server) forward(a *actor, r *http.Request, req forwardReq) (obj, error)
 		}
 		seen[q] = true
 		seqs = append(seqs, q)
+	}
+	if len(seqs) == 0 || len(seqs) > maxForwardItems {
+		return nil, badRequest("一次转发 1 到 %d 条消息", maxForwardItems)
 	}
 	ms, err := s.fetchMessages(s.db.R, a, from, `m.seq IN (SELECT value FROM json_each(?2))`, mustJSON(seqs))
 	if err != nil {

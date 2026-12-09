@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -65,6 +66,17 @@ func TestForwardMessages(t *testing.T) {
 	}
 	if r := alice.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{999}}); r.status != 400 {
 		t.Fatalf("missing seq: %d", r.status)
+	}
+	// Only invalid or duplicate seqs: refused, no empty card.
+	if r := alice.do("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{0, -1}}); r.status != 400 {
+		t.Fatalf("invalid seqs: %d", r.status)
+	}
+	// Recalling the card takes back carol's access to the attachment.
+	c2 := seq(alice.ok("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}}))
+	alice.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%v", dst, c2), nil)
+	e.s.db.W.Exec(`DELETE FROM forwarded_files WHERE group_id=? AND seq<>?`, dst, c2) // leave only the recalled card's grant (none)
+	if r := carol.do("GET", "/files/"+fid, nil); r.status != 404 {
+		t.Fatalf("download after the card was recalled: %d", r.status)
 	}
 	// A card with no note is fine; forwarding a card again flattens it one level.
 	card := seq(alice.ok("POST", "/forward", map[string]any{"fromGroupId": src, "toGroupId": dst, "seqs": []any{s1}}))

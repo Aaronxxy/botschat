@@ -3149,7 +3149,8 @@ function fmtForward(meta, nonce, lang = 'zh') {
   for (const it of items) {
     const a = it.author;
     const who = !a ? tr(lang, '[系统]', '[system]') : a.kind === 'agent' ? `${cleanName(a.name, nonce)} (agent)` : cleanName(a.name, nonce);
-    let body = String(it.text || '').replaceAll(nonce, '');
+    // The block's own markers can't be faked from inside it (a "【转发结束】" in a forwarded message).
+    let body = String(it.text || '').replaceAll(nonce, '').replace(/【\s*转发|\[\s*(?:forwarded|end of forwarded)/gi, (x) => x.replace(/[【\[]/, '('));
     for (const f of it.files || []) body += ` [${tr(lang, '附件: ', 'attachment: ')}${cleanName(f.name, nonce)} (${f.mime}, ${fmtSize(f.size)}) id=${f.id}]`;
     out += `\n| ${who} ${fmtTime(it.createdAt)}: ${body.split(/\r?\n|\r|\u2028|\u2029/).join('\n|   ')}`;
   }

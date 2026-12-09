@@ -420,6 +420,10 @@ func (s *Server) recall(c *ctx) (any, error) {
 		if _, err := tx.Exec(`DELETE FROM mentions WHERE group_id=? AND seq=?`, gid, seq); err != nil {
 			return err
 		}
+		// v1.5.0: a recalled chat-history card no longer opens its attachments to this group.
+		if _, err := tx.Exec(`DELETE FROM forwarded_files WHERE group_id=? AND seq=?`, gid, seq); err != nil {
+			return err
+		}
 		return s.emit(tx, after, gid, "recall", obj{"groupId": gid, "seq": seq})
 	})
 	if err != nil {
