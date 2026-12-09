@@ -1605,9 +1605,10 @@ class Listener {
       let replySeq = 0;
       // v0.8.8: start the next run in a fresh session when this one has outgrown the owner's limit,
       // or after the nightly memory tidy (which wrote a handoff memory first). Only after a finished
-      // run, never in the middle of one.
+      // run, never in the middle of one. v1.4.3: after a failed run too, so a session too big to
+      // compact (every resume fails before doing anything) doesn't keep failing.
       const limit = this.contextMax ?? meRes.contextMax ?? 200000;
-      const overLimit = r.ok && limit > 0 && r.context > limit;
+      const overLimit = limit > 0 && r.context > limit;
       const tidy = r.ok && trigger.kind === 'system' && trigger.meta?.resetAfter;
       if (main && (overLimit || tidy) && !this.config.forward) {
         this.resetPending = true;
@@ -1843,14 +1844,14 @@ export default function (pi) {
       // same way every time, so start a fresh one (any agent type) and run the job again; what came
       // before survives in the agent's long-term memory and the group's tasks and messages.
       const failText = `${r.error}\n${r.stderr}`;
-      const full = CONTEXT_FULL.test(failText), rejected = !full && sessionRejected(failText);
+      const compact = COMPACT_FAILED.test(failText), full = compact || CONTEXT_FULL.test(failText), rejected = !full && sessionRejected(failText);
       if (!r.ok && !contextReset && s.started && (full || rejected)) {
         contextReset = full ? 'full' : 'rejected';
         const old = s.id;
         Object.assign(s, { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, setAt: Date.now() });
         delete s.leaf;
         plan.resumeAt = undefined;
-        const why = full ? '的上下文满了' : '的请求被模型网关拒绝（400）';
+        const why = compact ? '的上下文满了、压缩失败' : full ? '的上下文满了' : '的请求被模型网关拒绝（400）';
         this.log(`会话 ${old}${why}，换成新会话 ${s.id} 重跑`);
         if (isMain) this.reportRuntime('running', `会话 ${old.slice(0, 8)}${why}，已自动换成新会话 ${s.id.slice(0, 8)}`);
         this.saveState();
@@ -2178,6 +2179,11 @@ function applyClaudeGateway(env, config) {
 // A short, path-free reason for the group when a run keeps failing; details go to the owner via /runs.
 // The model's context window is full (the session grew too long): a fresh session is the fix.
 const CONTEXT_FULL = /context[ _]window|context_window_exceeded|context_length_exceeded|maximum context length|prompt is too long|input is too long|too many tokens/i;
+// v1.4.3: the agent CLI tried to compact a full session before the turn and the compaction request
+// failed (Codex: "Failed to run pre-sampling compact", here rejected by the gateway with 429). Every
+// resume compacts again and fails the same way, so the session is replaced just like a full one
+// (stock-new-codex, 12-09: 7 of 10 runs failed in 2 hours).
+const COMPACT_FAILED = /pre-sampling compact|automatic compaction failed/i;
 // v1.2.2: the model gateway rejected the request with a 400 that isn't about size. Seen with a
 // session whose history the gateway won't accept: every resume fails the same way until the
 // session is replaced (stock-cc, 12-06). Temporary failures (5xx, 429, network) never match.
@@ -2189,7 +2195,7 @@ const sessionRejected = (e) => SESSION_REJECTED.test(e) && !CONTEXT_FULL.test(e)
 function failReason(err, lang = 'zh') {
   const e = String(err || '');
   const T = (zh, en) => (lang === 'en' ? en : zh);
-  if (CONTEXT_FULL.test(e)) return T('会话上下文满了（会话太长），已经自动换了新会话，再 @ 我一次就行', 'The session context was full (the session got too long); it has been replaced with a new session automatically, just @ me again');
+  if (CONTEXT_FULL.test(e) || COMPACT_FAILED.test(e)) return T('会话上下文满了（会话太长），已经自动换了新会话，再 @ 我一次就行', 'The session context was full (the session got too long); it has been replaced with a new session automatically, just @ me again');
   if (sessionRejected(e)) return T('模型网关拒绝了请求（400），换了新会话也没好，请 owner 看看网关或者这次的消息内容', 'The model gateway rejected the request (400), and a new session did not help; the owner should check the gateway or this message');
   if (/Not logged in|\/login/i.test(e)) return T('模型未登录（这台机器的网关配置没有生效）', 'The model is not logged in (the gateway settings on this machine did not take effect)');
   if (/unrecognized_model|model.*not (found|exist|support)/i.test(e)) return T('模型名不被网关识别', 'The gateway does not recognise the model name');
@@ -3525,7 +3531,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

@@ -156,6 +156,20 @@ test('a full context window is recognized for every agent type', async () => {
   assert.ok(!CONTEXT_FULL.test('ERROR: unexpected status 503 Service Unavailable'));
 });
 
+test('a failed compaction is treated like a full context (v1.4.3)', async () => {
+  const { COMPACT_FAILED, failReason } = await import('./pichat-listen.mjs');
+  for (const e of [
+    '退出码 1 2026-12-08T17:27:34.651169Z ERROR codex_core::session::turn: Failed to run pre-sampling compact',
+    'Error: automatic compaction failed: 429 Too Many Requests',
+  ]) {
+    assert.ok(COMPACT_FAILED.test(e), e);
+    assert.match(failReason(e), /上下文满了/);
+  }
+  // A plain 429 or a mention of compaction without a failure is not a reason to drop the session.
+  for (const e of ['ERROR: unexpected status 429 Too Many Requests', 'compacting conversation…', 'auto-compact finished'])
+    assert.ok(!COMPACT_FAILED.test(e), e);
+});
+
 test('model list includes what the gateway offers', async () => {
   const { gatewayModels, tomlSection, listModels } = await import('./pichat-listen.mjs');
   const http = await import('node:http');

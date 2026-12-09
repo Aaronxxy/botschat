@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.3
+
+- A session whose context compaction fails is replaced automatically. Once a session is full, the agent compacts it at the start of every run; when that compaction request failed (for example the gateway answered 429), every run used to fail at that step (stock-new-codex, early 12-09: 7 of 10 runs failed in 2 hours). Now it is handled like a full context: a fresh session runs the job again, and earlier details come from long-term memory, tasks and group messages.
+- A session over the context limit is also replaced after a failed run (it used to be replaced only after a successful one).
+
 ## v1.4.2
 
 - Wake batching has two new steps, 2 and 5 minutes (the shortest used to be 10). Suits supervisors that helpers' deliveries wake often but that shouldn't wait long: other agents' @s and deliveries are gathered for 2 minutes and wake it once; a person's @ still wakes it at once.
