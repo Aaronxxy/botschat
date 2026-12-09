@@ -88,6 +88,20 @@ function loadAgent(name) {
   return { name, dir, config, token };
 }
 
+// v1.4.5: variables that describe the process the listener was started from, not this agent. A
+// listener restarted from inside an Orca or Claude Code session inherits them, and the agent CLI it
+// starts then reports itself as that host (CLAUDE_CODE_ENTRYPOINT=orca makes claude send
+// "(external, orca)", which the gateway's Orca-only Opus block rejected for stock-opus, 12-09).
+// Gateway settings (ANTHROPIC_*) and the agent's own env file are kept.
+const HOST_SESSION_VARS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_PID',
+  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'CLAUDE_CODE_SESSION_ATTENDED',
+  'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_ARTIFACT', 'CLAUDE_AGENT_SDK_VERSION', 'AI_AGENT'];
+function hostlessEnv(base = process.env) {
+  const env = { ...base };
+  for (const k of Object.keys(env)) if (k.startsWith('ORCA_') || HOST_SESSION_VARS.includes(k)) delete env[k];
+  return env;
+}
+
 function readEnvFile(dir) {
   const env = {};
   let text = '';
@@ -920,7 +934,7 @@ class Listener {
   attachLive() { return lockAlive(path.join(this.dir, 'attach.lock')); }
   // Neither attach nor an external terminal holds the main session: idle/running may be reported.
   free() { return !this.extTimer && !this.attachLive(); }
-  agentEnv() { return { ...process.env, ...readEnvFile(this.dir) }; }
+  agentEnv() { return { ...hostlessEnv(), ...readEnvFile(this.dir) }; }
 
   // Processes outside this listener (and outside attach) that use the main session, e.g. a
   // `claude --resume <main>` the user started directly in a terminal.
@@ -1520,7 +1534,7 @@ class Listener {
       const leanSeen = main && !this.config.forward && main.started && ps?.session === main.id && ps.n < PROMPT_FULL_EVERY ? { ...ps.seen } : null;
       const lean = leanSeen ? buildPrompt({ ...promptArgs, seen: leanSeen }) + extraText : prompt;
       const prompts = { full: prompt, lean, leanFor: leanSeen ? main.id : '', fullSeen, leanSeen };
-      const env = { ...process.env, ...readEnvFile(this.dir) };
+      const env = this.agentEnv();
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
@@ -3032,7 +3046,7 @@ async function cmdAttach({ opt }) {
   const args = a.config.agent === 'claude' ? [resume ? '--resume' : '--session-id', main.id]
     : a.config.agent === 'codex' ? ['resume', main.id, ...await codexAttachSandbox(a)] : ['--session-id', main.id];
   if (a.config.model) args.push(a.config.agent === 'codex' ? '-m' : '--model', a.config.model);
-  const env = { ...process.env, ...readEnvFile(a.dir), PICHAT_SERVER: a.config.server, PICHAT_NAME: a.name, PICHAT_HOME: HOME, PICHAT_SESSION_ID: main.id };
+  const env = { ...hostlessEnv(), ...readEnvFile(a.dir), PICHAT_SERVER: a.config.server, PICHAT_NAME: a.name, PICHAT_HOME: HOME, PICHAT_SESSION_ID: main.id };
   // The agent sets its own session id; an outer one (attach run from inside another session) would be wrong.
   for (const k of ['PICHAT_TOKEN', 'PICHAT_GROUP', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID']) delete env[k];
   console.log(`进入主会话 ${main.id}（${cmd} ${args.join(' ')}，目录 ${main.cwd}）。退出后 listener 继续处理排队的消息。`);
@@ -3538,7 +3552,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

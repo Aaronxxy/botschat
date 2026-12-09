@@ -3,6 +3,10 @@
 [English](CHANGELOG.en.md) · **简体中文**
 
 
+## v1.4.5
+
+- 修复：listener 如果是在 Orca 或 Claude Code 的会话里被重启的，会继承那个会话的环境变量，它启动的 agent 就会向模型网关报自己是 Orca（请求头里是「external, orca」）。12-09 总指挥的 listener 被这样重启后，每次运行都被网关的「Orca 不准用 Opus」规则拦下（403），换新会话也没用。现在 listener 启动 agent 时去掉这些继承来的变量（CLAUDECODE、CLAUDE_CODE_ENTRYPOINT、ORCA_* 等），不管谁重启 listener，agent 的身份都不变。网关设置（ANTHROPIC_*）和 agent 自己的 env 文件不受影响。
+
 ## v1.4.4
 
 - 修复：运行失败后的重试如果拖得久（例如 listener 中途重启、自动更新），叫醒记录已经过期，重试会被当成「不是指挥者叫的」，降成受限档位。Codex agent 在受限档位不运行，只回一句「我是 Codex agent，只执行 owner 或被授权的人的指令」，连定时任务（每晚整理记忆）也这样回。现在重试按它自己那段消息判断是谁叫的，指挥者和定时任务叫的照样按指挥者档位跑。

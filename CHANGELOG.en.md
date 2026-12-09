@@ -3,6 +3,10 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.4.5
+
+- Fix: a listener restarted from inside an Orca or Claude Code session inherited that session's environment, so the agents it started told the model gateway they were Orca (the request header said "external, orca"). After the supervisor's listener was restarted that way on 12-09, every run was rejected by the gateway's "no Opus for Orca" rule (403), and a new session didn't help. The listener now drops these inherited variables (CLAUDECODE, CLAUDE_CODE_ENTRYPOINT, ORCA_* and similar) when it starts an agent, so an agent keeps its own identity whoever restarts the listener. Gateway settings (ANTHROPIC_*) and the agent's own env file are not affected.
+
 ## v1.4.4
 
 - Fix: when a retry after a failed run came late (for example after the listener restarted or updated itself), its wake had expired and the retry was treated as not coming from a commander, so it ran at the restricted tier. A Codex agent doesn't run at that tier and only answers "I'm a Codex agent and only follow instructions from my owner or people they authorised", even for a scheduled task such as the nightly memory tidy. A retry is now judged by its own messages, so retries of a commander's or a schedule's request run at the commander tier as before.

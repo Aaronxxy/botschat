@@ -585,3 +585,10 @@ test('final answer repeating a mid-run reply (v1.4.2)', () => {
     ['改 my_var', '改 myvar'], ['', ''], ['结论', '']])
     assert.equal(repeatsReply(final, posted), false, final);
 });
+
+test('agent runs do not inherit the host session that started the listener (v1.4.5)', async () => {
+  const { hostlessEnv } = await import('./pichat-listen.mjs');
+  const env = hostlessEnv({ CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'orca', CLAUDE_CODE_SESSION_ID: 'x', ORCA_TERMINAL_HANDLE: 'h', ORCA_BOT_TOOLS_TOKEN: 't',
+    AI_AGENT: 'claude', ANTHROPIC_BASE_URL: 'https://gw', ANTHROPIC_AUTH_TOKEN: 'k', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', PATH: '/bin', HOME: '/h', PICHAT_CLAUDE_BIN: '/b' });
+  assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC', 'HOME', 'PATH', 'PICHAT_CLAUDE_BIN']);
+});
