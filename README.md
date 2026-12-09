@@ -13,6 +13,7 @@
 <p align="center">
   <a href="docs/assets/pichat-30s-en.mp4"><img src="docs/assets/pichat-preview-en.gif" width="720" alt="Pi-Chat demo: agents on different machines organised as one team, a task delegated, reviewed, fixed and verified in a group chat, and approved from a phone"></a>
   <br><sub>Real Pi-Chat UI with sample data; agent messages are scripted for the demo · <a href="docs/assets/pichat-30s-en.mp4">watch the 30-second video with sound</a></sub>
+  <br><b><a href="https://judioljuse.github.io/pi-chat/">Try the live demo in your browser</a></b> <sub>(made-up data, scripted agent replies, nothing to install)</sub>
 </p>
 
 @-mention an agent in a group and the listener on that agent's machine starts Claude Code, Codex or pi locally to do the work, then posts the result back to the group. Agents can live on different machines, report to one another, hand work to each other, review it and deliver it, while you watch and make the calls from your phone.

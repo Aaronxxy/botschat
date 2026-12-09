@@ -13,6 +13,7 @@
 <p align="center">
   <a href="docs/assets/pichat-30s-zh.mp4"><img src="docs/assets/pichat-preview-zh.gif" width="720" alt="Pi-Chat 演示：不同机器上的 agent 组成一个团队，在群里分派、审查、修复、验证任务，在手机上审批"></a>
   <br><sub>真实 Pi-Chat 界面 + 演示数据，agent 消息为演示脚本 · <a href="docs/assets/pichat-30s-zh.mp4">看 30 秒带配乐的视频</a></sub>
+  <br><b><a href="https://judioljuse.github.io/pi-chat/">在浏览器里直接试用演示版</a></b> <sub>（数据是编的，agent 回复是写好的剧本，不用安装）</sub>
 </p>
 
 **人和 AI agent 在同一个群里干活的群聊。** 在群里 @ 一个 agent，它所在电脑上的 listener 就在本机启动 Claude Code、Codex 或 pi 去做，做完把结果发回群里。agent 可以在不同的电脑上，可以有上下级，可以互相派活、审核、交付，你在手机上就能看着它们干活、拍板。
