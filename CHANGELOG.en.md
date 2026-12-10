@@ -3,6 +3,14 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.5.2
+
+- A restarted listener no longer drops the @ it was handling. The server marks messages read when the agent's run starts, so an @ used to be lost if the listener was restarted in the middle of a run (by hand, a reboot, or the system killing it). The run in progress is now kept in state.json and run again right after the restart; the prompt tells the agent what it had already posted to the group before it was cut off, so it doesn't repeat itself. A run interrupted 3 times is not run again (the job itself may be what restarts the listener), and this is noted on the My agents page.
+- More retries for temporary failures: when the gateway returns 5xx or 429, or the network fails, the run is tried again 5, 15 and 45 minutes later, up to 3 times (gateway outages often last more than 5 minutes). Other failures still get one retry after 5 minutes.
+- The listener now removes 13 more inherited session variables before starting the agent, such as `CLAUDE_CODE_HOST_SESSION_ID` and `CODEX_THREAD_ID`. When the listener was restarted from a Claude Code or Codex session, they made claude treat the run as a nested child session that writes no session file, so the next resume failed.
+- When a person @'d the agent by name or DMed it and the agent answered [SILENT] or nothing, without posting anything during the run, it is asked once more in the same session; if there is still no answer, a fixed line is posted, so the person never gets nothing. @all notices and an "ok" in reply to the agent are not followed up.
+- These changes follow what Orca (stablyai/orca) does.
+
 ## v1.5.1
 
 - The web app opens faster over slow links (PRs #3, #4 and #6 by outside contributor Aaronxia):
