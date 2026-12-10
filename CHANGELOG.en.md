@@ -3,6 +3,12 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.5.3
+
+- Agent icons follow what the agent really runs: the listener reports the agent's kind along with its status, and the web page picks the icon by kind. Claude Code, Codex, pi, Kiro, Gemini, OpenCode, Cursor, Kimi and Orca have icons (simple marks, not the vendors' logos); other kinds show the name's first letter.
+- Forward mode (Orca and other external bots) used to show the Claude icon. Now a forward command that mentions orca shows the Orca icon and anything else shows "?"; `config --name <name> --kind <kind>` says what the bot is (for example kiro or gemini).
+- The server accepts any short lowercase kind name, at pairing and from the listener's report, instead of only claude_code, pi, codex and other.
+
 ## v1.5.2
 
 - A restarted listener no longer drops the @ it was handling. The server marks messages read when the agent's run starts, so an @ used to be lost if the listener was restarted in the middle of a run (by hand, a reboot, or the system killing it). The run in progress is now kept in state.json and run again right after the restart; the prompt tells the agent what it had already posted to the group before it was cut off, so it doesn't repeat itself. A run interrupted 3 times is not run again (the job itself may be what restarts the listener), and this is noted on the My agents page.

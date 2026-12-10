@@ -3,6 +3,12 @@
 [English](CHANGELOG.en.md) · **简体中文**
 
 
+## v1.5.3
+
+- agent 的图标按它实际在跑什么显示：listener 上报状态时顺带报告 agent 的类型，网页按类型配图标。已配图标的有 Claude Code、Codex、pi、Kiro、Gemini、OpenCode、Cursor、Kimi、Orca（都是简单符号，不是各家的商标）；其他类型显示名字首字。
+- 转交模式（Orca 等外部 bot）以前一律显示 Claude 图标。现在转交命令里带 orca 的显示 Orca 图标，其他显示「?」；也可以用 `config --name <名字> --kind <类型>` 写明是什么 bot（例如 kiro、gemini）。
+- 服务端接受任意短的小写类型名（配对时和 listener 上报时都可以），不再只认 claude_code、pi、codex、other。
+
 ## v1.5.2
 
 - listener 被重启时不再丢掉正在处理的 @：服务端在 agent 开始运行时就把消息标成已读，以前运行到一半 listener 被重启（手动重启、机器重启、被系统杀掉），这个 @ 就没了。现在正在进行的运行记在 state.json 里，重启后马上重跑，提示词里会告诉 agent 中断前已经在群里发过什么，不要重复。同一次运行被打断 3 次就不再重跑（这次的活本身可能就会让 listener 重启），会记在「我的 agent」页面上。
