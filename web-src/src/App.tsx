@@ -12,6 +12,8 @@ import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
 import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
+import { clearLocalCache, hydrateFromLocalCache, startLocalCache } from '@/lib/local-cache'
+import { prefetchAfterLogin, resetPrefetch } from '@/lib/prefetch'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
@@ -152,7 +154,7 @@ function login(me: Me) {
   localStorage.setItem(SESSION_HINT, '1')
   setState({ me })
   applyLang()
-  loadGroups().catch(fail)
+  loadGroups().then(prefetchAfterLogin, fail)
   loadDecisions()
   resyncPush()
   connectEvents()
@@ -185,6 +187,8 @@ export default function App() {
       localStorage.removeItem(SESSION_HINT)
       closeEvents()
       resetState()
+      clearLocalCache()
+      resetPrefetch()
       location.hash = '#/login'
     }
     setUnauthorizedHandler(() => {
@@ -208,11 +212,29 @@ export default function App() {
 
     // The static demo is always "logged in" as its made-up user.
     if (__PICHAT_DEMO__) localStorage.setItem(SESSION_HINT, '1')
-    const probe = localStorage.getItem(SESSION_HINT)
+    startLocalCache()
+    const hinted = !!localStorage.getItem(SESSION_HINT)
+    const probe = hinted
       ? api<Me & { kind: string }>('GET', '/me').then((m) => {
-          if (m.kind === 'human') login(m)
+          if (m.kind !== 'human') return
+          // The local cache showed someone else (another account on this browser): drop it.
+          const shown = getState().me
+          if (shown && shown.id !== m.id) {
+            resetState()
+            clearLocalCache()
+          }
+          login(m)
         })
       : Promise.resolve()
+    // With the local cache on, show the last data while /me is on its way.
+    if (hinted && !__PICHAT_DEMO__)
+      hydrateFromLocalCache()
+        .then((ok) => {
+          if (!ok) return
+          setBoot(false)
+          syncRoute()
+        })
+        .catch(() => {})
     // Before login: the instance default language, unless this device already picked one.
     if (!localStorage.getItem(SESSION_HINT)) loadServerVersion().catch(() => {})
     probe

@@ -11,6 +11,7 @@ import { Switch } from '@/components/ui/switch'
 import { disableDesktopNotify, enableDesktopNotify, useNotifyStatus } from '@/lib/desktop-notify'
 import { api } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
+import { localCacheOn, setLocalCache } from '@/lib/local-cache'
 import { disablePush, enablePush, usePushState } from '@/lib/push'
 import { fail, notify, setState, useStore } from '@/lib/store'
 import type { Me } from '@/lib/types'
@@ -79,6 +80,7 @@ export function Account() {
       <MyLangSection />
       <NotifySection />
       <PushSection />
+      <LocalCacheSection />
 
       <Section title={t('修改密码')} description={t('修改后，你在其他设备上的登录会全部失效。')}>
         <form onSubmit={savePassword} className="flex flex-col gap-3">
@@ -134,6 +136,28 @@ function NotifySection() {
           disabled={!st.supported || !st.secure || st.permission === 'denied'}
           onCheckedChange={(on) => (on ? enableDesktopNotify() : disableDesktopNotify())}
           aria-label={t('开启桌面通知')}
+        />
+      </label>
+    </Section>
+  )
+}
+
+function LocalCacheSection() {
+  const [on, setOn] = useState(localCacheOn)
+  return (
+    <Section
+      title={t('本机缓存')}
+      description={t('打开后，刷新或重新打开网页时先显示上次的群、消息和各页数据，再在后台更新。数据存在这个浏览器里，退出登录或关闭这一项时清除。')}
+    >
+      <label className="flex items-center justify-between gap-3 text-[13px] text-body">
+        {t('在这台设备上缓存数据')}
+        <Switch
+          checked={on}
+          onCheckedChange={(v) => {
+            setLocalCache(v)
+            setOn(v)
+          }}
+          aria-label={t('在这台设备上缓存数据')}
         />
       </label>
     </Section>
