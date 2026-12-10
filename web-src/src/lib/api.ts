@@ -82,3 +82,23 @@ export function errorText(e: unknown): string {
   if (e instanceof Error) return e.message
   return String(e)
 }
+
+// Last answer to each page GET, so a page opened again shows it at once and refreshes in the
+// background (over a slow link every wait is a full round trip). Cleared on logout.
+const lastGets = new Map<string, unknown>()
+
+/** The last answer kept by getAndKeep for this path, if any. */
+export function lastGet<T>(path: string): T | undefined {
+  return lastGets.get(path) as T | undefined
+}
+
+/** GET path and keep the answer for lastGet. */
+export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal }): Promise<T> {
+  const r = await api<T>('GET', path, undefined, opts)
+  lastGets.set(path, r)
+  return r
+}
+
+export function forgetGets() {
+  lastGets.clear()
+}

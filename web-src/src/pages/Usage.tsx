@@ -3,7 +3,7 @@ import { BarChart3 } from 'lucide-react'
 import { Empty, Page, Section } from '@/components/pichat/page'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { api } from '@/lib/api'
+import { getAndKeep, lastGet } from '@/lib/api'
 import { fail, useStore } from '@/lib/store'
 import { getLang, t, tp } from '@/lib/t'
 
@@ -111,9 +111,12 @@ export function Usage() {
   const isAdmin = useStore((s) => !!s.me?.isAdmin)
   const [days, setDays] = useState('7')
   const [scope, setScope] = useState<'mine' | 'all'>('mine')
-  const [u, setU] = useState<Usage | null>(null)
+  const [u, setU] = useState<Usage | null>(() => lastGet<Usage>(`/usage?days=${days}&scope=${scope}`) ?? null)
   useEffect(() => {
-    api<Usage>('GET', `/usage?days=${days}&scope=${scope}`).then(setU, fail)
+    const path = `/usage?days=${days}&scope=${scope}`
+    const kept = lastGet<Usage>(path)
+    if (kept) setU(kept)
+    getAndKeep<Usage>(path).then(setU, fail)
   }, [days, scope])
   const tot = u?.total
   const daysFilled = useMemo(() => {
