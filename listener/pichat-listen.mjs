@@ -13,6 +13,32 @@ const SCRIPT = fileURLToPath(import.meta.url);
 // PICHAT_HOME overrides the state root (tests, several setups on one machine).
 const HOME = process.env.PICHAT_HOME ? path.resolve(process.env.PICHAT_HOME) : path.join(os.homedir(), '.pichat');
 const ROOT = path.join(HOME, 'agents');
+// Cloudflare Access service token, when the server sits behind Access: every request (pair,
+// events, self-update, MCP for the agent) carries the two headers. The file is re-read on every
+// request so rotating the token needs no restart. See docs/cf-access.md.
+const CF_FILE = process.env.PICHAT_CF_ACCESS_FILE || path.join(process.env.PICHAT_HOME ? path.resolve(process.env.PICHAT_HOME) : path.join(os.homedir(), '.pichat'), 'cf-access.json');
+const CF_UA = process.env.PICHAT_CF_ACCESS_UA || 'pichat-listener';
+function cfEnv() {
+  if (process.env.PICHAT_CF_ACCESS_ID && process.env.PICHAT_CF_ACCESS_SECRET)
+    return { id: process.env.PICHAT_CF_ACCESS_ID, secret: process.env.PICHAT_CF_ACCESS_SECRET, extra: '' };
+  try {
+    const j = JSON.parse(fs.readFileSync(CF_FILE, 'utf8'));
+    if (!j.id || !j.secret) return null;
+    return { id: String(j.id), secret: String(j.secret), extra: Array.isArray(j.to) ? j.to : j.to ? [j.to] : [] };
+  } catch { return null; }
+}
+const cfTarget = (u) => {
+  const t = cfEnv();
+  if (!t) return false;
+  try { return (t.extra.length ? t.extra : [new URL(u).host]).includes(new URL(u).host); } catch { return false; }
+};
+function cfHeaders(u, h = {}) {
+  const t = cfEnv();
+  if (!t || !cfTarget(u)) return h;
+  return { ...h, 'CF-Access-Client-Id': t.id, 'CF-Access-Client-Secret': t.secret, 'User-Agent': h['User-Agent'] || CF_UA };
+}
+const cfFetch = (u, o = {}) => fetch(u, { ...o, headers: cfHeaders(u, o.headers || {}) });
+
 const BIN = { claude: process.env.PICHAT_CLAUDE_BIN || 'claude', pi: process.env.PICHAT_PI_BIN || 'pi', codex: process.env.PICHAT_CODEX_BIN || 'codex' };
 const HOST = os.hostname().replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
 const TIERS = ['restricted', 'project', 'full'];
@@ -142,7 +168,7 @@ async function api(server, token, method, p, body, extraHeaders) {
   const headers = { ...extraHeaders };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30e3) });
+  const r = await cfFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30e3) });
   const text = await r.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = text; }
@@ -287,7 +313,7 @@ async function uploadFile(server, token, file, extraHeaders) {
   const fd = new FormData();
   fd.append('file', new Blob([content]), path.basename(file));
   const headers = { ...extraHeaders, Authorization: `Bearer ${token}` };
-  const r = await fetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
+  const r = await cfFetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
   return data.file?.id || data.id;
@@ -1101,7 +1127,7 @@ class Listener {
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
     try {
-      const res = await fetch(this.config.server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
+      const res = await cfFetch(this.config.server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
       if (!res.ok) throw new Error(`/pichat-listen.mjs -> ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
       const got = crypto.createHash('sha256').update(buf).digest('hex');
@@ -1219,7 +1245,7 @@ class Listener {
     touch();
     let gotHello = false;
     try {
-      const res = await fetch(this.config.server + '/api/v1/events', {
+      const res = await cfFetch(this.config.server + '/api/v1/events', {
         headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' }, signal: ac.signal,
       });
       if (res.status === 401) return this.shutdown('token 无效（401），agent 可能已被删除或 token 已重置', 0);
@@ -1915,7 +1941,7 @@ class Listener {
     if (this.mcpProbe && Date.now() - this.mcpProbe.at < SELF_UPDATE_EVERY) return this.mcpProbe.ok;
     let ok = this.mcpProbe?.ok ?? false;
     try {
-      const res = await fetch(this.config.server.replace(/\/+$/, '') + '/mcp', { signal: AbortSignal.timeout(10e3) });
+      const res = await cfFetch(this.config.server.replace(/\/+$/, '') + '/mcp', { signal: AbortSignal.timeout(10e3) });
       // The endpoint only takes POST: 405 (or 401 from an auth layer in front) means it exists.
       ok = res.status === 405 || res.status === 401;
       res.body?.cancel().catch(() => {});
@@ -1931,9 +1957,10 @@ class Listener {
   writeMcpFile(runToken, tier) {
     const dir = path.join(this.dir, 'mcp');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const server = { url: this.config.server.replace(/\/+$/, '') + '/mcp', headers: { Authorization: `Bearer ${runToken}` } };
+    const mcpUrl = this.config.server.replace(/\/+$/, '') + '/mcp';
+    const server = { url: mcpUrl, headers: cfHeaders(mcpUrl, { Authorization: `Bearer ${runToken}` }) };
     // Codex: -c overrides on the command line, bearer from env PICHAT_MCP_TOKEN; nothing is written.
-    if (this.config.agent === 'codex') return { codex: true, url: server.url };
+    if (this.config.agent === 'codex') return { codex: true, url: server.url, headers: server.headers };
     const id = crypto.randomBytes(6).toString('hex');
     if (this.config.agent === 'claude') {
       const file = path.join(dir, `run-${id}.json`);
@@ -2297,7 +2324,7 @@ async function gatewayModels(url, headers) {
       const u = new URL(url);
       if (/\/v1\/models$/.test(u.pathname) && !u.searchParams.has('limit')) u.searchParams.set('limit', '1000');
       if (after) u.searchParams.set('after_id', after);
-      const res = await fetch(u, { headers, signal: AbortSignal.timeout(10e3) });
+      const res = await cfFetch(u, { headers, signal: AbortSignal.timeout(10e3) });
       if (!res.ok) break;
       j = await res.json();
     } catch { break; }
@@ -2392,6 +2419,8 @@ const codexSandbox = (tier) => (tier === 'full' ? ['--dangerously-bypass-approva
 // read-only tools plus the admin's external MCP servers (those may have side effects).
 const codexMcpArgs = (mcp) => (mcp?.url ? [
   '-c', `mcp_servers.pichat.url=${JSON.stringify(mcp.url)}`,
+  ...Object.entries(mcp.headers || {}).filter(([k]) => !/^authorization$/i.test(k))
+    .flatMap(([k, v]) => ['-c', `mcp_servers.pichat.http_headers.${JSON.stringify(k)}=${JSON.stringify(String(v))}`]),
   '-c', 'mcp_servers.pichat.bearer_token_env_var="PICHAT_MCP_TOKEN"',
   '-c', 'mcp_servers.pichat.default_tools_approval_mode="approve"',
 ] : []);
