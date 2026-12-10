@@ -644,3 +644,13 @@ test('temporary failures are retried 5, 15 and 45 minutes later; others once (v1
   const got = pendingRetries({ 'g1:3': { at: now - m, due: now + 14 * m, gid: 'g1', lastSeq: 3, fromSeq: 3 }, 'g2:5': { at: now, due: now, gid: 'g2', lastSeq: 5, fromSeq: 5, attempt: 0, interrupted: true } }, now);
   assert.deepEqual(got.map((x) => [x.r.gid, x.wait]), [['g1', 14 * m], ['g2', 0]]);
 });
+
+test('the agent kind reported for its icon (v1.5.3)', async () => {
+  const { agentKind } = await import('./pichat-listen.mjs');
+  assert.equal(agentKind({ agent: 'claude' }), 'claude_code');
+  assert.equal(agentKind({ agent: 'codex' }), 'codex');
+  assert.equal(agentKind({ agent: 'claude', forward: 'sh /home/u/.orca/bots/qc/pichat/forward.sh' }), 'orca');
+  assert.equal(agentKind({ agent: 'claude', forward: '/opt/bot/run.sh' }), 'unknown');
+  assert.equal(agentKind({ agent: 'claude', forward: '/opt/bot/run.sh', kind: 'kiro' }), 'kiro');
+  assert.equal(agentKind({ agent: 'claude', forward: '/x', kind: 'Bad!' }), 'unknown');
+});

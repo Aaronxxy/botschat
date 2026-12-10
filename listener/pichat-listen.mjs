@@ -17,6 +17,15 @@ const BIN = { claude: process.env.PICHAT_CLAUDE_BIN || 'claude', pi: process.env
 const HOST = os.hostname().replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
 const TIERS = ['restricted', 'project', 'full'];
 const AGENTS = { claude: 'claude_code', pi: 'pi', codex: 'codex' };
+// v1.5.3: what the agent really runs, reported to the server so the web page shows the right icon.
+// Forward mode runs an external bot: config.kind names it (orca, kiro, gemini, ...); without it an
+// Orca command is "orca" and anything else "unknown" (the page shows "?", never the Claude mark).
+const KIND_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+function agentKind(config) {
+  if (config.kind && KIND_RE.test(config.kind)) return config.kind;
+  if (config.forward) return /\borca\b/i.test(config.forward) ? 'orca' : 'unknown';
+  return AGENTS[config.agent] || 'unknown';
+}
 // Codex has no tool-free mode (even its read-only sandbox reads every file the user can read), so a
 // restricted trigger never starts it: the agent posts this fixed reply instead (no model call).
 const CODEX_RESTRICTED_REPLY = '我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。';
@@ -182,6 +191,12 @@ function cmdConfig({ opt }) {
   if (opt['auto-update'] !== undefined) { if (!['on', 'off'].includes(opt['auto-update'])) die('--auto-update 只能是 on 或 off'); c.autoUpdate = opt['auto-update'] === 'on'; }
   // v0.8.0 forward mode: hand each wake to this shell command instead of starting the agent CLI.
   if (opt.forward !== undefined) c.forward = opt.forward === true || opt.forward === '-' ? '' : String(opt.forward);
+  // v1.5.3: what the forwarded bot is (orca, kiro, gemini, ...), for its icon; - to clear.
+  if (opt.kind !== undefined) {
+    const k = opt.kind === true || opt.kind === '-' ? '' : String(opt.kind).toLowerCase();
+    if (k && !KIND_RE.test(k)) die('--kind 只能是小写字母开头的短名字，例如 orca、kiro、gemini');
+    if (k) c.kind = k; else delete c.kind;
+  }
   if (opt['user-mcp'] !== undefined) { if (!['on', 'off'].includes(opt['user-mcp'])) die('--user-mcp 只能是 on 或 off'); c.userMcp = opt['user-mcp'] === 'on'; }
   writeJSON(path.join(a.dir, 'config.json'), c);
   console.log(JSON.stringify(c, null, 2));
@@ -891,6 +906,7 @@ class Listener {
     body.listener = { sha256: SELF.sha256.slice(0, 12), version: SELF.version, autoUpdate: autoUpdateOn(this.config) };
     if (this.models?.provider) body.listener.provider = this.models.provider;
     if (this.config.forward) body.listener.forward = /\borca\b/i.test(this.config.forward) ? 'orca' : 'other';
+    body.platform = agentKind(this.config);
     // Why this copy never updates itself, so the web page doesn't promise an update that won't come.
     this.selfSkip ??= inGitTree(SELF.path) ? 'git' : unwritable(SELF.path) ? 'readonly' : '';
     if (this.selfSkip) body.listener.skip = this.selfSkip;
@@ -3694,6 +3710,7 @@ const HELP = `pichat listener
   inbox                              列出有未读消息的群
   job [--label X] [--timeout-min N] [--group G] -- <命令>  在后台跑长命令，结束时叫醒这个 agent（默认时限 24 小时）
   config --name <名字> --forward '<命令>'   转交模式：被叫醒时把消息交给这个命令（例如外部 bot），不启动 claude/pi/codex；--forward - 关闭
+  config --name <名字> --kind <类型>       转交模式下这个 bot 是什么（orca、kiro、gemini……），网页按它显示图标；--kind - 清除
   （api/send/read/inbox 的 token：$PICHAT_TOKEN，否则 --name 或 $PICHAT_NAME）
 
 状态目录：~/.pichat/agents/<名字>/（PICHAT_HOME 可改根目录）`;
@@ -3705,7 +3722,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

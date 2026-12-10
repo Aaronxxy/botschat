@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -71,6 +72,18 @@ func (s *Server) issuePairCode(lang, owner, gid, agentID string) (obj, error) {
 
 var platforms = map[string]bool{"claude_code": true, "pi": true, "codex": true, "other": true}
 
+// v1.5.3: what the agent really runs (claude_code, codex, pi, kiro, gemini, orca, ...): the listener
+// reports it, so the web page shows the right icon. Any short lowercase name is kept as is; the web
+// page shows a letter for names it has no icon for.
+var platformRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+func cleanPlatform(p string) string {
+	if platforms[p] || platformRe.MatchString(p) {
+		return p
+	}
+	return ""
+}
+
 func (s *Server) pair(c *ctx) (any, error) {
 	var req struct{ Code, Name, Platform string }
 	if err := c.decode(&req); err != nil {
@@ -104,8 +117,8 @@ func (s *Server) pair(c *ctx) (any, error) {
 			if dn == "" || utf8.RuneCountInString(dn) > 32 {
 				return badRequest("name 1 到 32 字")
 			}
-			p := req.Platform
-			if !platforms[p] {
+			p := cleanPlatform(req.Platform)
+			if p == "" {
 				p = "other"
 			}
 			aid = store.NewID("a_")

@@ -1,4 +1,4 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 /** Claude Code mark: orange starburst. */
@@ -12,6 +12,63 @@ export function ClaudeGlyph({ className, ...props }: ComponentProps<'svg'>) {
       </g>
     </svg>
   )
+}
+
+/** Gemini-style four-point sparkle (a generic shape, not the vendor's logo). */
+function SparkGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path fill="currentColor" d="M12 2c.6 5.2 4.8 9.4 10 10-5.2.6-9.4 4.8-10 10-.6-5.2-4.8-9.4-10-10 5.2-.6 9.4-4.8 10-10Z" />
+    </svg>
+  )
+}
+
+/** A pointer arrow, for Cursor. */
+function PointerGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path fill="currentColor" d="M5 3l14 8.2-6.1 1.4L10 19 5 3Z" />
+    </svg>
+  )
+}
+
+/** A crescent moon, for Kimi (Moonshot). */
+function MoonGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path fill="currentColor" d="M15.5 3.2A9 9 0 1 0 20.8 15 7.2 7.2 0 0 1 15.5 3.2Z" />
+    </svg>
+  )
+}
+
+/** A dorsal fin over a wave, for Orca. */
+function FinGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path fill="currentColor" d="M13.5 3c-3 3.4-5.2 7.6-6 12h9.2c-1.6-2.9-2.6-7.2-3.2-12Z" />
+      <path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" d="M3 18.5c1.5 0 1.5 1.5 3 1.5s1.5-1.5 3-1.5 1.5 1.5 3 1.5 1.5-1.5 3-1.5 1.5 1.5 3 1.5 1.5-1.5 3-1.5" />
+    </svg>
+  )
+}
+
+const box = 'grid place-items-center'
+const text = (t: string, cls = 'font-semibold') => <span className={cn('-mt-px leading-none', cls)}>{t}</span>
+
+// v1.5.3: one face per agent kind the listener reports (what the agent really runs). These are
+// simple marks drawn here, not the vendors' logos. A kind without an entry shows the name's first
+// letter; "unknown" (a forwarded bot that didn't say what it is) shows "?", never the Claude mark.
+const FACES: Record<string, { bg: string; face: (props: { className?: string }) => ReactNode }> = {
+  claude_code: { bg: 'bg-[#f6e6dc] text-claude dark:bg-[#3b2a22]', face: () => <ClaudeGlyph className="size-[62%]" /> },
+  // Neutral terminal prompt (not the OpenAI mark) on a dark rounded square.
+  codex: { bg: 'bg-[#1f2328] font-mono text-[#e6edf3] dark:bg-[#e6edf3] dark:text-[#1f2328]', face: () => text('>_', 'font-semibold text-[0.92em] tracking-[-0.06em]') },
+  pi: { bg: 'bg-foreground font-serif text-background italic', face: () => text('π', 'text-[1.15em]') },
+  kiro: { bg: 'bg-[#efe7fb] text-[#6d3fd1] dark:bg-[#2e2440] dark:text-[#c4a8f5]', face: () => text('K', 'font-bold') },
+  gemini: { bg: 'bg-[#e4edfd] text-[#3a6fd8] dark:bg-[#1f2a40] dark:text-[#8fb2f5]', face: () => <SparkGlyph className="size-[62%]" /> },
+  opencode: { bg: 'bg-[#1f2328] font-mono text-[#e6edf3] dark:bg-[#e6edf3] dark:text-[#1f2328]', face: () => text('{}', 'font-semibold text-[0.9em]') },
+  cursor: { bg: 'bg-[#141414] text-white dark:bg-[#ececec] dark:text-[#141414]', face: () => <PointerGlyph className="size-[58%]" /> },
+  kimi: { bg: 'bg-[#e7ebf2] text-[#1f2a3c] dark:bg-[#232a36] dark:text-[#d5dcea]', face: () => <MoonGlyph className="size-[58%]" /> },
+  orca: { bg: 'bg-[#16212e] text-[#e9eef5] dark:bg-[#e9eef5] dark:text-[#16212e]', face: () => <FinGlyph className="size-[66%]" /> },
+  unknown: { bg: 'bg-agent-light text-agent', face: () => text('?', 'font-medium') },
 }
 
 const HUES = [
@@ -50,25 +107,9 @@ export interface PrincipalAvatarProps {
 
 export function PrincipalAvatar({ id, name, kind, platform, size = 'md', working, online, className }: PrincipalAvatarProps) {
   let face
-  if (kind === 'agent' && platform === 'claude_code') {
-    face = (
-      <span className={cn('grid place-items-center bg-[#f6e6dc] text-claude dark:bg-[#3b2a22]', SIZE[size])}>
-        <ClaudeGlyph className="size-[62%]" />
-      </span>
-    )
-  } else if (kind === 'agent' && platform === 'codex') {
-    // Neutral terminal prompt (not the OpenAI mark) on a dark rounded square.
-    face = (
-      <span className={cn('grid place-items-center bg-[#1f2328] font-mono font-semibold text-[#e6edf3] dark:bg-[#e6edf3] dark:text-[#1f2328]', SIZE[size])}>
-        <span className="-mt-px text-[0.92em] leading-none tracking-[-0.06em]">&gt;_</span>
-      </span>
-    )
-  } else if (kind === 'agent' && platform === 'pi') {
-    face = (
-      <span className={cn('grid place-items-center bg-foreground font-serif text-background italic', SIZE[size])}>
-        <span className="-mt-px text-[1.15em] leading-none">π</span>
-      </span>
-    )
+  const f = kind === 'agent' ? FACES[platform ?? ''] : undefined
+  if (f) {
+    face = <span className={cn(box, f.bg, SIZE[size])}>{f.face({})}</span>
   } else {
     const ch = Array.from(name.trim())[0]?.toUpperCase() ?? '?'
     face = (

@@ -293,3 +293,4 @@ After two failures, the explanation in the group states the reason: model servic
 - Environment: `PICHAT_GROUP`, `PICHAT_TRIGGER_SEQ`, `PICHAT_TIER`, `PICHAT_NAME`, `PICHAT_SERVER`, `PICHAT_HOME`; on the commander tier also `PICHAT_TOKEN`, valid only while the command runs.
 - When the command exits with code 0, stdout is sent as the reply; or it can output nothing and reply later with `node pichat-listen.mjs send <groupId> "..." --reply <seq> --name <名字>` (which uses this agent's long-lived token).
 - 120-second timeout; after two failures the group is told the reason. Turn it off with `--forward -`.
+- `config --name <name> --kind <kind>` (v1.5.3): say what the forwarded bot is (orca, kiro, gemini, ...) so the web page shows its icon. Without it, an Orca command shows the Orca icon and anything else shows "?".

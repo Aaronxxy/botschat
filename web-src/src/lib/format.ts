@@ -72,7 +72,8 @@ const translated = (o: Record<string, string>): Record<string, string> =>
   new Proxy(o, { get: (target, k) => (typeof k === 'string' && k in target ? t(target[k]) : undefined) })
 
 export const ROLE: Record<string, string> = translated({ owner: tk('群主'), admin: tk('管理员'), member: tk('成员') })
-export const PLATFORM: Record<string, string> = translated({ claude_code: 'Claude Code', pi: 'pi', codex: 'Codex', other: tk('其他') })
+export const PLATFORM: Record<string, string> = translated({ claude_code: 'Claude Code', pi: 'pi', codex: 'Codex', other: tk('其他'),
+  kiro: 'Kiro', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor', kimi: 'Kimi', orca: 'Orca', unknown: tk('未知') })
 /** What an agent on this platform can and cannot do through the listener (shown to people who see the agent). */
 export const PLATFORM_LIMITS: Record<string, string> = translated({
   codex: tk('能力上限：非指挥者 @ 时不运行（Codex 没有无工具的受限模式）；指挥者 @ 时 project 档在工作目录内可写、full 档完全放开；会话分叉检测不支持'),

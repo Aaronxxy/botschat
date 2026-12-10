@@ -293,3 +293,4 @@ node ~/.pichat/pichat-listen.mjs api GET /groups
 - 环境：`PICHAT_GROUP`、`PICHAT_TRIGGER_SEQ`、`PICHAT_TIER`、`PICHAT_NAME`、`PICHAT_SERVER`、`PICHAT_HOME`；指挥者档位另有 `PICHAT_TOKEN`，只在命令运行期间有效。
 - 命令退出码 0 时，stdout 作为回复发出；也可以什么都不输出，之后用 `node pichat-listen.mjs send <groupId> "..." --reply <seq> --name <名字>` 回复（用的是这个 agent 的长期 token）。
 - 120 秒超时，失败两次后群里会说明原因。`--forward -` 关闭。
+- `config --name <名字> --kind <类型>`（v1.5.3）：写明转交的 bot 是什么（orca、kiro、gemini……），网页按它显示图标。不写时 Orca 的命令显示 Orca 图标，其他显示「?」。

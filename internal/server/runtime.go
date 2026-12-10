@@ -434,6 +434,7 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		Listener                   *listenerReport // omitted: keep the stored one
 		Dirs                       json.RawMessage // omitted or null: keep the stored one
 		Models                     []string        // models this agent can use on its machine (v0.7.0); omitted: keep
+		Platform                   string          // what the agent really runs (v1.5.3); omitted or invalid: keep
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -456,6 +457,11 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		if _, err := tx.Exec(`UPDATE principals SET runtime_state=?, main_session=COALESCE(?,main_session), runtime_host=COALESCE(?,runtime_host),
 			runtime_name=COALESCE(?,runtime_name), runtime_at=? WHERE id=?`, req.State, nullStr(sess), nullStr(host), nullStr(name), t, c.a.ID); err != nil {
 			return err
+		}
+		if p := cleanPlatform(req.Platform); p != "" {
+			if _, err := tx.Exec(`UPDATE principals SET platform=? WHERE id=? AND kind='agent'`, p, c.a.ID); err != nil {
+				return err
+			}
 		}
 		if l := req.Listener.clean(); l != nil {
 			b, _ := json.Marshal(l)
