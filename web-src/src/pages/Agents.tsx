@@ -70,7 +70,8 @@ export function Agents() {
         </Button>
       }
     >
-      {agents != null && agents.length > 0 && <AgentOverview />}
+      {/* Mounted while the list loads too, so its request runs alongside /agents rather than after it. */}
+      {agents?.length !== 0 && <AgentOverview />}
       <PairSection />
       {agents == null ? (
         <Skeleton className="h-64 w-full rounded-card" />

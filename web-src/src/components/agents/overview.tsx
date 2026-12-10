@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronRight, Clock, ListTodo, LoaderCircle, TriangleAlert, Workflow } from 'lucide-react'
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { PrincipalAvatar } from '@/components/pichat/avatar'
@@ -345,8 +345,13 @@ export function AgentOverview() {
   const working = useStore((s) => s.working)
   const agents = useStore((s) => s.agents)
   const sig = useMemo(() => JSON.stringify([working, agents?.map((a) => [a.id, a.online, a.runtime?.state])]), [working, agents])
+  // The first fetch goes out at once, alongside the page's /agents (the page mounts this while the
+  // agent list is still loading); later changes are batched for 300 ms. The agent list arriving
+  // after that first fetch is not a change worth a second request.
+  const started = useRef(false)
+  const listKnown = useRef(agents != null)
   useEffect(() => {
-    const t = setTimeout(() => {
+    const load = () =>
       api<Overview>('GET', '/agents/overview').then(
         (r) => {
           setO(r)
@@ -354,7 +359,16 @@ export function AgentOverview() {
         },
         () => setErr(true),
       )
-    }, 300)
+    if (!started.current) {
+      started.current = true
+      load()
+      return
+    }
+    if (!listKnown.current && agents != null) {
+      listKnown.current = true
+      return
+    }
+    const t = setTimeout(load, 300)
     return () => clearTimeout(t)
   }, [sig])
   useEffect(() => {
