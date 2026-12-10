@@ -402,4 +402,9 @@ export const settings: Record<string, string> = {
   '未命名群': 'Untitled group',
   '管理#agent': 'Manage',
   '新建#create': 'Create',
+  // botschat: local cache
+  '本机缓存': 'Cache on this device',
+  '打开后，刷新或重新打开网页时先显示上次的群、消息和各页数据，再在后台更新。数据存在这个浏览器里，退出登录或关闭这一项时清除。':
+    'When on, reloading or reopening the page shows the last groups, messages and page data at once and updates them in the background. The data is kept in this browser and cleared when you log out or turn this off.',
+  '在这台设备上缓存数据': 'Cache data on this device',
 }

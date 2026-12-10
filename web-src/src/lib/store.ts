@@ -102,6 +102,7 @@ const subscribe = (f: () => void) => {
   subs.add(f)
   return () => subs.delete(f)
 }
+export const subscribeState = subscribe
 
 /** Subscribe to a slice; the selector must return a stable reference for unchanged data. */
 export function useStore<T>(select: (s: State) => T): T {
@@ -359,20 +360,37 @@ const LATEST = Number.MAX_SAFE_INTEGER
 
 // The group and its messages are fetched together: over a slow link each request is a round trip
 // the page waits for, so opening a chat costs one round trip instead of two.
+async function loadChat(id: string) {
+  const [g, r] = await Promise.all([loadInfo(id), api<Page>('GET', `/groups/${id}/messages?before=${LATEST}&limit=${PAGE}`)])
+  const meId = state.me?.id
+  const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
+  patchChat(id, (c) => {
+    const msgs = mergeMsgs(c.msgs, r.messages)
+    return {
+      msgs,
+      hasMore: (r.messages?.length ?? 0) >= PAGE && (msgs[0]?.seq ?? 0) > 1,
+      firstUnread: myRead < g.lastSeq ? (msgs.find((x) => x.seq > myRead && x.author?.id !== meId)?.seq ?? null) : null,
+      loaded: true,
+    }
+  })
+}
+
+// botschat: a chat loaded ahead of time (recent chats after login, sidebar hover) opens from the
+// store; opening one that is still loading waits for that same request.
+const chatLoads = new Map<string, Promise<void>>()
+export function prefetchChat(id: string): Promise<void> {
+  if (chatOf(id).loaded) return Promise.resolve()
+  let p = chatLoads.get(id)
+  if (!p) {
+    p = loadChat(id).finally(() => chatLoads.delete(id))
+    chatLoads.set(id, p)
+  }
+  return p
+}
+
 export async function openChat(id: string) {
   if (!chatOf(id).loaded) {
-    const [g, r] = await Promise.all([loadInfo(id), api<Page>('GET', `/groups/${id}/messages?before=${LATEST}&limit=${PAGE}`)])
-    const meId = state.me?.id
-    const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
-    patchChat(id, (c) => {
-      const msgs = mergeMsgs(c.msgs, r.messages)
-      return {
-        msgs,
-        hasMore: (r.messages?.length ?? 0) >= PAGE && (msgs[0]?.seq ?? 0) > 1,
-        firstUnread: myRead < g.lastSeq ? (msgs.find((x) => x.seq > myRead && x.author?.id !== meId)?.seq ?? null) : null,
-        loaded: true,
-      }
-    })
+    await prefetchChat(id)
   } else {
     const [g] = await Promise.all([loadInfo(id), catchUp(id)])
     // The cached chat keeps the divider from an earlier visit; recompute it from the fresh read position.

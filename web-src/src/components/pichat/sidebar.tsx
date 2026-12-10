@@ -19,7 +19,7 @@ import { api } from '@/lib/api'
 import { fmtShort } from '@/lib/format'
 import { plainText } from '@/lib/markdown'
 import { navigate } from '@/lib/router'
-import { fail, loadAgents, loadGroups, notify, useStore, workingAgentIds } from '@/lib/store'
+import { fail, loadAgents, loadGroups, notify, prefetchChat, useStore, workingAgentIds } from '@/lib/store'
 import type { GroupSummary } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t, tp } from '@/lib/t'
@@ -383,6 +383,9 @@ function ConversationRow({
     <a
       href={`#/g/${g.id}`}
       title={g.topic || undefined}
+      // botschat: start loading on hover, a few hundred ms before the click over a slow link.
+      onPointerEnter={() => void prefetchChat(g.id).catch(() => {})}
+      onFocus={() => void prefetchChat(g.id).catch(() => {})}
       aria-current={active ? 'page' : undefined}
       className={cn(
         'flex items-center gap-2.5 rounded-control px-2 py-1.5 transition-colors hover:bg-sidebar-accent',

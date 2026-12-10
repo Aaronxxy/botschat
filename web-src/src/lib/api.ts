@@ -102,3 +102,13 @@ export async function getAndKeep<T = Record<string, unknown>>(path: string, opts
 export function forgetGets() {
   lastGets.clear()
 }
+
+/** All kept answers (for the optional local cache). */
+export function allGets(): [string, unknown][] {
+  return [...lastGets]
+}
+
+/** Restore kept answers from the local cache; answers already fetched in this session win. */
+export function keepGets(entries: [string, unknown][]) {
+  for (const [k, v] of entries) if (!lastGets.has(k)) lastGets.set(k, v)
+}
