@@ -3,6 +3,15 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.5.1
+
+- The web app opens faster over slow links (PRs #3, #4 and #6 by outside contributor Aaronxia):
+  - Opening a group for the first time fetches the group and its newest messages together instead of one after the other.
+  - Going back to Tasks, Usage, Org, Agents or Admin shows the last data at once and refreshes it in the background. That data is kept in memory only and cleared on logout.
+  - After login, while the browser is idle, the app loads the other pages' code, their data and the 5 most recent chats in the background; hovering a group in the sidebar starts loading it.
+  - With 500 ms added to every request: first open of a recent group went from 1300 ms to about 150 ms, and going back to the Agents page from 1345 ms to 37 ms.
+- The README now links the live demo: https://judioljuse.github.io/pi-chat/ (made-up data, nothing to install).
+
 ## v1.5.0
 
 - **Forwarding messages**: choose "Forward" on a message (the "⋯" button on a phone) to start selecting, tick more messages (up to 50), pick a group or DM and add a note if you like. The other group gets one chat-history card showing where it came from and the first lines; open it to see all of them with their authors, times and attachments.
