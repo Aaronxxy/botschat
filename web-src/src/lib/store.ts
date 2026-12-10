@@ -353,12 +353,16 @@ export async function loadAgents() {
 const PAGE = 50
 type Page = { messages: Message[]; lastSeq: number }
 
+// The newest page without knowing lastSeq: every seq is below this.
+const LATEST = Number.MAX_SAFE_INTEGER
+
+// The group and its messages are fetched together: over a slow link each request is a round trip
+// the page waits for, so opening a chat costs one round trip instead of two.
 export async function openChat(id: string) {
-  const g = await loadInfo(id)
   if (!chatOf(id).loaded) {
+    const [g, r] = await Promise.all([loadInfo(id), api<Page>('GET', `/groups/${id}/messages?before=${LATEST}&limit=${PAGE}`)])
     const meId = state.me?.id
     const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
-    const r = await api<Page>('GET', `/groups/${id}/messages?before=${g.lastSeq + 1}&limit=${PAGE}`)
     patchChat(id, (c) => {
       const msgs = mergeMsgs(c.msgs, r.messages)
       return {
@@ -369,7 +373,7 @@ export async function openChat(id: string) {
       }
     })
   } else {
-    await catchUp(id)
+    const [g] = await Promise.all([loadInfo(id), catchUp(id)])
     // The cached chat keeps the divider from an earlier visit; recompute it from the fresh read position.
     const meId = state.me?.id
     const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
