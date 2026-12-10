@@ -42,6 +42,10 @@ const MCP_ALLOWED = MCP_TOOLS.map((t) => `mcp__pichat__${t}`).join(' ');
 const MCP_ALLOWED_ALL = 'mcp__pichat mcp__pichat__*';
 const QUIET_MS = 90e3, INBOX_EVERY = 10 * 60e3, IDLE_MS = 15 * 60e3, MAX_MS = 60 * 60e3;
 const SELF_UPDATE_EVERY = 10 * 60e3, SELF_UPDATE_POLL_MS = 15e3, RESTART_EXIT = 75;
+// v1.5.2: a temporary failure (gateway 5xx, 429, network) is tried again 5, 15 and 45 minutes later.
+const TRANSIENT_DELAYS = [5 * 60e3, 15 * 60e3, 45 * 60e3];
+// v1.5.2: how many restarts may interrupt the same run before it is dropped.
+const MAX_INTERRUPTS = 2;
 const RETRY_MS = 5 * 60e3, MAX_PARALLEL = 2, DAILY_CAP = 200, MAX_TEXT = 10000, EXIT_GRACE_MS = 1000, EXTERNAL_POLL_MS = 5000;
 
 // ---------- args & files ----------
@@ -95,7 +99,13 @@ function loadAgent(name) {
 // Gateway settings (ANTHROPIC_*) and the agent's own env file are kept.
 const HOST_SESSION_VARS = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_PID',
   'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS', 'CLAUDE_CODE_SESSION_ATTENDED',
-  'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_ARTIFACT', 'CLAUDE_AGENT_SDK_VERSION', 'AI_AGENT'];
+  'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_ARTIFACT', 'CLAUDE_AGENT_SDK_VERSION', 'AI_AGENT',
+  // v1.5.2 (from Orca's list): an inherited Claude host or child session id makes claude treat the
+  // run as a nested child session that writes no session file, so the next --resume fails; a Codex
+  // session's thread and tool-call ids leak into the run the same way. CODEX_HOME is the user's own.
+  'CLAUDE_CODE_BRIDGE_SESSION_ID', 'CLAUDE_CODE_HOST_SESSION_ID', 'CLAUDE_CODE_DESKTOP_APP_VERSION', 'CLAUDE_EFFORT',
+  'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'CODEX_TOOL_CALL_ID', 'CODEX_VERSION', 'CODEX_CI', 'CODEX_PERMISSION_PROFILE',
+  'CODEX_APPLY_PATCH_PRESERVE_LINE_ENDINGS', 'CODEX_PLUGIN_METRICS_OUTPUT', 'CODEX_WINDOWS_REGISTERED_CORE'];
 function hostlessEnv(base = process.env) {
   const env = { ...base };
   for (const k of Object.keys(env)) if (k.startsWith('ORCA_') || HOST_SESSION_VARS.includes(k)) delete env[k];
@@ -761,7 +771,7 @@ function pendingRetries(retries, now = Date.now()) {
   const out = [];
   for (const r of Object.values(retries || {})) {
     if (!r || typeof r !== 'object' || r.gaveUp || !r.gid || !r.lastSeq) continue;
-    out.push({ r, wait: Math.max(0, r.at + RETRY_MS - now) });
+    out.push({ r, wait: Math.max(0, (r.due ?? r.at + RETRY_MS) - now) });
   }
   return out;
 }
@@ -820,8 +830,39 @@ class Listener {
   resumeRetries() {
     for (const { r, wait } of pendingRetries(this.state.retries)) {
       this.log(`接着做上次没重试完的：群 ${r.gid}（到 #${r.lastSeq}），${Math.round(wait / 1000)} 秒后`);
-      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq } }), wait);
+      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
     }
+  }
+
+  // v1.5.2: runs that were going when the last process stopped (SIGTERM, reboot, kill). Their
+  // messages were marked read when the run token was issued, so nothing else would bring them back:
+  // each becomes a retry due now, unless a retry for the same messages is already saved.
+  // A run that is interrupted again and again (e.g. it restarts its own listener) is dropped after
+  // MAX_INTERRUPTS, and the drop is reported on the owner's My agents page.
+  recoverInflight() {
+    const now = Date.now();
+    for (const it of Object.values(this.state.inflight || {})) {
+      if (!it?.gid || !it.lastSeq || now - it.at > 864e5) continue;
+      const interrupts = (it.interrupts || 0) + 1;
+      for (const x of [it, ...(it.extras || [])]) {
+        const key = `${x.gid}:${x.lastSeq}`;
+        const old = this.state.retries[key];
+        // A retry that failed on its own is already saved and keeps its schedule; one that was itself
+        // the interrupted run (it stays saved until it finishes) counts this interruption too.
+        if (old && !(typeof old === 'object' && old.interrupted)) continue;
+        const n = Math.max(interrupts, (old?.interrupts || 0) + 1);
+        if (n > MAX_INTERRUPTS) {
+          if (old) old.gaveUp = true;
+          this.log(`群 ${x.gid}（到 #${x.lastSeq}）的运行已经被中断 ${n} 次，不再重跑`);
+          this.call('POST', '/runs', { groupId: x.gid, ok: false, detail: `运行被 listener 重启中断了 ${n} 次（可能是这次的活本身会让 listener 重启），不再重跑` }).catch(() => {});
+          continue;
+        }
+        this.state.retries[key] = { at: now, due: now, gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq, attempt: 0, interrupted: true, interrupts: n };
+        this.log(`上次退出时群 ${x.gid}（到 #${x.lastSeq}）的运行还没做完，马上重跑`);
+      }
+    }
+    this.state.inflight = {};
+    this.saveState();
   }
 
   saveState() {
@@ -1116,6 +1157,7 @@ class Listener {
     setTimeout(() => this.cleanRetired(), 60e3).unref();
     setInterval(() => this.cleanRetired(), 6 * 3600e3).unref();
     this.flushOutbox();
+    this.recoverInflight();
     this.resumeRetries();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
     const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
@@ -1465,7 +1507,7 @@ class Listener {
       return runToken;
     };
     // v1.2.1: groups merged into this run; whatever happens to the run, they are answered or queued again.
-    let extras = [], extrasDone = false;
+    let extras = [], extrasDone = false, inflight = false, keepInflight = false;
     try {
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
       const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
@@ -1478,13 +1520,26 @@ class Listener {
       const group = grpRes.group;
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
-      if (!trigger) { this.log(`群 ${gid} 没有需要处理的新消息`); return; }
+      if (!trigger) {
+        this.log(`群 ${gid} 没有需要处理的新消息`);
+        if (job.retry) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
+        return;
+      }
       // The reply goes to the trigger; every other human who asked this agent in this batch is @'d too,
       // so no person is left waiting. Agents are not @'d implicitly (v0.3.3): that woke them into
       // reply ping-pong; the model @'s an agent itself when it needs that agent to answer or act.
       const askers = askerIds(aimedFresh, me, trigger);
       const lastSeq = job.retry ? job.lastSeq : Math.max(...msgs.map((m) => m.seq));
       const fromSeq = fresh[0].seq;
+      // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
+      // Written as soon as the range is known: these messages are already marked read.
+      const saveInflight = () => {
+        (this.state.inflight ||= {})[gid] = { at: Date.now(), gid, wake, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
+          extras: extras.map((x) => ({ gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq })) };
+        this.saveState();
+        inflight = true;
+      };
+      saveInflight();
       let tier = rt.commander && !cmdTrigger ? 'restricted' : rt.tier || 'restricted';
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
@@ -1498,6 +1553,8 @@ class Listener {
       // v1.2.1: other groups already waiting for this agent come along in the same run.
       extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !(this.config.agent === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
+
+      if (extras.length) saveInflight();
 
       const restrictedDir = path.join(this.dir, 'runs', gid);
       let cwd, bindDir = '';
@@ -1528,7 +1585,18 @@ class Listener {
       // v0.9.5: the main session already has the stable blocks from an earlier run: send only what
       // changed. Everything again every PROMPT_FULL_EVERY runs (the model may have compacted them).
       const fullSeen = {};
-      const extraText = extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, hasMcp, lang) : '';
+      // v1.5.2: rerunning a run a restart cut off. The retry only shows messages up to lastSeq, so list
+      // what the agent already posted after them (progress notes, answers sent with send), lest it
+      // repeat itself or take a progress note for the finished answer.
+      let interruptNote = '';
+      if (job.retry?.interrupted) {
+        const res = await this.call('GET', `/groups/${gid}/messages?after=${job.lastSeq}&limit=100`, undefined, runToken).catch(() => ({}));
+        const mine = (res.messages || []).filter((m) => m.author?.id === me && !m.recalled && m.kind === 'text');
+        interruptNote = '\n\n' + tr(lang, '（你上一次处理这些消息的运行被中断了（listener 重启或机器重启），这是重新跑一次。', '(Your previous run on these messages was interrupted (the listener or the machine restarted); this runs it again. ')
+          + (mine.length ? tr(lang, '中断前你已经在群里发过：', 'Before it was cut off you had already posted: ') + mine.slice(-5).map((m) => `#${m.seq} ${cleanName(String(m.text || '').slice(0, 300), promptArgs.nonce)}`).join('；') + tr(lang, '。不要重复已经发过的内容，接着把没做完的做完。）', '. Don\'t repeat what you already posted; finish what is left.)')
+            : tr(lang, '中断前你没有在群里发过消息。）', 'You had posted nothing to the group before it was cut off.)'));
+      }
+      const extraText = (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, hasMcp, lang) : '') + interruptNote;
       const prompt = buildPrompt({ ...promptArgs, seen: fullSeen }) + extraText;
       const ps = this.state.promptSeen;
       const leanSeen = main && !this.config.forward && main.started && ps?.session === main.id && ps.n < PROMPT_FULL_EVERY ? { ...ps.seen } : null;
@@ -1580,6 +1648,9 @@ class Listener {
         if (mcp?.file) fs.rmSync(mcp.file, { force: true });
         if (this.free()) this.reportRuntime(this.active > 1 ? 'running' : 'idle');
       }
+      // The listener is stopping and killed the agent: the next process runs this job again. A run
+      // that did finish still posts its reply (the process waits up to 2 s for it).
+      if (this.stopping && !r.ok) { keepInflight = true; this.log(`listener 正在退出，群 ${gid} 这次运行留到重启后重跑`); return; }
       if (r.deferred) {
         // A terminal took the main session after pump() checked: nothing ran. Requeue this range as
         // a retry (the first fetch already marked it read) and wait for the terminal to exit.
@@ -1611,6 +1682,7 @@ class Listener {
       if (r.contextReset && text && !isSilentReply(text)) text = (lang === 'en'
         ? `(My previous session ${r.contextReset === 'rejected' ? 'ran into trouble: the model gateway kept rejecting its requests' : 'ran out of context'}, so it was replaced with a new session automatically; I'm picking up the earlier details from memory and task records, so remind me if I miss something.)`
         : `（我之前的会话${r.contextReset === 'rejected' ? '出了问题，模型网关一直拒绝它的请求' : '上下文满了'}，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）`) + `\n\n${text}`;
+      if (job.retry?.interrupted && text && !isSilentReply(text)) text = tr(lang, '（上次运行被中断了（listener 重启或机器重启），这是重新跑的结果。）', '(My previous run was interrupted (the listener or the machine restarted); this is the result of running it again.)') + `\n\n${text}`;
       let detail = `${this.config.forward ? '转交' : this.config.agent} ${tier} ${secs}s`;
       if (r.repeated) detail += ' 运行中已回复';
       // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
@@ -1659,6 +1731,43 @@ class Listener {
         detail += ' 纯确认未发送';
         text = '';
       }
+      // v1.5.2 (from Orca): a person @'d, replied to or DMed this agent and it ended with [SILENT] or
+      // nothing, and posted nothing to the group during the run either: ask once more, in the same
+      // session, for a short reply; if that is empty too, post a fixed line so the person isn't left
+      // waiting. Not for fallback triggers (a person's message that wasn't aimed at this agent).
+      // Only a message that @'d this agent by name, or a DM: an @所有人 notice or "ok thanks" in reply to
+      // the agent may rightly get silence.
+      const direct = trigger.mentions?.includes(me) || group.kind === 'dm';
+      if (r.ok && !text && !r.repeated && !this.config.forward && trigger.author?.kind === 'human' && direct && aimedFresh.includes(trigger)) {
+        let posted = true;
+        try {
+          const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
+          posted = (res.messages || []).some((m) => m.author?.id === me && !m.recalled);
+        } catch (e) { this.log(`检查群 ${gid} 运行中的回复失败：`, e.message); }
+        if (!posted) {
+          const nick = cleanName(trigger.author?.nick || trigger.author?.name || '', promptArgs.nonce);
+          this.log(`群 ${gid} #${trigger.seq} 是人直接找的，回答却是空的或静默标记，追问一次`);
+          let again = '';
+          if (this.countRun()) {
+            const ask = tr(lang, `上一条 #${trigger.seq} 是人（${nick}）直接找你的，你的最终回答是空的或者是 [SILENT]，对方什么都没收到。现在用一两句话回复对方（不能输出 [SILENT]），只输出回复正文。`,
+              `Message #${trigger.seq} was a person (${nick}) addressing you directly, and your final answer was empty or [SILENT], so they got nothing. Reply to them now in a sentence or two (no [SILENT]); output only the reply.`);
+            let deferred = false;
+            try {
+              if (tier !== 'restricted') env.PICHAT_TOKEN = await freshToken(tier);
+              const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel });
+              deferred = !!r2.deferred;
+              if (r2.ok) again = normalizeMentions((r2.text || '').trim(), group.members || [], { ownerId });
+              else if (!deferred) this.log(`群 ${gid} 追问失败：${r2.error}`);
+            } catch (e) { this.log(`群 ${gid} 追问出错：`, e.message); }
+            // Stopping while asking: the next process runs the whole job again.
+            if (this.stopping) { keepInflight = true; this.log(`listener 正在退出，群 ${gid} 这次运行留到重启后重跑`); return; }
+            if (deferred) this.log(`群 ${gid} 主会话被终端占用，不追问了`);
+            else text = again && !isSilentReply(again) ? again : '';
+          }
+          if (!text) text = tr(lang, '（我这次运行结束了，但没有写出回复；需要我做什么，请再 @ 我说一下。）', '(My run finished but I didn\'t write a reply; if you need something from me, @ me again and say what.)');
+          detail += ' 追问后回复';
+        }
+      }
       if (r.ok && text) {
         const cps = Array.from(text);
         if (cps.length > MAX_TEXT) text = cps.slice(0, MAX_TEXT - 20).join('') + tr(lang, '\n…（回答过长，已截断）', '\n… (answer too long, cut off)');
@@ -1698,13 +1807,16 @@ class Listener {
         detail += ` 失败：${why !== '运行出错' ? why + '；' : ''}${r.error}`;
         this.log(`run 失败：群 ${gid} ${r.error}`);
         const key = `${gid}:${lastSeq}`;
-        if (!this.state.retries[key]) {
-          // v1.1.1: the retry is kept in state.json, so a restart within the 5 minutes (auto-update,
+        const prev = this.state.retries[key];
+        const delay = retryDelay(`${r.error}\n${r.stderr || ''}`, prev);
+        if (delay) {
+          // v1.1.1: the retry is kept in state.json, so a restart before it is due (auto-update,
           // reboot) still runs it: the first attempt already marked these messages read.
-          this.state.retries[key] = { at: Date.now(), gid, wake, lastSeq, fromSeq };
+          const now = Date.now();
+          this.state.retries[key] = { at: now, due: now + delay, gid, wake, lastSeq, fromSeq, attempt: retryAttempts(prev) + 1 };
           this.saveState();
-          detail += '（5 分钟后重试）';
-          setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq, fromSeq } }), RETRY_MS);
+          detail += `（${Math.round(delay / 60e3)} 分钟后重试）`;
+          setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq, fromSeq } }), delay);
         } else {
           if (typeof this.state.retries[key] === 'object') { this.state.retries[key].gaveUp = true; this.saveState(); }
           // Second failure for the same messages: say so, so whoever asked isn't left waiting.
@@ -1722,7 +1834,8 @@ class Listener {
       extrasDone = true;
     } finally {
       // The run threw after taking queued groups: their messages are read, so run them again.
-      if (extras.length && !extrasDone) this.requeueExtras(extras, '一起处理时出错');
+      if (extras.length && !extrasDone && !keepInflight) this.requeueExtras(extras, '一起处理时出错');
+      if (inflight && !keepInflight) { delete this.state.inflight?.[gid]; this.saveState(); }
       await revoke();
     }
   }
@@ -2231,6 +2344,23 @@ function failReason(err, lang = 'zh') {
   if (/\b(401|403)\b|invalid.?api.?key|unauthorized|authentication/i.test(e)) return T('模型服务鉴权失败（key 无效或没有权限）', 'The model service rejected the credentials (invalid key or no permission)');
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|Reconnecting|stream disconnected|network|fetch failed/i.test(e)) return T('连不上模型服务（网络问题）', 'Can\'t reach the model service (network problem)');
   return T('运行出错', 'The run failed');
+}
+
+// v1.5.2: how long to wait before running a failed job again, or 0 to give up. Every failure gets
+// one retry after 5 minutes; a temporary one (gateway 5xx, 429 rate limit, network) gets up to
+// three, 5, 15 and 45 minutes apart, since a gateway outage often outlasts 5 minutes. Context,
+// credential, model-name and timeout failures are not temporary. prev is the saved retry record.
+const TRANSIENT = /\b(429|502|503|504|529)\b|rate.?limit|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|overloaded|No available accounts|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|Reconnecting|stream disconnected|fetch failed/i;
+const PERMANENT = /\b(400|401|403)\b|invalid.?api.?key|unauthorized|authentication|Not logged in|unrecognized_model|model.*not (found|exist|support)|insufficient.?(balance|credit)|超过 \d+ 分钟|没有输出/i;
+// Failed attempts a saved retry record stands for: older records have no count (one failure), and a
+// run interrupted by a restart (v1.5.2) is saved with attempt 0, since it never failed.
+const retryAttempts = (prev) => (!prev ? 0 : typeof prev === 'object' ? prev.attempt ?? 1 : 1);
+function retryDelay(err, prev) {
+  const done = retryAttempts(prev);
+  const e = String(err || '');
+  const transient = TRANSIENT.test(e) && !PERMANENT.test(e) && !CONTEXT_FULL.test(e) && !COMPACT_FAILED.test(e);
+  if (!transient) return done ? 0 : RETRY_MS;
+  return TRANSIENT_DELAYS[done] || 0;
 }
 
 function killTree(child, sig) {
@@ -3575,7 +3705,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
