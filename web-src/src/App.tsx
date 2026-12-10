@@ -12,6 +12,7 @@ import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
 import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
+import { prefetchAfterLogin, resetPrefetch } from '@/lib/prefetch'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
@@ -152,7 +153,7 @@ function login(me: Me) {
   localStorage.setItem(SESSION_HINT, '1')
   setState({ me })
   applyLang()
-  loadGroups().catch(fail)
+  loadGroups().then(prefetchAfterLogin, fail)
   loadDecisions()
   resyncPush()
   connectEvents()
@@ -185,6 +186,7 @@ export default function App() {
       localStorage.removeItem(SESSION_HINT)
       closeEvents()
       resetState()
+      resetPrefetch()
       location.hash = '#/login'
     }
     setUnauthorizedHandler(() => {
