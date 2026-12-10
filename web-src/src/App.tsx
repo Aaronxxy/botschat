@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Bot, MessageCirclePlus, MessagesSquare, Plus } from 'lucide-react'
 import { Sidebar } from '@/components/pichat/sidebar'
 import { RestartBanner } from '@/components/pichat/restart-banner'
@@ -18,14 +18,39 @@ import { t } from '@/lib/t'
 import { Login, Redeem } from '@/pages/Auth'
 import { Chat } from '@/pages/Chat'
 
-const Account = lazy(() => import('@/pages/Account').then((m) => ({ default: m.Account })))
-const Admin = lazy(() => import('@/pages/Admin').then((m) => ({ default: m.Admin })))
-const Agents = lazy(() => import('@/pages/Agents').then((m) => ({ default: m.Agents })))
-const Tasks = lazy(() => import('@/pages/Tasks').then((m) => ({ default: m.Tasks })))
-const Usage = lazy(() => import('@/pages/Usage').then((m) => ({ default: m.Usage })))
-const Org = lazy(() => import('@/pages/Org').then((m) => ({ default: m.Org })))
-const Decisions = lazy(() => import('@/pages/Decisions').then((m) => ({ default: m.Decisions })))
-const GroupSettings = lazy(() => import('@/pages/GroupSettings').then((m) => ({ default: m.GroupSettings })))
+// Pages other than chat are split out. A lazy page suspends on its first render, and React holds a
+// Suspense reveal back for about 300 ms; over a slow link the chunk download comes on top. So after
+// login the chunks are fetched in the background, and a page whose module is already here renders
+// directly instead of through lazy().
+function page<P extends object>(load: () => Promise<ComponentType<P>>) {
+  let loaded: ComponentType<P> | undefined
+  const fetch = () => load().then((c) => (loaded = c))
+  const Lazy = lazy(() => fetch().then((c) => ({ default: c })))
+  const Page = (props: P) => {
+    const C = loaded
+    return C ? <C {...props} /> : <Lazy {...props} />
+  }
+  Page.preload = () => (loaded ? Promise.resolve(loaded) : fetch())
+  return Page
+}
+
+const Account = page(() => import('@/pages/Account').then((m) => m.Account))
+const Admin = page(() => import('@/pages/Admin').then((m) => m.Admin))
+const Agents = page(() => import('@/pages/Agents').then((m) => m.Agents))
+const Tasks = page(() => import('@/pages/Tasks').then((m) => m.Tasks))
+const Usage = page(() => import('@/pages/Usage').then((m) => m.Usage))
+const Org = page(() => import('@/pages/Org').then((m) => m.Org))
+const Decisions = page(() => import('@/pages/Decisions').then((m) => m.Decisions))
+const GroupSettings = page(() => import('@/pages/GroupSettings').then((m) => m.GroupSettings))
+
+function preloadPages() {
+  const all: { preload: () => Promise<unknown> }[] = [Agents, Tasks, Decisions, GroupSettings, Org, Usage, Account, Admin]
+  const go = async () => {
+    for (const c of all) await c.preload().catch(() => {})
+  }
+  if ('requestIdleCallback' in window) requestIdleCallback(() => void go(), { timeout: 3000 })
+  else setTimeout(() => void go(), 1500)
+}
 
 function Main() {
   const route = useStore((s) => s.route)
@@ -133,6 +158,7 @@ function login(me: Me) {
   connectEvents()
   loadServerVersion().catch(() => {})
   loadUpdateFlag()
+  preloadPages()
 }
 
 export default function App() {

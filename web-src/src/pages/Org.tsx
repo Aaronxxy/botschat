@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { api } from '@/lib/api'
+import { api, getAndKeep, lastGet } from '@/lib/api'
 import { fail, loadAgents, notify } from '@/lib/store'
 import type { AgentState } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -396,13 +396,13 @@ function Skills() {
 
 /** #/org: named organisations (v0.9.3), each a reporting tree, with model, runs and tokens today per agent. */
 export function Org() {
-  const [list, setList] = useState<OrgAgent[] | null>(null)
-  const [orgs, setOrgs] = useState<OrgUnit[]>([])
+  const [list, setList] = useState<OrgAgent[] | null>(() => lastGet<{ agents: OrgAgent[] }>('/agents/overview')?.agents ?? null)
+  const [orgs, setOrgs] = useState<OrgUnit[]>(() => lastGet<{ orgs: OrgUnit[] }>('/orgs')?.orgs ?? [])
   const [newName, setNewName] = useState('')
   const load = () =>
     Promise.all([
-      api<{ agents: OrgAgent[] }>('GET', '/agents/overview').then((r) => setList(r.agents ?? [])),
-      api<{ orgs: OrgUnit[] }>('GET', '/orgs').then((r) => setOrgs(r.orgs ?? [])),
+      getAndKeep<{ agents: OrgAgent[] }>('/agents/overview').then((r) => setList(r.agents ?? [])),
+      getAndKeep<{ orgs: OrgUnit[] }>('/orgs').then((r) => setOrgs(r.orgs ?? [])),
     ]).catch(fail)
   useEffect(() => {
     load()

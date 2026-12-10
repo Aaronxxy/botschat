@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { api, ApiError, errorText } from './api'
+import { api, ApiError, errorText, forgetGets } from './api'
 import type { Agent, AgentState, Group, GroupSummary, Me, Member, Message, RuntimeDirs, Working, Decision } from './types'
 import { langPicked, normLang, setLang, t, type Lang } from './t'
 import { normalizeTask, normalizeTasks, removeTask, upsertTask, type Task } from './tasks'
@@ -94,6 +94,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 }
 
 export function resetState() {
+  forgetGets()
   setState(initial())
 }
 

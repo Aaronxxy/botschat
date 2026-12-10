@@ -10,7 +10,7 @@ import { Empty, Page, Section } from '@/components/pichat/page'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-import { api, errorText } from '@/lib/api'
+import { api, errorText, getAndKeep, lastGet } from '@/lib/api'
 import { fmtDateTime } from '@/lib/format'
 import { fail, useStore } from '@/lib/store'
 import type { AdminUser } from '@/lib/types'
@@ -23,11 +23,14 @@ export function Admin() {
   const isAdmin = useStore((s) => s.me?.isAdmin)
   const [invite, setInvite] = useState<{ url: string } | null>(null)
   const [busy, setBusy] = useState(false)
-  const [st, setSt] = useState<Users>({ loading: true })
+  const [st, setSt] = useState<Users>(() => {
+    const kept = lastGet<{ users: AdminUser[] }>('/admin/users')
+    return kept ? { loading: true, users: kept.users ?? [] } : { loading: true }
+  })
 
   const reload = useCallback(() => {
     setSt((s) => ({ ...s, loading: true }))
-    api<{ users: AdminUser[] }>('GET', '/admin/users').then(
+    getAndKeep<{ users: AdminUser[] }>('/admin/users').then(
       (r) => setSt({ loading: false, users: r.users ?? [] }),
       (error) => setSt({ loading: false, error }),
     )
