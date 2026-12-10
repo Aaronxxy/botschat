@@ -8,7 +8,7 @@ import { TaskRow } from '@/components/tasks/task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Segmented } from '@/components/pichat/segmented'
-import { api, errorText } from '@/lib/api'
+import { errorText, getAndKeep, lastGet } from '@/lib/api'
 import { navigate } from '@/lib/router'
 import { deleteTask, fail, loadInfo, setState, useStore } from '@/lib/store'
 import { boardQuery, matchesBoard, normalizeTasks, removeTask, sortTasks, upsertTask, type Task, type TaskPerson } from '@/lib/tasks'
@@ -39,7 +39,10 @@ export function Tasks() {
   const { ask, dialog } = useConfirm()
 
   useEffect(() => {
-    api<{ orgs?: { id: string; name: string }[]; chart?: ChartAgent[] }>('GET', '/orgs/chart').then(
+    type Chart = { orgs?: { id: string; name: string }[]; chart?: ChartAgent[] }
+    const kept = lastGet<Chart>('/orgs/chart')
+    if (kept) setChart({ orgs: kept.orgs ?? [], chart: kept.chart ?? [] })
+    getAndKeep<Chart>('/orgs/chart').then(
       (r) => setChart({ orgs: r.orgs ?? [], chart: r.chart ?? [] }),
       () => setChart({ orgs: [], chart: [] }),
     )
@@ -51,7 +54,10 @@ export function Tasks() {
   useEffect(() => {
     const ac = new AbortController()
     setErr('')
-    api<{ tasks?: unknown[] }>('GET', `/tasks?${boardQuery(filter)}`, undefined, { signal: ac.signal }).then(
+    const path = `/tasks?${boardQuery(filter)}`
+    const kept = lastGet<{ tasks?: unknown[] }>(path)
+    if (kept) setTasks(normalizeTasks(kept.tasks))
+    getAndKeep<{ tasks?: unknown[] }>(path, { signal: ac.signal }).then(
       (r) => setTasks(normalizeTasks(r.tasks)),
       (e) => {
         if (!ac.signal.aborted) setErr(errorText(e))

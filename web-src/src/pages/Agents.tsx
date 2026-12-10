@@ -28,7 +28,7 @@ import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { groupAgents, type MachineGroup, type ProjectGroup } from '@/lib/agent-groups'
-import { api, ApiError } from '@/lib/api'
+import { api, ApiError, getAndKeep, lastGet } from '@/lib/api'
 import { getLang, t, tk, tp } from '@/lib/t'
 import { copy, fmtTime, PLATFORM, PLATFORM_LIMITS } from '@/lib/format'
 import { agentStateOf, terminalModeOf, fail, getState, loadAgents, loadGroups, loadInfo, notify, setState, useStore, workingAgentIds } from '@/lib/store'
@@ -88,10 +88,10 @@ export function Agents() {
 
 /** Custom group names from GET /agent-groups; an older server without the endpoint leaves them empty. */
 function useGroupNames() {
-  const [names, setNames] = useState<Record<string, string>>({})
+  const [names, setNames] = useState<Record<string, string>>(() => lastGet<{ names?: Record<string, string> }>('/agent-groups')?.names ?? {})
   const [supported, setSupported] = useState(true)
   useEffect(() => {
-    api<{ names?: Record<string, string> }>('GET', '/agent-groups')
+    getAndKeep<{ names?: Record<string, string> }>('/agent-groups')
       .then((r) => setNames(r.names ?? {}))
       .catch((e) => {
         if (e instanceof ApiError && (e.status === 404 || e.status === 405)) setSupported(false)

@@ -3,7 +3,7 @@ import { ChevronRight, Clock, ListTodo, LoaderCircle, TriangleAlert, Workflow } 
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { PrincipalAvatar } from '@/components/pichat/avatar'
 import { Section } from '@/components/pichat/page'
-import { api } from '@/lib/api'
+import { getAndKeep, lastGet } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { getLang, t, tp } from '@/lib/t'
 import { activityText } from '@/lib/activity'
@@ -250,9 +250,9 @@ function Timeline({ o, now }: { o: Overview; now: number }) {
 
 /** v0.9.3: one collapsible timeline per organisation; agents outside any start collapsed. */
 function OrgTimelines({ o, now }: { o: Overview; now: number }) {
-  const [orgs, setOrgs] = useState<{ id: string; name: string }[] | null>(null)
+  const [orgs, setOrgs] = useState<{ id: string; name: string }[] | null>(() => lastGet<{ orgs: { id: string; name: string }[] }>('/orgs')?.orgs ?? null)
   useEffect(() => {
-    api<{ orgs: { id: string; name: string }[] }>('GET', '/orgs').then((r) => setOrgs(r.orgs ?? []), () => setOrgs([]))
+    getAndKeep<{ orgs: { id: string; name: string }[] }>('/orgs').then((r) => setOrgs(r.orgs ?? []), () => setOrgs((v) => v ?? []))
   }, [])
   if (!orgs) return null
   const known = new Set(orgs.map((x) => x.id))
@@ -338,7 +338,7 @@ function NowSection({ o, now }: { o: Overview; now: number }) {
 
 /** Top of 「我的 agent」: what every agent is doing now, and today's runs as a timeline (v0.6.0). */
 export function AgentOverview() {
-  const [o, setO] = useState<Overview | null>(null)
+  const [o, setO] = useState<Overview | null>(() => lastGet<Overview>('/agents/overview') ?? null)
   const [err, setErr] = useState(false)
   const now = useNow()
   // Refetch when a run starts or ends anywhere, or an agent's state changes.
@@ -352,7 +352,7 @@ export function AgentOverview() {
   const listKnown = useRef(agents != null)
   useEffect(() => {
     const load = () =>
-      api<Overview>('GET', '/agents/overview').then(
+      getAndKeep<Overview>('/agents/overview').then(
         (r) => {
           setO(r)
           setErr(false)
@@ -372,7 +372,7 @@ export function AgentOverview() {
     return () => clearTimeout(t)
   }, [sig])
   useEffect(() => {
-    const t = setInterval(() => api<Overview>('GET', '/agents/overview').then(setO, () => {}), 60000)
+    const t = setInterval(() => getAndKeep<Overview>('/agents/overview').then(setO, () => {}), 60000)
     return () => clearInterval(t)
   }, [])
   if (err && !o) return null
