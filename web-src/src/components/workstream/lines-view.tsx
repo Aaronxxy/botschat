@@ -63,7 +63,7 @@ function TaskLine({ task }: { task: Task }) {
 /** Small flags on an item row: stalled, ETA / overdue, something running for it right now. */
 function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
   const stalled = stalledOf(item)
-  const open = item.steps.filter((s) => s.current.status !== 'done')
+  const open = item.steps.filter((s) => s.current.status === 'doing')
   const running = open.some((s) => {
     const st = runStatus(s.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId: s.current.groupId })
     return !!st.run || !!st.job
@@ -89,12 +89,12 @@ function ItemRefs({ item, onOpen }: { item: Item; onOpen: (r: ItemRef) => void }
     <span className="flex min-w-0 flex-wrap gap-x-3 pl-5 text-[11.5px]">
       {item.blockedBy.map((r) => (
         <button key={`b-${refName(r)}`} type="button" onClick={() => onOpen(r)} className="min-w-0 truncate text-warning hover:underline">
-          {t('被 {ref} 卡住', { ref: refName(r) })}
+          {t('被 {ref} 卡住', { ref: refName(r, item.line) })}
         </button>
       ))}
       {item.blocks.map((r) => (
         <button key={`h-${refName(r)}`} type="button" onClick={() => onOpen(r)} className="min-w-0 truncate text-muted-foreground hover:text-foreground hover:underline">
-          {t('卡住了 {ref}', { ref: refName(r) })}
+          {t('卡住了 {ref}', { ref: refName(r, item.line) })}
         </button>
       ))}
     </span>
@@ -219,7 +219,16 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     return () => ac.abort()
   }, [tick])
 
-  const ws = useMemo(() => buildWorkstreams(tasks ?? [], events), [tasks, events])
+  // Agents at work in a group right now (running, or a background job there): their steps there
+  // are not stalled. Keyed as a string so the tree is rebuilt only when the set changes.
+  const busyKey = useMemo(() => {
+    const keys = new Set<string>()
+    const live = Object.keys(liveWorking).length ? Object.entries(liveWorking).flatMap(([g, ids]) => Object.keys(ids).map((a) => `${g}/${a}`)) : snapshot.map((w) => `${w.groupId}/${w.agentId}`)
+    for (const k of live) keys.add(k)
+    for (const j of jobs) if (!j.queued) keys.add(`${j.groupId}/${j.agentId}`)
+    return [...keys].sort().join('\n')
+  }, [liveWorking, snapshot, jobs])
+  const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
   const perLine = useMemo(() => {
     const m = new Map<string, Task[]>()
     for (const x of tasks ?? []) {

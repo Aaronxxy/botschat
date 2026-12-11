@@ -42,8 +42,8 @@ export interface WorkstreamContext {
   groupName: (gid: string) => string
 }
 
-/** a·b·c for an item reference. */
-export const refName = (r: ItemRef) => [r.line, r.item, r.step].filter(Boolean).join('·')
+/** item·step for a reference inside the same line, line·item·step for one in another line. */
+export const refName = (r: ItemRef, fromLine?: string) => [r.line === fromLine ? '' : r.line, r.item, r.step].filter(Boolean).join('·')
 
 const runText = (run: { groupId: string; activity: string }, groupId: string, groupName: (g: string) => string) => {
   const act = activityText(run.activity)
@@ -58,7 +58,8 @@ const jobText = (job: { label: string; queued: boolean; minutes: number }) =>
 /** Stalled / ETA / running / job, for a step that is not finished yet. */
 function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: WorkstreamContext }) {
   if (step.current.status === 'done') return null
-  const st = runStatus(step.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId })
+  // The page cannot tell which of an agent's tasks a run is for: show it on the steps in progress only.
+  const st = step.current.status === 'doing' ? runStatus(step.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId }) : {}
   return (
     <>
       {step.stalledHours > 0 && <span className="min-w-0 truncate text-[11px] text-warning">{t('停滞 {n} 小时', { n: step.stalledHours })}</span>}
@@ -74,13 +75,13 @@ function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: 
 }
 
 /** Items this one waits for, or that wait for it; each opens the other item. */
-function RefLinks({ items, label, onOpen }: { items: ItemRef[]; label: (name: string) => string; onOpen?: (r: ItemRef) => void }) {
+function RefLinks({ items, line, label, onOpen }: { items: ItemRef[]; line: string; label: (name: string) => string; onOpen?: (r: ItemRef) => void }) {
   if (!items.length) return null
   return (
     <span className="flex min-w-0 flex-wrap gap-x-2 text-[11.5px] text-muted-foreground">
       {items.map((r) => (
         <button key={refName(r)} type="button" disabled={!onOpen} onClick={() => onOpen?.(r)} className="min-w-0 truncate text-left hover:text-foreground hover:underline disabled:no-underline">
-          {label(refName(r))}
+          {label(refName(r, line))}
         </button>
       ))}
     </span>
@@ -282,8 +283,8 @@ export function ItemGraph({
               {line.name} · {item.done}/{item.total}
             </span>
           </SheetTitle>
-          <RefLinks items={item.blockedBy} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
-          <RefLinks items={item.blocks} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
+          <RefLinks items={item.blockedBy} line={item.line} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
+          <RefLinks items={item.blocks} line={item.line} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
           {milestones.length > 0 && (
             <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
               {milestones.map((m) => (

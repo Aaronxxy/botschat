@@ -430,7 +430,11 @@ const newer = (a?: Task, b?: Task) => (!a ? b : !b ? a : b.updatedAt > a.updated
  * rolled up, the columns laid out and the milestones / pending decisions picked out of the events.
  * `now` is injectable for tests.
  */
-export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = Date.now()): Workstreams {
+/**
+ * `busy` (optional): "groupId/agentId" of agents running in that group or holding a background job
+ * there right now. A step whose assignee is busy in its group is being worked on, so not stalled.
+ */
+export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = Date.now(), busy?: Set<string>): Workstreams {
   const lines = new Map<string, LineDraft>()
   const unclassified: Task[] = []
   const lineOf = (name: string) => {
@@ -489,7 +493,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       start: rounds[0].createdAt,
       ...(current.status === 'done' && current.doneAt ? { end: current.doneAt } : {}),
       lastActivity: last,
-      stalledHours: stalledHours(last, current.status === 'doing', now),
+      stalledHours: busy?.has(`${current.groupId}/${current.assignee?.id ?? ''}`) ? 0 : stalledHours(last, current.status === 'doing', now),
       ...(eta ? { eta } : {}),
       overdueHours: overdueHours(eta, current.status !== 'done', now),
     }
@@ -601,6 +605,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
           if (!it.blockedBy.some((x) => sameRef(x, from))) it.blockedBy.push(from)
           if (!target.item.blocks.some((x) => sameRef(x, self))) target.item.blocks.push(self)
         }
+      // One entry per item waited for: a step of it says more than the item alone.
+      it.blockedBy = it.blockedBy.filter((r) => r.step || !it.blockedBy.some((x) => x.step && x.line === r.line && x.item === r.item))
     }
 
   for (const { d, items } of built) {

@@ -310,6 +310,23 @@ test('blocking across items, by id and by prefix, only while the target is open'
   const cross = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【M·N】 的活' })
   const ws4 = buildWorkstreams([l, a, aStep, cross, bStep, m, mItem], [], at(0, 6))
   assert.deepEqual(ws4.lines.find((x) => x.name === 'L').items.find((x) => x.name === 'B').blockedBy, [{ line: 'M', item: 'N' }])
+  // The item and one of its steps both named: shown once, as the step.
+  const both = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【L·A】' })
+  const bStep2 = mk('【L·B·b1】two', { status: 'todo', created: at(0, 4), note: '依赖：【L·A·a1】' })
+  const ws5 = buildWorkstreams([l, a, aStep, both, bStep2], [], at(0, 6))
+  assert.deepEqual(ws5.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+})
+
+test('a step is not stalled while its assignee is at work in its group', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), who: 'a7' })
+  const item = (busy) => buildWorkstreams([l, i, s], [], at(3, 1), busy).lines[0].items[0]
+  assert.equal(item(undefined).steps[0].stalledHours, 72)
+  assert.equal(item(new Set(['g1/a7'])).steps[0].stalledHours, 0)
+  assert.equal(item(new Set(['g1/a7'])).health, 'ok')
+  // Busy in another group, or another agent busy here: still stalled.
+  assert.equal(item(new Set(['g2/a7', 'g1/a8'])).steps[0].stalledHours, 72)
 })
 
 test('a 依赖 by prefix orders steps of the same item by column', () => {
