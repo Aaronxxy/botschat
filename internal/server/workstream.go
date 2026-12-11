@@ -93,21 +93,19 @@ func splitWorkSegs(s string) []string {
 // workName joins segments in the canonical form (·, no spaces).
 func workName(segs ...string) string { return strings.Join(segs, "·") }
 
-// normalizeWorkPrefix rewrites a valid prefix into its canonical form: 【a·b·c】rest for Chinese
-// brackets, [a · b · c] rest for square ones. Titles without a prefix come back unchanged.
+// normalizeWorkPrefix rewrites a valid 【a · b】 prefix into its canonical form 【a·b】rest, so the
+// names agents type with stray spaces or other separators still match. Square-bracket titles are
+// left exactly as written: "[client/server] refactor" is an ordinary title in many teams, and the
+// pages parse [a / b] prefixes as they are. Titles without a prefix come back unchanged.
 func normalizeWorkPrefix(title string) string {
+	if !strings.HasPrefix(title, "【") {
+		return title
+	}
 	segs, rest, ok := parseWorkPrefix(title)
 	if !ok {
 		return title
 	}
-	if strings.HasPrefix(title, "【") {
-		return "【" + workName(segs...) + "】" + rest
-	}
-	inner := "[" + strings.Join(segs, " · ") + "]"
-	if rest == "" {
-		return inner
-	}
-	return inner + " " + rest
+	return "【" + workName(segs...) + "】" + rest
 }
 
 // workstreamHint returns one line of advice when title names a line (or item) the caller's team

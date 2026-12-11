@@ -52,7 +52,9 @@ func TestWorkPrefixNormalize(t *testing.T) {
 		{"【N8优化】N8 策略优化", "【N8优化】N8 策略优化"},
 		{"【 N8优化 · 研究账本 】 做 X", "【N8优化·研究账本】做 X"},
 		{"【A / B | C】x", "【A·B·C】x"},
-		{"[ a ・ b ]x", "[a · b] x"},
+		// Square brackets stay as written (an ordinary title in many teams).
+		{"[ a ・ b ]x", "[ a ・ b ]x"},
+		{"[client/server] refactor", "[client/server] refactor"},
 		{"[A] x", "[A] x"},
 		{"[A]", "[A]"},
 		{"【A】", "【A】"},
@@ -150,7 +152,7 @@ func TestWorkstreamHint(t *testing.T) {
 		t.Fatalf("updated title: %q", title)
 	}
 	res = callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "title": " [ a ・ b ] 改好了 "})
-	if txt := resultText(res); isErr(res) || !strings.Contains(txt, "[a · b] 改好了") || !strings.Contains(txt, "主线「a」不存在") {
+	if txt := resultText(res); isErr(res) || !strings.Contains(txt, "[ a ・ b ] 改好了") || !strings.Contains(txt, "主线「a」不存在") {
 		t.Fatalf("square brackets: %q", txt)
 	}
 	if res := callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "title": ""}); !isErr(res) || !strings.Contains(resultText(res), "没有要改的内容") {
