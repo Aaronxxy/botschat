@@ -8,7 +8,7 @@
  * Pure functions only, so the grouping is unit-testable without a DOM.
  */
 import type { Task } from './tasks.ts'
-import type { TimelineEvent, TimelinePerson } from './timeline.ts'
+import { isDone, type TimelineEvent, type TimelinePerson } from './timeline.ts'
 import { t, tk } from './t.ts'
 
 export type Health = 'ok' | 'risk' | 'blocked'
@@ -319,7 +319,11 @@ export interface Step {
   start: number
   /** The current round's doneAt, while it is done. */
   end?: number
-  /** The newest of: the current round's progressAt / updatedAt, every round's events. */
+  /** When some round first finished: its doneAt, or a done / passed event (a round reopened later still counts). */
+  firstDone?: number
+  /** When the current round entered its current status (from its events; else its createdAt). */
+  since: number
+  /** The newest sign of work: events of any round, and the current round's own update, leaving out what people (not agents) did to it. */
   lastActivity: number
   /** Hours with nothing new while the current round is doing (0 = moving or not doing). */
   stalledHours: number
@@ -431,8 +435,7 @@ const newer = (a?: Task, b?: Task) => (!a ? b : !b ? a : b.updatedAt > a.updated
  * `now` is injectable for tests.
  */
 /**
- * `busy` (optional): "groupId/agentId" of agents running in that group or holding a background job
- * there right now. A step whose assignee is busy in its group is being worked on, so not stalled.
+ * `busy` (optional): "groupId/agentId" of agents running in that group right now. A step whose assignee is busy in its group is being worked on, so not stalled.
  */
 export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = Date.now(), busy?: Set<string>): Workstreams {
   const lines = new Map<string, LineDraft>()
@@ -463,6 +466,9 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     item.steps.set(p.segs[2], [...(item.steps.get(p.segs[2]) ?? []), t])
   }
 
+  // People (not agents) who touched the tasks: their edits are not a step's work.
+  const humans = new Set<string>()
+  for (const t of tasks) for (const p of [t.createdBy, t.updatedBy, t.assignee]) if (p?.kind === 'human') humans.add(p.id)
   const eventOf = new Map<string, TimelineEvent[]>()
   for (const e of events) if (e.taskId) eventOf.set(e.taskId, [...(eventOf.get(e.taskId) ?? []), e])
 
@@ -478,9 +484,25 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
         refs.push(d)
         if (d.id) deps.push(d.id)
       }
-    // The last sign of life: progress and the task row itself, or any event of any round.
-    let last = Math.max(current.progressAt || 0, current.updatedAt || 0)
-    for (const r of rounds) for (const e of eventOf.get(r.id) ?? []) last = Math.max(last, e.at)
+    // The last sign of work: events of any round and the current row's own update, but not what a
+    // person did to it (renaming or tidying tasks is not the step moving on).
+    let last = rounds[0].createdAt
+    if (current.updatedBy?.kind !== 'human') last = Math.max(last, current.progressAt || 0, current.updatedAt || 0)
+    let firstDone = Math.min(...rounds.map((r) => r.doneAt ?? Infinity))
+    for (const r of rounds)
+      for (const e of eventOf.get(r.id) ?? []) {
+        if (!humans.has(e.actorId)) last = Math.max(last, e.at)
+        if (isDone(e)) firstDone = Math.min(firstDone, e.at)
+      }
+    // When the current round entered the status it is in now.
+    let since = current.createdAt
+    let prev: string | undefined
+    for (const e of [...(eventOf.get(current.id) ?? [])].sort((a, b) => a.at - b.at)) {
+      if (!e.status || e.status === prev) continue
+      prev = e.status
+      if (e.status === current.status) since = e.at
+    }
+    if (prev && prev !== current.status) since = Math.max(since, current.updatedAt || 0)
     const eta = parseEta(current.progress, now) ?? undefined
     return {
       name,
@@ -492,6 +514,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       refs,
       start: rounds[0].createdAt,
       ...(current.status === 'done' && current.doneAt ? { end: current.doneAt } : {}),
+      ...(Number.isFinite(firstDone) ? { firstDone } : {}),
+      since,
       lastActivity: last,
       stalledHours: busy?.has(`${current.groupId}/${current.assignee?.id ?? ''}`) ? 0 : stalledHours(last, current.status === 'doing', now),
       ...(eta ? { eta } : {}),
@@ -506,7 +530,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   // and prefix references to a step of the same item alike.
   const layout = (steps: Step[], lineName: string, itemName: string): Step[][] => {
     const ordered = [...steps].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name))
-    const firstEnd = new Map(ordered.map((s) => [s, Math.min(...s.rounds.map((r) => r.doneAt ?? Infinity))]))
+    const firstEnd = new Map(ordered.map((s) => [s, s.firstDone ?? Infinity]))
     const byTask = (id: string) => ordered.find((x) => x.rounds.some((r) => r.id === id))
     const byRef = (segs: string[]) =>
       segs.length === 3 && segs[0] === lineName && segs[1] === itemName ? ordered.find((x) => x.name === segs[2]) : undefined
@@ -715,9 +739,29 @@ export function itemLine(item: Item): string {
 
 /** Hours (or days) a step has been running, from its first round to its current round's end or now. */
 export function elapsed(step: Step, now = Date.now()): string {
-  const ms = Math.max(0, (step.end ?? now) - step.start)
-  const h = Math.round(ms / 3_600_000)
+  return span((step.end ?? now) - step.start)
+}
+
+/** 40m, 7h, 3d. */
+export function span(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000))
+  if (m < 60) return `${m}m`
+  const h = Math.round(m / 60)
   return h < 48 ? `${h}h` : `${Math.round(h / 24)}d`
+}
+
+/**
+ * How long a step has been as it is now, worded by its status: a finished step took first round
+ * to done; an open one counts from when its current round entered that status, so a step that
+ * waited a day and started an hour ago reads "doing 1h", not 25h.
+ */
+export function stepAge(step: Step, now = Date.now()): { key: string; d: string } {
+  const s = step.current.status
+  if (s === 'done') return { key: tk('用时 {d}'), d: elapsed(step, now) }
+  const d = span(now - step.since)
+  if (s === 'todo') return { key: tk('已等 {d}'), d }
+  if (s === 'blocked') return { key: tk('已卡 {d}'), d }
+  return { key: tk('已做 {d}'), d }
 }
 
 /** The label of one timeline event, e.g. 新建 / 开工 / 打回第 2 轮 / ★里程碑. */

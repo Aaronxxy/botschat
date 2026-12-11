@@ -6,6 +6,7 @@ import {
   buildWorkstreams,
   currentStep,
   elapsed,
+  stepAge,
   eventLabel,
   eventText,
   parseDeps,
@@ -362,4 +363,46 @@ test('picks what an agent is doing now, and its background job', () => {
   assert.equal(runStatus('a1', { jobs: [{ ...jobs[1], queued: true }], groupId: 'g1' }).job.queued, true)
   assert.deepEqual(runStatus('a9', { working, jobs, groupId: 'g1' }), {})
   assert.deepEqual(runStatus(undefined, { working, jobs, groupId: 'g1' }), {})
+})
+
+test('a step reopened after a done round still orders later work after it', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const dev = mk('【L·I·基准开发】dev', { status: 'blocked', created: at(0, 1), updated: at(0, 9) })
+  const audit = mk('【L·I·基准审计】audit', { status: 'todo', created: at(0, 12) })
+  const other = mk('【L·I·因子开发】f', { status: 'doing', created: at(0, 0) })
+  const passed = [{ at: at(0, 5), day: 0, kind: 'passed', status: 'done', groupId: 'g1', title: '', actorId: 'a2', laneId: 'a1', taskId: dev.id }]
+  const cols = (ev) => buildWorkstreams([l, i, dev, audit, other], ev, at(1, 0)).lines[0].items[0].columns.map((c) => c.map((s) => s.name))
+  // Without the event nothing has finished: everything runs side by side.
+  assert.deepEqual(cols([]), [['因子开发', '基准开发', '基准审计']])
+  // It passed once (then reopened): the audit created later comes after it.
+  assert.deepEqual(cols(passed), [['因子开发', '基准开发'], ['基准审计']])
+})
+
+test('age by status, counted from when the current status began', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】s', { status: 'doing', created: at(0, 0), updated: at(0, 6) })
+  const ev = [
+    { at: at(0, 0), kind: 'created', status: 'todo' },
+    { at: at(0, 2), kind: 'status', status: 'doing' },
+    { at: at(0, 3), kind: 'status', status: 'blocked' },
+    { at: at(0, 6), kind: 'status', status: 'doing' },
+  ].map((e) => ({ day: 0, groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, ...e }))
+  const step = buildWorkstreams([l, i, s], ev, at(0, 16)).lines[0].items[0].steps[0]
+  assert.equal(step.since, at(0, 6))
+  assert.deepEqual(stepAge(step, at(0, 16)), { key: '已做 {d}', d: '10h' })
+  const todo = mk('【L·I·S】s', { status: 'todo', created: at(0, 0) })
+  assert.deepEqual(stepAge(buildWorkstreams([l, i, todo], [], at(0, 0, 40)).lines[0].items[0].steps[0], at(0, 0, 40)), { key: '已等 {d}', d: '40m' })
+})
+
+test('what a person does to a task is not the step moving', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const owner = { id: 'u1', name: 'owner', kind: 'human' }
+  const s = { ...mk('【L·I·S】s', { status: 'doing', created: at(0, 1), updated: at(2, 0), progress: '【正常】开工：x' }), updatedBy: owner }
+  const tidy = [{ at: at(2, 0), day: 0, kind: 'progress', groupId: 'g1', title: '', actorId: 'u1', laneId: 'a1', taskId: s.id, detail: 'x' }]
+  const step = buildWorkstreams([l, i, s], tidy, at(2, 2)).lines[0].items[0].steps[0]
+  assert.equal(step.lastActivity, at(0, 1))
+  assert.equal(step.stalledHours, 49)
 })

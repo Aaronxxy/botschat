@@ -67,7 +67,7 @@ function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
   const open = item.steps.filter((s) => s.current.status === 'doing')
   const running = open.some((s) => {
     const st = runStatus(s.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId: s.current.groupId })
-    return !!st.run || !!st.job
+    return !!st.run
   })
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
   return (
@@ -226,9 +226,10 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     const keys = new Set<string>()
     const live = Object.keys(liveWorking).length ? Object.entries(liveWorking).flatMap(([g, ids]) => Object.keys(ids).map((a) => `${g}/${a}`)) : snapshot.map((w) => `${w.groupId}/${w.agentId}`)
     for (const k of live) keys.add(k)
-    for (const j of jobs) if (!j.queued) keys.add(`${j.groupId}/${j.agentId}`)
+    // Background jobs do not count: one that died without reporting back stays "running" on the
+    // server for up to a day, and would hide a step that has really stopped.
     return [...keys].sort().join('\n')
-  }, [liveWorking, snapshot, jobs])
+  }, [liveWorking, snapshot])
   const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
   const perLine = useMemo(() => {
     const m = new Map<string, Task[]>()

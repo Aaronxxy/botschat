@@ -9,7 +9,8 @@ import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
 import {
   currentStep,
   HEALTH_LABEL,
-  elapsed,
+  span,
+  stepAge,
   eventLabel,
   eventText,
   etaLabel,
@@ -53,7 +54,9 @@ const runText = (run: { groupId: string; activity: string }, groupId: string, gr
 }
 
 const jobText = (job: { label: string; queued: boolean; minutes: number }) =>
-  job.queued ? t('后台任务：{label}（排队中）', { label: job.label }) : t('后台任务：{label}（已 {n} 分钟）', { label: job.label, n: job.minutes })
+  job.queued
+    ? t('后台任务：{label}（排队 {d}）', { label: job.label, d: span(job.minutes * 60_000) })
+    : t('后台任务：{label}（已跑 {d}）', { label: job.label, d: span(job.minutes * 60_000) })
 
 /** Stalled / ETA / running / job, for a step that is not finished yet. */
 function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: WorkstreamContext }) {
@@ -132,7 +135,7 @@ function StepNode({ step, selected, onSelect, ctx }: { step: Step; selected: boo
       <span className="flex min-w-0 flex-wrap gap-x-1.5 text-[11.5px] text-muted-foreground">
         <span className="truncate">{step.current.assignee?.name ?? t('未指派')}</span>
         <span>· {t(STATUS_LABEL[status])}</span>
-        <span className="tabular-nums">· {elapsed(step)}</span>
+        <span className="tabular-nums">· {(({ key, d }) => t(key, { d }))(stepAge(step))}</span>
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <StepStatus step={step} groupId={step.current.groupId} ctx={ctx} />
