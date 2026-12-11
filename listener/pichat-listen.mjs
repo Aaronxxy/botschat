@@ -486,9 +486,7 @@ async function waitInQueue(id, after, mem, label) {
   const file = path.join(JOB_QUEUE, `${id}.json`);
   const ticket = { id, pid: process.pid, at: Date.now(), after, mem, label };
   writeJSON(file, ticket);
-  // Killed while waiting: leave no ticket behind.
-  const drop = () => { try { fs.rmSync(file, { force: true }); } catch {} };
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(sig, () => { drop(); process.exit(128 + ({ SIGTERM: 15, SIGINT: 2, SIGHUP: 1 })[sig]); });
+  // Stopped while waiting: job-run's signal handler deletes the ticket and reports the job.
   let said = '';
   for (;;) {
     const turn = queueTurn(readTickets(), id, Date.now(), freeMemory());
@@ -503,7 +501,46 @@ async function waitInQueue(id, after, mem, label) {
   return cleanup;
 }
 
+const STOP_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+const sigCode = (sig) => 128 + (os.constants.signals[sig] || 0);
+const jobDirs = (agentDir) => [...new Set([path.join(HOME, 'jobs'), ...(agentDir ? [path.join(agentDir, 'jobs')] : [])])];
+
+/** The last 40 lines of a job's log (at most 16 KB read), sent with its result. */
+function logTail(log) {
+  try {
+    const st = fs.statSync(log), n = Math.min(st.size, 16384), buf = Buffer.alloc(n), fd = fs.openSync(log, 'r');
+    fs.readSync(fd, buf, 0, n, st.size - n); fs.closeSync(fd);
+    return buf.toString('utf8').split('\n').slice(-40).join('\n');
+  } catch { return ''; }
+}
+
+/**
+ * The pid of job `id`'s wrapper (the job-run process that reports the job's end): 0 when it is
+ * gone, -1 when this cannot be told. The wrapper writes <jobs dir>/<id>.pid; wrappers started by an
+ * older listener wrote none, so on Linux every process is looked at.
+ */
+function jobWrapperPid(id, dirs) {
+  const ours = (p) => { try { const a = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return a.includes('job-run') && a.includes(id); } catch { return false; } };
+  for (const d of dirs) {
+    let pid = 0;
+    try { pid = Number(fs.readFileSync(path.join(d, `${id}.pid`), 'utf8').trim()); } catch { continue; }
+    if (!pid) continue;
+    if (process.platform === 'linux') return ours(pid) ? pid : 0;
+    try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'ESRCH' ? 0 : pid; }
+  }
+  if (process.platform !== 'linux') return -1;
+  try { for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p) && ours(p)) return Number(p); } catch { return -1; }
+  return 0;
+}
+
 // job-run <id> (internal): runs PICHAT_JOB_CMD in a shell, then reports exit code and output tail.
+// Fork-local hardening, so that a job never stays "running" on the server after it ended:
+//  - the wrapper waits in the jobs dir, not in the job's working dir (agents stopping work tend to
+//    kill every process under a worktree, which used to take the reporter with the command);
+//  - SIGTERM / SIGINT / SIGHUP stop the command (its whole process group) and the job still
+//    reports, with exit code 128+n; while queued they cancel the wait and report;
+//  - <id>.pid stays until the end is reported, so if this process dies anyway (kill -9, out of
+//    memory, a reboot) the agent's listener sees the job has no process and closes it (sweepJobs).
 async function cmdJobRun({ pos }) {
   const id = pos[1], secret = process.env.PICHAT_JOB_SECRET, server = process.env.PICHAT_JOB_SERVER, cmd = process.env.PICHAT_JOB_CMD;
   const log = process.env.PICHAT_JOB_LOG, isArgv = process.env.PICHAT_JOB_ARGV === '1';
@@ -511,8 +548,44 @@ async function cmdJobRun({ pos }) {
   if (!id || !secret || !server || !cmd) die('job-run 只由 job 命令内部调用');
   const after = Number(process.env.PICHAT_JOB_AFTER || 0), mem = Number(process.env.PICHAT_JOB_MEM || 0), label = process.env.PICHAT_JOB_LABEL || '';
   for (const k of ['PICHAT_JOB_AFTER', 'PICHAT_JOB_MEM', 'PICHAT_JOB_LABEL']) delete process.env[k];
+  const dir = log ? path.dirname(log) : path.join(HOME, 'jobs');
+  const workdir = process.cwd();
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); process.chdir(dir); } catch {}
+  const pidFile = path.join(dir, `${id}.pid`);
+  try { fs.writeFileSync(pidFile, String(process.pid), { mode: 0o600 }); } catch {}
+  const now = () => new Date().toISOString();
+  const report = async (code, tries = 20) => {
+    const tail = logTail(log);
+    for (let i = 0; ; i++) {
+      try { await api(server, '', 'POST', `/jobs/${id}/done`, { secret, exitCode: code, tail }); break; }
+      catch (e) {
+        if (e.status === 404) break;
+        // Never got through: the pid file stays, and the listener closes the job once this is gone.
+        if (i >= tries - 1) return;
+        await new Promise((r) => setTimeout(r, Math.min(300e3, 5e3 * 2 ** i)));
+      }
+    }
+    try { fs.rmSync(pidFile, { force: true }); } catch {}
+  };
+  let child = null, stopped = '';
+  const onStop = (sig) => {
+    if (stopped) return;
+    stopped = sig;
+    if (child) {
+      console.log(`[${now()}] 收到 ${sig}，停止命令`);
+      // The whole process group (this wrapper leads it): the command and whatever it started.
+      try { process.kill(-process.pid, sig); } catch { try { child.kill(sig); } catch {} }
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 30e3).unref();
+      return; // the child's exit reports as usual
+    }
+    console.log(`[${now()}] 收到 ${sig}，取消排队`);
+    try { fs.rmSync(path.join(JOB_QUEUE, `${id}.json`), { force: true }); } catch {}
+    report(sigCode(sig), 3).finally(() => process.exit(sigCode(sig)));
+  };
+  for (const sig of STOP_SIGNALS) process.on(sig, onStop);
   if (after || mem) {
     await waitInQueue(id, after, mem, label);
+    if (stopped) return new Promise(() => {}); // onStop reports and exits
     // The server starts the job's timeout from here, not from when it was submitted.
     for (let i = 0; i < 5; i++) {
       try { await api(server, '', 'POST', `/jobs/${id}/started`, { secret }); break; }
@@ -521,24 +594,28 @@ async function cmdJobRun({ pos }) {
   }
   let file = '/bin/sh', args = ['-c', cmd];
   if (isArgv) { try { const a = JSON.parse(cmd); [file, args] = [a[0], a.slice(1)]; } catch {} }
-  console.log(`[${new Date().toISOString()}] 开始：${isArgv ? JSON.parse(cmd).join(' ') : cmd}`);
+  console.log(`[${now()}] 开始：${isArgv ? JSON.parse(cmd).join(' ') : cmd}`);
   const t0 = Date.now();
   const code = await new Promise((res) => {
-    const c = spawn(file, args, { stdio: ['ignore', 'inherit', 'inherit'], env: process.env });
-    c.on('error', (e) => { console.log(`启动失败：${e.message}`); res(127); });
-    c.on('exit', (c2, sig) => res(c2 ?? (sig ? 128 : 1)));
+    child = spawn(file, args, { cwd: workdir, stdio: ['ignore', 'inherit', 'inherit'], env: process.env });
+    child.on('error', (e) => { console.log(`启动失败：${e.message}`); res(127); });
+    child.on('exit', (c2, sig) => res(c2 ?? (sig ? sigCode(sig) : 1)));
   });
-  console.log(`[${new Date().toISOString()}] 结束：退出码 ${code}，用时 ${Math.round((Date.now() - t0) / 1000)}s`);
-  let tail = '';
-  try {
-    const st = fs.statSync(log), n = Math.min(st.size, 16384), buf = Buffer.alloc(n), fd = fs.openSync(log, 'r');
-    fs.readSync(fd, buf, 0, n, st.size - n); fs.closeSync(fd);
-    tail = buf.toString('utf8').split('\n').slice(-40).join('\n');
-  } catch {}
-  for (let i = 0; i < 20; i++) {
-    try { await api(server, '', 'POST', `/jobs/${id}/done`, { secret, exitCode: code, tail }); return; }
-    catch (e) { if (e.status === 404) return; await new Promise((r) => setTimeout(r, Math.min(300e3, 5e3 * 2 ** i))); }
-  }
+  console.log(`[${now()}] 结束：退出码 ${code}，用时 ${Math.round((Date.now() - t0) / 1000)}s${stopped ? `（收到 ${stopped} 后停止）` : ''}`);
+  await report(code);
+}
+
+// job-stop <id>: stop a background job running on this machine. Its command (the whole process
+// group) gets SIGTERM, and the job reports its end as usual.
+async function cmdJobStop({ pos }) {
+  const id = pos[1];
+  if (!/^j_[a-z0-9]+$/.test(id || '')) die('用法: job-stop <后台任务 id>');
+  let agentDirs = [];
+  try { agentDirs = fs.readdirSync(path.join(HOME, 'agents')).map((n) => path.join(HOME, 'agents', n)); } catch {}
+  const pid = jobWrapperPid(id, [...new Set(agentDirs.flatMap((d) => jobDirs(d)))]);
+  if (pid <= 0) die(pid === 0 ? `这台机器上没有在跑的后台任务 ${id}（已经结束，或在别的机器上）` : `找不到后台任务 ${id} 的进程`);
+  process.kill(pid, 'SIGTERM');
+  console.log(`已让后台任务 ${id}（进程 ${pid}）停止：命令收到 SIGTERM，结束后照常回报结果。`);
 }
 
 // watch marks the groups it handed to the terminal (the page shows "正在处理…" with a timer);
@@ -1179,6 +1256,24 @@ class Listener {
     process.exit(0);
   }
 
+  // Background jobs of this agent that were started on this machine (their log is here) and whose
+  // wrapper is gone without reporting (kill -9, out of memory, a reboot): tell the server, which
+  // would otherwise show them as running until their timeout (a day; a week while queued).
+  async sweepJobs() {
+    let list;
+    try { list = (await this.call('GET', '/jobs'))?.jobs ?? []; } catch { return; }
+    for (const j of list) {
+      // A minute or two for a wrapper that is just starting to write its pid file.
+      if (j.status !== 'running' || Date.now() - j.startedAt < 2 * 60e3) continue;
+      const dir = jobDirs(this.dir).find((d) => fs.existsSync(path.join(d, `${j.id}.log`)));
+      if (!dir || jobWrapperPid(j.id, [dir]) !== 0) continue;
+      try { await this.call('POST', `/jobs/${j.id}/gone`, { tail: logTail(path.join(dir, `${j.id}.log`)) }); }
+      catch (e) { this.log(`后台任务 ${j.id} 的进程已经不在，报给平台失败：${e.message}`); continue; }
+      this.log(`后台任务 ${j.id} 的进程已经不在，已报给平台`);
+      try { fs.rmSync(path.join(dir, `${j.id}.pid`), { force: true }); } catch {}
+    }
+  }
+
   writeRunning(groupId) { writeJSON(path.join(this.dir, 'running.json'), { ...procId(process.pid), groupId, at: Date.now() }); }
   clearRunning() { fs.rmSync(path.join(this.dir, 'running.json'), { force: true }); }
 
@@ -1198,6 +1293,9 @@ class Listener {
     // v0.9.4: delete the files of main sessions this listener retired more than 7 days ago.
     setTimeout(() => this.cleanRetired(), 60e3).unref();
     setInterval(() => this.cleanRetired(), 6 * 3600e3).unref();
+    // Fork-local: close this agent's background jobs whose process is gone without a report.
+    setTimeout(() => this.sweepJobs(), 90e3).unref();
+    setInterval(() => this.sweepJobs(), 10 * 60e3).unref();
     this.flushOutbox();
     this.recoverInflight();
     this.resumeRetries();
@@ -3508,7 +3606,7 @@ const TASK_RULE_RESTRICTED = { zh: '群任务：可以用 task_list 查看任务
 // v0.4.0: alarms and decisions (pichat MCP tools), background jobs (listener command).
 const OPS_RULE_ZH = '定时和决定：约好"几点之后继续""过一会儿再看"时，用 wake_me 设定时（inMinutes 或 at，note 写到点要做什么），不要指望别人来叫你；需要人拍板时用 ask_decision 发起决定（2 到 6 个选项，推荐的放第一个），对方点选后会回复并叫醒你，不要在正文里再重复问。';
 const OPS_RULE = { zh: OPS_RULE_ZH, en: 'Schedules and decisions: when you agree to "carry on after a certain time" or "check again in a while", set a schedule with wake_me (inMinutes or at, note = what to do then); don\'t count on someone else to wake you. When a person needs to make the call, start a decision with ask_decision (2 to 6 options, the recommended one first); when they pick, it replies and wakes you, so don\'t ask the question again in your text.' };
-const jobRule = (cli, lang = 'zh') => lang === 'en' ? `Long tasks: don't wait in this run for a command expected to take over 10 minutes (a full backtest, training, bulk processing); run it in the background with \`${cli} job --label "description" -- '<command>'\` (the whole command inside one pair of quotes). It returns the job id and log path at once; then reply "started" and end this run. When the command finishes you are woken and see the exit code and the last output. If it can only run after a certain time, or needs a lot of memory, add \`--after 15:30\` and / or \`--mem 2G\`: the job queues on this machine and starts, in submission order, once the time has come and the memory is free; don't agree start times or report memory to each other in the group.` : `长任务：预计超过 10 分钟的命令（全量回测、训练、大批量处理）不要在这次运行里等，用 \`${cli} job --label "说明" -- '<命令>'\`（整条命令放在一对引号里）放到后台跑，它立刻返回任务 id 和日志路径；然后回复"已启动"并结束本次运行。命令结束时你会被叫醒，看到退出码和最后的输出。要等到某个时间以后才能跑、或者要占不少内存的，加 \`--after 15:30\` 和 / 或 \`--mem 2G\`：任务会在本机排队，时间到了、内存够了才按提交顺序起跑，不要在群里和别人约起跑时间或互相报内存。`;
+const jobRule = (cli, lang = 'zh') => lang === 'en' ? `Long tasks: don't wait in this run for a command expected to take over 10 minutes (a full backtest, training, bulk processing); run it in the background with \`${cli} job --label "description" -- '<command>'\` (the whole command inside one pair of quotes). It returns the job id and log path at once; then reply "started" and end this run. When the command finishes you are woken and see the exit code and the last output. If it can only run after a certain time, or needs a lot of memory, add \`--after 15:30\` and / or \`--mem 2G\`: the job queues on this machine and starts, in submission order, once the time has come and the memory is free; don't agree start times or report memory to each other in the group. To stop a job, run \`${cli} job-stop <id>\`: its command stops and the job still reports its end.` : `长任务：预计超过 10 分钟的命令（全量回测、训练、大批量处理）不要在这次运行里等，用 \`${cli} job --label "说明" -- '<命令>'\`（整条命令放在一对引号里）放到后台跑，它立刻返回任务 id 和日志路径；然后回复"已启动"并结束本次运行。命令结束时你会被叫醒，看到退出码和最后的输出。要等到某个时间以后才能跑、或者要占不少内存的，加 \`--after 15:30\` 和 / 或 \`--mem 2G\`：任务会在本机排队，时间到了、内存够了才按提交顺序起跑，不要在群里和别人约起跑时间或互相报内存。要停掉一个后台任务，用 \`${cli} job-stop <id>\`：命令会停下，任务照常回报结果。`;
 
 // ---------- reply filters (v0.3.3) ----------
 
@@ -3738,6 +3836,7 @@ const HELP = `pichat listener
   watch --name <名字> [--timeout S] [--keep]  等到有人 @ / 回复 / 私聊这个 agent，打印这些消息后退出（终端模式用）
   inbox                              列出有未读消息的群
   job [--label X] [--timeout-min N] [--group G] -- <命令>  在后台跑长命令，结束时叫醒这个 agent（默认时限 24 小时）
+  job-stop <id>                在本机停掉一个后台任务（命令收到 SIGTERM，结束后照常回报）
   config --name <名字> --forward '<命令>'   转交模式：被叫醒时把消息交给这个命令（例如外部 bot），不启动 claude/pi/codex；--forward - 关闭
   config --name <名字> --kind <类型>       转交模式下这个 bot 是什么（orca、kiro、gemini……），网页按它显示图标；--kind - 清除
   （api/send/read/inbox 的 token：$PICHAT_TOKEN，否则 --name 或 $PICHAT_NAME）
@@ -3751,12 +3850,12 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { jobWrapperPid, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
   const cmds = {
-    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun,
+    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun, 'job-stop': cmdJobStop,
     install: cmdInstall, uninstall: cmdUninstall, status: cmdStatus,
     run: ({ opt }) => new Listener(loadAgent(opt.name)).start(),
   };

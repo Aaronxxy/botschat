@@ -535,8 +535,11 @@ test('l10n: the Chinese prompt is unchanged (zh and no lang give the v1.3 text)'
   const crypto = await import('node:crypto');
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
+  // Fork-local: the jobs rule gained one sentence (job-stop); without it, the text is unchanged.
+  const stop = /要停掉一个后台任务，用 `[^`]*job-stop <id>`：命令会停下，任务照常回报结果。/g
+  assert.match(zh, stop)
   // sha256 of the same fixture rendered by the listener before English was added.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '4cc216b40c67131d85c74162802fd6f8c993268a9dfdf1c6786941e86213aa04');
+  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '4cc216b40c67131d85c74162802fd6f8c993268a9dfdf1c6786941e86213aa04');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -654,3 +657,97 @@ test('the agent kind reported for its icon (v1.5.3)', async () => {
   assert.equal(agentKind({ agent: 'claude', forward: '/opt/bot/run.sh', kind: 'kiro' }), 'kiro');
   assert.equal(agentKind({ agent: 'claude', forward: '/x', kind: 'Bad!' }), 'unknown');
 });
+
+// ---- fork-local: background jobs never stay "running" after they ended ----
+import { jobWrapperPid, logTail } from './pichat-listen.mjs';
+import { spawn as spawnJob } from 'node:child_process';
+import http2 from 'node:http';
+import fsj from 'node:fs';
+import osj from 'node:os';
+import pathj from 'node:path';
+
+test('a job wrapper is found by its pid file, or by its command line', { skip: process.platform !== 'linux' }, async () => {
+  const dir = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'jobs-'));
+  // No pid file and no such process: gone.
+  assert.equal(jobWrapperPid('j_nosuchjob1', [dir]), 0);
+  // A pid file pointing at a process that is not this job's wrapper (reused pid): gone.
+  fsj.writeFileSync(pathj.join(dir, 'j_reused1.pid'), String(process.pid));
+  assert.equal(jobWrapperPid('j_reused1', [dir]), 0);
+  // An old wrapper (no pid file) is found among the processes.
+  const p = spawnJob(process.execPath, ['-e', 'setTimeout(() => {}, 20000)', 'job-run', 'j_oldwrap1'], { stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
+  fsj.writeFileSync(pathj.join(dir, 'j_oldwrap1.pid'), String(p.pid));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
+  p.kill('SIGKILL');
+  await new Promise((r) => p.on('exit', r));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), 0);
+  fsj.writeFileSync(pathj.join(dir, 'x.log'), Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
+  assert.equal(logTail(pathj.join(dir, 'x.log')).split('\n')[0], 'line 20');
+});
+
+// Runs `job-run` against a fake server; returns what it reported.
+async function runJob(id, cmd, stop, extra = {}) {
+  const reports = [];
+  const srv = http2.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => { reports.push({ url: req.url, body: JSON.parse(b || '{}') }); res.setHeader('Content-Type', 'application/json'); res.end('{"status":"failed"}'); });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const home = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'pichat-home-'));
+  const work = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'work-'));
+  const jobs = pathj.join(home, 'jobs');
+  fsj.mkdirSync(jobs);
+  const log = pathj.join(jobs, `${id}.log`);
+  const out = fsj.openSync(log, 'a');
+  const w = spawnJob(process.execPath, [new URL('./pichat-listen.mjs', import.meta.url).pathname, 'job-run', id], {
+    cwd: work, detached: true, stdio: ['ignore', out, out],
+    env: { ...process.env, PICHAT_HOME: home, PICHAT_JOB_SECRET: 's', PICHAT_JOB_SERVER: `http://127.0.0.1:${srv.address().port}`, PICHAT_JOB_CMD: cmd, PICHAT_JOB_LOG: log, ...extra },
+  });
+  const pidFile = pathj.join(jobs, `${id}.pid`);
+  for (let i = 0; i < 50 && !fsj.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 500));
+  // The wrapper waits in the jobs dir; the command runs where the job was started.
+  const cwd = fsj.readlinkSync(`/proc/${w.pid}/cwd`);
+  await stop(w, work);
+  await new Promise((r) => w.on('exit', r));
+  srv.close();
+  return { reports, cwd, jobs, work, pidLeft: fsj.existsSync(pidFile), log: fsj.readFileSync(log, 'utf8') };
+}
+
+test('a job stopped by SIGTERM to its wrapper still reports', { skip: process.platform !== 'linux' }, async () => {
+  const r = await runJob('j_stopwrap1', 'pwd; sleep 30', async (w) => process.kill(w.pid, 'SIGTERM'));
+  assert.equal(r.cwd, fsj.realpathSync(r.jobs));
+  assert.match(r.log, new RegExp(fsj.realpathSync(r.work)));
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopwrap1/done']);
+  assert.equal(r.reports[0].body.exitCode, 143);
+  assert.equal(r.pidLeft, false);
+  assert.match(r.log, /收到 SIGTERM/);
+});
+
+test('a job whose command is killed by an agent (every process under the worktree) still reports', { skip: process.platform !== 'linux' }, async () => {
+  const r = await runJob('j_stopcmd1', 'sleep 30', async (w, work) => {
+    // What agents do: kill every process whose working directory is under the worktree.
+    const real = fsj.realpathSync(work);
+    for (const p of fsj.readdirSync('/proc')) {
+      if (!/^\d+$/.test(p)) continue;
+      let c = '';
+      try { c = fsj.readlinkSync(`/proc/${p}/cwd`); } catch { continue; }
+      if (c === real) try { process.kill(Number(p), 'SIGTERM'); } catch {}
+    }
+  });
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopcmd1/done']);
+  assert.equal(r.reports[0].body.exitCode, 143);
+  assert.equal(r.pidLeft, false);
+});
+
+test('a job stopped while queued reports, and leaves no ticket', { skip: process.platform !== 'linux' }, async () => {
+  // Waits for far more free memory than any machine has.
+  const r = await runJob('j_stopq1', 'echo never', async (w) => process.kill(w.pid, 'SIGTERM'), { PICHAT_JOB_MEM: String(2 ** 50), PICHAT_JOB_LABEL: 'q' })
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopq1/done'])
+  assert.equal(r.reports[0].body.exitCode, 143)
+  assert.doesNotMatch(r.log, /never/)
+  assert.equal(r.pidLeft, false)
+  assert.deepEqual(fsj.readdirSync(pathj.join(r.jobs, '..', 'job-queue')), [])
+})
