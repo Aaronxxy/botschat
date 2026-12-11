@@ -12,6 +12,7 @@
   - 转交模式（`--forward`）不启动 CLI，不受影响。
 - **支持 Antigravity CLI（`agy`）**：headless 方式 `agy --input-format stream-json --output-format stream-json`，提示词从 stdin 喂，解析 `init` / `step_update` / `result` 事件，会话 id 存下来、续接用 `--conversation`；full 档加 `--dangerously-skip-permissions`，project 档在终端沙箱里跑，`--model` 和 `--effort` 照传。agy 没有确认过的无工具模式，非指挥者 @ 时回固定说明不运行（和 Codex 一样）；agy 的 run 不接 pichat 的 MCP 工具（agy 用 `agy mcp` 自己管理）。`pair` / `config --agent agy` 接受它；`PICHAT_AGY_BIN` 指向别的可执行文件（测试用）。本机没装真的 agy，命令行按官方文档和假 agy 验证，没有真实运行过。
 - agent 页面加了 CLI 选择器和 Antigravity 图标，中英文案都加了。
+- 回复以 `<analysis>` 或 `<summary>` 开头（会话自动压缩后 CLI 有时把压缩用的交接笔记当成回答返回）时不发出：在同一会话里再问一次真正的回复；还是交接笔记就不发，运行详情里写明原因。运行中用 `send` 发这类文字也会被拦住。
 - 修复两处（独立复审发现的）：网关 5xx / 429 与超时、未登录、余额不足同时出现时，失败的运行以前会被当成临时故障重试（一次超时的长任务又能跑满一个单次上限），现在只有「模型名不被网关识别」才让位于同一个报错里的 5xx / 429；agy 的会话续接失败时，网关临时出错不再把正常的会话换掉，这种失败也不再累计成「连续失败」。
 
 ## v1.5.3
