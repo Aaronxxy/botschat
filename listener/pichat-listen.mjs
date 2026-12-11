@@ -2006,6 +2006,9 @@ class Listener {
         const g = this.groups.get(gid);
         if (g) g.doneSeq = Math.max(g.doneSeq, lastSeq);
         delete this.state.retries[`${gid}:${lastSeq}`];
+        // v1.5.4: saved retries this run covered go too, as pump drops them in memory; otherwise a
+        // restart within a day (resumeRetries) would run them again and answer twice.
+        for (const [k, t] of Object.entries(this.state.retries)) if (t?.gid === gid && t.lastSeq <= lastSeq) delete this.state.retries[k];
         this.saveState();
         this.log(`run 完成：群 ${gid} ${detail}`);
       } else {
@@ -2596,13 +2599,15 @@ const READ_RETRY_WAITS = [3e3, 10e3];
 const transientHttp = (e) => !(e?.status >= 400 && e.status < 500) || e.status === 429;
 // The saved retry for a job whose read failed: the same range again, after TRANSIENT_DELAYS for a
 // temporary failure; delay 0 = give up; null when the job names no messages at all. A fresh job's
-// range starts at the message that woke it, or earlier at the first message after the last finished
-// run (doneSeq), but never more than 40 back, so one retry read (limit 50) still reaches lastSeq.
+// range starts at the first message after the last finished run (doneSeq), at most 40 back so one
+// retry read (limit 50) still reaches lastSeq; with a wake and no finished run yet, at the message
+// that woke it.
 function readRetryPlan(job, e, retries, doneSeq = 0) {
   const lastSeq = job.retry?.lastSeq || job.lastSeq || job.wake?.seq;
   if (!lastSeq) return null;
-  const afterDone = doneSeq ? Math.max(doneSeq + 1, lastSeq - 40) : lastSeq;
-  const fromSeq = job.retry?.fromSeq || Math.min(job.wake?.seq || lastSeq, afterDone, lastSeq);
+  const floor = Math.max(doneSeq + 1, lastSeq - 40, 1);
+  const start = job.wake?.seq ? (doneSeq ? Math.min(job.wake.seq, floor) : job.wake.seq) : floor;
+  const fromSeq = job.retry?.fromSeq || Math.min(start, lastSeq);
   const key = `${job.groupId}:${lastSeq}`;
   const done = retryAttempts(retries?.[key]);
   return { key, lastSeq, fromSeq, delay: transientHttp(e) ? TRANSIENT_DELAYS[done] || 0 : 0, attempt: done + 1 };

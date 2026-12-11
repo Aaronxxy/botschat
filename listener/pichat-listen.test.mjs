@@ -797,8 +797,9 @@ test('read retry plan', () => {
   // unprocessed messages before the wake count too, but never more than 40 back
   assert.equal(readRetryPlan(wakeJob, net, {}, 185).fromSeq, 186);
   assert.equal(readRetryPlan(wakeJob, net, {}, 10).fromSeq, 153);
-  // inbox-only job: no wake
-  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}).fromSeq, 50);
+  // inbox-only job (no wake): from the last finished run, at most 40 back
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}).fromSeq, 10);
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 30 }, net, {}).fromSeq, 1);
   assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}, 45).fromSeq, 46);
   // a retry keeps its own range
   const r = readRetryPlan({ groupId: 'g', lastSeq: 9, retry: { lastSeq: 9, fromSeq: 4 } }, net, { 'g:9': { attempt: 1 } }, 2);
@@ -881,7 +882,24 @@ test('runJob: a retry whose run token fails stays a retry', async () => {
     });
     const retry = { wake: undefined, lastSeq: 9, fromSeq: 4 };
     await a.l.runJob({ groupId: 'g', lastSeq: 9, retry });
+    // a fresh job keeps its wake
+    await a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 12 }, lastSeq: 12 });
     mock.timers.tick(5 * 60e3);
-    assert.deepEqual(a.queued, [{ gid: 'g', retry }]);
+    assert.deepEqual(a.queued, [{ gid: 'g', retry }, { gid: 'g', wake: { wakeId: 'w', seq: 12 }, lastSeq: 12 }]);
   } finally { mock.timers.reset(); }
+});
+
+test('runJob: a 4xx read is not retried, only reported', async () => {
+  const a = stubListener(async (method, p) => {
+    if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+    if (method === 'GET' && p === '/groups/g') throw Object.assign(new Error('GET /groups/g -> 403'), { status: 403 });
+    if (method === 'GET') return { messages: [] };
+    return {};
+  });
+  await a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 7 }, lastSeq: 7 });
+  assert.deepEqual(a.l.state.retries, {});
+  assert.equal(a.calls.filter((c) => c.method === 'GET' && c.p === '/groups/g').length, 1);
+  assert.equal(a.calls.some((c) => c.p === '/groups/g/messages' && c.method === 'POST'), false);
+  assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /不再重试.*403/);
+  assert.equal(a.queued.length, 0);
 });
