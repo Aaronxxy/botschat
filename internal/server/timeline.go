@@ -117,23 +117,23 @@ func (s *Server) getTimeline(c *ctx) (any, error) {
 			}
 		}
 		rows.Close()
-		rows, err = s.db.R.Query(`SELECT group_id,seq,agent_id,question,COALESCE(answer,''),COALESCE(answered_by,''),COALESCE(answer_seq,0),created_at,COALESCE(answered_at,0)
+		rows, err = s.db.R.Query(`SELECT group_id,seq,agent_id,question,COALESCE(answer,''),COALESCE(answered_by,''),COALESCE(answer_seq,0),created_at,COALESCE(answered_at,0),COALESCE(task_id,'')
 			FROM decisions WHERE group_id IN `+in+` AND (created_at>=? OR answered_at>=?)`, args(from, from)...)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var gid, agent, q, ans, by string
+			var gid, agent, q, ans, by, task string
 			var seq, aseq, created, answered int64
-			if err := rows.Scan(&gid, &seq, &agent, &q, &ans, &by, &aseq, &created, &answered); err != nil {
+			if err := rows.Scan(&gid, &seq, &agent, &q, &ans, &by, &aseq, &created, &answered, &task); err != nil {
 				rows.Close()
 				return nil, err
 			}
 			if created >= from {
-				evs = append(evs, tlEvent{At: created, Kind: "asked", GroupID: gid, Title: truncRunes(q, 120), Actor: agent, Lane: agent, Seq: seq})
+				evs = append(evs, tlEvent{At: created, Kind: "asked", GroupID: gid, TaskID: task, Title: truncRunes(q, 120), Actor: agent, Lane: agent, Seq: seq})
 			}
 			if answered >= from && by != "" {
-				evs = append(evs, tlEvent{At: answered, Kind: "answered", GroupID: gid, Title: truncRunes(q, 120), Detail: ans, Actor: by, Lane: agent, Seq: aseq})
+				evs = append(evs, tlEvent{At: answered, Kind: "answered", GroupID: gid, TaskID: task, Title: truncRunes(q, 120), Detail: ans, Actor: by, Lane: agent, Seq: aseq})
 			}
 		}
 		rows.Close()

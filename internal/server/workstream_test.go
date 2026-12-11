@@ -1,0 +1,262 @@
+package server
+
+// Fork-local tests: the optional 【line·item·step】 title convention (workstream.go).
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestWorkPrefixParse(t *testing.T) {
+	long := strings.Repeat("长", workSegMax+1)
+	cases := []struct {
+		title string
+		segs  []string
+		rest  string
+		ok    bool
+	}{
+		{"【N8优化】N8 策略优化", []string{"N8优化"}, "N8 策略优化", true},
+		{"【N8优化·研究账本】给卡死的尝试留结算出口", []string{"N8优化", "研究账本"}, "给卡死的尝试留结算出口", true},
+		{"【N8优化·研究账本·结算出口开发】…", []string{"N8优化", "研究账本", "结算出口开发"}, "…", true},
+		// Every separator, padded segments, mixed separators.
+		{"【 N8优化 / 研究账本 】做", []string{"N8优化", "研究账本"}, "做", true},
+		{"【A・B｜C】x", []string{"A", "B", "C"}, "x", true},
+		{"【A | B／C】x", []string{"A", "B", "C"}, "x", true},
+		{"[Perf / cache-fix / review] ...", []string{"Perf", "cache-fix", "review"}, "...", true},
+		{"[a · b · c] x", []string{"a", "b", "c"}, "x", true},
+		{"[A]x", []string{"A"}, "x", true},
+		{"【A】", []string{"A"}, "", true},
+		{"【A】B】", []string{"A"}, "B】", true},
+		// Not prefixes.
+		{"【】x", nil, "【】x", false},
+		{"[]x", nil, "[]x", false},
+		{"【A·B·C·D】x", nil, "【A·B·C·D】x", false},
+		{"【" + long + "】x", nil, "【" + long + "】x", false},
+		{"【A]x", nil, "【A]x", false}, // brackets do not pair
+		{"[A】x", nil, "[A】x", false}, // nor across shapes
+		{"【A", nil, "【A", false},     // no closer
+		{"## 派活 m1-abc", nil, "## 派活 m1-abc", false},
+		{"写周报", nil, "写周报", false},
+	}
+	for _, c := range cases {
+		segs, rest, ok := parseWorkPrefix(c.title)
+		if ok != c.ok || rest != c.rest || fmt.Sprint(segs) != fmt.Sprint(c.segs) {
+			t.Fatalf("%q -> %v %q %v, want %v %q %v", c.title, segs, rest, ok, c.segs, c.rest, c.ok)
+		}
+	}
+}
+
+func TestWorkPrefixNormalize(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"【N8优化】N8 策略优化", "【N8优化】N8 策略优化"},
+		{"【 N8优化 · 研究账本 】 做 X", "【N8优化·研究账本】做 X"},
+		{"【A / B | C】x", "【A·B·C】x"},
+		{"[ a ・ b ]x", "[a · b] x"},
+		{"[A] x", "[A] x"},
+		{"[A]", "[A]"},
+		{"【A】", "【A】"},
+		// Untouched: not a prefix.
+		{"普通标题", "普通标题"},
+		{"【A·B·C·D】x", "【A·B·C·D】x"},
+		{"[A】x", "[A】x"},
+		{"## 派活 m1-abc", "## 派活 m1-abc"},
+	}
+	for _, c := range cases {
+		if got := normalizeWorkPrefix(c.in); got != c.want {
+			t.Fatalf("%q -> %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// A task_add / task_update title is normalised on the way in, and a missing line or item gets one
+// line of advice after the usual result (the write itself always succeeds).
+func TestWorkstreamHint(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	g := alice.group("g", bob)
+	cc := e.agent(alice, "CC", g)
+	cmd := runToken(t, e, cc, g, "project")
+	add := func(title string) string {
+		t.Helper()
+		res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": title})
+		if isErr(res) {
+			t.Fatalf("task_add %q: %s", title, resultText(res))
+		}
+		return resultText(res)
+	}
+
+	// One segment, and a plain title: nothing to advise.
+	if txt := add("【A】主线任务"); strings.Contains(txt, "提醒") {
+		t.Fatalf("1-segment title hinted: %q", txt)
+	}
+	if txt := add("## 派活 m1-abc"); strings.Contains(txt, "提醒") {
+		t.Fatalf("plain title hinted: %q", txt)
+	}
+	// The line does not exist yet: say so, and say there is none to reuse.
+	txt := add("【N8优化 · 研究账本】给卡死的尝试留结算出口")
+	if !strings.Contains(txt, "主线「N8优化」不存在") || !strings.Contains(txt, "已有主线：A。") {
+		t.Fatalf("missing line hint: %q", txt)
+	}
+	// The title was normalised on the way in.
+	var title string
+	e.s.db.R.QueryRow(`SELECT title FROM tasks WHERE title LIKE '%研究账本%'`).Scan(&title)
+	if title != "【N8优化·研究账本】给卡死的尝试留结算出口" {
+		t.Fatalf("normalised title: %q", title)
+	}
+	// Add the line task: the existing lines are listed by name, and the 2-segment title passes.
+	alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "【Zz 别的主线】x"})
+	txt = add("【N8优化】N8 策略优化")
+	if strings.Contains(txt, "提醒") {
+		t.Fatalf("line task hinted: %q", txt)
+	}
+	txt = add("【L2·研究账本】还在缺主线")
+	if !strings.Contains(txt, "主线「L2」不存在") || !strings.Contains(txt, "已有主线：") ||
+		!strings.Contains(txt, "N8优化") || !strings.Contains(txt, "Zz 别的主线") {
+		t.Fatalf("existing lines: %q", txt)
+	}
+	// A 2-segment title under an existing line creates the item: no hint.
+	if txt := add("【N8优化·待办清单】新事项"); strings.Contains(txt, "提醒") {
+		t.Fatalf("new item hinted: %q", txt)
+	}
+	if txt := add("【N8优化·待办清单·第一步】做"); strings.Contains(txt, "提醒") {
+		t.Fatalf("known line and item hinted: %q", txt)
+	}
+	// A step under an item the line does not have: name the items it does have.
+	txt = add("【N8优化·没建的事项·第一步】做")
+	if !strings.Contains(txt, "事项「没建的事项」不存在") || !strings.Contains(txt, "研究账本") || !strings.Contains(txt, "待办清单") {
+		t.Fatalf("missing item hint: %q", txt)
+	}
+
+	// The hint only looks at the caller's team: bob's own group is not alice's.
+	bobg := bob.group("bob 自己的群")
+	bob.ok("POST", "/groups/"+bobg+"/tasks", map[string]any{"title": "【Bob 主线】x"})
+	if txt := add("【Bob 主线·事项】y"); !strings.Contains(txt, "主线「Bob 主线」不存在") {
+		t.Fatalf("hint leaked into another team: %q", txt)
+	}
+
+	// task_update: only a changed title gets the hint; an empty title changes nothing.
+	id := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "旧标题", "assigneeId": cc.id}))["id"].(string)
+	res := callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "status": "doing"})
+	if txt := resultText(res); isErr(res) || strings.Contains(txt, "提醒") {
+		t.Fatalf("status-only update: %q", txt)
+	}
+	res = callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "title": "【New 主线·事项】改标题"})
+	if txt := resultText(res); isErr(res) || !strings.Contains(txt, "主线「New 主线」不存在") {
+		t.Fatalf("title update hint: %q", txt)
+	}
+	e.s.db.R.QueryRow(`SELECT title FROM tasks WHERE id=?`, id).Scan(&title)
+	if title != "【New 主线·事项】改标题" {
+		t.Fatalf("updated title: %q", title)
+	}
+	res = callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "title": " [ a ・ b ] 改好了 "})
+	if txt := resultText(res); isErr(res) || !strings.Contains(txt, "[a · b] 改好了") || !strings.Contains(txt, "主线「a」不存在") {
+		t.Fatalf("square brackets: %q", txt)
+	}
+	if res := callTool(t, e, cc.token, "task_update", map[string]any{"taskId": id, "title": ""}); !isErr(res) || !strings.Contains(resultText(res), "没有要改的内容") {
+		t.Fatalf("empty title: %v", res)
+	}
+	// A reviewer may not change the title of a task it only reviews (unchanged rule).
+	bobTask := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "bob 的活", "assigneeId": bob.id}))["id"].(string)
+	if res := callTool(t, e, cc.token, "task_update", map[string]any{"taskId": bobTask, "title": "改别人的"}); !isErr(res) {
+		t.Fatalf("agent changes another's title: %v", res)
+	}
+}
+
+// A changed progress line lands on the timeline once; an unchanged or cleared one does not.
+func TestTaskProgressEvents(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	g := alice.group("g")
+	id := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "【L·I·S】步骤"}))["id"].(string)
+	count := func() int {
+		var n int
+		e.s.db.R.QueryRow(`SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind='progress'`, id).Scan(&n)
+		return n
+	}
+	detail := func() string {
+		var d string
+		e.s.db.R.QueryRow(`SELECT detail FROM task_events WHERE task_id=? AND kind='progress' ORDER BY at DESC LIMIT 1`, id).Scan(&d)
+		return d
+	}
+	alice.ok("PATCH", "/tasks/"+id, map[string]any{"progress": "【正常】★提交：第一步"})
+	if n := count(); n != 1 || detail() != "【正常】★提交：第一步" {
+		t.Fatalf("first progress: %d %q", n, detail())
+	}
+	// Same text again: the row and its timestamp update, the timeline does not grow.
+	alice.ok("PATCH", "/tasks/"+id, map[string]any{"progress": "【正常】★提交：第一步"})
+	if n := count(); n != 1 {
+		t.Fatalf("unchanged progress logged: %d", n)
+	}
+	// Cleared: no event either.
+	alice.ok("PATCH", "/tasks/"+id, map[string]any{"progress": ""})
+	if n := count(); n != 1 {
+		t.Fatalf("cleared progress logged: %d", n)
+	}
+	alice.ok("PATCH", "/tasks/"+id, map[string]any{"progress": "【有风险】修复：第二步"})
+	if n := count(); n != 2 || detail() != "【有风险】修复：第二步" {
+		t.Fatalf("second progress: %d %q", n, detail())
+	}
+	// It shows on the timeline like any other task event, in the assignee's lane.
+	var found bool
+	for _, x := range alice.ok("GET", "/timeline?groupId="+g, nil)["events"].([]any) {
+		if ev := x.(map[string]any); ev["kind"] == "progress" && ev["taskId"] == id && ev["detail"] == "【有风险】修复：第二步" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("progress event missing from the timeline")
+	}
+}
+
+// Decision timeline events carry the task they are about, so a page can tie a pending decision to
+// its workstream task.
+func TestTimelineDecisionTaskID(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	g := alice.group("g")
+	cc := e.agent(alice, "CC", g)
+	id := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "高风险的一步", "risk": "high", "assigneeId": cc.id}))["id"].(string)
+	d := cc.ok("POST", "/groups/"+g+"/decisions", map[string]any{"question": "批准合入吗", "options": []string{"批准", "不批准"}, "taskId": id})["decision"].(map[string]any)
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0})
+	asked, answered := false, false
+	for _, x := range alice.ok("GET", "/timeline?groupId="+g, nil)["events"].([]any) {
+		ev := x.(map[string]any)
+		if ev["kind"] != "asked" && ev["kind"] != "answered" {
+			continue
+		}
+		if ev["taskId"] != id {
+			t.Fatalf("decision event without its task: %v", ev)
+		}
+		if ev["kind"] == "asked" {
+			asked = true
+		} else {
+			answered = true
+		}
+	}
+	if !asked || !answered {
+		t.Fatalf("asked=%v answered=%v", asked, answered)
+	}
+}
+
+// GET /tasks?prefixed=1 keeps only the tasks that carry a prefix; without it nothing changes.
+func TestTasksPrefixedFilter(t *testing.T) {
+	e := newEnv(t)
+	alice := e.human("alice")
+	g := alice.group("g")
+	for _, title := range []string{"【A】主线", "[B · B2] 事项", "普通任务", "【A·B】事项"} {
+		alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": title})
+	}
+	got := fmt.Sprint(taskIDs(alice.ok("GET", "/tasks?status=all&prefixed=1", nil)))
+	if n := len(taskIDs(alice.ok("GET", "/tasks?status=all&prefixed=1", nil))); n != 3 {
+		t.Fatalf("prefixed=1: %d %s", n, got)
+	}
+	for _, x := range alice.ok("GET", "/tasks?status=all&prefixed=1", nil)["tasks"].([]any) {
+		if tk := x.(map[string]any); !strings.HasPrefix(tk["title"].(string), "【") && !strings.HasPrefix(tk["title"].(string), "[") {
+			t.Fatalf("unprefixed task in the list: %v", tk["title"])
+		}
+	}
+	if n := len(taskIDs(alice.ok("GET", "/tasks?status=all", nil))); n != 4 {
+		t.Fatalf("without prefixed: %d", n)
+	}
+}

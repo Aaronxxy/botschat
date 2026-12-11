@@ -126,9 +126,10 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"required": []string{"title"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "task_update", "title": s.ta(a, "更新群任务"),
-			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
+			"description": s.ta(a, "更新任务：title 改标题（带【主线·事项·步骤】前缀的会规范成统一写法）；status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"taskId":   obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
+				"title":    obj{"type": "string", "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（带【主线·事项·步骤】前缀的会规范化）；不给就不改标题")},
 				"status":   obj{"type": "string", "enum": taskStatuses},
 				"note":     obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
 				"replace":  obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
