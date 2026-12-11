@@ -16,6 +16,8 @@ export function prefetchAfterLogin() {
     // Same paths as the pages use, so lastGet finds them.
     const paths = ['/agents/overview', '/orgs', '/orgs/chart', `/tasks?${boardQuery({ status: 'open' })}`, '/agent-groups', '/usage?days=7&scope=mine']
     if (me.isAdmin) paths.push('/admin/users')
+    // Fork-local: the tasks page's timeline (default range) and workstreams views.
+    paths.push('/timeline?days=7', '/tasks?prefixed=1&status=all', '/workstream')
     await Promise.all([loadAgents().catch(() => {}), ...paths.map((p) => getAndKeep(p).catch(() => {}))])
     const recent = [...getState().groups]
       .sort((a, b) => (b.lastMessage?.createdAt ?? 0) - (a.lastMessage?.createdAt ?? 0))

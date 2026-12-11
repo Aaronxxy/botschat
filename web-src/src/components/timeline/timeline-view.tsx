@@ -3,7 +3,8 @@ import { CalendarDays, ChevronLeft, CornerDownRight, LoaderCircle } from 'lucide
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { api, errorText } from '@/lib/api'
+import { errorText, getAndKeep, lastGet } from '@/lib/api'
+import { useSettled } from '@/lib/settled'
 import { navigate } from '@/lib/router'
 import { setState, useStore } from '@/lib/store'
 import { RISK_LABEL, STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
@@ -264,13 +265,17 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
   const [err, setErr] = useState('')
   const [sel, setSel] = useState('')
   const [org, setOrg] = useState(ALL)
-  const tick = useStore((s) => s.taskTick)
+  // A burst of task events refetches once; the last answer for this range shows at once (fork-local).
+  const tick = useSettled(useStore((s) => s.taskTick))
 
   useEffect(() => {
     const ac = new AbortController()
     const q = new URLSearchParams({ days: String(days) })
     if (groupId) q.set('groupId', groupId)
-    api<Record<string, unknown>>('GET', `/timeline?${q}`, undefined, {
+    const path = `/timeline?${q}`
+    const kept = lastGet<Record<string, unknown>>(path)
+    if (kept) setData(normalizeTimeline(kept))
+    getAndKeep<Record<string, unknown>>(path, {
       signal: ac.signal,
     }).then(
       (r) => {

@@ -5,6 +5,7 @@ import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
 import { ItemGraph, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { errorText, getAndKeep, lastGet } from '@/lib/api'
+import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
 import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/tasks'
 import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
@@ -176,7 +177,7 @@ function Details({ line, tasks, events, people }: { line: Line; tasks: Task[]; e
  * list; unfinished lines (no 1-segment task) and tasks without a prefix come last, collapsed.
  */
 export function LinesView({ onJump, className }: { onJump: (gid: string, seq: number) => void; className?: string }) {
-  const tick = useStore((s) => s.taskTick)
+  const tick = useSettled(useStore((s) => s.taskTick))
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [people, setPeople] = useState<Record<string, TimelinePerson>>({})
