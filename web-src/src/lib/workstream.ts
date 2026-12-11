@@ -878,40 +878,65 @@ export function normalizeWorkstream(raw: Record<string, unknown> | undefined): W
   }
 }
 
-export interface RunStatus {
-  /** The agent is running now somewhere (usually in this task's group). */
-  run?: { groupId: string; activity: string }
-  /** Its newest background job, preferring one of this task's group. */
-  job?: { label: string; queued: boolean; minutes: number; sameGroup: boolean }
+type Working = Record<string, Record<string, WsWorking>>
+
+/**
+ * "groupId/agentId" of agents with more than one step in progress in a group. What they run there
+ * cannot be pinned on one of those steps, so it is shown for the person, not for a step.
+ */
+export function sharedDoing(tasks: Task[]): Set<string> {
+  const n = new Map<string, number>()
+  for (const x of tasks) {
+    if (x.status !== 'doing' || !x.assignee || parsePrefix(x.title)?.segs.length !== 3) continue
+    const k = `${x.groupId}/${x.assignee.id}`
+    n.set(k, (n.get(k) ?? 0) + 1)
+  }
+  return new Set([...n].filter(([, c]) => c > 1).map(([k]) => k))
 }
 
 /**
- * What an agent is doing for a task right now: running somewhere (the live store knows every
- * group), and the background job to show. A job of the task's own group wins over one elsewhere;
- * a running job wins over a queued one.
+ * The run that belongs to a step: its assignee runs in the step's own group, and this is the only
+ * step they have in progress there. Anything less certain is not shown on the step (a run in
+ * another group, or one of several steps, may well be for something else).
  */
-export function runStatus(
-  agentId: string | undefined,
-  o: { working?: Record<string, Record<string, WsWorking>>; jobs?: WsJob[]; groupId: string; now?: number },
-): RunStatus {
-  const out: RunStatus = {}
-  if (!agentId) return out
-  const now = o.now ?? Date.now()
-  const groups = o.working ?? {}
-  let run: WsWorking | undefined
-  for (const gid of Object.keys(groups).sort()) {
-    const w = groups[gid]?.[agentId]
-    if (!w) continue
-    const hit = { ...w, groupId: w.groupId || gid }
-    if (!run || (hit.groupId === o.groupId && run.groupId !== o.groupId)) run = hit
+export function stepRun(step: Step, working: Working, shared: Set<string>): { activity: string } | undefined {
+  const a = step.current.assignee?.id
+  const g = step.current.groupId
+  if (!a || step.current.status !== 'doing' || shared.has(`${g}/${a}`)) return undefined
+  const w = working[g]?.[a]
+  return w ? { activity: w.activity ?? '' } : undefined
+}
+
+/** What one person on an item is doing now. */
+export interface PersonNow {
+  agentId: string
+  name: string
+  run?: { groupId: string; activity: string }
+  jobs: { label: string; queued: boolean; minutes: number; groupId: string }[]
+}
+
+/**
+ * Who works on an item's open steps and what they are doing right now: running somewhere, and
+ * their background jobs. Said of the person, not of a step: a job does not say what task it is for.
+ */
+export function peopleNow(item: Item, working: Working, jobs: WsJob[], now = Date.now()): PersonNow[] {
+  const out: PersonNow[] = []
+  const home = item.task?.groupId ?? item.steps[0]?.current.groupId
+  for (const st of item.steps) {
+    const who = st.current.assignee
+    if (st.current.status === 'done' || !who || out.some((p) => p.agentId === who.id)) continue
+    let run: WsWorking | undefined
+    for (const gid of Object.keys(working).sort()) {
+      const w = working[gid]?.[who.id]
+      if (!w) continue
+      const hit = { ...w, groupId: w.groupId || gid }
+      if (!run || (hit.groupId === home && run.groupId !== home)) run = hit
+    }
+    const mine = jobs
+      .filter((j) => j.agentId === who.id)
+      .sort((a, b) => Number(a.queued) - Number(b.queued) || a.startedAt - b.startedAt)
+      .map((j) => ({ label: j.label, queued: j.queued, minutes: Math.max(0, Math.floor((now - j.startedAt) / 60_000)), groupId: j.groupId }))
+    if (run || mine.length) out.push({ agentId: who.id, name: who.name, ...(run ? { run: { groupId: run.groupId, activity: run.activity ?? '' } } : {}), jobs: mine })
   }
-  if (run) out.run = { groupId: run.groupId, activity: run.activity ?? '' }
-  const mine = (o.jobs ?? []).filter((j) => j.agentId === agentId)
-  const job =
-    mine.find((j) => !j.queued && j.groupId === o.groupId) ??
-    mine.find((j) => !j.queued) ??
-    mine.find((j) => j.groupId === o.groupId) ??
-    mine[0]
-  if (job) out.job = { label: job.label, queued: job.queued, minutes: Math.max(0, Math.floor((now - job.startedAt) / 60_000)), sameGroup: job.groupId === o.groupId }
   return out
 }

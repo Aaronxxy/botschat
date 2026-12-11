@@ -14,7 +14,9 @@ import {
   parsePrefix,
   parseEta,
   parseProgress,
-  runStatus,
+  sharedDoing,
+  stepRun,
+  peopleNow,
 } from './workstream.ts'
 
 const DAY = 86_400_000
@@ -340,29 +342,39 @@ test('a 依赖 by prefix orders steps of the same item by column', () => {
   assert.deepEqual(ws.lines[0].items[0].columns.map((c) => c.map((s) => s.name)), [['A'], ['B']])
 })
 
-test('picks what an agent is doing now, and its background job', () => {
-  const working = {
-    g2: { a1: { agentId: 'a1', groupId: 'g2', startedAt: 1, activity: '读 文件 x.ts' } },
-    g1: { a2: { agentId: 'a2', groupId: 'g1', startedAt: 2 } },
-  }
+test('a run shows on a step only when it surely is for that step; people show their jobs', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0), who: 'pm' })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0), who: 'pm' })
+  const s1 = mk('【L·I·S1】one', { status: 'doing', created: at(0, 1), who: 'a1' })
+  const s2 = mk('【L·I·S2】two', { status: 'todo', created: at(0, 1), who: 'a1' })
+  const s3 = mk('【L·I·S3】three', { status: 'doing', created: at(0, 1), who: 'a2' })
+  const tasks = [l, i, s1, s2, s3]
+  const item = buildWorkstreams(tasks, [], at(0, 2)).lines[0].items[0]
+  const step = (n) => item.steps.find((x) => x.name === n)
+  const working = { g1: { a1: { agentId: 'a1', groupId: 'g1', startedAt: 1, activity: '读 文件 x.ts' } }, g2: { a2: { agentId: 'a2', groupId: 'g2', startedAt: 1 } } }
+  // Containers (line, item) do not count: a1 has one step in progress in g1.
+  assert.deepEqual([...sharedDoing(tasks)], [])
+  assert.deepEqual(stepRun(step('S1'), working, new Set()), { activity: '读 文件 x.ts' })
+  // Not in progress, or running in another group: not on the step.
+  assert.equal(stepRun(step('S2'), working, new Set()), undefined)
+  assert.equal(stepRun(step('S3'), working, new Set()), undefined)
+  // Two steps in progress in the same group: the run could be for either.
+  const s4 = mk('【M·J·S4】four', { status: 'doing', created: at(0, 1), who: 'a1' })
+  assert.deepEqual([...sharedDoing([...tasks, s4])], ['g1/a1'])
+  assert.equal(stepRun(step('S1'), working, sharedDoing([...tasks, s4])), undefined)
+  // People: their run anywhere and every job, running first.
   const jobs = [
-    { id: 'j1', agentId: 'a1', groupId: 'g9', label: '别的群的任务', startedAt: 0, queued: false, wait: '' },
-    { id: 'j2', agentId: 'a1', groupId: 'g1', label: '本群的任务', startedAt: 0, queued: false, wait: '' },
+    { id: 'j1', agentId: 'a1', groupId: 'g9', label: '排队的', startedAt: 0, queued: true, wait: '' },
+    { id: 'j2', agentId: 'a1', groupId: 'g1', label: '在跑的', startedAt: 60_000, queued: false, wait: '' },
   ]
-  // Running elsewhere is still reported; the same group's job wins over another group's.
-  assert.deepEqual(runStatus('a1', { working, jobs, groupId: 'g1', now: 10 * 60_000 }), {
-    run: { groupId: 'g2', activity: '读 文件 x.ts' },
-    job: { label: '本群的任务', queued: false, minutes: 10, sameGroup: true },
-  })
-  // Somewhere else, without a job there.
-  assert.deepEqual(runStatus('a1', { working, jobs: [jobs[0]], groupId: 'g1', now: 10 * 60_000 }), {
-    run: { groupId: 'g2', activity: '读 文件 x.ts' },
-    job: { label: '别的群的任务', queued: false, minutes: 10, sameGroup: false },
-  })
-  // A queued job says so; an idle agent has neither.
-  assert.equal(runStatus('a1', { jobs: [{ ...jobs[1], queued: true }], groupId: 'g1' }).job.queued, true)
-  assert.deepEqual(runStatus('a9', { working, jobs, groupId: 'g1' }), {})
-  assert.deepEqual(runStatus(undefined, { working, jobs, groupId: 'g1' }), {})
+  assert.deepEqual(peopleNow(item, working, jobs, 11 * 60_000), [
+    { agentId: 'a1', name: 'A1', run: { groupId: 'g1', activity: '读 文件 x.ts' }, jobs: [
+      { label: '在跑的', queued: false, minutes: 10, groupId: 'g1' },
+      { label: '排队的', queued: true, minutes: 11, groupId: 'g9' },
+    ] },
+    { agentId: 'a2', name: 'A2', run: { groupId: 'g2', activity: '' }, jobs: [] },
+  ])
+  assert.deepEqual(peopleNow(item, {}, [], 0), [])
 })
 
 test('a step reopened after a done round still orders later work after it', () => {

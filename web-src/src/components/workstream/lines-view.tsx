@@ -21,7 +21,8 @@ import {
   overdueHours,
   parseNoteSections,
   parsePrefix,
-  runStatus,
+  sharedDoing,
+  stepRun,
   stalledOf,
   type Health,
   type Item,
@@ -65,10 +66,7 @@ function TaskLine({ task }: { task: Task }) {
 function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
   const stalled = stalledOf(item)
   const open = item.steps.filter((s) => s.current.status === 'doing')
-  const running = open.some((s) => {
-    const st = runStatus(s.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId: s.current.groupId })
-    return !!st.run
-  })
+  const running = open.some((s) => !!stepRun(s, ctx.working, ctx.shared))
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
   return (
     <>
@@ -222,14 +220,16 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
 
   // Agents at work in a group right now (running, or a background job there): their steps there
   // are not stalled. Keyed as a string so the tree is rebuilt only when the set changes.
+  const shared = useMemo(() => sharedDoing(tasks ?? []), [tasks])
   const busyKey = useMemo(() => {
     const keys = new Set<string>()
     const live = Object.keys(liveWorking).length ? Object.entries(liveWorking).flatMap(([g, ids]) => Object.keys(ids).map((a) => `${g}/${a}`)) : snapshot.map((w) => `${w.groupId}/${w.agentId}`)
-    for (const k of live) keys.add(k)
+    // A run is for a step only when it is the agent's one step in progress in that group.
+    for (const k of live) if (!shared.has(k)) keys.add(k)
     // Background jobs do not count: one that died without reporting back stays "running" on the
     // server for up to a day, and would hide a step that has really stopped.
     return [...keys].sort().join('\n')
-  }, [liveWorking, snapshot])
+  }, [liveWorking, snapshot, shared])
   const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
   const perLine = useMemo(() => {
     const m = new Map<string, Task[]>()
@@ -255,8 +255,8 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       for (const w of snapshot) (working[w.groupId] ??= {})[w.agentId] = w
     }
     const names = new Map(groups.map((g) => [g.id, g.name]))
-    return { working, jobs, groupName: (gid: string) => names.get(gid) ?? '' }
-  }, [liveWorking, liveInfo, snapshot, jobs, groups])
+    return { working, jobs, shared, groupName: (gid: string) => names.get(gid) ?? '' }
+  }, [liveWorking, liveInfo, snapshot, jobs, groups, shared])
   const openRef = (r: ItemRef) => {
     const l = ws.lines.find((x) => x.name === r.line)
     const it = l?.items.find((x) => x.name === r.item)

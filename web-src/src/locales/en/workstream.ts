@@ -67,4 +67,5 @@ export const workstream: Record<string, string> = {
   '已做 {d}': 'in progress {d}',
   '后台任务：{label}（排队 {d}）': 'Background job: {label} (queued {d})',
   '后台任务：{label}（已跑 {d}）': 'Background job: {label} (running {d})',
+  '（在 {group}）': ' (in {group})',
 }

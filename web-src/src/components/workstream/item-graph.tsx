@@ -18,7 +18,8 @@ import {
   parseNoteSections,
   parsePrefix,
   parseProgress,
-  runStatus,
+  peopleNow,
+  stepRun,
   type Item,
   type ItemRef,
   type Line,
@@ -40,6 +41,8 @@ const when = (ms: number) => `${dayLabel(ms).date} ${hhmm(ms)}`
 export interface WorkstreamContext {
   working: Record<string, Record<string, WsWorking>>
   jobs: WsJob[]
+  /** "groupId/agentId" with several steps in progress there (see sharedDoing). */
+  shared: Set<string>
   groupName: (gid: string) => string
 }
 
@@ -58,11 +61,11 @@ const jobText = (job: { label: string; queued: boolean; minutes: number }) =>
     ? t('后台任务：{label}（排队 {d}）', { label: job.label, d: span(job.minutes * 60_000) })
     : t('后台任务：{label}（已跑 {d}）', { label: job.label, d: span(job.minutes * 60_000) })
 
-/** Stalled / ETA / running / job, for a step that is not finished yet. */
+/** Stalled / ETA / running, for a step that is not finished yet. Background jobs are not shown on
+ *  steps (a job does not say what task it is for); the item header lists them per person. */
 function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: WorkstreamContext }) {
   if (step.current.status === 'done') return null
-  // The page cannot tell which of an agent's tasks a run is for: show it on the steps in progress only.
-  const st = step.current.status === 'doing' ? runStatus(step.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId }) : {}
+  const run = stepRun(step, ctx.working, ctx.shared)
   return (
     <>
       {step.stalledHours > 0 && <span className="min-w-0 truncate text-[11px] text-warning">{t('停滞 {n} 小时', { n: step.stalledHours })}</span>}
@@ -71,9 +74,31 @@ function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: 
       ) : step.eta ? (
         <span className="min-w-0 truncate text-[11px] text-muted-foreground">{t('预计 {time}', { time: etaLabel(step.eta) })}</span>
       ) : null}
-      {st.run && <span className="min-w-0 truncate text-[11px] text-brand">{runText(st.run, groupId, ctx.groupName)}</span>}
-      {st.job && <span className="min-w-0 truncate text-[11px] text-muted-foreground">{jobText(st.job)}</span>}
+      {run && <span className="min-w-0 truncate text-[11px] text-brand">{runText({ groupId, activity: run.activity }, groupId, ctx.groupName)}</span>}
     </>
+  )
+}
+
+/** The people on the item's open steps, and what each is running or has in the background now. */
+function PeopleNow({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
+  const list = peopleNow(item, ctx.working, ctx.jobs)
+  if (!list.length) return null
+  const home = item.task?.groupId ?? item.steps[0]?.current.groupId ?? ''
+  return (
+    <ul className="flex flex-col gap-0.5 text-[11.5px] text-muted-foreground">
+      {list.map((p) => (
+        <li key={p.agentId} className="flex min-w-0 flex-wrap gap-x-2">
+          <span className="shrink-0 text-foreground">{p.name}</span>
+          {p.run && <span className="min-w-0 truncate text-brand">{runText(p.run, home, ctx.groupName)}</span>}
+          {p.jobs.map((j, i) => (
+            <span key={i} className="min-w-0 truncate">
+              {jobText(j)}
+              {j.groupId !== home && ctx.groupName(j.groupId) ? t('（在 {group}）', { group: ctx.groupName(j.groupId) }) : ''}
+            </span>
+          ))}
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -288,6 +313,7 @@ export function ItemGraph({
           </SheetTitle>
           <RefLinks items={item.blockedBy} line={item.line} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
           <RefLinks items={item.blocks} line={item.line} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
+          <PeopleNow item={item} ctx={ctx} />
           {milestones.length > 0 && (
             <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
               {milestones.map((m) => (
