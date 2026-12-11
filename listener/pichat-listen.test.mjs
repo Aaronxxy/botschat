@@ -895,7 +895,8 @@ test('review fix 7: a CLI installed while the listener runs is found on the next
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pccli-'));
   fs.writeFileSync(path.join(dir, 'agy'), '#!/bin/sh\n', { mode: 0o755 });
   l.agentEnv = () => ({ PATH: dir });
-  assert.deepEqual(l.detectClisSafe(), ['agy']);
+  // (claude may still be found through an absolute PICHAT_CLAUDE_BIN, so only check agy.)
+  assert.ok(l.detectClisSafe().includes('agy'));
   // The next run's fresh check finds it, so the same pick switches without a restart.
   l.clis = l.detectClisSafe();
   assert.equal(pickedCli(l.serverAgent, l.config.agent, l.clis), 'agy');
