@@ -7,6 +7,8 @@ import {
   currentStep,
   elapsed,
   stepAge,
+  edgeState,
+  alertOf,
   eventLabel,
   eventText,
   parseDeps,
@@ -417,4 +419,66 @@ test('what a person does to a task is not the step moving', () => {
   const step = buildWorkstreams([l, i, s], tidy, at(2, 2)).lines[0].items[0].steps[0]
   assert.equal(step.lastActivity, at(0, 1))
   assert.equal(step.stalledHours, 49)
+})
+
+test('lines: what comes after what, without the links implied by others', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·I·A】a', { status: 'done', created: at(0, 1), done: at(0, 2) })
+  const b = mk('【L·I·B】b', { status: 'done', created: at(0, 3), done: at(0, 4) })
+  const c = mk('【L·I·C】c', { status: 'doing', created: at(0, 5) })
+  // D names A as a 依赖 though B already comes in between: a written link is kept.
+  const d = mk('【L·I·D】d', { status: 'todo', created: at(0, 6), note: '依赖：【L·I·A】' })
+  const it = buildWorkstreams([l, i, a, b, c, d], [], at(0, 7)).lines[0].items[0]
+  const e = it.edges.map((x) => `${x.from}>${x.to}${x.declared ? '!' : ''}`).sort()
+  // A→C and A→D (inferred) are implied by A→B→…; A→D stays because it is written.
+  assert.deepEqual(e, ['A>B', 'A>D!', 'B>C', 'B>D'])
+})
+
+test('a line says how the later step stands towards the earlier one', () => {
+  const st = (status, extra = {}) => ({ current: { status }, stalledHours: 0, ...extra })
+  assert.equal(edgeState(st('done'), st('done')), 'past')
+  assert.equal(edgeState(st('doing'), st('done')), 'past')
+  assert.equal(edgeState(st('done'), st('todo')), 'handed')
+  assert.equal(edgeState(st('doing'), st('todo')), 'waiting')
+  assert.equal(edgeState(st('blocked'), st('todo')), 'stuck')
+  assert.equal(edgeState(st('doing', { stalledHours: 30 }), st('todo')), 'stuck')
+})
+
+test('held-up steps: blocked long in all, or able to start and not started', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  // Blocked 2h, moved on, then blocked again 3h ago: 5h in all.
+  const s = mk('【L·I·S】s', { status: 'blocked', created: at(0, 0), updated: at(0, 13) })
+  const ev = [
+    { at: at(0, 1), status: 'doing' },
+    { at: at(0, 2), status: 'blocked' },
+    { at: at(0, 4), status: 'doing' },
+    { at: at(0, 13), status: 'blocked' },
+  ].map((e) => ({ day: 0, kind: 'status', groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, ...e }))
+  const a = mk('【L·I·A】a', { status: 'done', created: at(0, 0), done: at(0, 1) })
+  const r = mk('【L·I·R】r', { status: 'todo', created: at(0, 2) })
+  const it = buildWorkstreams([l, i, s, a, r], ev, at(0, 16)).lines[0].items[0]
+  const by = (n) => it.steps.find((x) => x.name === n)
+  assert.equal(by('S').blockedMs, 5 * 3_600_000)
+  assert.deepEqual(by('S').alert, { level: 'warn', kind: 'blocked', hours: 5 })
+  // R comes after A (done at 1:00), created 2:00: ready for 14h.
+  assert.deepEqual(by('R').alert, { level: 'warn', kind: 'ready', hours: 14 })
+  assert.equal(it.health, 'blocked')
+  assert.equal(alertOf(it).step.name, 'R')
+  // 12h in all is red, and wins over a longer yellow.
+  const it2 = buildWorkstreams([l, i, s, a, r], ev, at(0, 23)).lines[0].items[0]
+  assert.deepEqual(it2.steps.find((x) => x.name === 'S').alert, { level: 'bad', kind: 'blocked', hours: 12 })
+  assert.equal(alertOf(it2).step.name, 'S')
+})
+
+test('a fix round waiting for the review of the round before is a rework link, not a column', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const dev1 = mk('【L·I·开发】dev', { status: 'done', created: at(0, 1), done: at(0, 2), reviewRounds: 1 })
+  const rev = mk('【L·I·审计】rev', { status: 'done', created: at(0, 3), done: at(0, 4) })
+  const dev2 = mk('【L·I·开发】dev', { status: 'doing', created: at(0, 5), note: `依赖：${rev.id}` })
+  const it = buildWorkstreams([l, i, dev1, rev, dev2], [], at(0, 6)).lines[0].items[0]
+  assert.deepEqual(it.columns.map((c) => c.map((s) => s.name)), [['开发'], ['审计']])
+  assert.deepEqual(it.edges, [{ from: '开发', to: '审计', declared: false }, { from: '审计', to: '开发', declared: true, back: true }])
 })

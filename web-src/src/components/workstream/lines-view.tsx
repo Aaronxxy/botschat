@@ -24,6 +24,7 @@ import {
   sharedDoing,
   stepRun,
   stalledOf,
+  alertOf,
   type Health,
   type Item,
   type ItemRef,
@@ -65,6 +66,7 @@ function TaskLine({ task }: { task: Task }) {
 /** Small flags on an item row: stalled, ETA / overdue, something running for it right now. */
 function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
   const stalled = stalledOf(item)
+  const held = alertOf(item)
   const open = item.steps.filter((s) => s.current.status === 'doing')
   const running = open.some((s) => !!stepRun(s, ctx.working, ctx.shared))
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
@@ -72,6 +74,13 @@ function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
     <>
       {running && <span className="shrink-0 rounded-chip bg-brand/10 px-1.5 text-[11px] text-brand">{t('运行中')}</span>}
       {stalled > 0 && <span className="shrink-0 text-[11.5px] text-warning">{t('停滞 {n} 小时', { n: stalled })}</span>}
+      {held && (
+        <span className={cn('min-w-0 truncate rounded-chip px-1.5 text-[11px]', held.alert.level === 'bad' ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning')}>
+          {held.alert.kind === 'blocked'
+            ? t('{step} 累计受阻 {n} 小时', { step: held.step.name, n: held.alert.hours })
+            : t('{step} 可开工，已等 {n} 小时', { step: held.step.name, n: held.alert.hours })}
+        </span>
+      )}
       {late > 0 ? (
         <span className="shrink-0 text-[11.5px] text-destructive">{t('已超期 {n} 小时', { n: late })}</span>
       ) : item.eta && item.done < item.total ? (

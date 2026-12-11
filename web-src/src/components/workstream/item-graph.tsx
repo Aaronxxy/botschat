@@ -28,6 +28,7 @@ import {
   type WsWorking,
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
+import { EDGE_STYLE, itemEdges, StepGraph } from './step-graph'
 import { t } from '@/lib/t'
 
 // Fork-local: one item of a workstream opened up: its steps as columns, and one step's detail.
@@ -66,8 +67,14 @@ const jobText = (job: { label: string; queued: boolean; minutes: number }) =>
 function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: WorkstreamContext }) {
   if (step.current.status === 'done') return null
   const run = stepRun(step, ctx.working, ctx.shared)
+  const a = step.alert
   return (
     <>
+      {a && (
+        <span className={cn('min-w-0 truncate text-[11px] font-medium', a.level === 'bad' ? 'text-destructive' : 'text-warning')}>
+          {a.kind === 'blocked' ? t('累计受阻 {n} 小时', { n: a.hours }) : t('前面都完成了，已等 {n} 小时没开工', { n: a.hours })}
+        </span>
+      )}
       {step.stalledHours > 0 && <span className="min-w-0 truncate text-[11px] text-warning">{t('停滞 {n} 小时', { n: step.stalledHours })}</span>}
       {step.overdueHours > 0 ? (
         <span className="min-w-0 truncate text-[11px] text-destructive">{t('已超期 {n} 小时', { n: step.overdueHours })}</span>
@@ -99,6 +106,21 @@ function PeopleNow({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** Phone: the steps this one comes after, coloured like the graph's lines. */
+function After({ item, step }: { item: Item; step: Step }) {
+  const before = itemEdges(item).filter((e) => e.to === step)
+  if (!before.length) return null
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-2 text-[11px]">
+      {before.map((e) => (
+        <span key={e.from.name} className={cn('min-w-0 truncate', EDGE_STYLE[e.state].text)}>
+          ↳ {t('接在 {step} 之后（{state}）', { step: e.from.name, state: t(EDGE_STYLE[e.state].label) })}
+        </span>
+      ))}
+    </span>
   )
 }
 
@@ -144,7 +166,11 @@ function StepNode({ step, selected, onSelect, ctx }: { step: Step; selected: boo
       aria-pressed={selected}
       className={cn(
         'relative flex w-full min-w-0 flex-col gap-0.5 rounded-control border border-border bg-background px-2 py-1.5 text-left transition-shadow hover:shadow-hairline',
-        status === 'done' && 'opacity-70',
+        // Faded content, opaque card: the graph's lines run under the cards.
+        status === 'done' && '[&>*]:opacity-70',
+        // Held up (blocked long, ready and not started), stalled or past its ETA: the card says so.
+        status !== 'done' && (step.alert?.level === 'warn' || step.stalledHours > 0) && 'border-warning bg-warning/5',
+        status !== 'done' && (step.alert?.level === 'bad' || step.overdueHours > 0) && 'border-destructive bg-destructive/5',
         selected && 'ring-2 ring-foreground/60',
       )}
     >
@@ -209,6 +235,7 @@ function StepDetail({
           {step.rejects > 0 && <span>· {t('打回 {n}', { n: step.rejects })}</span>}
           <span className="tabular-nums">
             · {when(step.start)} → {step.end ? when(step.end) : t('现在')}
+            {step.blockedMs >= 3_600_000 && <> · {t('累计受阻 {d}', { d: span(step.blockedMs) })}</>}
           </span>
         </span>
       </div>
@@ -341,7 +368,10 @@ export function ItemGraph({
                   <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}</span>
                   <div className="flex flex-col gap-1.5 pl-2">
                     {col.map((s) => (
-                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
+                      <div key={s.name} className="flex flex-col gap-0.5">
+                        <After item={item} step={s} />
+                        <StepNode step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
+                      </div>
                     ))}
                   </div>
                 </li>
@@ -350,22 +380,7 @@ export function ItemGraph({
           )}
           {/* Desktop: columns left to right, the selected step's detail on the right. */}
           <div className="hidden gap-3 md:flex">
-            <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto pt-2">
-              {item.columns.map((col, ci) => (
-                <div key={ci} className="flex min-w-0 flex-1 items-stretch gap-1">
-                  {ci > 0 && (
-                    <span className="flex shrink-0 items-center text-[13px] text-muted-foreground" aria-hidden="true">
-                      →
-                    </span>
-                  )}
-                  <div className="flex min-w-[150px] flex-1 flex-col gap-2">
-                    {col.map((s) => (
-                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
+            <StepGraph item={item} selected={selName} node={(s) => <StepNode step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />} />
             <div className="w-80 shrink-0">
               {sel ? (
                 <StepDetail step={sel} events={events} people={people} ctx={ctx} onJump={onJump} />

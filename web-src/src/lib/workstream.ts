@@ -36,6 +36,11 @@ const worst = (a: Health, b: Health) => (HEALTH_RANK[b] > HEALTH_RANK[a] ? b : a
 const DAY = 86_400_000
 /** A doing step with no new progress, update or event for this long is stalled. */
 export const STALL_HOURS = 24
+/** A step blocked this long in all (every stretch, every round) is flagged; twice as long, in red. */
+export const BLOCKED_WARN_HOURS = 4
+export const BLOCKED_BAD_HOURS = 12
+/** A step that could start (everything before it is done) but has not, this long, is flagged. */
+export const READY_WAIT_HOURS = 12
 /** An ETA without a year is the next occurrence: a date more than this in the past rolls a year on. */
 const ETA_YEAR_WINDOW = 180 * DAY
 const MAX_SEG = 32
@@ -331,6 +336,42 @@ export interface Step {
   eta?: number
   /** Hours past that promise, while unfinished (0 = not due yet, or done). */
   overdueHours: number
+  /** Time spent blocked, every stretch of every round (up to now for one blocked now). */
+  blockedMs: number
+  /** Something to point out about an unfinished step that is held up; set with the item's edges. */
+  alert?: StepAlert
+}
+
+/** Why a step stands out: blocked long, or able to start for long without starting. */
+export interface StepAlert {
+  level: 'warn' | 'bad'
+  kind: 'blocked' | 'ready'
+  /** Hours: in all blocked (kind blocked), or since it could start (kind ready). */
+  hours: number
+}
+
+/** A line in the item graph: `to` comes after `from`. */
+export interface Edge {
+  from: string
+  to: string
+  /** Written as 依赖 (else inferred: `from` had finished before `to` was created). */
+  declared: boolean
+  /** A written 依赖 that points back (a fix round waiting for the review of the round before). */
+  back?: boolean
+}
+
+/**
+ * What a line says, from both ends: past (the later step is done too), handed (the earlier one is
+ * done, the later one is open), waiting (the later one waits for open work), stuck (it waits for
+ * work that is blocked, stalled or long held up).
+ */
+export type EdgeState = 'past' | 'handed' | 'waiting' | 'stuck'
+
+export function edgeState(from: Step, to: Step): EdgeState {
+  if (to.current.status === 'done') return 'past'
+  if (from.current.status === 'done') return 'handed'
+  if (from.current.status === 'blocked' || from.stalledHours > 0 || from.alert?.level === 'bad') return 'stuck'
+  return 'waiting'
 }
 
 /** An item elsewhere in the tree that blocks this one, or that this one blocks. */
@@ -349,6 +390,8 @@ export interface Item {
   steps: Step[]
   /** Steps laid out by column: parallel steps share a column. */
   columns: Step[][]
+  /** What comes after what, without the links implied by others (a→b→c drops an inferred a→c). */
+  edges: Edge[]
   health: Health
   done: number
   total: number
@@ -503,6 +546,19 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       if (e.status === current.status) since = e.at
     }
     if (prev && prev !== current.status) since = Math.max(since, current.updatedAt || 0)
+    // Time blocked, over every round: each blocked stretch runs to the next status change.
+    let blockedMs = 0
+    for (const r of rounds) {
+      let from = 0
+      for (const e of [...(eventOf.get(r.id) ?? [])].sort((a, b) => a.at - b.at)) {
+        if (!e.status) continue
+        if (from && e.status !== 'blocked') {
+          blockedMs += e.at - from
+          from = 0
+        } else if (!from && e.status === 'blocked') from = e.at
+      }
+      if (r.status === 'blocked') blockedMs += now - (from || (r === current ? since : r.updatedAt))
+    }
     const eta = parseEta(current.progress, now) ?? undefined
     return {
       name,
@@ -520,6 +576,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       stalledHours: busy?.has(`${current.groupId}/${current.assignee?.id ?? ''}`) ? 0 : stalledHours(last, current.status === 'doing', now),
       ...(eta ? { eta } : {}),
       overdueHours: overdueHours(eta, current.status !== 'done', now),
+      blockedMs: Math.max(0, blockedMs),
     }
   }
 
@@ -528,32 +585,85 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   // side. A step's column is one past the furthest step it comes after, so a long-running step that
   // never finishes does not pull later work into its column. 依赖 lines add more "after"s: task ids
   // and prefix references to a step of the same item alike.
-  const layout = (steps: Step[], lineName: string, itemName: string): Step[][] => {
+  const layout = (steps: Step[], lineName: string, itemName: string): { columns: Step[][]; edges: Edge[] } => {
     const ordered = [...steps].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name))
     const firstEnd = new Map(ordered.map((s) => [s, s.firstDone ?? Infinity]))
     const byTask = (id: string) => ordered.find((x) => x.rounds.some((r) => r.id === id))
     const byRef = (segs: string[]) =>
       segs.length === 3 && segs[0] === lineName && segs[1] === itemName ? ordered.find((x) => x.name === segs[2]) : undefined
-    const colOf = new Map<Step, number>()
-    // Two passes: the second honours a 依赖 on a step created later than the one that names it.
-    for (let pass = 0; pass < 2; pass++) {
-      for (const s of ordered) {
-        let c = 0
-        for (const a of ordered) if (a !== s && (firstEnd.get(a) ?? Infinity) <= s.start) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
-        for (const d of s.refs) {
-          const a = d.id ? byTask(d.id) : d.segs ? byRef(d.segs) : undefined
-          if (a && a !== s) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
-        }
-        colOf.set(s, c)
+    // "after"s: to → from → declared. The inferred ones never loop (a finished before b began).
+    const after = new Map<Step, Map<Step, boolean>>()
+    const add = (a: Step, b: Step, declared: boolean) => {
+      if (a === b) return
+      const m = after.get(b) ?? new Map<Step, boolean>()
+      m.set(a, (m.get(a) ?? false) || declared)
+      after.set(b, m)
+    }
+    for (const s of ordered) for (const a of ordered) if (a !== s && (firstEnd.get(a) ?? Infinity) <= s.start) add(a, s, false)
+    // Is `to` reachable from `from` along "after"s (skipping the direct link when `hops` > 1)?
+    const reach = (from: Step, to: Step, skipDirect = false): boolean => {
+      const seen = new Set<Step>()
+      const stack = ordered.filter((x) => after.get(x)?.has(from) && !(skipDirect && x === to))
+      while (stack.length) {
+        const x = stack.pop()!
+        if (x === to) return true
+        if (seen.has(x)) continue
+        seen.add(x)
+        for (const y of ordered) if (!seen.has(y) && after.get(y)?.has(x)) stack.push(y)
       }
+      return false
+    }
+    // Written 依赖. One that would close a loop (a fix round waiting for the review of the round
+    // before: dev → review → dev) is a rework link: drawn back, and not used for columns.
+    const back: Edge[] = []
+    for (const s of ordered)
+      for (const d of s.refs) {
+        const a = d.id ? byTask(d.id) : d.segs ? byRef(d.segs) : undefined
+        if (!a || a === s) continue
+        if (reach(s, a)) back.push({ from: a.name, to: s.name, declared: true, back: true })
+        else add(a, s, true)
+      }
+    // Column: one past the furthest step it comes after.
+    const colOf = new Map<Step, number>()
+    const col = (s: Step): number => {
+      const known = colOf.get(s)
+      if (known !== undefined) return known
+      colOf.set(s, 0) // guards a loop the checks above missed
+      let c = 0
+      for (const a of after.get(s)?.keys() ?? []) c = Math.max(c, col(a) + 1)
+      colOf.set(s, c)
+      return c
     }
     const columns: Step[][] = []
-    for (const s of ordered) (columns[colOf.get(s) ?? 0] ??= []).push(s)
-    return columns.filter(Boolean)
+    for (const s of ordered) (columns[col(s)] ??= []).push(s)
+    const edges: Edge[] = []
+    for (const b of ordered)
+      for (const [a, declared] of after.get(b) ?? []) if (declared || !reach(a, b, true)) edges.push({ from: a.name, to: b.name, declared })
+    return { columns: columns.filter(Boolean), edges: [...edges, ...back] }
+  }
+
+  // Held-up steps: blocked long in all, or able to start (all before it done) and not started.
+  const alertsOf = (steps: Step[], edges: Edge[]) => {
+    const byName = new Map(steps.map((x) => [x.name, x]))
+    for (const s of steps) {
+      const st = s.current.status
+      if (st === 'blocked') {
+        const h = Math.floor(s.blockedMs / 3_600_000)
+        if (h >= BLOCKED_WARN_HOURS) s.alert = { level: h >= BLOCKED_BAD_HOURS ? 'bad' : 'warn', kind: 'blocked', hours: h }
+      } else if (st === 'todo') {
+        const before = edges.filter((e) => e.to === s.name).map((e) => byName.get(e.from))
+        if (before.some((b) => !b || b.current.status !== 'done')) continue
+        const ready = Math.max(s.since, ...before.map((b) => b!.end ?? b!.current.doneAt ?? 0))
+        const h = Math.floor((now - ready) / 3_600_000)
+        if (h >= READY_WAIT_HOURS) s.alert = { level: 'warn', kind: 'ready', hours: h }
+      }
+    }
   }
 
   const buildItem = (d: ItemDraft, lineName: string): Item => {
     const steps = [...d.steps.entries()].map(([name, list]) => buildStep(name, list))
+    const { columns, edges } = layout(steps, lineName, d.name)
+    alertsOf(steps, edges)
     let health: Health = d.task && d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
     let done = 0
     for (const s of steps) {
@@ -565,6 +675,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       // A step that has not moved for a day, or is past the time it promised, is at least at risk.
       if (s.stalledHours) health = worst(health, 'risk')
       if (s.overdueHours) health = worst(health, 'risk')
+      if (s.alert) health = worst(health, 'risk')
     }
     const total = steps.length || 1
     if (!steps.length && d.task?.status === 'done') done = 1
@@ -577,7 +688,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       name: d.name,
       ...(d.task ? { task: d.task } : {}),
       steps,
-      columns: layout(steps, lineName, d.name),
+      columns,
+      edges,
       health,
       done,
       total,
@@ -714,6 +826,17 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
 }
 
 /** The longest a step of this item has been stuck, over its unfinished steps (0 = moving). */
+/** The open step that is held up the most (bad before warn, then longer first). */
+export function alertOf(item: Item): { step: Step; alert: StepAlert } | undefined {
+  let best: { step: Step; alert: StepAlert } | undefined
+  for (const s of item.steps) {
+    const a = s.alert
+    if (!a || s.current.status === 'done') continue
+    if (!best || (a.level === 'bad' && best.alert.level !== 'bad') || (a.level === best.alert.level && a.hours > best.alert.hours)) best = { step: s, alert: a }
+  }
+  return best
+}
+
 export const stalledOf = (item: Item) => Math.max(0, ...item.steps.filter((s) => s.current.status !== 'done').map((s) => s.stalledHours))
 
 /** The step an item is stopped at: the first unfinished one in column order, else the last. */
