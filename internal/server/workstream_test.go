@@ -371,4 +371,26 @@ func TestWorkstreamEndpoint(t *testing.T) {
 			t.Fatalf("alice sees bob's other group: %v", ev)
 		}
 	}
+
+	// Over the cap the newest events are kept (the 60-day-old one falls off first), oldest first.
+	alice.ok("PATCH", "/tasks/"+pref, map[string]any{"progress": "【正常】提交：第二步"})
+	defer func(n int) { maxWorkstreamEvents = n }(maxWorkstreamEvents)
+	maxWorkstreamEvents = 2
+	var taskEvs []map[string]any
+	for _, x := range alice.ok("GET", "/workstream", nil)["events"].([]any) {
+		if ev := x.(map[string]any); ev["kind"] != "asked" && ev["kind"] != "answered" {
+			taskEvs = append(taskEvs, ev)
+		}
+	}
+	if len(taskEvs) != 2 {
+		t.Fatalf("capped events: %v", taskEvs)
+	}
+	for i, ev := range taskEvs {
+		if int64(ev["at"].(float64)) == old {
+			t.Fatalf("the cap dropped new events and kept the oldest: %v", taskEvs)
+		}
+		if i > 0 && ev["at"].(float64) < taskEvs[i-1]["at"].(float64) {
+			t.Fatalf("not oldest first: %v", taskEvs)
+		}
+	}
 }

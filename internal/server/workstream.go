@@ -194,9 +194,9 @@ func (s *Server) withWorkstreamHint(a *actor, text, title string) string {
 
 // ---- GET /workstream ----
 
-// maxWorkstreamEvents caps one answer of the whole history of a team's prefixed tasks; older
-// events fall off first (they are read oldest first).
-const maxWorkstreamEvents = 20000
+// maxWorkstreamEvents caps one answer of the whole history of a team's prefixed tasks; the
+// newest are kept and older events fall off first (read newest first, sorted back at the end).
+var maxWorkstreamEvents = 20000 // a var so a test can lower it
 
 // getWorkstream is the workstreams page's one request: the full event history of the caller's
 // prefixed tasks (no day window), the approvals on them, the running and queued background jobs,
@@ -223,7 +223,7 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 		rows, err := s.db.R.Query(`SELECT e.task_id,e.group_id,e.at,e.actor_id,e.kind,e.status,e.assignee_id,e.title,e.detail,COALESCE(t.source_seq,0)
 			FROM task_events e LEFT JOIN tasks t ON t.id=e.task_id
 			WHERE e.group_id IN `+in+` AND `+prefixed+`
-			ORDER BY e.at LIMIT `+strconv.Itoa(maxWorkstreamEvents), args...)
+			ORDER BY e.at DESC, e.id DESC LIMIT `+strconv.Itoa(maxWorkstreamEvents), args...)
 		if err != nil {
 			return nil, err
 		}
