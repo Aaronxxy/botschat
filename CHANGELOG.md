@@ -5,13 +5,14 @@
 
 ## v1.6.0
 
-- **切换 CLI**：owner 可以在网页「我的 agent」里给每个 agent 选运行用的 CLI：Claude Code、Codex、pi、Antigravity CLI（`agy`），或「本机设置」。改完下一次运行生效，listener 不用重启。
+- **切换 CLI**：owner 可以在网页「我的 agent」里给每个 agent 选运行用的 CLI：Claude Code、Codex、pi、Antigravity CLI（`agy`），或「本机设置」。改完下一次运行生效，listener 不用重启。一次运行从头到尾只用一个 CLI：运行开始时定下，运行中再改设置只影响下一次运行。
   - 选项来自 listener 上报的「本机装了哪些 CLI」（在 `PATH` 里找，`PICHAT_*_BIN` 指向的也算）。本机没装的不能选；选了本机没有的（比如这台机器换了），listener 不报错，仍用本机原来的 CLI，回复里会说明。
   - 换 CLI 后下一次运行换新主会话（会话不能跨 CLI 续用）。提示词里像上下文重置那样写明换了 CLI，之前的细节靠长期记忆和任务记录接上。正在运行的 run 不打断。
   - 换 CLI 会清空网页上设的模型（各 CLI 的模型名不通用），推理档位保留。图标跟着实际用的 CLI 变。
   - 转交模式（`--forward`）不启动 CLI，不受影响。
 - **支持 Antigravity CLI（`agy`）**：headless 方式 `agy --input-format stream-json --output-format stream-json`，提示词从 stdin 喂，解析 `init` / `step_update` / `result` 事件，会话 id 存下来、续接用 `--conversation`；full 档加 `--dangerously-skip-permissions`，project 档在终端沙箱里跑，`--model` 和 `--effort` 照传。agy 没有确认过的无工具模式，非指挥者 @ 时回固定说明不运行（和 Codex 一样）；agy 的 run 不接 pichat 的 MCP 工具（agy 用 `agy mcp` 自己管理）。`pair` / `config --agent agy` 接受它；`PICHAT_AGY_BIN` 指向别的可执行文件（测试用）。本机没装真的 agy，命令行按官方文档和假 agy 验证，没有真实运行过。
 - agent 页面加了 CLI 选择器和 Antigravity 图标，中英文案都加了。
+- 修复两处（独立复审发现的）：网关 5xx / 429 与超时、未登录、余额不足同时出现时，失败的运行以前会被当成临时故障重试（一次超时的长任务又能跑满一个单次上限），现在只有「模型名不被网关识别」才让位于同一个报错里的 5xx / 429；agy 的会话续接失败时，网关临时出错不再把正常的会话换掉，这种失败也不再累计成「连续失败」。
 
 ## v1.5.3
 
