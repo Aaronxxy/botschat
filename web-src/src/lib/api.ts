@@ -85,20 +85,55 @@ export function errorText(e: unknown): string {
 
 // Last answer to each page GET, so a page opened again shows it at once and refreshes in the
 // background (over a slow link every wait is a full round trip). Cleared on logout.
-const lastGets = new Map<string, unknown>()
+type Kept = { data: unknown; share?: number; at: number }
+type SharedGet = { revision: number; request: Promise<unknown> }
+const lastGets = new Map<string, Kept>()
+const sharedGets = new Map<string, SharedGet>()
+const activeGets = new Set<AbortController>()
+let cacheSession = 0
 
 /** The last answer kept by getAndKeep for this path, if any. */
 export function lastGet<T>(path: string): T | undefined {
-  return lastGets.get(path) as T | undefined
+  return lastGets.get(path)?.data as T | undefined
 }
 
-/** GET path and keep the answer for lastGet. */
-export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal }): Promise<T> {
-  const r = await api<T>('GET', path, undefined, opts)
-  lastGets.set(path, r)
-  return r
+/** Share task-page prefetches with the foreground for the same task revision. */
+export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal; share?: number }): Promise<T> {
+  const signal = opts?.signal
+  signal?.throwIfAborted()
+  const revision = opts?.share
+  if (revision === undefined) {
+    const session = cacheSession
+    const data = await api<T>('GET', path, undefined, opts)
+    if (session === cacheSession) lastGets.set(path, { data, at: Date.now() })
+    return data
+  }
+  let entry = sharedGets.get(path)
+  const kept = lastGets.get(path)
+  if (!entry && kept?.share === revision && Date.now() - kept.at < 4000) return kept.data as T
+  if (entry?.revision !== revision) {
+    const controller = new AbortController()
+    activeGets.add(controller)
+    const request = api<T>('GET', path, undefined, { signal: controller.signal }).then((data) => {
+      controller.signal.throwIfAborted()
+      if (sharedGets.get(path)?.request === request) lastGets.set(path, { data, share: revision, at: Date.now() })
+      return data
+    }).finally(() => {
+      if (sharedGets.get(path)?.request === request) sharedGets.delete(path)
+      activeGets.delete(controller)
+    })
+    entry = { revision, request }
+    sharedGets.set(path, entry)
+  }
+  const data = await entry.request
+  signal?.throwIfAborted()
+  return data as T
 }
 
 export function forgetGets() {
+  cacheSession++
+  for (const controller of activeGets) controller.abort()
+  activeGets.clear()
+  sharedGets.clear()
   lastGets.clear()
 }
