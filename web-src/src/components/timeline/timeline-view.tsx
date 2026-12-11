@@ -277,6 +277,7 @@ export function TimelineView({ groupId, className }: { groupId?: string; classNa
     if (kept) setData(normalizeTimeline(kept))
     getAndKeep<Record<string, unknown>>(path, {
       signal: ac.signal,
+      share: tick,
     }).then(
       (r) => {
         setData(normalizeTimeline(r))

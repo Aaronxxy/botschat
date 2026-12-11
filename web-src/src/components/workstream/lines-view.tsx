@@ -206,7 +206,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     const tp = '/tasks?prefixed=1&status=all'
     const kept = lastGet<{ tasks?: unknown[] }>(tp)
     if (kept) setTasks(normalizeTasks(kept.tasks))
-    getAndKeep<{ tasks?: unknown[] }>(tp, { signal: ac.signal }).then(
+    getAndKeep<{ tasks?: unknown[] }>(tp, { signal: ac.signal, share: tick }).then(
       (r) => setTasks(normalizeTasks(r.tasks)),
       (e) => {
         if (!ac.signal.aborted) setErr(errorText(e))
@@ -223,7 +223,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       setSnapshot(d.working)
     }
     put(lastGet<Record<string, unknown>>(tl))
-    getAndKeep<Record<string, unknown>>(tl, { signal: ac.signal }).then(put, () => {})
+    getAndKeep<Record<string, unknown>>(tl, { signal: ac.signal, share: tick }).then(put, () => {})
     return () => ac.abort()
   }, [tick])
 

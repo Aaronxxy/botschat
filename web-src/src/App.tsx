@@ -12,7 +12,7 @@ import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
 import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
-import { prefetchAfterLogin, resetPrefetch } from '@/lib/prefetch'
+import { prefetchAfterLogin, prefetchTaskPage, resetPrefetch } from '@/lib/prefetch'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
@@ -25,7 +25,8 @@ import { Chat } from '@/pages/Chat'
 // directly instead of through lazy().
 function page<P extends object>(load: () => Promise<ComponentType<P>>) {
   let loaded: ComponentType<P> | undefined
-  const fetch = () => load().then((c) => (loaded = c))
+  let pending: Promise<ComponentType<P>> | undefined
+  const fetch = () => (pending ??= load().then((c) => (loaded = c)).finally(() => { pending = undefined }))
   const Lazy = lazy(() => fetch().then((c) => ({ default: c })))
   const Page = (props: P) => {
     const C = loaded
@@ -153,13 +154,15 @@ function login(me: Me) {
   localStorage.setItem(SESSION_HINT, '1')
   setState({ me })
   applyLang()
-  loadGroups().then(prefetchAfterLogin, fail)
+  const openingTasks = parseRoute().name === 'tasks'
+  if (openingTasks) void prefetchTaskPage()
+  loadGroups().then(() => { if (!openingTasks) prefetchAfterLogin() }, fail)
   loadDecisions()
   resyncPush()
   connectEvents()
   loadServerVersion().catch(() => {})
   loadUpdateFlag()
-  preloadPages()
+  if (!openingTasks) preloadPages()
 }
 
 export default function App() {
@@ -178,9 +181,9 @@ export default function App() {
       } catch {
         /* use login payload */
       }
-      login(user)
       if (parseRoute().name === 'login') location.hash = takeAfterLogin()
-      else syncRoute()
+      login(user)
+      syncRoute()
     }
     const onLogout = () => {
       localStorage.removeItem(SESSION_HINT)
@@ -210,7 +213,9 @@ export default function App() {
 
     // The static demo is always "logged in" as its made-up user.
     if (__PICHAT_DEMO__) localStorage.setItem(SESSION_HINT, '1')
-    const probe = localStorage.getItem(SESSION_HINT)
+    const hasSession = localStorage.getItem(SESSION_HINT)
+    if (hasSession && parseRoute().name === 'tasks') Tasks.preload().catch(() => {})
+    const probe = hasSession
       ? api<Me & { kind: string }>('GET', '/me').then((m) => {
           if (m.kind === 'human') login(m)
         })
