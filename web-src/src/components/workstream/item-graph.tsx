@@ -1,0 +1,267 @@
+import { useMemo, useState } from 'react'
+import { ChevronLeft, Copy } from 'lucide-react'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { copy } from '@/lib/format'
+import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
+import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
+import {
+  currentStep,
+  HEALTH_LABEL,
+  elapsed,
+  eventLabel,
+  eventText,
+  isMilestone,
+  parseNoteSections,
+  parsePrefix,
+  parseProgress,
+  type Item,
+  type Line,
+  type Step,
+} from '@/lib/workstream'
+import { cn } from '@/lib/utils'
+import { t } from '@/lib/t'
+
+// Fork-local: one item of a workstream opened up: its steps as columns, and one step's detail.
+
+const DOT: Record<TaskStatus, string> = { doing: 'bg-brand', blocked: 'bg-warning', todo: 'bg-muted-foreground/50', done: 'bg-success' }
+
+const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
+const when = (ms: number) => `${dayLabel(ms).date} ${hhmm(ms)}`
+
+/** Every event of these tasks, newest first. */
+function eventsOf(events: TimelineEvent[], ids: Set<string>): TimelineEvent[] {
+  return events.filter((e) => e.taskId && ids.has(e.taskId)).sort((a, b) => b.at - a.at)
+}
+
+/** ★ milestones of an item, oldest first: from the progress events, else from the tasks themselves. */
+function milestonesOf(item: Item, events: TimelineEvent[]): { at: number; text: string; id: string }[] {
+  const tasks = [...(item.task ? [item.task] : []), ...item.steps.flatMap((s) => s.rounds)]
+  const ids = new Set(tasks.map((x) => x.id))
+  const out = events
+    .filter((e) => e.kind === 'progress' && e.taskId && ids.has(e.taskId) && isMilestone(e.detail ?? ''))
+    .map((e) => ({ at: e.at, text: parseProgress(e.detail ?? '').text, id: `${e.taskId}-${e.at}` }))
+  if (!out.length) {
+    for (const x of tasks) if (isMilestone(x.progress)) out.push({ at: x.progressAt || x.updatedAt, text: parseProgress(x.progress).text, id: x.id })
+  }
+  return out.sort((a, b) => a.at - b.at)
+}
+
+function StepNode({ step, selected, onSelect }: { step: Step; selected: boolean; onSelect: (s: Step) => void }) {
+  const status = step.current.status
+  const rejected = step.rejects > 0 || step.round > 1
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(step)}
+      aria-pressed={selected}
+      className={cn(
+        'relative flex w-full min-w-0 flex-col gap-0.5 rounded-control border border-border bg-background px-2 py-1.5 text-left transition-shadow hover:shadow-hairline',
+        status === 'done' && 'opacity-70',
+        selected && 'ring-2 ring-foreground/60',
+      )}
+    >
+      {rejected && (
+        <span className="absolute -top-2 right-1 rounded-chip bg-destructive/10 px-1 text-[10.5px] leading-4 text-destructive">
+          ↺ {t('第 {n} 轮', { n: step.round })}
+        </span>
+      )}
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span className={cn('size-1.5 shrink-0 rounded-full', DOT[status])} aria-hidden="true" />
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{step.name}</span>
+      </span>
+      <span className="flex min-w-0 flex-wrap gap-x-1.5 text-[11.5px] text-muted-foreground">
+        <span className="truncate">{step.current.assignee?.name ?? t('未指派')}</span>
+        <span>· {t(STATUS_LABEL[status])}</span>
+        <span className="tabular-nums">· {elapsed(step)}</span>
+      </span>
+    </button>
+  )
+}
+
+/** One step opened: what it is, where it is, its four note sections and its rounds. */
+function StepDetail({ step, events, people, onJump }: { step: Step; events: TimelineEvent[]; people: Record<string, TimelinePerson>; onJump: (gid: string, seq: number) => void }) {
+  const cur = step.current
+  const rest = parsePrefix(cur.title)?.rest ?? cur.title
+  const progress = parseProgress(cur.progress)
+  const notes = parseNoteSections(cur.note)
+  const [all, setAll] = useState(false)
+  const [records, setRecords] = useState(false)
+  const ids = new Set(step.rounds.map((r) => r.id))
+  const evs = eventsOf(events, ids)
+  const rejectsBefore = (e: TimelineEvent) => evs.filter((x) => x.at <= e.at && x.kind === 'rejected').length
+  const sections: [string, string, boolean][] = [
+    [t('说明'), notes.context, false],
+    [t('总结'), notes.summary, false],
+    [t('重点'), notes.highlights, false],
+    [t('产物'), notes.artifacts, true],
+  ]
+  return (
+    <div className="flex flex-col gap-2 rounded-control border border-border bg-card p-2.5">
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="text-[13px] font-medium break-words text-foreground">{rest}</span>
+        <span className="flex flex-wrap gap-x-2 text-[11.5px] text-muted-foreground">
+          <span>{cur.assignee?.name ?? t('未指派')}</span>
+          <span>· {t(STATUS_LABEL[cur.status])}</span>
+          {step.round > 1 && <span>· {t('第 {n} 轮', { n: step.round })}</span>}
+          {step.rejects > 0 && <span>· {t('打回 {n}', { n: step.rejects })}</span>}
+          <span className="tabular-nums">
+            · {when(step.start)} → {step.end ? when(step.end) : t('现在')}
+          </span>
+        </span>
+      </div>
+      <p className="text-[12.5px] whitespace-pre-wrap text-body">
+        {progress.health && <span className="mr-1 text-muted-foreground">{t(HEALTH_LABEL[progress.health])}</span>}
+        {progress.text || t('没有写进展')}
+      </p>
+      {sections.map(([label, body, mono]) =>
+        body ? (
+          <div key={label} className="flex flex-col gap-0.5 border-t border-border pt-1.5">
+            <span className="flex items-center gap-1 text-[11.5px] font-medium text-muted-foreground">
+              {label}
+              {mono && (
+                <button type="button" onClick={() => copy(body)} className="text-brand hover:underline" aria-label={t('复制')}>
+                  <Copy className="size-3" />
+                </button>
+              )}
+            </span>
+            <span className={cn('text-[12.5px] break-words whitespace-pre-wrap text-body', mono && 'font-mono text-[12px]')}>{body}</span>
+          </div>
+        ) : null,
+      )}
+      {notes.records && (
+        <Collapsible open={records} onOpenChange={setRecords}>
+          <CollapsibleTrigger className="flex items-center gap-1 text-[11.5px] font-medium text-muted-foreground hover:text-foreground">
+            {t('记录')}
+          </CollapsibleTrigger>
+          <CollapsibleContent>
+            <p className="text-[12.5px] break-words whitespace-pre-wrap text-body">{notes.records}</p>
+          </CollapsibleContent>
+        </Collapsible>
+      )}
+      {cur.sourceSeq ? (
+        <button type="button" onClick={() => onJump(cur.groupId, cur.sourceSeq!)} className="w-fit text-[12px] text-brand hover:underline">
+          {t('在群里打开 #{seq}', { seq: cur.sourceSeq })}
+        </button>
+      ) : null}
+      <div className="border-t border-border pt-1.5">
+        <span className="text-[11.5px] font-medium text-muted-foreground">{t('这个步骤的经历')}</span>
+        <ul className="mt-1 flex flex-col gap-0.5">
+          {(all ? evs : evs.slice(0, 6)).map((e, i) => (
+            <li key={i} className="flex min-w-0 items-baseline gap-2 text-[12px]">
+              <span className="shrink-0 text-muted-foreground tabular-nums">{when(e.at)}</span>
+              <span className={cn('shrink-0 font-medium', e.kind === 'rejected' ? 'text-destructive' : 'text-brand')}>{eventLabel(e, rejectsBefore(e))}</span>
+              <span className="min-w-0 break-words text-body">{eventText(e)}</span>
+              <span className="ml-auto shrink-0 text-muted-foreground">{people[e.actorId]?.name ?? ''}</span>
+            </li>
+          ))}
+          {!evs.length && <li className="text-[12px] text-muted-foreground">{t('还没有事件。')}</li>}
+        </ul>
+        {evs.length > 6 && (
+          <button type="button" onClick={() => setAll((v) => !v)} className="mt-1 text-[11.5px] text-muted-foreground hover:text-foreground">
+            {all ? t('收起') : t('看全部 {n} 条', { n: evs.length })}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * One work item: its steps laid out by column with the steps a step depends on to its left, the
+ * item's milestones above, and the selected step's detail beside (desktop) or instead (mobile).
+ */
+export function ItemGraph({
+  line,
+  item,
+  events,
+  people,
+  onClose,
+  onJump,
+}: {
+  line: Line
+  item: Item
+  events: TimelineEvent[]
+  people: Record<string, TimelinePerson>
+  onClose: () => void
+  onJump: (gid: string, seq: number) => void
+}) {
+  const [sel, setSel] = useState<Step | undefined>(() => currentStep(item))
+  const milestones = useMemo(() => milestonesOf(item, events), [item, events])
+  const open = !!sel
+  const selName = sel?.name
+  return (
+    <Sheet open onOpenChange={(o) => !o && onClose()}>
+      <SheetContent side="right" className="w-full gap-0 sm:max-w-[900px]">
+        <SheetHeader className="gap-1 border-b border-border">
+          <SheetTitle className="flex min-w-0 items-baseline gap-2">
+            <span className="min-w-0 truncate">{item.name}</span>
+            <span className="shrink-0 text-[12px] font-normal text-muted-foreground tabular-nums">
+              {line.name} · {item.done}/{item.total}
+            </span>
+          </SheetTitle>
+          {milestones.length > 0 && (
+            <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
+              {milestones.map((m) => (
+                <li key={m.id} className="min-w-0 truncate">
+                  ★ {dayLabel(m.at).date} {m.text}
+                </li>
+              ))}
+            </ul>
+          )}
+        </SheetHeader>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          {/* Mobile: the columns as a vertical list; a selected step replaces it. */}
+          {open ? (
+            <div className="md:hidden">
+              <button type="button" onClick={() => setSel(undefined)} className="mb-2 flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
+                <ChevronLeft className="size-3.5" />
+                {t('返回')}
+              </button>
+              <StepDetail step={sel!} events={events} people={people} onJump={onJump} />
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-2 md:hidden">
+              {item.columns.map((col, ci) => (
+                <li key={ci} className="flex flex-col gap-1">
+                  <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}</span>
+                  <div className="flex flex-col gap-1.5 pl-2">
+                    {col.map((s) => (
+                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} />
+                    ))}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {/* Desktop: columns left to right, the selected step's detail on the right. */}
+          <div className="hidden gap-3 md:flex">
+            <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
+              {item.columns.map((col, ci) => (
+                <div key={ci} className="flex min-w-0 flex-1 items-stretch gap-1">
+                  {ci > 0 && (
+                    <span className="flex shrink-0 items-center text-[13px] text-muted-foreground" aria-hidden="true">
+                      →
+                    </span>
+                  )}
+                  <div className="flex min-w-[150px] flex-1 flex-col gap-2">
+                    {col.map((s) => (
+                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="w-80 shrink-0">
+              {sel ? (
+                <StepDetail step={sel} events={events} people={people} onJump={onJump} />
+              ) : (
+                <p className="text-[12px] text-muted-foreground">{t('点一个步骤看它的详情。')}</p>
+              )}
+            </div>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}

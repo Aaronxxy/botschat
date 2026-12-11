@@ -571,9 +571,11 @@ export function eventLabel(e: TimelineEvent, rejects = 0): string {
   }
 }
 
+const STATUS_KEYS: Record<string, string> = { todo: '待办', doing: '进行中', blocked: '受阻', done: '已完成' } // i18n-ignore: keys of lib/tasks
+
 /** The body of one timeline event (progress lines lose their tags, which the label already shows). */
 export function eventText(e: TimelineEvent): string {
   if (e.kind === 'progress') return parseProgress(e.detail ?? '').text
-  if (e.kind === 'status') return e.status ?? ''
+  if (e.kind === 'status') return e.status ? t(STATUS_KEYS[e.status] ?? e.status) : ''
   return e.detail ?? e.title
 }

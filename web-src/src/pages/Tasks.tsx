@@ -6,6 +6,7 @@ import { canDeleteTask } from '@/components/tasks/task-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskRow } from '@/components/tasks/task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
+import { LinesView } from '@/components/workstream/lines-view'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Segmented } from '@/components/pichat/segmented'
 import { errorText, getAndKeep, lastGet } from '@/lib/api'
@@ -16,8 +17,21 @@ import { orgSections, type ChartAgent } from '@/lib/timeline'
 import { locale, t, tp } from '@/lib/t'
 
 type Scope = 'me' | 'all'
-type View = 'org' | 'list' | 'timeline'
+type View = 'org' | 'list' | 'timeline' | 'lines'
 const ANYONE = '__all'
+// The view someone picked last time stays picked (fork-local: the workstreams view was added here).
+const VIEW_KEY = 'pichat:tasks-view'
+const VIEWS: View[] = ['org', 'list', 'timeline', 'lines']
+
+function initialView(): View {
+  try {
+    const v = globalThis.localStorage?.getItem(VIEW_KEY)
+    if (v && (VIEWS as string[]).includes(v)) return v as View
+  } catch {
+    /* storage blocked */
+  }
+  return 'org'
+}
 
 /** #/tasks: tasks across all my groups. */
 export function Tasks() {
@@ -34,7 +48,7 @@ export function Tasks() {
   const [people, setPeople] = useState<Map<string, TaskPerson>>(() => new Map())
   const [draft, setDraft] = useState<TaskDraft | null>(null)
   const [reload, setReload] = useState(0)
-  const [view, setView] = useState<View>('org')
+  const [view, setViewState] = useState<View>(initialView)
   const [chart, setChart] = useState<{ orgs: { id: string; name: string }[]; chart: ChartAgent[] } | null>(null)
   const { ask, dialog } = useConfirm()
 
@@ -109,10 +123,20 @@ export function Tasks() {
     if (!info[t.groupId]) loadInfo(t.groupId).catch(() => {})
   }
   const toGroup = (t: Task) => navigate(`#/g/${encodeURIComponent(t.groupId)}?tasks`)
+  const jumpTo = (gid: string, seq: number) => {
+    setState({ focus: { gid, seq } })
+    navigate(`#/g/${encodeURIComponent(gid)}`)
+  }
   const jump = (t: Task) => {
-    if (!t.sourceSeq) return
-    setState({ focus: { gid: t.groupId, seq: t.sourceSeq } })
-    navigate(`#/g/${encodeURIComponent(t.groupId)}`)
+    if (t.sourceSeq) jumpTo(t.groupId, t.sourceSeq)
+  }
+  const setView = (v: View) => {
+    setViewState(v)
+    try {
+      globalThis.localStorage?.setItem(VIEW_KEY, v)
+    } catch {
+      /* storage blocked */
+    }
   }
   const remove = async (task: Task) => {
     if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return
@@ -152,10 +176,13 @@ export function Tasks() {
           { value: 'org', label: t('按组织') },
           { value: 'list', label: t('列表') },
           { value: 'timeline', label: t('时间线') },
+          { value: 'lines', label: t('主线') },
         ]}
       />
       {view === 'timeline' ? (
         <TimelineView />
+      ) : view === 'lines' ? (
+        <LinesView onJump={jumpTo} />
       ) : (
       <>
       <div className="flex flex-wrap items-center gap-2">
