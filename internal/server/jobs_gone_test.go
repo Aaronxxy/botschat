@@ -23,7 +23,7 @@ func TestJobGone(t *testing.T) {
 		t.Fatalf("gone: %v", r)
 	}
 	txt := lastMessage(t, alice, gid)["text"].(string)
-	if !strings.Contains(txt, "迁移") || !strings.Contains(txt, "进程已经不在") || !strings.Contains(txt, "step 3 of 9") {
+	if !strings.Contains(txt, "迁移") || !strings.Contains(txt, "进程已经不在") || !strings.Contains(txt, "没有回报结果就消失") || !strings.Contains(txt, "step 3 of 9") {
 		t.Fatalf("message: %q", txt)
 	}
 	var st string

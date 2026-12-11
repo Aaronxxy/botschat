@@ -514,23 +514,64 @@ function logTail(log) {
   } catch { return ''; }
 }
 
+/** This boot of this machine: a pid file written by another host, or before a reboot, says nothing here. */
+function bootId() {
+  let boot = '';
+  try { boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch {}
+  return { host: os.hostname(), boot };
+}
+
+/** What the wrapper writes to <jobs dir>/<id>.pid. */
+const pidFileText = (pid) => JSON.stringify({ pid, ...bootId() });
+
 /**
  * The pid of job `id`'s wrapper (the job-run process that reports the job's end): 0 when it is
- * gone, -1 when this cannot be told. The wrapper writes <jobs dir>/<id>.pid; wrappers started by an
- * older listener wrote none, so on Linux every process is looked at.
+ * surely gone, -1 when this cannot be told (then nothing is reported: the server's timeout still
+ * ends the job). The wrapper writes <jobs dir>/<id>.pid with its host and boot; wrappers started
+ * by an older listener wrote none, so on Linux every process is looked at.
  */
 function jobWrapperPid(id, dirs) {
-  const ours = (p) => { try { const a = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return a.includes('job-run') && a.includes(id); } catch { return false; } };
+  // true / false, or null when /proc could not be read for another reason than the process being gone.
+  const ours = (p) => {
+    try { const a = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return a.includes('job-run') && a.includes(id); }
+    catch (e) { return e.code === 'ENOENT' || e.code === 'ESRCH' ? false : null; }
+  };
+  const me = bootId();
   for (const d of dirs) {
-    let pid = 0;
-    try { pid = Number(fs.readFileSync(path.join(d, `${id}.pid`), 'utf8').trim()); } catch { continue; }
-    if (!pid) continue;
-    if (process.platform === 'linux') return ours(pid) ? pid : 0;
-    try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'ESRCH' ? 0 : pid; }
+    let f;
+    try { f = JSON.parse(fs.readFileSync(path.join(d, `${id}.pid`), 'utf8')); } catch (e) { if (e.code === 'ENOENT') continue; return -1; }
+    const pid = Number(f?.pid);
+    if (!pid) return -1;
+    if (f.host && f.host !== me.host) return -1; // a jobs dir shared with another machine
+    if (f.boot && me.boot && f.boot !== me.boot) return 0; // written before this machine restarted
+    if (process.platform === 'linux') { const o = ours(pid); return o === null ? -1 : o ? pid : 0; }
+    try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'ESRCH' ? 0 : -1; }
   }
   if (process.platform !== 'linux') return -1;
-  try { for (const p of fs.readdirSync('/proc')) if (/^\d+$/.test(p) && ours(p)) return Number(p); } catch { return -1; }
-  return 0;
+  let unsure = false;
+  try {
+    for (const p of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(p)) continue;
+      const o = ours(p);
+      if (o) return Number(p);
+      if (o === null) unsure = true;
+    }
+  } catch { return -1; }
+  return unsure ? -1 : 0;
+}
+
+/**
+ * Which of an agent's jobs (GET /jobs) to report as gone: running for over 2 minutes, started on
+ * this machine (its log is in one of `dirs`), and its wrapper surely gone.
+ */
+function goneJobs(list, dirs, now = Date.now(), pidOf = jobWrapperPid) {
+  const out = [];
+  for (const j of list || []) {
+    if (j.status !== 'running' || now - j.startedAt < 2 * 60e3) continue;
+    const dir = dirs.find((d) => fs.existsSync(path.join(d, `${j.id}.log`)));
+    if (dir && pidOf(j.id, [dir]) === 0) out.push({ id: j.id, dir });
+  }
+  return out;
 }
 
 // job-run <id> (internal): runs PICHAT_JOB_CMD in a shell, then reports exit code and output tail.
@@ -552,7 +593,7 @@ async function cmdJobRun({ pos }) {
   const workdir = process.cwd();
   try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); process.chdir(dir); } catch {}
   const pidFile = path.join(dir, `${id}.pid`);
-  try { fs.writeFileSync(pidFile, String(process.pid), { mode: 0o600 }); } catch {}
+  try { fs.writeFileSync(pidFile, pidFileText(process.pid), { mode: 0o600 }); } catch {}
   const now = () => new Date().toISOString();
   const report = async (code, tries = 20) => {
     const tail = logTail(log);
@@ -567,19 +608,28 @@ async function cmdJobRun({ pos }) {
     }
     try { fs.rmSync(pidFile, { force: true }); } catch {}
   };
-  let child = null, stopped = '';
+  // waiting (queued, or about to start) → running (the command runs) → reporting (it ended).
+  let phase = 'waiting', child = null, stopped = '';
+  // The command leads its own process group (not on Windows): a stop reaches what it started,
+  // and never this wrapper.
+  const killCommand = (sig) => { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, sig); } catch { try { child.kill(sig); } catch {} } };
   const onStop = (sig) => {
     if (stopped) return;
     stopped = sig;
-    if (child) {
+    if (phase === 'running') {
       console.log(`[${now()}] 收到 ${sig}，停止命令`);
-      // The whole process group (this wrapper leads it): the command and whatever it started.
-      try { process.kill(-process.pid, sig); } catch { try { child.kill(sig); } catch {} }
-      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 30e3).unref();
-      return; // the child's exit reports as usual
+      killCommand(sig);
+      setTimeout(() => killCommand('SIGKILL'), 30e3).unref();
+      return; // the command's exit is reported as usual
     }
-    console.log(`[${now()}] 收到 ${sig}，取消排队`);
+    if (phase === 'reporting') {
+      // Stopped while retrying its report: the pid file stays, and the listener closes the job.
+      console.log(`[${now()}] 收到 ${sig}，还没回报成功就退出`);
+      process.exit(sigCode(sig));
+    }
+    console.log(`[${now()}] 收到 ${sig}，命令还没开始，取消`);
     try { fs.rmSync(path.join(JOB_QUEUE, `${id}.json`), { force: true }); } catch {}
+    phase = 'reporting';
     report(sigCode(sig), 3).finally(() => process.exit(sigCode(sig)));
   };
   for (const sig of STOP_SIGNALS) process.on(sig, onStop);
@@ -592,15 +642,19 @@ async function cmdJobRun({ pos }) {
       catch (e) { if (e.status === 404) return; await new Promise((r) => setTimeout(r, 5e3)); }
     }
   }
+  if (stopped) return new Promise(() => {}); // stopped while telling the server it started
   let file = '/bin/sh', args = ['-c', cmd];
   if (isArgv) { try { const a = JSON.parse(cmd); [file, args] = [a[0], a.slice(1)]; } catch {} }
   console.log(`[${now()}] 开始：${isArgv ? JSON.parse(cmd).join(' ') : cmd}`);
   const t0 = Date.now();
   const code = await new Promise((res) => {
-    child = spawn(file, args, { cwd: workdir, stdio: ['ignore', 'inherit', 'inherit'], env: process.env });
+    // No await between the stop check above and here: a signal cannot slip in between.
+    child = spawn(file, args, { cwd: workdir, stdio: ['ignore', 'inherit', 'inherit'], env: process.env, detached: process.platform !== 'win32' });
+    phase = 'running';
     child.on('error', (e) => { console.log(`启动失败：${e.message}`); res(127); });
     child.on('exit', (c2, sig) => res(c2 ?? (sig ? sigCode(sig) : 1)));
   });
+  phase = 'reporting';
   console.log(`[${now()}] 结束：退出码 ${code}，用时 ${Math.round((Date.now() - t0) / 1000)}s${stopped ? `（收到 ${stopped} 后停止）` : ''}`);
   await report(code);
 }
@@ -1262,11 +1316,8 @@ class Listener {
   async sweepJobs() {
     let list;
     try { list = (await this.call('GET', '/jobs'))?.jobs ?? []; } catch { return; }
-    for (const j of list) {
-      // A minute or two for a wrapper that is just starting to write its pid file.
-      if (j.status !== 'running' || Date.now() - j.startedAt < 2 * 60e3) continue;
-      const dir = jobDirs(this.dir).find((d) => fs.existsSync(path.join(d, `${j.id}.log`)));
-      if (!dir || jobWrapperPid(j.id, [dir]) !== 0) continue;
+    for (const j of goneJobs(list, jobDirs(this.dir))) {
+      const dir = j.dir;
       try { await this.call('POST', `/jobs/${j.id}/gone`, { tail: logTail(path.join(dir, `${j.id}.log`)) }); }
       catch (e) { this.log(`后台任务 ${j.id} 的进程已经不在，报给平台失败：${e.message}`); continue; }
       this.log(`后台任务 ${j.id} 的进程已经不在，已报给平台`);
@@ -3850,7 +3901,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { jobWrapperPid, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { jobWrapperPid, goneJobs, pidFileText, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

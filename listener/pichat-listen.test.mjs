@@ -659,7 +659,7 @@ test('the agent kind reported for its icon (v1.5.3)', async () => {
 });
 
 // ---- fork-local: background jobs never stay "running" after they ended ----
-import { jobWrapperPid, logTail } from './pichat-listen.mjs';
+import { jobWrapperPid, goneJobs, pidFileText, logTail } from './pichat-listen.mjs';
 import { spawn as spawnJob } from 'node:child_process';
 import http2 from 'node:http';
 import fsj from 'node:fs';
@@ -671,14 +671,22 @@ test('a job wrapper is found by its pid file, or by its command line', { skip: p
   // No pid file and no such process: gone.
   assert.equal(jobWrapperPid('j_nosuchjob1', [dir]), 0);
   // A pid file pointing at a process that is not this job's wrapper (reused pid): gone.
-  fsj.writeFileSync(pathj.join(dir, 'j_reused1.pid'), String(process.pid));
+  fsj.writeFileSync(pathj.join(dir, 'j_reused1.pid'), pidFileText(process.pid));
   assert.equal(jobWrapperPid('j_reused1', [dir]), 0);
   // An old wrapper (no pid file) is found among the processes.
   const p = spawnJob(process.execPath, ['-e', 'setTimeout(() => {}, 20000)', 'job-run', 'j_oldwrap1'], { stdio: 'ignore' });
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
-  fsj.writeFileSync(pathj.join(dir, 'j_oldwrap1.pid'), String(p.pid));
+  fsj.writeFileSync(pathj.join(dir, 'j_oldwrap1.pid'), pidFileText(p.pid));
   assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
+  // Another host's pid file (a shared jobs dir) cannot be judged here; one from before a reboot is gone.
+  const f = JSON.parse(pidFileText(p.pid));
+  fsj.writeFileSync(pathj.join(dir, 'j_other1.pid'), JSON.stringify({ ...f, host: 'elsewhere' }));
+  assert.equal(jobWrapperPid('j_other1', [dir]), -1);
+  fsj.writeFileSync(pathj.join(dir, 'j_reboot1.pid'), JSON.stringify({ ...f, boot: 'older-boot' }));
+  assert.equal(jobWrapperPid('j_reboot1', [dir]), f.boot ? 0 : p.pid);
+  fsj.writeFileSync(pathj.join(dir, 'j_bad1.pid'), 'garbage');
+  assert.equal(jobWrapperPid('j_bad1', [dir]), -1);
   p.kill('SIGKILL');
   await new Promise((r) => p.on('exit', r));
   assert.equal(jobWrapperPid('j_oldwrap1', [dir]), 0);
@@ -687,12 +695,12 @@ test('a job wrapper is found by its pid file, or by its command line', { skip: p
 });
 
 // Runs `job-run` against a fake server; returns what it reported.
-async function runJob(id, cmd, stop, extra = {}) {
+async function runJob(id, cmd, stop, extra = {}, delay = 0) {
   const reports = [];
   const srv = http2.createServer((req, res) => {
     let b = '';
     req.on('data', (c) => (b += c));
-    req.on('end', () => { reports.push({ url: req.url, body: JSON.parse(b || '{}') }); res.setHeader('Content-Type', 'application/json'); res.end('{"status":"failed"}'); });
+    req.on('end', () => { reports.push({ url: req.url, body: JSON.parse(b || '{}') }); setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end('{"status":"failed"}'); }, req.url.endsWith('/started') ? delay : 0); });
   });
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const home = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'pichat-home-'));
@@ -750,4 +758,27 @@ test('a job stopped while queued reports, and leaves no ticket', { skip: process
   assert.doesNotMatch(r.log, /never/)
   assert.equal(r.pidLeft, false)
   assert.deepEqual(fsj.readdirSync(pathj.join(r.jobs, '..', 'job-queue')), [])
+})
+
+test('the sweep reports only running jobs of this machine whose wrapper is surely gone', () => {
+  const dir = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'jobs-'));
+  for (const id of ['j_a', 'j_b', 'j_c', 'j_d']) fsj.writeFileSync(pathj.join(dir, `${id}.log`), 'x');
+  const now = 10 * 60e3;
+  const list = [
+    { id: 'j_a', status: 'running', startedAt: 0 }, // gone: reported
+    { id: 'j_b', status: 'running', startedAt: 0 }, // alive
+    { id: 'j_c', status: 'running', startedAt: 0 }, // cannot tell
+    { id: 'j_d', status: 'running', startedAt: now - 60e3 }, // just started
+    { id: 'j_e', status: 'running', startedAt: 0 }, // no log here: another machine
+    { id: 'j_f', status: 'done', startedAt: 0 },
+  ]
+  const pidOf = (id) => ({ j_a: 0, j_b: 123, j_c: -1, j_d: 0, j_e: 0, j_f: 0 })[id]
+  assert.deepEqual(goneJobs(list, [dir], now, pidOf), [{ id: 'j_a', dir }])
+})
+
+test('a stop that arrives while the job tells the server it started does not start the command', { skip: process.platform !== 'linux' }, async () => {
+  // A queue that lets it go at once (time already passed); the server answers /started slowly.
+  const r = await runJob('j_racest1', 'echo ran > ran.txt; sleep 30', async (w) => process.kill(w.pid, 'SIGTERM'), { PICHAT_JOB_AFTER: '1', PICHAT_JOB_LABEL: 'q' }, 1500)
+  assert.equal(fsj.existsSync(pathj.join(r.work, 'ran.txt')), false)
+  assert.deepEqual(r.reports.filter((x) => x.url.endsWith('/done')).map((x) => x.body.exitCode), [143])
 })

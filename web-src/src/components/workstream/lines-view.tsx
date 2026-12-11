@@ -224,12 +224,13 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   const busyKey = useMemo(() => {
     const keys = new Set<string>()
     const live = Object.keys(liveWorking).length ? Object.entries(liveWorking).flatMap(([g, ids]) => Object.keys(ids).map((a) => `${g}/${a}`)) : snapshot.map((w) => `${w.groupId}/${w.agentId}`)
-    // A run is for a step only when it is the agent's one step in progress in that group.
-    for (const k of live) if (!shared.has(k)) keys.add(k)
+    // Running there counts for every step of theirs there (stall is about the person moving at
+    // all); which step the run is shown on is decided apart, by stepRun.
+    for (const k of live) keys.add(k)
     // Background jobs do not count: one that died without reporting back stays "running" on the
     // server for up to a day, and would hide a step that has really stopped.
     return [...keys].sort().join('\n')
-  }, [liveWorking, snapshot, shared])
+  }, [liveWorking, snapshot])
   const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
   const perLine = useMemo(() => {
     const m = new Map<string, Task[]>()
