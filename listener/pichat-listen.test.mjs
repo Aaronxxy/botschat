@@ -704,3 +704,29 @@ test('agy: the conversation id becomes the session and is resumed (v1.6.0)', asy
   assert.deepEqual(args.slice(0, 5), ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation']);
   assert.equal(args[5], s.id);
 });
+
+test('the CLI change a run starts with (v1.6.0)', async () => {
+  const { cliChangeOf } = await import('./pichat-listen.mjs');
+  // Same CLI: no note, even on the first run (no session yet).
+  assert.equal(cliChangeOf(null, 'claude', 'claude'), null);
+  assert.equal(cliChangeOf({ agent: 'codex' }, 'codex', 'codex'), null);
+  // The session was written by another CLI: this run replaces it, and says so.
+  assert.deepEqual(cliChangeOf({ agent: 'claude' }, 'agy', 'agy'), { from: 'claude', to: 'agy' });
+  // No session yet, but the listener ran on another CLI last run (a config event switched it
+  // between runs, as a restart or a second group's run may do): still a change.
+  assert.deepEqual(cliChangeOf(null, 'claude', 'agy'), { from: 'claude', to: 'agy' });
+});
+
+test('the note a CLI switch puts first (v1.6.0)', async () => {
+  const { cliNoteOf } = await import('./pichat-listen.mjs');
+  assert.equal(cliNoteOf(null, 'agy', 'claude', 'zh'), '');
+  // A fallback (the pick is not installed, the local CLI runs) is not a switch.
+  assert.equal(cliNoteOf({ from: 'agy', to: 'claude' }, 'claude', 'claude', 'zh'), '');
+  const zh = cliNoteOf({ from: 'claude', to: 'agy' }, 'agy', 'claude', 'zh');
+  assert.match(zh, /从 claude 换成了 agy/);
+  assert.match(zh, /新会话/);
+  assert.ok(zh.endsWith('\n\n'));
+  const en = cliNoteOf({ from: 'agy', to: 'codex' }, 'codex', 'claude', 'en');
+  assert.match(en, /from agy to codex/);
+  assert.match(en, /new one/);
+});

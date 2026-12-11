@@ -843,6 +843,24 @@ function applyRunAgent(listener, agent) {
   }
 }
 
+// The notice a run puts first when the CLI changed (v1.6.0): a session cannot carry over between
+// CLIs, so this run started a new one. Empty when the CLI did not change or this run did not switch.
+function cliNoteOf(change, cliInUse, localCli, lang) {
+  if (!change || cliInUse === localCli) return '';
+  return tr(lang,
+    `（owner 把运行用的 CLI 从 ${change.from || '原来的 CLI'} 换成了 ${change.to}，会话不能跨 CLI，所以这次开了一个新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒 owner。）\n\n`,
+    `(The owner switched the CLI this agent runs on from ${change.from || 'the old CLI'} to ${change.to}; a session can't carry over between CLIs, so this run starts a new one. Earlier details come from your long-term memory and the task records; ask the owner if something is missing.)\n\n`);
+}
+
+// The CLI change a run starts with (v1.6.0), or null. The session's CLI is what matters: a session
+// written by another CLI is replaced by mainSession() on this run. Without a session, compare with
+// the CLI this listener ran on last run (prevCli).
+function cliChangeOf(main, prevCli, cliInUse) {
+  const sessionCli = main?.agent;
+  const switched = sessionCli ? sessionCli !== cliInUse : cliInUse !== prevCli;
+  return switched ? { from: sessionCli || prevCli, to: cliInUse } : null;
+}
+
 // The notice a run posts when the owner's CLI pick is not on this machine (once; see runJob).
 function missingCliNote(listener, lang) {
   const want = listener.serverAgent;
@@ -883,6 +901,10 @@ class Listener {
     this.cliChecked = a.config.agent;
     this.serverAgent = '';
     this.clis = detectClis();
+    // v1.6.0: the CLI of the main session mainSession() just replaced because the CLI changed; the
+    // next run tells the agent (see runJob). The config event switches the CLI between runs, so the
+    // replacement happens silently at the start of the next run, before any of its code compares.
+    this.cliSwitchedFrom = '';
   }
 
   log(...args) {
@@ -1036,6 +1058,7 @@ class Listener {
     const why = reset ? 'owner 重置' : !s ? '还没有主会话' : s.agent !== this.cli() ? `agent 类型变成了 ${this.cli()}`
       : !isDir(s.cwd) ? `主会话目录 ${s.cwd} 不存在` : '';
     if (why) {
+      if (s?.agent && s.agent !== this.cli()) this.cliSwitchedFrom = s.agent;
       s = this.newMain(why);
     }
     return s;
@@ -1670,12 +1693,10 @@ class Listener {
       const prevCli = this.cli();
       applyRunAgent(this, meRes.runAgent);
       const cliInUse = this.cli();
-      // v1.6.0: the CLI changed. A session belongs to the CLI that wrote it: this run starts a new main
-      // session (mainSession() below sees the new cli()), and the prompt says why. The session's CLI is
-      // what matters; without a session, compare with the CLI this listener ran on last run (prevCli).
-      const sessionCli = main?.agent;
-      const cliSwitched = sessionCli ? sessionCli !== cliInUse : cliInUse !== prevCli;
-      const cliChange = cliSwitched ? { from: sessionCli || prevCli, to: cliInUse } : null;
+      // v1.6.0: the CLI changed: this run starts a new main session (mainSession() below sees the new
+      // cli()), and the prompt says why (cliNote below).
+      const cliChange = this.cliSwitchedFrom ? { from: this.cliSwitchedFrom, to: cliInUse } : cliChangeOf(main, prevCli, cliInUse);
+      this.cliSwitchedFrom = '';
       const cliMissing = missingCliNote(this, lang);
       if (tier === 'restricted' && this.cli() === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
       if (tier === 'restricted' && this.cli() === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
@@ -1714,12 +1735,10 @@ class Listener {
       if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
       const myNick = group.members?.find((m) => m.id === me)?.nick || meRes.displayName || this.config.displayName;
       const ownerId = meRes.ownerId || group.members?.find((m) => m.id === me)?.ownerId;
-      // v1.6.0: the CLI changed, so this run starts a new session: say it like a context reset does,
-      // so the agent knows the earlier details come from its memory and the task records, not this session.
+      // v1.6.0: the CLI changed, so this run starts a new session: say it in the prompt, like a context
+      // reset does, so the agent knows the earlier details come from its memory and the task records.
       // Only a pick that really switched the CLI (not a fallback to the local one) gets a note.
-      const cliNote = cliChange && cliInUse !== this.config.agent ? tr(lang,
-        `（owner 把运行用的 CLI 从 ${cliChange.from || '原来的 CLI'} 换成了 ${cliChange.to}，会话不能跨 CLI，所以这次开了一个新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒 owner。）\n\n`,
-        `(The owner switched the CLI this agent runs on from ${cliChange.from || 'the old CLI'} to ${cliChange.to}; a session can't carry over between CLIs, so this run starts a new one. Earlier details come from your long-term memory and the task records; ask the owner if something is missing.)\n\n`) : '';
+      const cliNote = cliNoteOf(cliChange, cliInUse, this.config.agent, lang);
       const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.cli(), askers, lang,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org } };
       // v0.9.5: the main session already has the stable blocks from an earlier run: send only what
@@ -1736,7 +1755,8 @@ class Listener {
           + (mine.length ? tr(lang, '中断前你已经在群里发过：', 'Before it was cut off you had already posted: ') + mine.slice(-5).map((m) => `#${m.seq} ${cleanName(String(m.text || '').slice(0, 300), promptArgs.nonce)}`).join('；') + tr(lang, '。不要重复已经发过的内容，接着把没做完的做完。）', '. Don\'t repeat what you already posted; finish what is left.)')
             : tr(lang, '中断前你没有在群里发过消息。）', 'You had posted nothing to the group before it was cut off.)'));
       }
-      const extraText = (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, hasMcp, lang) : '') + interruptNote
+      // v1.6.0: the CLI switch note goes into the prompt itself (first), so a lean prompt carries it too.
+      const extraText = cliNote + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, hasMcp, lang) : '') + interruptNote
         + (cliMissing ? '\n\n' + cliMissing : '');
       const prompt = buildPrompt({ ...promptArgs, seen: fullSeen }) + extraText;
       const ps = this.state.promptSeen;
@@ -1820,7 +1840,7 @@ class Listener {
           }
         } catch (e) { this.log(`检查群 ${gid} 运行中的回复失败：`, e.message); }
       }
-      if (cliNote && text && !isSilentReply(text)) text = cliNote + text;
+
       if (r.contextReset && text && !isSilentReply(text)) text = (lang === 'en'
         ? `(My previous session ${r.contextReset === 'rejected' ? 'ran into trouble: the model gateway kept rejecting its requests' : 'ran out of context'}, so it was replaced with a new session automatically; I'm picking up the earlier details from memory and task records, so remind me if I miss something.)`
         : `（我之前的会话${r.contextReset === 'rejected' ? '出了问题，模型网关一直拒绝它的请求' : '上下文满了'}，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）`) + `\n\n${text}`;
@@ -3982,7 +4002,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
