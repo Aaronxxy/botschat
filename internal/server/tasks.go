@@ -106,6 +106,20 @@ func taskReadOnly(a *actor) bool {
 	return a.TokenKind == "run" && (!a.Commander || a.RunTier == "restricted")
 }
 
+// taskOwnerOnlyChange: fields a restricted run may never write, not even on its own task
+// (they move work around: title, assignee, risk, and the review of someone else's work).
+func taskOwnerOnlyChange(p taskPatch) bool {
+	return p.Title != nil || p.SetAssignee || p.Risk != nil || p.Review != ""
+}
+
+// taskSelfReadOnly: a restricted run reporting on the task assigned to itself. v1.5.5:
+// an agent that finished its work under a non-commander @ used to be unable to close the task
+// (the panel stayed open and the dispatcher waited), so status, note and progress on its own
+// task are allowed; everything else still needs a commander run.
+func taskSelfReadOnly(a *actor, t *taskRow) bool {
+	return taskReadOnly(a) && t.AssigneeID == a.ID
+}
+
 type taskRow struct {
 	ID, GroupID, GroupKind, GroupName      string
 	Title, Note, Status                    string
@@ -362,8 +376,8 @@ func canEditTask(a *actor, t *taskRow) bool {
 }
 
 func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
-	if taskReadOnly(a) {
-		return nil, errf(403, "forbidden", "这次运行只能查看任务，不能修改")
+	if taskReadOnly(a) && taskOwnerOnlyChange(p) {
+		return nil, errf(403, "forbidden", "这次运行只能更新分给自己任务的进展和状态，不能改标题、负责人、风险等级或审核")
 	}
 	var title, note string
 	var err error
@@ -400,6 +414,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		t, err := s.loadTask(tx, id)
 		if err != nil {
 			return err
+		}
+		if taskReadOnly(a) && !taskSelfReadOnly(a, t) {
+			return errf(403, "forbidden", "这次运行只能查看任务，不能修改")
 		}
 		// v0.9.5 review: pass = done; reject = back to doing, and the 3rd time it stops (blocked).
 		switch p.Review {

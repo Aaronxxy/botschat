@@ -59,8 +59,10 @@ func (s *Server) builtinFor(a *actor, name string) bool {
 	return !(taskWriteTool[name] && taskReadOnly(a))
 }
 
-// taskWriteTool: tools restricted runs (a non-commander's @) never see.
-var taskWriteTool = map[string]bool{"task_add": true, "task_update": true, "wake_me": true, "ask_decision": true,
+// taskWriteTool: tools restricted runs (a non-commander's @) never see. task_update is not one of
+// them (v1.5.5): a restricted run may still report progress on and close the task assigned to
+// itself, otherwise the panel stays open and whoever dispatched the work keeps waiting.
+var taskWriteTool = map[string]bool{"task_add": true, "wake_me": true, "ask_decision": true,
 	"memory_write": true, "memory_list": true, "memory_forget": true, "delegate": true, "send_message": true, "team_report": true,
 	"forward_messages": true}
 

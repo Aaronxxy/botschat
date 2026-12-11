@@ -159,6 +159,7 @@ func init() {
 		"有多个成员叫 %s，请用 id":                                  "Several members are called %s; use the id",
 		"sourceSeq 必须是本群已有消息的序号（1 到 %d）":                   "sourceSeq must be the number of an existing message in this group (1 to %d)",
 		"这次运行只能查看任务，不能修改":                                  "This run can only view tasks, not change them",
+		"这次运行只能更新分给自己任务的进展和状态，不能改标题、负责人、风险等级或审核": "This run can only update the status and progress of the task assigned to itself; it cannot change the title, assignee, risk or review",
 		"status 只能是 todo、doing、blocked 或 done":             "status must be todo, doing, blocked or done",
 		"risk 只能是 low、medium 或 high":                       "risk must be low, medium or high",
 		"改任务太频繁了：每个 agent 每小时最多 %d 次":                      "Too many task changes: at most %d per agent per hour",
