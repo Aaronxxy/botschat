@@ -120,6 +120,7 @@ func (s *Server) routes() {
 	h("PATCH "+p+"/tasks/{id}", anyone, s.patchTask)
 	h("DELETE "+p+"/tasks/{id}", anyone, s.deleteTask)
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)
+	h("GET "+p+"/workstream", anyone, s.getWorkstream) // fork-local: the workstreams page
 	h("POST "+p+"/alarms", agentTok|runAny, s.postAlarm)
 	h("GET "+p+"/alarms", agentTok|runAny, s.getAlarms)
 	h("DELETE "+p+"/alarms/{id}", agentTok|runAny, s.delAlarm)

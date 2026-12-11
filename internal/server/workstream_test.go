@@ -262,3 +262,113 @@ func TestTasksPrefixedFilter(t *testing.T) {
 		t.Fatalf("without prefixed: %d", n)
 	}
 }
+
+// GET /workstream: the whole history of the team's prefixed tasks (no day window), the approvals on
+// them, and the running/queued background jobs — only in the caller's groups.
+func TestWorkstreamEndpoint(t *testing.T) {
+	e := newEnv(t)
+	alice, bob, carol := e.human("alice"), e.human("bob"), e.human("carol")
+	g := alice.group("g", bob)
+	bobs := bob.group("bob 自己的群")
+	carol.group("carol 的群")
+	cc := e.agent(alice, "CC", g)
+
+	pref := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "【L·I·S】一步", "assigneeId": cc.id}))["id"].(string)
+	plain := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "普通任务", "assigneeId": cc.id}))["id"].(string)
+	carols := taskOf(bob.ok("POST", "/groups/"+bobs+"/tasks", map[string]any{"title": "【B·I】别人的"}))
+
+	alice.ok("PATCH", "/tasks/"+pref, map[string]any{"progress": "【正常】开工：第一步"})
+	alice.ok("PATCH", "/tasks/"+plain, map[string]any{"progress": "【正常】开工：普通"})
+	// The history has no day window: an event from 60 days ago still comes back.
+	old := now() - 60*24*60*60*1000
+	if _, err := e.s.db.W.Exec(`UPDATE task_events SET at=? WHERE task_id=? AND kind='progress'`, old, pref); err != nil {
+		t.Fatal(err)
+	}
+	// An approval on the prefixed task: asked then answered, both with the task id.
+	d := cc.ok("POST", "/groups/"+g+"/decisions", map[string]any{"question": "批准合入吗", "options": []string{"批准", "不批准"}, "taskId": pref})["decision"].(map[string]any)
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", map[string]any{"option": 0})
+	// Jobs: one running, one queued in the group; a finished one and one in another group are left out.
+	job := func(id, gid, status string, started int64, queued int) {
+		if _, err := e.s.db.W.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,status,started_at,queued,wait_note)
+			VALUES(?,?,?,?,0,x'00',60,?,?,?,'等机器空闲')`, id, cc.id, gid, "跑回测 "+id, status, started, queued); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job("j_run", g, "running", now()-5*60000, 0)
+	job("j_queue", g, "running", now()-60000, 1)
+	job("j_done", g, "done", now()-60000, 0)
+	job("j_other", bobs, "running", now()-60000, 0)
+	// Working right now: the in-memory snapshot the group panel uses.
+	e.s.work.start(g, cc.id, now()-60000, func() {})
+
+	ws := alice.ok("GET", "/workstream", nil)
+	evs := ws["events"].([]any)
+	if len(evs) == 0 {
+		t.Fatal("no events")
+	}
+	kinds := map[string]bool{}
+	oldest := int64(0)
+	for _, x := range evs {
+		ev := x.(map[string]any)
+		id, _ := ev["taskId"].(string)
+		if id != pref {
+			t.Fatalf("event of a task without a prefix (or of another group): %v", ev)
+		}
+		kinds[ev["kind"].(string)] = true
+		if at := ev["at"].(float64); int64(at) < oldest || oldest == 0 {
+			oldest = int64(at)
+		}
+	}
+	if !kinds["created"] || !kinds["progress"] || !kinds["asked"] || !kinds["answered"] {
+		t.Fatalf("kinds: %v", kinds)
+	}
+	if oldest > old {
+		t.Fatalf("the 60-day-old event is missing: oldest %d, want <= %d", oldest, old)
+	}
+	if p := ws["people"].(map[string]any); p[cc.id] == nil || p[alice.id] == nil {
+		t.Fatalf("people: %v", p)
+	}
+	jobs := ws["jobs"].([]any)
+	ids := map[string]bool{}
+	for _, x := range jobs {
+		j := x.(map[string]any)
+		ids[j["id"].(string)] = true
+		if j["groupId"] != g {
+			t.Fatalf("job of another group: %v", j)
+		}
+	}
+	if !ids["j_run"] || !ids["j_queue"] || ids["j_done"] || ids["j_other"] || len(jobs) != 2 {
+		t.Fatalf("jobs: %v", ids)
+	}
+	for _, x := range jobs {
+		if j := x.(map[string]any); j["id"] == "j_queue" && j["queued"] != true {
+			t.Fatalf("queued flag: %v", j)
+		}
+	}
+	work := ws["working"].([]any)
+	if len(work) != 1 || work[0].(map[string]any)["agentId"] != cc.id || work[0].(map[string]any)["groupId"] != g {
+		t.Fatalf("working: %v", work)
+	}
+
+	// A non-member sees nothing of this group.
+	for _, x := range carol.ok("GET", "/workstream", nil)["events"].([]any) {
+		if ev := x.(map[string]any); ev["taskId"] == pref || ev["taskId"] == plain {
+			t.Fatalf("leaked an event to a non-member: %v", ev)
+		}
+	}
+	// bob does see his own group's prefixed task, alice does not.
+	sawOwn := false
+	for _, x := range bob.ok("GET", "/workstream", nil)["events"].([]any) {
+		if ev := x.(map[string]any); ev["taskId"] == carols["id"] {
+			sawOwn = true
+		}
+	}
+	if !sawOwn {
+		t.Fatal("bob does not see his own group's task events")
+	}
+	for _, x := range ws["events"].([]any) {
+		if ev := x.(map[string]any); ev["taskId"] == carols["id"] {
+			t.Fatalf("alice sees bob's other group: %v", ev)
+		}
+	}
+}

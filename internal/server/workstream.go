@@ -11,6 +11,8 @@ package server
 // line saying so and naming the existing ones. The write always succeeds — hints never reject.
 
 import (
+	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -188,4 +190,140 @@ func (s *Server) withWorkstreamHint(a *actor, text, title string) string {
 		return text + "\n" + h
 	}
 	return text
+}
+
+// ---- GET /workstream ----
+
+// maxWorkstreamEvents caps one answer of the whole history of a team's prefixed tasks; older
+// events fall off first (they are read oldest first).
+const maxWorkstreamEvents = 20000
+
+// getWorkstream is the workstreams page's one request: the full event history of the caller's
+// prefixed tasks (no day window), the approvals on them, the running and queued background jobs,
+// and who is working right now. Fork-local, read-only.
+func (s *Server) getWorkstream(c *ctx) (any, error) {
+	gids, err := s.callerGroups(c.a)
+	if err != nil {
+		return nil, err
+	}
+	evs := []obj{}
+	people := map[string]obj{}
+	jobs := []obj{}
+	working := []obj{}
+	if len(gids) > 0 {
+		in := "(" + strings.TrimSuffix(strings.Repeat("?,", len(gids)), ",") + ")"
+		args := make([]any, 0, len(gids))
+		for _, g := range gids {
+			args = append(args, g)
+		}
+		// Tasks spelled with the optional 【line·item】 / [line / item] prefix, now or when the event
+		// was logged (a deleted task keeps its last title on the event).
+		const prefixed = `(substr(COALESCE(t.title,e.title),1,1)='【' OR substr(COALESCE(t.title,e.title),1,1)='[')`
+		var actors []string
+		rows, err := s.db.R.Query(`SELECT e.task_id,e.group_id,e.at,e.actor_id,e.kind,e.status,e.assignee_id,e.title,e.detail,COALESCE(t.source_seq,0)
+			FROM task_events e LEFT JOIN tasks t ON t.id=e.task_id
+			WHERE e.group_id IN `+in+` AND `+prefixed+`
+			ORDER BY e.at LIMIT `+strconv.Itoa(maxWorkstreamEvents), args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var taskID, gid, actor, kind, status, assignee, title, detail string
+			var at, seq int64
+			if err := rows.Scan(&taskID, &gid, &at, &actor, &kind, &status, &assignee, &title, &detail, &seq); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			lane := assignee
+			if lane == "" {
+				lane = actor
+			}
+			o := obj{"at": at, "kind": kind, "groupId": gid, "taskId": taskID, "title": title, "actorId": actor, "laneId": lane}
+			if status != "" {
+				o["status"] = status
+			}
+			if detail != "" {
+				o["detail"] = detail
+			}
+			if seq > 0 {
+				o["seq"] = seq
+			}
+			evs = append(evs, o)
+			actors = append(actors, actor, lane)
+		}
+		rows.Close()
+		// Approvals asked on those tasks: the same asked / answered events the timeline shows.
+		rows, err = s.db.R.Query(`SELECT d.group_id,d.seq,d.agent_id,d.question,COALESCE(d.answer,''),COALESCE(d.answered_by,''),COALESCE(d.answer_seq,0),d.created_at,COALESCE(d.answered_at,0),d.task_id
+			FROM decisions d JOIN tasks t ON t.id=d.task_id
+			WHERE d.group_id IN `+in+` AND (substr(t.title,1,1)='【' OR substr(t.title,1,1)='[')`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var gid, agent, q, ans, by, task string
+			var seq, aseq, created, answered int64
+			if err := rows.Scan(&gid, &seq, &agent, &q, &ans, &by, &aseq, &created, &answered, &task); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			evs = append(evs, obj{"at": created, "kind": "asked", "groupId": gid, "taskId": task, "title": truncRunes(q, 120), "actorId": agent, "laneId": agent, "seq": seq})
+			actors = append(actors, agent)
+			if answered != 0 && by != "" {
+				o := obj{"at": answered, "kind": "answered", "groupId": gid, "taskId": task, "title": truncRunes(q, 120), "actorId": by, "laneId": agent, "seq": aseq}
+				if ans != "" {
+					o["detail"] = ans
+				}
+				evs = append(evs, o)
+				actors = append(actors, by, agent)
+			}
+		}
+		rows.Close()
+		// Background jobs: running now, or still queued on the machine.
+		rows, err = s.db.R.Query(`SELECT j.id,j.agent_id,j.group_id,j.label,j.started_at,j.queued,COALESCE(j.wait_note,'')
+			FROM jobs j WHERE j.group_id IN `+in+` AND j.status='running' ORDER BY j.queued DESC, j.started_at, j.id`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id, agent, gid, label, wait string
+			var started int64
+			var queued int
+			if err := rows.Scan(&id, &agent, &gid, &label, &started, &queued, &wait); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			jobs = append(jobs, obj{"id": id, "agentId": agent, "groupId": gid, "label": label, "startedAt": started, "queued": queued != 0, "wait": wait})
+			actors = append(actors, agent)
+		}
+		rows.Close()
+		for _, g := range gids {
+			for _, w := range s.workingList(g) {
+				w["groupId"] = g
+				working = append(working, w)
+			}
+		}
+		// Names last, once every cursor is closed (read-pool deadlock, v1.0.3).
+		for _, id := range actors {
+			if id == "" || people[id] != nil {
+				continue
+			}
+			var name, kind string
+			s.db.R.QueryRow(`SELECT display_name,kind FROM principals WHERE id=?`, id).Scan(&name, &kind)
+			people[id] = obj{"id": id, "name": name, "kind": kind}
+		}
+	}
+	sort.SliceStable(evs, func(i, j int) bool { return evs[i]["at"].(int64) < evs[j]["at"].(int64) })
+	return obj{"events": evs, "people": people, "jobs": jobs, "working": working}, nil
+}
+
+// callerGroups is the set of groups the caller may read tasks of: its run group for a run token,
+// every group it is a member of otherwise.
+func (s *Server) callerGroups(a *actor) ([]string, error) {
+	if a.TokenKind == "run" {
+		if a.RunLabel == "" {
+			return nil, nil
+		}
+		return []string{a.RunLabel}, nil
+	}
+	return scanStrings(s.db.R.Query(`SELECT group_id FROM members WHERE principal_id=?`, a.ID))
 }
