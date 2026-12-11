@@ -8,6 +8,8 @@ import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timelin
 import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
 import {
   currentStep,
+  itemProgress,
+  itemStatus,
   HEALTH_LABEL,
   span,
   stepAge,
@@ -22,6 +24,7 @@ import {
   stepRun,
   type Item,
   type ItemRef,
+  type ItemState,
   type Line,
   type Step,
   type WsJob,
@@ -29,7 +32,7 @@ import {
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
 import { EDGE_STYLE, itemEdges, StepGraph } from './step-graph'
-import { t } from '@/lib/t'
+import { t, tp } from '@/lib/t'
 
 // Fork-local: one item of a workstream opened up: its steps as columns, and one step's detail.
 
@@ -299,6 +302,39 @@ function StepDetail({
   )
 }
 
+const ITEM_STATUS_STYLE: Record<ItemState, string> = {
+  doing: 'border-brand/35 bg-brand/10 text-brand',
+  waiting: 'border-border bg-muted text-foreground',
+  risk: 'border-warning/45 bg-warning/15 text-warning',
+  blocked: 'border-destructive/45 bg-destructive/15 text-destructive',
+  todo: 'border-border text-muted-foreground',
+  done: 'border-success/35 bg-success/10 text-success',
+}
+
+export function ItemStatus({ item }: { item: Item }) {
+  const { state, activeSteps } = itemStatus(item)
+  const label = state === 'waiting' ? t('等待依赖')
+    : state === 'blocked' || state === 'risk' ? t(HEALTH_LABEL[state])
+    : t(STATUS_LABEL[state])
+  return (
+    <>
+      <span className={cn('shrink-0 rounded-chip border px-2 py-0.5 text-[11.5px] leading-none font-semibold', ITEM_STATUS_STYLE[state])}>
+        {label}
+      </span>
+      {(state === 'blocked' || state === 'risk') && activeSteps > 0 && (
+        <span className="shrink-0 text-[11.5px] font-medium text-brand">{tp('{n} 个步骤进行中', activeSteps)}</span>
+      )}
+    </>
+  )
+}
+
+export function ItemProgress({ item }: { item: Item }) {
+  const { text, at, step } = itemProgress(item)
+  if (!text) return null
+  const label = [at ? when(at) : '', step, text].filter(Boolean).join(' · ')
+  return <span className="block min-w-0 text-[12px] text-muted-foreground" title={label}>{label}</span>
+}
+
 /**
  * One work item: its steps laid out by column with the steps a step depends on to its left, the
  * item's milestones above, and the selected step's detail beside (desktop) or instead (mobile).
@@ -324,20 +360,22 @@ export function ItemGraph({
   onJump: (gid: string, seq: number) => void
 }) {
   // Desktop opens on the step the item is at; a phone opens on the list and shows a step when tapped.
-  const [sel, setSel] = useState<Step | undefined>(() => (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item) : undefined))
+  const [selName, setSelName] = useState<string | undefined>(() => (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item)?.name : undefined))
+  const sel = item.steps.find((step) => step.name === selName)
+  const selectStep = (step: Step) => setSelName(step.name)
   const milestones = useMemo(() => milestonesOf(item, events), [item, events])
-  const open = !!sel
-  const selName = sel?.name
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="right" className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[1100px]">
         <SheetHeader className="gap-1 border-b border-border">
-          <SheetTitle className="flex min-w-0 items-baseline gap-2">
+          <SheetTitle className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="min-w-0 truncate">{item.name}</span>
+            <ItemStatus item={item} />
             <span className="shrink-0 text-[12px] font-normal text-muted-foreground tabular-nums">
               {line.name} · {item.done}/{item.total}
             </span>
           </SheetTitle>
+          <ItemProgress item={item} />
           <RefLinks items={item.blockedBy} line={item.line} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
           <RefLinks items={item.blocks} line={item.line} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
           <PeopleNow item={item} ctx={ctx} />
@@ -353,13 +391,13 @@ export function ItemGraph({
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
           {/* Mobile: the columns as a vertical list; a selected step replaces it. */}
-          {open ? (
+          {sel ? (
             <div className="md:hidden">
-              <button type="button" onClick={() => setSel(undefined)} className="mb-2 flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
+              <button type="button" onClick={() => setSelName(undefined)} className="mb-2 flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
                 <ChevronLeft className="size-3.5" />
                 {t('返回')}
               </button>
-              <StepDetail step={sel!} events={events} people={people} ctx={ctx} onJump={onJump} />
+              <StepDetail step={sel} events={events} people={people} ctx={ctx} onJump={onJump} />
             </div>
           ) : (
             <ul className="flex flex-col gap-2 pt-1 md:hidden">
@@ -370,7 +408,7 @@ export function ItemGraph({
                     {col.map((s) => (
                       <div key={s.name} className="flex flex-col gap-0.5">
                         <After item={item} step={s} />
-                        <StepNode step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
+                        <StepNode step={s} selected={selName === s.name} onSelect={selectStep} ctx={ctx} />
                       </div>
                     ))}
                   </div>
@@ -380,7 +418,7 @@ export function ItemGraph({
           )}
           {/* Desktop: columns left to right, the selected step's detail on the right. */}
           <div className="hidden gap-3 md:flex">
-            <StepGraph item={item} selected={selName} node={(s) => <StepNode step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />} />
+            <StepGraph item={item} selected={selName} node={(s) => <StepNode step={s} selected={selName === s.name} onSelect={selectStep} ctx={ctx} />} />
             <div className="w-80 shrink-0">
               {sel ? (
                 <StepDetail step={sel} events={events} people={people} ctx={ctx} onJump={onJump} />

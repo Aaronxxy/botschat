@@ -33,6 +33,8 @@ export const workstream: Record<string, string> = {
   '{n} 个卡住': '{n} blocked',
   '{n} 件待你决定': '{n} decision waiting|{n} decisions waiting',
   '事项': 'Items',
+  '等待依赖': 'Waiting on dependencies',
+  '{n} 个步骤进行中': '{n} step in progress|{n} steps in progress',
   '明细': 'Details',
   '停在 {step}': 'At {step}',
   '这条主线还没有事项': 'No items under this line yet',

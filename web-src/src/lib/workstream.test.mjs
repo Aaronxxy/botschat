@@ -5,6 +5,8 @@ import { normalizeTask } from './tasks.ts'
 import {
   buildWorkstreams,
   currentStep,
+  itemProgress,
+  itemStatus,
   elapsed,
   stepAge,
   edgeState,
@@ -99,6 +101,39 @@ test('groups tasks into lines, items and steps, and lays the steps out by column
   assert.equal(n8.rest, 'N8 策略优化（目标待写）')
   assert.equal(n8.summary, '结算出口先合入，作废功能随后。')
   assert.equal(n8.goal, 'N8 策略优化（目标待写）')
+})
+
+test('item progress shows the latest report even while an earlier step stays blocked', () => {
+  const top = mk('【移植】', { status: 'doing' })
+  const parent = mk('【移植·对拍】', { status: 'doing', updated: at(2, 10), progress: '【卡住】审计：等复审放行' })
+  const factor = mk('【移植·对拍·因子开发】', { status: 'blocked', created: at(2, 8), updated: at(2, 12), progress: '【卡住】等基准' })
+  factor.progressAt = at(2, 9) // A late metadata edit should not promote the old progress.
+  const review = mk('【移植·对拍·复审】', { status: 'doing', created: at(2, 10), updated: at(2, 11), progress: '【正常】审计：核对运行入口' })
+  const getItem = (list) => buildWorkstreams(list, [], at(2, 12)).lines[0].items[0]
+  const item = getItem([top, parent, factor, review])
+  assert.equal(item.health, 'blocked')
+  assert.equal(currentStep(item)?.name, '因子开发')
+  assert.deepEqual(itemProgress(item), { step: '复审', at: at(2, 11), text: '核对运行入口' })
+  assert.deepEqual(itemProgress(getItem([top, parent, factor])), { at: at(2, 10), text: '等复审放行' })
+})
+
+test('item badges distinguish active work, unmet dependencies, risk and blocked work', () => {
+  const top = mk('【移植】', { status: 'doing' })
+  const parent = mk('【移植·对拍】', { status: 'doing' })
+  const audit = mk('【移植·复审】', { status: 'todo' })
+  const step = mk('【移植·对拍·核对】', { status: 'todo' })
+  const getStatus = (task, child) => {
+    const item = buildWorkstreams([top, task, audit, ...(child ? [child] : [])], [], at(2, 9)).lines[0].items.find((x) => x.name === '对拍')
+    return itemStatus(item)
+  }
+  const waiting = { ...parent, note: '依赖：【移植·复审】' }
+  assert.deepEqual(getStatus(waiting, step), { state: 'waiting', activeSteps: 0 })
+  assert.deepEqual(getStatus(waiting, { ...step, status: 'doing' }), { state: 'doing', activeSteps: 1 })
+  assert.deepEqual(getStatus({ ...parent, progress: '【卡住】重跑等放行' }, { ...step, status: 'doing' }), { state: 'blocked', activeSteps: 1 })
+  assert.deepEqual(getStatus({ ...parent, progress: '【有风险】等外部确认' }, step), { state: 'risk', activeSteps: 0 })
+  assert.deepEqual(getStatus(parent, { ...step, status: 'done' }), { state: 'doing', activeSteps: 0 })
+  assert.deepEqual(getStatus({ ...parent, status: 'done' }, { ...step, status: 'done' }), { state: 'done', activeSteps: 0 })
+  assert.deepEqual(getStatus({ ...parent, status: 'todo' }, step), { state: 'todo', activeSteps: 0 })
 })
 
 test('rolls health up from progress, ignoring finished work', () => {

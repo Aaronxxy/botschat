@@ -3,7 +3,7 @@ import { ChevronDown, GitBranch, LoaderCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
-import { ItemGraph, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
+import { ItemGraph, ItemProgress, ItemStatus, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { errorText, getAndKeep, lastGet } from '@/lib/api'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
@@ -11,12 +11,10 @@ import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/
 import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
 import {
   buildWorkstreams,
-  currentStep,
   eventLabel,
   etaLabel,
   eventText,
   HEALTH_LABEL,
-  itemLine,
   normalizeWorkstream,
   overdueHours,
   parseNoteSections,
@@ -191,7 +189,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   const [err, setErr] = useState('')
   const [openLine, setOpenLine] = useState('')
   const [tab, setTab] = useState<'items' | 'detail'>('items')
-  const [picked, setPicked] = useState<{ line: Line; item: Item } | null>(null)
+  const [picked, setPicked] = useState<{ line: string; item: string } | null>(null)
   const [unknownOpen, setUnknownOpen] = useState(false)
   const [looseOpen, setLooseOpen] = useState(false)
   const [jobs, setJobs] = useState<WsJob[]>([])
@@ -267,10 +265,12 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     const names = new Map(groups.map((g) => [g.id, g.name]))
     return { working, jobs, shared, groupName: (gid: string) => names.get(gid) ?? '' }
   }, [liveWorking, liveInfo, snapshot, jobs, groups, shared])
+  const pickedLine = ws.lines.find((line) => line.name === picked?.line)
+  const pickedItem = pickedLine?.items.find((item) => item.name === picked?.item)
   const openRef = (r: ItemRef) => {
     const l = ws.lines.find((x) => x.name === r.line)
     const it = l?.items.find((x) => x.name === r.item)
-    if (l && it) setPicked({ line: l, item: it })
+    if (l && it) setPicked({ line: l.name, item: it.name })
   }
   const pinned = useMemo(() => ws.lines.flatMap((l) => l.decisions.map((d) => ({ ...d, line: l.name }))).sort((a, b) => b.at - a.at), [ws])
 
@@ -368,28 +368,26 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                 {tab === 'items' ? (
                   line.items.length ? (
                     <ul className="flex flex-col">
-                      {line.items.map((it) => {
-                        const step = currentStep(it)
-                        return (
-                          <li key={it.name}>
-                            <button
-                              type="button"
-                              onClick={() => setPicked({ line, item: it })}
-                              className="flex w-full min-w-0 items-baseline gap-2 rounded-[6px] px-1.5 py-1 text-left hover:bg-accent"
-                            >
-                              <Dot health={it.health} />
+                      {line.items.map((it) => (
+                        <li key={it.name}>
+                          <button
+                            type="button"
+                            onClick={() => setPicked({ line: line.name, item: it.name })}
+                            className="flex w-full min-w-0 flex-col gap-0.5 rounded-[6px] px-1.5 py-1 text-left hover:bg-accent"
+                          >
+                            <span className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
                               <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground">{it.name}</span>
+                              <ItemStatus item={it} />
                               <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
                                 {it.done}/{it.total}
                               </span>
-                              {step && <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('停在 {step}', { step: step.name })}</span>}
                               <ItemFlags item={it} ctx={ctx} />
-                              <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{itemLine(it)}</span>
-                            </button>
-                            <ItemRefs item={it} onOpen={openRef} />
-                          </li>
-                        )
-                      })}
+                            </span>
+                            <ItemProgress item={it} />
+                          </button>
+                          <ItemRefs item={it} onOpen={openRef} />
+                        </li>
+                      ))}
                     </ul>
                   ) : (
                     <p className="px-1.5 py-1 text-[12px] text-muted-foreground">{t('这条主线还没有事项')}</p>
@@ -425,8 +423,8 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
         </Group>
       )}
 
-      {picked && (
-        <ItemGraph key={`${picked.line.name}/${picked.item.name}`} line={picked.line} item={picked.item} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
+      {pickedLine && pickedItem && (
+        <ItemGraph key={JSON.stringify([pickedLine.name, pickedItem.name])} line={pickedLine} item={pickedItem} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
       )}
     </div>
   )

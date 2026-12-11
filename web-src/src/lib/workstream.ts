@@ -852,12 +852,34 @@ export function etaLabel(ms: number): string {
   return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
-/** One line about where an item is: its current step's progress, else the item task's summary. */
-export function itemLine(item: Item): string {
-  const s = currentStep(item)
-  const p = s ? parseProgress(s.current.progress) : null
-  if (p?.text) return p.text
-  return item.task ? firstSentence(parseNoteSections(item.task.note).summary) : ''
+export type ItemState = 'doing' | 'waiting' | 'risk' | 'blocked' | 'todo' | 'done'
+
+/** Show the item's overall state and keep parallel work visible when the item is held up. */
+export function itemStatus(item: Item): { state: ItemState; activeSteps: number } {
+  const activeSteps = item.steps.filter((step) =>
+    step.current.status === 'doing' && !step.stalledHours && taskHealth(step.current) !== 'blocked',
+  ).length
+  if (item.done === item.total && (!item.task || item.task.status === 'done')) return { state: 'done', activeSteps }
+  if (item.health === 'blocked' || item.task?.status === 'blocked' || item.steps.some((step) => step.current.status === 'blocked')) {
+    return { state: 'blocked', activeSteps }
+  }
+  if (item.health === 'risk') return { state: 'risk', activeSteps }
+  if (activeSteps) return { state: 'doing', activeSteps }
+  if (item.blockedBy.length) return { state: 'waiting', activeSteps }
+  return { state: item.task?.status === 'doing' || item.done > 0 ? 'doing' : 'todo', activeSteps }
+}
+
+/** Latest written progress across the item and its current steps, independent of its health. */
+export function itemProgress(item: Item): { text: string; at?: number; step?: string } {
+  let latest: { text: string; at: number; step?: string } | undefined
+  const take = (task: Task, step?: string) => {
+    const text = parseProgress(task.progress).text
+    const at = task.progressAt || task.updatedAt
+    if (text && (!latest || at > latest.at)) latest = step ? { text, at, step } : { text, at }
+  }
+  if (item.task) take(item.task)
+  for (const step of item.steps) take(step.current, step.name)
+  return latest ?? { text: item.task ? firstSentence(parseNoteSections(item.task.note).summary) : '' }
 }
 
 /** Hours (or days) a step has been running, from its first round to its current round's end or now. */
