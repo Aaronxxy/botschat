@@ -721,14 +721,14 @@ test('the CLI change a run starts with (v1.6.0)', async () => {
 
 test('the note a CLI switch puts first (v1.6.0)', async () => {
   const { cliNoteOf } = await import('./pichat-listen.mjs');
-  assert.equal(cliNoteOf(null, false, 'zh'), '');
-  // A fallback (the pick is not installed, the local CLI runs) is not a switch.
-  assert.equal(cliNoteOf({ from: 'agy', to: 'claude' }, true, 'zh'), '');
-  const zh = cliNoteOf({ from: 'claude', to: 'agy' }, false, 'zh');
+  assert.equal(cliNoteOf(null, 'zh'), '');
+  // A fallback (the pick is not installed, the local CLI runs) is not a switch either: no note.
+  assert.equal(cliNoteOf(null, 'zh'), '');
+  const zh = cliNoteOf({ from: 'claude', to: 'agy' }, 'zh');
   assert.match(zh, /从 claude 换成了 agy/);
   assert.match(zh, /新会话/);
   assert.ok(zh.endsWith('\n\n'));
-  const en = cliNoteOf({ from: 'agy', to: 'codex' }, false, 'en');
+  const en = cliNoteOf({ from: 'agy', to: 'codex' }, 'en');
   assert.match(en, /from agy to codex/);
   assert.match(en, /new one/);
 });
@@ -736,17 +736,15 @@ test('the note a CLI switch puts first (v1.6.0)', async () => {
 // ---- v1.6.0 review fixes (round 2) ----
 
 test('review fix 1: the CLI is resolved once for a run, and a config event only reaches later runs', async () => {
-  const { pickedCli, resolvedCli } = await import('./pichat-listen.mjs');
-  const l = { config: { agent: 'claude' }, serverAgent: '', detectClisSafe: () => ['claude', 'codex'] };
+  const { pickedCli } = await import('./pichat-listen.mjs');
   assert.equal(pickedCli('codex', 'claude', ['claude', 'codex']), 'codex');
   assert.equal(pickedCli('agy', 'claude', ['claude', 'codex']), 'claude'); // not installed: local
   assert.equal(pickedCli('claude', 'claude', ['claude']), 'claude');
   assert.equal(pickedCli('', 'claude', ['claude', 'codex']), 'claude');
   assert.equal(pickedCli(null, 'codex', ['claude', 'codex']), 'codex');
   // Forward mode starts no CLI: the local one stays, whatever the page says.
-  l.config.forward = 'sh /x/forward.sh';
-  l.serverAgent = 'codex';
-  assert.equal(resolvedCli(l), 'claude');
+  const l = { config: { agent: 'claude', forward: 'sh /x/forward.sh' }, serverAgent: 'codex' };
+  assert.equal(pickedCli(l.serverAgent, l.config.agent, ['claude']), 'claude');
 });
 
 test('review fix 2: agy is a CLI without the pichat tools', async () => {
@@ -785,8 +783,14 @@ test('review fix 3: an agy conversation that keeps failing to resume is replaced
   // ...but two failures in a row do, even when agy reports it in an unrecognised way or returns the
   // id (a gateway that kept rejecting the same conversation).
   assert.equal(stale({ stderr: 'some other failure', failStreak: 2 }), true);
-  assert.equal(stale({ stderr: 'ERROR: unexpected status 503', failStreak: 2 }), true);
   assert.equal(stale({ conversationId: 'c-1', failStreak: 2 }), true);
+  // A gateway failure never drops the conversation, however many times it failed (round 2 item B):
+  // the streak is not even counted for it (agyResumeCounts), but a stale-only rule must not fire.
+  assert.equal(stale({ stderr: 'ERROR: unexpected status 503', failStreak: 2 }), false);
+  assert.equal(stale({ stderr: '', error: 'fetch failed', failStreak: 5 }), false);
+  const { agyResumeCounts } = await import('./pichat-listen.mjs');
+  assert.equal(agyResumeCounts({ stderr: 'ERROR: 503 Service Unavailable' }), false);
+  assert.equal(agyResumeCounts({ stderr: 'conversation not found' }), true);
   // First conversation, or a run that worked: nothing to replace.
   assert.equal(agyResumeStale({ ok: false, started: false, stderr: 'anything' }), false);
   assert.equal(agyResumeStale({ ok: true, started: true, stderr: '' }), false);
@@ -808,6 +812,37 @@ test('review fix 4: attach refuses when the web page picked another CLI', async 
   assert.equal(attachCliRefusal('bot', config, { runAgent: '' }, ['claude', 'codex']), '');
   // agy never attaches in a terminal, however the page is set.
   assert.match(attachCliRefusal('a', { agent: 'agy' }, {}, ['claude', 'agy']), /agy agent 暂不支持 attach/);
+  // Review round 2 E: the pick is back on config.agent, but the main session is still another CLI's
+  // (the next run has not replaced it yet): attach refuses rather than overwrite it unretired.
+  assert.match(attachCliRefusal('a', config, { runAgent: '', main: { id: '33333333-3333-4333-8333-333333333333', agent: 'codex' } }, ['claude', 'codex']), /是 codex 的/);
+  assert.equal(attachCliRefusal('a', config, { runAgent: '', main: { id: 's', agent: 'claude' } }, ['claude']), '');
+});
+
+test('review round 2 E: a CLI pick is saved to state.json as soon as it arrives', async () => {
+  const { Listener } = await import('./pichat-listen.mjs');
+  const l = Object.create(Listener.prototype);
+  l.state = {};
+  l.dir = '/nonexistent';
+  l.config = { agent: 'claude' };
+  l.serverAgent = '';
+  l.cliChecked = 'claude';
+  l.clis = ['claude', 'codex'];
+  l.detectClisSafe = () => ['claude', 'codex'];
+  l.active = 0;
+  l.free = () => true;
+  l.reportRuntime = () => {};
+  l.log = () => {};
+  l.saveState = Listener.prototype.saveState;
+  l.state.retries = {};
+  // writeJSON tolerates a missing directory? It does not: this test only needs state.runAgent set.
+  l.saveState = function () { this.state.runAgent = this.serverAgent || ''; };
+  l.applyServerAgent('codex');
+  assert.equal(l.state.runAgent, 'codex');
+  // The same mid-run: recorded for the next run (attach reads it), the run going keeps its CLI.
+  l.active = 1;
+  l.applyServerAgent('');
+  assert.equal(l.state.runAgent, '');
+  assert.equal(l.cliChecked, 'codex');
 });
 
 test('review fix 5: the model dropdown lists the CLI the listener resolved', async () => {
@@ -849,27 +884,23 @@ test('review fix 6: claude as root is capped after the CLI is known', async () =
 });
 
 test('review fix 7: a CLI installed while the listener runs is found on the next run', async () => {
-  const { pickedCli, detectsOnNextRun } = await import('./pichat-listen.mjs');
-  // The listener started before agy was installed (clis without it): the pick falls back.
-  const dir = (await import('node:fs')).mkdtempSync('/tmp/pccli-');
-  const path = (await import('node:path'));
-  const fs = await import('node:fs');
-  const maker = (names) => {
-    const d = fs.mkdtempSync('/tmp/pccli-');
-    for (const n of names) { fs.writeFileSync(path.join(d, n), '#!/bin/sh\n'); fs.chmodSync(path.join(d, n), 0o755); }
-    return d;
-  };
-  const before = maker(['claude']);
-  const after = maker(['claude', 'agy']);
-  assert.deepEqual(detectsOnNextRun('agy', { PATH: before }), []);
-  // Installed while the listener ran: the next run's fresh check (the run's PATH) finds agy.
-  assert.deepEqual(detectsOnNextRun('agy', { PATH: after }), ['agy']);
-  // Reported clis follow the same fresh check, so the "installed after a restart" note is honest.
-  const l = { config: { agent: 'claude' }, serverAgent: 'agy', agentEnv: () => ({ PATH: '' }), detectClisSafe() { return ['claude']; } };
-  assert.equal(pickedCli(l.serverAgent, l.config.agent, l.detectClisSafe()), 'claude');
-  // The env-file PATH is used, with the listener's own PATH as a floor when the file has none.
-  assert.deepEqual(detectsOnNextRun('agy', { PATH: after }), ['agy']);
-  assert.equal(fs.existsSync(dir), true);
+  const { pickedCli, Listener } = await import('./pichat-listen.mjs');
+  // The listener started before agy was installed: its clis are stale, the pick falls back.
+  const l = Object.create(Listener.prototype);
+  l.config = { agent: 'claude' };
+  l.serverAgent = 'agy';
+  l.clis = ['claude'];
+  // detectClisSafe reads the run's env (the env file's PATH, with the listener's own as a floor).
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pccli-'));
+  fs.writeFileSync(path.join(dir, 'agy'), '#!/bin/sh\n', { mode: 0o755 });
+  l.agentEnv = () => ({ PATH: dir });
+  assert.deepEqual(l.detectClisSafe(), ['agy']);
+  // The next run's fresh check finds it, so the same pick switches without a restart.
+  l.clis = l.detectClisSafe();
+  assert.equal(pickedCli(l.serverAgent, l.config.agent, l.clis), 'agy');
+  // And with a stale check it still falls back (the "install it and the next run switches" note).
+  assert.equal(pickedCli('agy', 'claude', ['claude']), 'claude');
 });
 
 test('review fix 8: a server without runAgent keeps running config.agent', async () => {
@@ -911,6 +942,38 @@ test('review fix 10: an agy error object shows its message, not [object Object]'
   assert.doesNotMatch(r.error, /object Object/);
 });
 
+test('review round 2 A: only a model-name error yields to a gateway status quoted with it', async () => {
+  const { retryDelay, RETRY_MS } = await import('./pichat-listen.mjs');
+  // A timed-out long run whose stderr also quotes 529/overloaded stays permanent: no second 60-minute
+  // run. Same for a credential and a balance error that mention a gateway status.
+  for (const [e, why] of [
+    ['超过 60 分钟 | API Error: 529 overloaded', 'timeout + 529'],
+    ['Not logged in | API Error: 503 Service Unavailable', 'not logged in + 503'],
+    ['insufficient balance 429', 'balance + 429'],
+  ]) {
+    assert.equal(retryDelay(e, { attempt: 0 }), RETRY_MS, why);
+    assert.equal(retryDelay(e, { attempt: 1 }), 0, why);
+  }
+  // The gateway status is still named first for the group (it is the real reason), but no retry:
+  assert.match((await import('./pichat-listen.mjs')).failReason('超过 60 分钟 | API Error: 529 overloaded'), /超时|暂时不可用/);
+  // A model-name error keeps yielding to a gateway status in the same text (the round-1 fix).
+  for (const e of ['ERROR: 503 Service Unavailable unrecognized_model', '429 Too Many Requests: unrecognized_model'])
+    assert.equal(retryDelay(e, { attempt: 1 }), 15 * 60e3, e);
+  // An ordinary 5xx or 429 without a permanent error keeps its temporary retries.
+  assert.equal(retryDelay('ERROR: 503 Service Unavailable', { attempt: 1 }), 15 * 60e3);
+  assert.equal(retryDelay('429 rate limit', { attempt: 1 }), 15 * 60e3);
+  // An unknown model at 400 is still permanent.
+  assert.equal(retryDelay('API Error: 400 unrecognized_model', { attempt: 0 }), RETRY_MS);
+});
+
+test('review round 2 G: a compaction handoff note is never a reply', async () => {
+  const { isHandoffNote } = await import('./pichat-listen.mjs');
+  for (const t of ['<analysis>\nThe session compacted...', '  <analysis> x', '<summary>交接：在做什么', '（回复 #12）<summary> 1. 目标'])
+    assert.equal(isHandoffNote(t), true, t);
+  for (const t of ['<analysisx> no', '<analysis', 'hello <summary>', '收到了 <summary> 之后', '[SILENT] <analysis>'])
+    assert.equal(isHandoffNote(t), false, t);
+});
+
 test('review fix 11: a temporary gateway error is not reported as an unknown model', async () => {
   const { failReason, retryDelay, RETRY_MS } = await import('./pichat-listen.mjs');
   // A 503 or a 429 whose body also quotes "unrecognized_model": temporary, retried, and named so.
@@ -944,6 +1007,7 @@ test('review fix 1 (in a listener): a config event during a run leaves the run\'
   l.free = () => true;
   l.reportRuntime = (s) => reports.push(s);
   l.log = () => {};
+  l.saveState = () => {};
   l.applyServerAgent('codex');
   // The pick is recorded for the next run, but the run going keeps claude: no icon change, no log
   // of a switch in this run, no report of a new CLI.

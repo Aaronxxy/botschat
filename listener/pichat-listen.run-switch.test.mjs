@@ -37,7 +37,7 @@ process.env.PICHAT_PI_BIN = path.join(bin, 'pi-not-installed');
 const { Listener } = await import('./pichat-listen.mjs');
 
 // A listener whose server calls are canned: enough of the API for one commander run of each kind.
-function makeListener(runs) {
+function makeListener(runs, reply = '[claude] hi') {
   const dir = path.join(tmp, 'agent');
   fs.mkdirSync(path.join(dir, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ server: 'http://127.0.0.1:9', agentId: 'a_me', agent: 'claude', maxTier: 'full', dir: path.join(tmp, 'proj') }));
@@ -59,6 +59,7 @@ function makeListener(runs) {
     }
     if (method === 'GET' && p === '/me') return { lang: 'zh', ownerId: 'u1', runAgent: l.serverAgent, memories: [] };
     if (method === 'POST' && p === '/groups/g_1/messages') { runs.replies.push(body.text); return { message: { seq: 100 + runs.replies.length } }; }
+    if (method === 'GET' && p === '/groups/g_1/messages?after=0') return { messages: [] };
     if (method === 'POST' && p === '/runs') { runs.details.push(body.detail); return {}; }
     if (method === 'PUT' && p === '/me/runtime') { runs.runtime.push(body); return {}; }
     return {};
@@ -98,4 +99,32 @@ test('a run keeps the CLI it pinned, even when the owner switches mid-run (revie
   const st2 = JSON.parse(fs.readFileSync(path.join(l.dir, 'state.json'), 'utf8'));
   assert.equal(st2.main.agent, 'codex');
   assert.notEqual(st2.main.id, sid1);
+});
+
+test('review round 2 G: a compaction handoff note is not posted, the agent is asked once more', async () => {
+  const runs = { msgs: 0, details: [], replies: [], runtime: [], modelClis: [] };
+  const l = makeListener(runs);
+  // The fake claude answers with the compaction summary as its result, then the real reply when
+  // asked again (its prompt goes to claude-prompt.txt; the 2nd call sees the follow-up text).
+  const call = l.call;
+  let claudeCalls = 0;
+  l.call = async (method, p, body) => {
+    if (method === 'POST' && p === '/groups/g_1/messages') { runs.replies.push(body.text); return { message: { seq: 100 + runs.replies.length } }; }
+    if (method === 'POST' && p === '/runs') { runs.details.push(body.detail); return {}; }
+    if (method === 'PUT' && p === '/me/runtime') { runs.runtime.push(body); return {}; }
+    return call(method, p, body);
+  };
+  // Replace the spawn source: the run's result is the handoff note on the first call only.
+  l.runWithSession = async () => { claudeCalls++; return claudeCalls === 1 ? { ok: true, text: '<analysis> compacting the session: read A, wrote B </analysis>', stderr: '' } : { ok: true, text: '真实回复：已处理 #9', stderr: '' }; };
+  await l.runJob({ groupId: 'g_1' });
+  assert.equal(claudeCalls, 2, 'the handoff note gets one follow-up, no more');
+  assert.deepEqual(runs.replies, ['真实回复：已处理 #9'], 'the handoff note was never posted');
+
+  // A run that stays a handoff note: nothing is posted and the run detail says why.
+  const runs2 = { msgs: 0, details: [], replies: [], runtime: [], modelClis: [] };
+  const l2 = makeListener(runs2);
+  l2.runWithSession = async () => ({ ok: true, text: '<summary>交接：还在做，下一步是跑测试</summary>', stderr: '' });
+  await l2.runJob({ groupId: 'g_1' });
+  assert.equal(runs2.replies.length, 0);
+  assert.match(runs2.details.at(-1), /交接笔记未发送/);
 });
