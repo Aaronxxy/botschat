@@ -5,6 +5,7 @@ import { normalizeTask } from './tasks.ts'
 import {
   buildWorkstreams,
   currentStep,
+  itemBlocker,
   itemProgress,
   itemStatus,
   elapsed,
@@ -127,13 +128,30 @@ test('item badges distinguish active work, unmet dependencies, risk and blocked 
     return itemStatus(item)
   }
   const waiting = { ...parent, note: '依赖：【移植·复审】' }
-  assert.deepEqual(getStatus(waiting, step), { state: 'waiting', activeSteps: 0 })
-  assert.deepEqual(getStatus(waiting, { ...step, status: 'doing' }), { state: 'doing', activeSteps: 1 })
-  assert.deepEqual(getStatus({ ...parent, progress: '【卡住】重跑等放行' }, { ...step, status: 'doing' }), { state: 'blocked', activeSteps: 1 })
-  assert.deepEqual(getStatus({ ...parent, progress: '【有风险】等外部确认' }, step), { state: 'risk', activeSteps: 0 })
-  assert.deepEqual(getStatus(parent, { ...step, status: 'done' }), { state: 'doing', activeSteps: 0 })
-  assert.deepEqual(getStatus({ ...parent, status: 'done' }, { ...step, status: 'done' }), { state: 'done', activeSteps: 0 })
-  assert.deepEqual(getStatus({ ...parent, status: 'todo' }, step), { state: 'todo', activeSteps: 0 })
+  assert.equal(getStatus(waiting, step), 'waiting')
+  assert.equal(getStatus(waiting, { ...step, status: 'doing' }), 'doing')
+  assert.equal(getStatus({ ...parent, progress: '【卡住】重跑等放行' }, { ...step, status: 'doing' }), 'blocked')
+  assert.equal(getStatus({ ...parent, progress: '【有风险】等外部确认' }, step), 'risk')
+  assert.equal(getStatus(parent, { ...step, status: 'done' }), 'doing')
+  assert.equal(getStatus({ ...parent, status: 'done' }, { ...step, status: 'done' }), 'done')
+  assert.equal(getStatus({ ...parent, status: 'todo' }, step), 'todo')
+  const line = buildWorkstreams([
+    top,
+    { ...parent, progress: '【卡住】重跑等放行' },
+    { ...step, status: 'doing' },
+    { ...audit, status: 'doing' },
+    mk('【移植·最后一项】…', { status: 'todo' }),
+  ], [], at(2, 9)).lines[0]
+  assert.deepEqual(line.counts.items, { blocked: 1, risk: 0, waiting: 0, doing: 1, todo: 1, done: 0 })
+  assert.equal(Object.values(line.counts.items).reduce((sum, n) => sum + n, 0), line.items.length)
+  assert.equal(itemBlocker(line.items.find((item) => item.name === '对拍')), '重跑等放行')
+  assert.equal(line.health, 'blocked')
+  const blockedByStatus = buildWorkstreams([
+    top, parent, { ...step, status: 'blocked', progress: '【正常】交付材料已提交' },
+  ], [], at(2, 9)).lines[0]
+  assert.equal(blockedByStatus.health, 'blocked')
+  assert.equal(blockedByStatus.counts.items.blocked, 1)
+  assert.equal(itemStatus(blockedByStatus.items[0]), 'blocked')
 })
 
 test('rolls health up from progress, ignoring finished work', () => {
@@ -152,7 +170,7 @@ test('rolls health up from progress, ignoring finished work', () => {
   const item2 = ws2.lines.find((l) => l.name === 'N8优化').items[0]
   assert.equal(item2.health, 'blocked')
   assert.equal(ws2.lines.find((l) => l.name === 'N8优化').health, 'blocked')
-  assert.equal(ws2.lines.find((l) => l.name === 'N8优化').counts.blocked, 1)
+  assert.equal(ws2.lines.find((l) => l.name === 'N8优化').counts.items.blocked, 1)
 })
 
 test('picks milestones and open decisions out of the events', () => {
@@ -357,6 +375,32 @@ test('blocking across items, by id and by prefix, only while the target is open'
   assert.deepEqual(ws5.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
 })
 
+test('external dependencies count only for current unfinished work and suppress premature ready alerts', () => {
+  const line = mk('【L】', { status: 'doing', created: at(0) })
+  const upstream = mk('【L·A】', { status: 'doing', created: at(0) })
+  const item = mk('【L·B】', { status: 'todo', created: at(0) })
+  const step = mk('【L·B·S】', { status: 'todo', created: at(0), note: '依赖：【L·A】' })
+  const compose = (...steps) => buildWorkstreams([line, upstream, item, ...steps], [], at(1, 6)).lines[0].items.find((x) => x.name === 'B')
+  assert.equal(itemStatus(compose(step)), 'waiting')
+  assert.equal(compose(step).steps[0].alert, undefined)
+  const missingStep = { ...step, note: '依赖：【L·A·不存在】' }
+  assert.deepEqual(compose(missingStep).blockedBy, [])
+  assert.equal(compose(missingStep).steps[0].alert, undefined)
+  assert.deepEqual(compose({ ...step, status: 'done' }).blockedBy, [])
+  const newRound = mk('【L·B·S】', { status: 'doing', created: at(1, 4) })
+  assert.deepEqual(compose(step, newRound).blockedBy, [])
+})
+
+test('a superseded round stops accumulating blocked time at the next round', () => {
+  const line = mk('【L】', { status: 'doing', created: at(0) })
+  const older = mk('【L·I·S】', { status: 'blocked', created: at(0, 1), updated: at(0, 2) })
+  const younger = mk('【L·I·S】', { status: 'doing', created: at(0, 4) })
+  const events = [ev('status', older.id, at(0, 2), { status: 'blocked' })]
+  const elapsedAt = (now) => buildWorkstreams([line, older, younger], events, now).lines[0].items[0].steps[0].blockedMs
+  assert.equal(elapsedAt(at(0, 5)), 2 * 3_600_000)
+  assert.equal(elapsedAt(at(2)), elapsedAt(at(0, 5)))
+})
+
 test('a step is not stalled while its assignee is at work in its group', () => {
   const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
   const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
@@ -471,12 +515,13 @@ test('lines: what comes after what, without the links implied by others', () => 
 })
 
 test('a line says how the later step stands towards the earlier one', () => {
-  const st = (status, extra = {}) => ({ current: { status }, stalledHours: 0, ...extra })
+  const st = (status, extra = {}) => ({ current: { status, progress: '' }, stalledHours: 0, ...extra })
   assert.equal(edgeState(st('done'), st('done')), 'past')
   assert.equal(edgeState(st('doing'), st('done')), 'past')
   assert.equal(edgeState(st('done'), st('todo')), 'handed')
   assert.equal(edgeState(st('doing'), st('todo')), 'waiting')
   assert.equal(edgeState(st('blocked'), st('todo')), 'stuck')
+  assert.equal(edgeState(st('blocked'), st('todo'), false), 'sequence')
   assert.equal(edgeState(st('doing', { stalledHours: 30 }), st('todo')), 'stuck')
 })
 

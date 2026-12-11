@@ -563,7 +563,11 @@ export function applyDecisionEvent(e: { groupId?: string; decision?: Decision })
   const meId = getState().me?.id
   setState((s) => {
     const rest = (s.decisions ?? []).filter((x) => x.id !== d.id)
-    return { decisions: d.status === 'open' && d.askTo.id === meId ? [d, ...rest] : rest }
+    return {
+      decisions: d.status === 'open' && d.askTo.id === meId ? [d, ...rest] : rest,
+      taskTick: s.taskTick + 1,
+      lastTaskEvent: null,
+    }
   })
 }
 

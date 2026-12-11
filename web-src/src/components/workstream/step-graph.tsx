@@ -8,8 +8,9 @@ import { t, tk } from '@/lib/t'
 // dashed one is inferred from the order things finished.
 
 export const EDGE_STYLE: Record<EdgeState, { stroke: string; fill: string; text: string; label: string }> = {
-  past: { stroke: 'stroke-muted-foreground/60', fill: 'fill-muted-foreground/60', text: 'text-muted-foreground', label: tk('都已完成') },
-  handed: { stroke: 'stroke-brand', fill: 'fill-brand', text: 'text-brand', label: tk('已交接') },
+  sequence: { stroke: 'stroke-muted-foreground/55', fill: 'fill-muted-foreground/55', text: 'text-muted-foreground', label: tk('按时间推断') },
+  past: { stroke: 'stroke-muted-foreground/60', fill: 'fill-muted-foreground/60', text: 'text-muted-foreground', label: tk('后一步已完成') },
+  handed: { stroke: 'stroke-brand', fill: 'fill-brand', text: 'text-brand', label: tk('前一步已完成') },
   waiting: { stroke: 'stroke-warning', fill: 'fill-warning', text: 'text-warning', label: tk('在等前一步') },
   stuck: { stroke: 'stroke-destructive', fill: 'fill-destructive', text: 'text-destructive', label: tk('前一步卡住了') },
 }
@@ -32,7 +33,7 @@ export function itemEdges(item: Item): { from: Step; to: Step; state: EdgeState;
   for (const e of item.edges) {
     const from = by.get(e.from)
     const to = by.get(e.to)
-    if (from && to) out.push({ from, to, state: edgeState(from, to), declared: e.declared, back: !!e.back })
+    if (from && to) out.push({ from, to, state: edgeState(from, to, e.declared), declared: e.declared, back: !!e.back })
   }
   return out
 }
@@ -141,7 +142,7 @@ export function StepGraph({ item, selected, node }: { item: Item; selected?: str
 
 /** What the colours and the dashes mean, for those in use. */
 export function EdgeLegend({ states, dashed, solid }: { states: Set<EdgeState>; dashed: boolean; solid: boolean }) {
-  const order: EdgeState[] = ['stuck', 'waiting', 'handed', 'past']
+  const order: EdgeState[] = ['stuck', 'waiting', 'handed', 'past', 'sequence']
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
       {order
@@ -154,12 +155,8 @@ export function EdgeLegend({ states, dashed, solid }: { states: Set<EdgeState>; 
             {t(EDGE_STYLE[s].label)}
           </li>
         ))}
-      {solid && dashed && (
-        <>
-          <li>{t('实线：写明的依赖')}</li>
-          <li>{t('虚线：按完成先后推断')}</li>
-        </>
-      )}
+      {solid && <li>{t('实线：写明的依赖')}</li>}
+      {dashed && <li>{t('虚线：按完成先后推断')}</li>}
     </ul>
   )
 }

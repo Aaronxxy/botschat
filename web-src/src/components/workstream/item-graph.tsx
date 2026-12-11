@@ -8,8 +8,10 @@ import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timelin
 import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
 import {
   currentStep,
+  itemBlocker,
   itemProgress,
   itemStatus,
+  ITEM_STATUS_LABEL,
   HEALTH_LABEL,
   span,
   stepAge,
@@ -32,7 +34,7 @@ import {
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
 import { EDGE_STYLE, itemEdges, StepGraph } from './step-graph'
-import { t, tp } from '@/lib/t'
+import { t } from '@/lib/t'
 
 // Fork-local: one item of a workstream opened up: its steps as columns, and one step's detail.
 
@@ -312,27 +314,28 @@ const ITEM_STATUS_STYLE: Record<ItemState, string> = {
 }
 
 export function ItemStatus({ item }: { item: Item }) {
-  const { state, activeSteps } = itemStatus(item)
-  const label = state === 'waiting' ? t('等待依赖')
-    : state === 'blocked' || state === 'risk' ? t(HEALTH_LABEL[state])
-    : t(STATUS_LABEL[state])
+  const state = itemStatus(item)
   return (
-    <>
-      <span className={cn('shrink-0 rounded-chip border px-2 py-0.5 text-[11.5px] leading-none font-semibold', ITEM_STATUS_STYLE[state])}>
-        {label}
-      </span>
-      {(state === 'blocked' || state === 'risk') && activeSteps > 0 && (
-        <span className="shrink-0 text-[11.5px] font-medium text-brand">{tp('{n} 个步骤进行中', activeSteps)}</span>
-      )}
-    </>
+    <span className={cn('shrink-0 rounded-chip border px-2 py-0.5 text-[11.5px] leading-none font-semibold', ITEM_STATUS_STYLE[state])}>
+      {t(ITEM_STATUS_LABEL[state])}
+    </span>
   )
 }
 
 export function ItemProgress({ item }: { item: Item }) {
   const { text, at, step } = itemProgress(item)
-  if (!text) return null
-  const label = [at ? when(at) : '', step, text].filter(Boolean).join(' · ')
-  return <span className="block min-w-0 text-[12px] text-muted-foreground" title={label}>{label}</span>
+  const blocker = itemBlocker(item)
+  const showProgress = !!text && text !== blocker
+  return (
+    <>
+      {blocker && <span className="block min-w-0 break-words text-[12px] text-destructive">{t('卡点 · {text}', { text: blocker })}</span>}
+      {showProgress && (
+        <span className="block min-w-0 break-words text-[12px] text-muted-foreground">
+          {[t('最近进展'), at ? when(at) : '', step, text].filter(Boolean).join(' · ')}
+        </span>
+      )}
+    </>
+  )
 }
 
 /**

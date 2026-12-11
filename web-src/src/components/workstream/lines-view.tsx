@@ -14,16 +14,17 @@ import {
   eventLabel,
   etaLabel,
   eventText,
-  HEALTH_LABEL,
+  ITEM_STATUS_LABEL,
   normalizeWorkstream,
   overdueHours,
   parseNoteSections,
   parsePrefix,
   sharedDoing,
-  stepRun,
   stalledOf,
   alertOf,
+  HEALTH_LABEL,
   type Health,
+  type ItemState,
   type Item,
   type ItemRef,
   type Line,
@@ -39,6 +40,7 @@ import { t, tp } from '@/lib/t'
 
 const HEALTH_DOT: Record<Health, string> = { ok: 'bg-success', risk: 'bg-warning', blocked: 'bg-destructive' }
 const STATUS_DOT: Record<TaskStatus, string> = { doing: 'bg-brand', blocked: 'bg-warning', todo: 'bg-muted-foreground/50', done: 'bg-success' }
+const COUNT_ORDER: ItemState[] = ['doing', 'waiting', 'risk', 'blocked', 'todo', 'done']
 
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 /** The one-line summary: at most 40 characters; the full text stays in the tooltip. */
@@ -62,15 +64,12 @@ function TaskLine({ task }: { task: Task }) {
 }
 
 /** Small flags on an item row: stalled, ETA / overdue, something running for it right now. */
-function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
+function ItemFlags({ item }: { item: Item }) {
   const stalled = stalledOf(item)
   const held = alertOf(item)
-  const open = item.steps.filter((s) => s.current.status === 'doing')
-  const running = open.some((s) => !!stepRun(s, ctx.working, ctx.shared))
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
   return (
     <>
-      {running && <span className="shrink-0 rounded-chip bg-brand/10 px-1.5 text-[11px] text-brand">{t('运行中')}</span>}
       {stalled > 0 && <span className="shrink-0 text-[11.5px] text-warning">{t('停滞 {n} 小时', { n: stalled })}</span>}
       {held && (
         <span className={cn('min-w-0 truncate rounded-chip px-1.5 text-[11px]', held.alert.level === 'bad' ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning')}>
@@ -332,7 +331,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                 <span className="line-clamp-1 text-[12px] text-muted-foreground">{t('目标：{goal}', { goal: line.goal })}</span>
               )}
               <span className="line-clamp-1 text-[12.5px] text-body" title={line.summary}>
-                {line.summary ? shortText(line.summary) : t('还没有写总结')}
+                {line.summary ? [t('主线记录'), line.task?.progressAt ? `${dayLabel(line.task.progressAt).date} ${hhmm(line.task.progressAt)}` : '', shortText(line.summary)].filter(Boolean).join(' · ') : t('还没有写总结')}
               </span>
               <span className="flex flex-wrap gap-x-3 text-[11.5px] text-muted-foreground">
                 {line.lastMilestone && (
@@ -340,10 +339,11 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                     ★ {dayLabel(line.lastMilestone.at).date} {line.lastMilestone.text}
                   </span>
                 )}
-                <span>{tp('{n} 个事项进行中', line.counts.open)}</span>
-                <span>{tp('{n} 个卡住', line.counts.blocked)}</span>
-                <span>{tp('{n} 件待你决定', line.counts.needsDecision)}</span>
-                {line.counts.stalled > 0 && <span className="text-warning">{tp('{n} 个停滞', line.counts.stalled)}</span>}
+                {COUNT_ORDER.filter((state) => line.counts.items[state] > 0).map((state) => (
+                  <span key={state}>{tp('{n} 个事项 · {state}', line.counts.items[state], { state: t(ITEM_STATUS_LABEL[state]) })}</span>
+                ))}
+                {line.counts.needsDecision > 0 && <span>{tp('{n} 件待你决定', line.counts.needsDecision)}</span>}
+                {line.counts.stalled > 0 && <span className="text-warning">{tp('{n} 个步骤停滞', line.counts.stalled)}</span>}
                 {line.eta && line.task?.status !== 'done' ? (
                   overdueHours(line.eta, true) > 0 ? (
                     <span className="text-destructive">{t('已超期 {n} 小时', { n: overdueHours(line.eta, true) })}</span>
@@ -381,7 +381,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                               <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
                                 {it.done}/{it.total}
                               </span>
-                              <ItemFlags item={it} ctx={ctx} />
+                              <ItemFlags item={it} />
                             </span>
                             <ItemProgress item={it} />
                           </button>
