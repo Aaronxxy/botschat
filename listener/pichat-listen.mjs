@@ -1059,9 +1059,8 @@ class Listener {
   // it now, else config.agent. Detected fresh with the run's PATH, so a CLI installed since the
   // listener started is found without a restart (review fix 7). From here on the run uses `cli`
   // for everything — command, parser, session, context — never this.cli().
-  beginRunCli(want) {
+  beginRunCli() {
     if (this.config.forward) return this.config.agent;
-    if (typeof want === 'string') this.serverAgent = want;
     // Review fix 7: checked again at the start of every run with the run's PATH, so a CLI installed
     // after the listener started is found (and the missing-CLI note can stop) without a restart.
     this.clis = this.detectClisSafe();
