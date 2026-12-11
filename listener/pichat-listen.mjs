@@ -1881,7 +1881,9 @@ class Listener {
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
       if (hasMcp && cli === 'codex') env.PICHAT_MCP_TOKEN = runToken;
 
-      this.log(`开始 run：群 ${gid} 档位 ${tier} 触发 #${trigger.seq} 目录 ${cwd}${bindDir ? ` 项目目录 ${bindDir}` : ''}${main ? ` 主会话 ${main.id}` : ''}${extras.length ? `，一起处理排队的 ${extras.map((x) => x.gid).join('、')}` : ''}`);
+      // Review fix 1: the CLI this run pinned goes in the log, so the e2e logs prove one CLI per run
+      // (and the run's own report says the same). Nothing after this reads this.cli().
+      this.log(`开始 run：群 ${gid} CLI ${cli}${cliMissing ? `（网页设置的 ${this.serverAgent} 本机没装）` : ''} 档位 ${tier} 触发 #${trigger.seq} 目录 ${cwd}${bindDir ? ` 项目目录 ${bindDir}` : ''}${main ? ` 主会话 ${main.id}` : ''}${extras.length ? `，一起处理排队的 ${extras.map((x) => x.gid).join('、')}` : ''}`);
       if (process.env.PICHAT_DEBUG) this.log('prompt:\n' + lean);
       // Called right before the agent is spawned (after the last external-use check).
       // v0.8.3 heartbeat: every 5 minutes, and at most every 30 s when the activity changes, so the
