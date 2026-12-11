@@ -1,6 +1,11 @@
 // node --test listener/pichat-listen.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, TRANSIENT_DELAYS } from './pichat-listen.mjs';
 import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
 
 test('silent markers', () => {
@@ -782,3 +787,101 @@ test('a stop that arrives while the job tells the server it started does not sta
   assert.equal(fsj.existsSync(pathj.join(r.work, 'ran.txt')), false)
   assert.deepEqual(r.reports.filter((x) => x.url.endsWith('/done')).map((x) => x.body.exitCode), [143])
 })
+// v1.5.4: a read that fails right after the run token was issued must not lose the wake.
+test('read retry plan', () => {
+  const net = new TypeError('fetch failed');
+  const wakeJob = { groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 193 };
+  assert.deepEqual(readRetryPlan(wakeJob, net, {}), { key: 'g:193', lastSeq: 193, fromSeq: 191, delay: TRANSIENT_DELAYS[0], attempt: 1 });
+  assert.equal(readRetryPlan(wakeJob, net, { 'g:193': { attempt: 1 } }).delay, TRANSIENT_DELAYS[1]);
+  assert.equal(readRetryPlan(wakeJob, net, { 'g:193': { attempt: TRANSIENT_DELAYS.length } }).delay, 0);
+  // unprocessed messages before the wake count too, but never more than 40 back
+  assert.equal(readRetryPlan(wakeJob, net, {}, 185).fromSeq, 186);
+  assert.equal(readRetryPlan(wakeJob, net, {}, 10).fromSeq, 153);
+  // inbox-only job: no wake
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}).fromSeq, 50);
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}, 45).fromSeq, 46);
+  // a retry keeps its own range
+  const r = readRetryPlan({ groupId: 'g', lastSeq: 9, retry: { lastSeq: 9, fromSeq: 4 } }, net, { 'g:9': { attempt: 1 } }, 2);
+  assert.deepEqual([r.fromSeq, r.lastSeq, r.attempt], [4, 9, 2]);
+  assert.equal(readRetryPlan({ groupId: 'g' }, net, {}), null);
+  assert.equal(transientHttp(net), true);
+  assert.equal(transientHttp(Object.assign(new Error('x'), { status: 502 })), true);
+  assert.equal(transientHttp(Object.assign(new Error('x'), { status: 429 })), true);
+  assert.equal(readRetryPlan(wakeJob, Object.assign(new Error('x'), { status: 403 }), {}).delay, 0);
+});
+
+function stubListener(call) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-read-'));
+  const config = { agentId: 'a_me', agent: 'pi', maxTier: 'project', sessionScope: 'group', server: 'http://x' };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
+  const l = new Listener({ dir, config, token: 't0' });
+  const calls = [], queued = [];
+  l.call = async (method, p, body, token) => { calls.push({ method, p, body, token }); return call(method, p, body, token); };
+  l.enqueue = (gid, opts) => queued.push({ gid, ...opts });
+  return { l, dir, calls, queued };
+}
+
+test('runJob: a failed read is retried in place, then saved as a retry', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // fails twice, then succeeds: no retry saved, no failure reported
+    let n = 0;
+    const a = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+      if (method === 'GET' && p === '/groups/g') { if (n++ < READ_RETRY_WAITS.length) throw new TypeError('fetch failed'); return { group: {} }; }
+      if (method === 'GET') return { messages: [] };
+      return {};
+    });
+    const done = a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191 });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done;
+    assert.equal(n, READ_RETRY_WAITS.length + 1);
+    assert.deepEqual(a.l.state.retries, {});
+    assert.equal(a.calls.some((c) => c.p === '/runs'), false);
+
+    // keeps failing: saved retry of #191–#191 with the wake, reported, enqueued after 5 minutes
+    const b = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+      if (method === 'GET' && p === '/groups/g') throw new TypeError('fetch failed');
+      if (method === 'GET') return { messages: [] };
+      return {};
+    });
+    const done2 = b.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191 });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done2;
+    const saved = b.l.state.retries['g:191'];
+    assert.equal(saved.fromSeq, 191); assert.equal(saved.lastSeq, 191); assert.equal(saved.wake.wakeId, 'w'); assert.equal(saved.attempt, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(b.dir, 'state.json'), 'utf8')).retries['g:191'].lastSeq, 191);
+    const runs = b.calls.find((c) => c.p === '/runs');
+    assert.equal(runs.body.ok, false); assert.match(runs.body.detail, /读群消息失败.*#191–#191 重跑/);
+    assert.equal(b.calls.some((c) => c.method === 'DELETE' && c.p === '/run-tokens'), true);
+    assert.equal(b.queued.length, 0);
+    mock.timers.tick(TRANSIENT_DELAYS[0]);
+    assert.deepEqual(b.queued, [{ gid: 'g', retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191 } }]);
+
+    // the last retry fails too: give up, say so in the group (reply to the wake), no new retry
+    b.l.state.retries['g:191'].attempt = TRANSIENT_DELAYS.length;
+    b.calls.length = 0;
+    const done3 = b.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191 } });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done3;
+    assert.equal(b.l.state.retries['g:191'].gaveUp, true);
+    const msg = b.calls.find((c) => c.method === 'POST' && c.p === '/groups/g/messages');
+    assert.equal(msg.body.replyTo, 191); assert.equal(msg.body.opKey, 'w:191:readfail'); assert.equal(msg.token, 'rt');
+    assert.match(b.calls.find((c) => c.p === '/runs').body.detail, /不再重试.*已在群里说明/);
+  } finally { mock.timers.reset(); }
+});
+
+test('runJob: a retry whose run token fails stays a retry', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const a = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') throw new TypeError('fetch failed');
+      return {};
+    });
+    const retry = { wake: undefined, lastSeq: 9, fromSeq: 4 };
+    await a.l.runJob({ groupId: 'g', lastSeq: 9, retry });
+    mock.timers.tick(5 * 60e3);
+    assert.deepEqual(a.queued, [{ gid: 'g', retry }]);
+  } finally { mock.timers.reset(); }
+});

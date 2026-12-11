@@ -1680,7 +1680,8 @@ class Listener {
     catch (e) {
       this.log(`群 ${gid} 拿 run token 失败：`, e.message);
       // Not a member any more / bad request: drop. Otherwise (network, 5xx) try again later.
-      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, { lastSeq: job.lastSeq }), RETRY_MS);
+      // v1.5.4: a retry stays a retry (its messages are already read) and a wake keeps its wakeId.
+      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, job.retry ? { retry: job.retry } : { wake, lastSeq: job.lastSeq }), RETRY_MS);
       return;
     }
     let runToken = rt.token, runExp = rt.expiresAt || Date.now() + MAX_MS, issuedTier = rt.tier || 'restricted';
@@ -1702,11 +1703,25 @@ class Listener {
     try {
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
       const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
-      const [msgRes, grpRes, meRes] = await Promise.all([
+      const read = () => Promise.all([
         this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
         this.call('GET', `/groups/${gid}`, undefined, runToken),
         this.call('GET', '/me', undefined, runToken).catch(() => ({})),
       ]);
+      // v1.5.4: the token already marked these messages read, so a failed read must not drop the job.
+      let msgRes, grpRes, meRes, haveRead = false;
+      for (let i = 0; !haveRead; i++) {
+        try { [msgRes, grpRes, meRes] = await read(); haveRead = true; }
+        catch (e) {
+          if (i < READ_RETRY_WAITS.length && transientHttp(e)) {
+            this.log(`群 ${gid} 读消息失败，${READ_RETRY_WAITS[i] / 1e3} 秒后再试：`, e.message);
+            await new Promise((r) => setTimeout(r, READ_RETRY_WAITS[i]));
+            continue;
+          }
+          await this.readFailed(job, e, runToken);
+          return;
+        }
+      }
       let msgs = msgRes.messages || [];
       const group = grpRes.group;
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
@@ -2029,6 +2044,34 @@ class Listener {
       if (inflight && !keepInflight) { delete this.state.inflight?.[gid]; this.saveState(); }
       await revoke();
     }
+  }
+
+  // v1.5.4: reading the group failed right after the run token was issued, even after the quick
+  // retries in runJob. The messages are already read, so the inbox would never bring this wake back
+  // (a lost wake stalled an agent for 7 hours): save a retry of the same range in state.json (it
+  // survives restarts, see resumeRetries), report the failure on the My agents page, and when the
+  // retries run out say so in the group, so whoever asked isn't left waiting.
+  async readFailed(job, e, runToken) {
+    const gid = job.groupId, wake = job.wake;
+    const plan = readRetryPlan(job, e, this.state.retries, this.groups.get(gid)?.doneSeq || 0);
+    let detail;
+    if (plan?.delay) {
+      const now = Date.now();
+      this.state.retries[plan.key] = { at: now, due: now + plan.delay, gid, wake, lastSeq: plan.lastSeq, fromSeq: plan.fromSeq, attempt: plan.attempt };
+      this.saveState();
+      detail = `读群消息失败：${e.message}（${Math.round(plan.delay / 60e3)} 分钟后按 #${plan.fromSeq}–#${plan.lastSeq} 重跑）`;
+      setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq: plan.lastSeq, fromSeq: plan.fromSeq } }), plan.delay);
+    } else {
+      if (plan && typeof this.state.retries[plan.key] === 'object') { this.state.retries[plan.key].gaveUp = true; this.saveState(); }
+      detail = `读群消息失败，不再重试：${e.message}`;
+      if (plan && transientHttp(e)) {
+        const text = `我这次没能读取群消息（${e.message}），重试 ${plan.attempt - 1} 次仍失败。详情在 owner 的「我的 agent」页面，网络恢复后请再 @ 我。`;
+        await this.call('POST', `/groups/${gid}/messages`, { text, ...(wake?.seq ? { replyTo: wake.seq } : {}), opKey: `${wake?.wakeId || 'job'}:${plan.lastSeq}:readfail`, ignoreNew: true }, runToken)
+          .then(() => { detail += '（已在群里说明）'; }, (x) => this.log('发送失败说明出错：', x.message));
+      }
+    }
+    this.log(`群 ${gid} ${detail}`);
+    await this.call('POST', '/runs', { groupId: gid, ok: false, detail: detail.slice(0, 1000) }).catch((x) => this.log('上报 run 失败：', x.message));
   }
 
   // A non-commander @ of a Codex agent: one fixed reply per trigger (opKey), Codex is not started.
@@ -2547,6 +2590,23 @@ const PERMANENT = /\b(400|401|403)\b|invalid.?api.?key|unauthorized|authenticati
 // Failed attempts a saved retry record stands for: older records have no count (one failure), and a
 // run interrupted by a restart (v1.5.2) is saved with attempt 0, since it never failed.
 const retryAttempts = (prev) => (!prev ? 0 : typeof prev === 'object' ? prev.attempt ?? 1 : 1);
+// v1.5.4: reading a group right after its run token was issued: network errors, 5xx and 429 are
+// retried in place after these waits, then become a saved retry (readRetryPlan).
+const READ_RETRY_WAITS = [3e3, 10e3];
+const transientHttp = (e) => !(e?.status >= 400 && e.status < 500) || e.status === 429;
+// The saved retry for a job whose read failed: the same range again, after TRANSIENT_DELAYS for a
+// temporary failure; delay 0 = give up; null when the job names no messages at all. A fresh job's
+// range starts at the message that woke it, or earlier at the first message after the last finished
+// run (doneSeq), but never more than 40 back, so one retry read (limit 50) still reaches lastSeq.
+function readRetryPlan(job, e, retries, doneSeq = 0) {
+  const lastSeq = job.retry?.lastSeq || job.lastSeq || job.wake?.seq;
+  if (!lastSeq) return null;
+  const afterDone = doneSeq ? Math.max(doneSeq + 1, lastSeq - 40) : lastSeq;
+  const fromSeq = job.retry?.fromSeq || Math.min(job.wake?.seq || lastSeq, afterDone, lastSeq);
+  const key = `${job.groupId}:${lastSeq}`;
+  const done = retryAttempts(retries?.[key]);
+  return { key, lastSeq, fromSeq, delay: transientHttp(e) ? TRANSIENT_DELAYS[done] || 0 : 0, attempt: done + 1 };
+}
 function retryDelay(err, prev) {
   const done = retryAttempts(prev);
   const e = String(err || '');
@@ -3901,7 +3961,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { jobWrapperPid, goneJobs, pidFileText, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, jobWrapperPid, goneJobs, pidFileText, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
