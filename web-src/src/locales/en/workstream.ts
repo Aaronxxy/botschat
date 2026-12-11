@@ -52,4 +52,15 @@ export const workstream: Record<string, string> = {
   '这个步骤的经历': 'History of this step',
   '在群里打开 #{seq}': 'Open message #{seq} in the group',
 
+  '运行中 · {activity}（在 {group}）': 'Running · {activity} (in {group})',
+  '运行中 · {activity}': 'Running · {activity}',
+  '运行中（在 {group}）': 'Running (in {group})',
+  '后台任务：{label}（排队中）': 'Background job: {label} (queued)',
+  '后台任务：{label}（已 {n} 分钟）': 'Background job: {label} ({n} min so far)',
+  '停滞 {n} 小时': 'Stalled {n}h',
+  '已超期 {n} 小时': 'Overdue {n}h',
+  '预计 {time}': 'Due {time}',
+  '被 {ref} 卡住': 'Waiting on {ref}',
+  '卡住了 {ref}': 'Holding up {ref}',
+  '{n} 个停滞': '{n} stalled|{n} stalled',
 }

@@ -3,23 +3,31 @@ import { ChevronDown, GitBranch, LoaderCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
-import { ItemGraph } from '@/components/workstream/item-graph'
+import { ItemGraph, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { errorText, getAndKeep, lastGet } from '@/lib/api'
 import { useStore } from '@/lib/store'
 import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/tasks'
-import { dayLabel, normalizeTimeline, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
+import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
 import {
   buildWorkstreams,
   currentStep,
   eventLabel,
+  etaLabel,
   eventText,
   HEALTH_LABEL,
   itemLine,
+  normalizeWorkstream,
+  overdueHours,
   parseNoteSections,
   parsePrefix,
+  runStatus,
+  stalledOf,
   type Health,
   type Item,
+  type ItemRef,
   type Line,
+  type WsJob,
+  type WsWorking,
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
 import { t, tp } from '@/lib/t'
@@ -49,6 +57,47 @@ function TaskLine({ task }: { task: Task }) {
         {t(STATUS_LABEL[task.status])} · {task.assignee?.name ?? t('未指派')} · {dayLabel(task.updatedAt).date}
       </span>
     </li>
+  )
+}
+
+/** Small flags on an item row: stalled, ETA / overdue, something running for it right now. */
+function ItemFlags({ item, ctx }: { item: Item; ctx: WorkstreamContext }) {
+  const stalled = stalledOf(item)
+  const open = item.steps.filter((s) => s.current.status !== 'done')
+  const running = open.some((s) => {
+    const st = runStatus(s.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId: s.current.groupId })
+    return !!st.run || !!st.job
+  })
+  const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
+  return (
+    <>
+      {running && <span className="shrink-0 rounded-chip bg-brand/10 px-1.5 text-[11px] text-brand">{t('运行中')}</span>}
+      {stalled > 0 && <span className="shrink-0 text-[11.5px] text-warning">{t('停滞 {n} 小时', { n: stalled })}</span>}
+      {late > 0 ? (
+        <span className="shrink-0 text-[11.5px] text-destructive">{t('已超期 {n} 小时', { n: late })}</span>
+      ) : item.eta && item.done < item.total ? (
+        <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('预计 {time}', { time: etaLabel(item.eta) })}</span>
+      ) : null}
+    </>
+  )
+}
+
+/** "Waits for" / "holds up" links under an item row; each opens the other item. */
+function ItemRefs({ item, onOpen }: { item: Item; onOpen: (r: ItemRef) => void }) {
+  if (!item.blockedBy.length && !item.blocks.length) return null
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-3 pl-5 text-[11.5px]">
+      {item.blockedBy.map((r) => (
+        <button key={`b-${refName(r)}`} type="button" onClick={() => onOpen(r)} className="min-w-0 truncate text-warning hover:underline">
+          {t('被 {ref} 卡住', { ref: refName(r) })}
+        </button>
+      ))}
+      {item.blocks.map((r) => (
+        <button key={`h-${refName(r)}`} type="button" onClick={() => onOpen(r)} className="min-w-0 truncate text-muted-foreground hover:text-foreground hover:underline">
+          {t('卡住了 {ref}', { ref: refName(r) })}
+        </button>
+      ))}
+    </span>
   )
 }
 
@@ -137,6 +186,11 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   const [picked, setPicked] = useState<{ line: Line; item: Item } | null>(null)
   const [unknownOpen, setUnknownOpen] = useState(false)
   const [looseOpen, setLooseOpen] = useState(false)
+  const [jobs, setJobs] = useState<WsJob[]>([])
+  const [snapshot, setSnapshot] = useState<WsWorking[]>([])
+  const liveWorking = useStore((s) => s.working)
+  const liveInfo = useStore((s) => s.workingInfo)
+  const groups = useStore((s) => s.groups)
 
   useEffect(() => {
     const ac = new AbortController()
@@ -150,12 +204,15 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
         if (!ac.signal.aborted) setErr(errorText(e))
       },
     )
-    const tl = '/timeline?days=30'
+    // The whole history of the prefixed tasks, their decisions, running jobs and who works now.
+    const tl = '/workstream'
     const put = (raw: Record<string, unknown> | undefined) => {
       if (!raw) return
-      const d = normalizeTimeline(raw)
+      const d = normalizeWorkstream(raw)
       setEvents(d.events)
       setPeople(d.people)
+      setJobs(d.jobs)
+      setSnapshot(d.working)
     }
     put(lastGet<Record<string, unknown>>(tl))
     getAndKeep<Record<string, unknown>>(tl, { signal: ac.signal }).then(put, () => {})
@@ -172,6 +229,28 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     }
     return m
   }, [tasks])
+  // Who is running now: the live store (SSE) once it knows any group, else the fetched snapshot.
+  const ctx = useMemo<WorkstreamContext>(() => {
+    const working: Record<string, Record<string, WsWorking>> = {}
+    const snap = new Map(snapshot.map((w) => [`${w.groupId}/${w.agentId}`, w]))
+    if (Object.keys(liveWorking).length) {
+      for (const [gid, ids] of Object.entries(liveWorking))
+        for (const [agentId, startedAt] of Object.entries(ids)) {
+          const info = liveInfo[gid]?.[agentId]
+          const s = snap.get(`${gid}/${agentId}`)
+          ;(working[gid] ??= {})[agentId] = { agentId, groupId: gid, startedAt, activity: info?.activity ?? s?.activity ?? null }
+        }
+    } else {
+      for (const w of snapshot) (working[w.groupId] ??= {})[w.agentId] = w
+    }
+    const names = new Map(groups.map((g) => [g.id, g.name]))
+    return { working, jobs, groupName: (gid: string) => names.get(gid) ?? '' }
+  }, [liveWorking, liveInfo, snapshot, jobs, groups])
+  const openRef = (r: ItemRef) => {
+    const l = ws.lines.find((x) => x.name === r.line)
+    const it = l?.items.find((x) => x.name === r.item)
+    if (l && it) setPicked({ line: l, item: it })
+  }
   const pinned = useMemo(() => ws.lines.flatMap((l) => l.decisions.map((d) => ({ ...d, line: l.name }))).sort((a, b) => b.at - a.at), [ws])
 
   if (err && !tasks) return <Empty>{err}</Empty>
@@ -243,6 +322,14 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                 <span>{tp('{n} 个事项进行中', line.counts.open)}</span>
                 <span>{tp('{n} 个卡住', line.counts.blocked)}</span>
                 <span>{tp('{n} 件待你决定', line.counts.needsDecision)}</span>
+                {line.counts.stalled > 0 && <span className="text-warning">{tp('{n} 个停滞', line.counts.stalled)}</span>}
+                {line.eta && line.task?.status !== 'done' ? (
+                  overdueHours(line.eta, true) > 0 ? (
+                    <span className="text-destructive">{t('已超期 {n} 小时', { n: overdueHours(line.eta, true) })}</span>
+                  ) : (
+                    <span>{t('预计 {time}', { time: etaLabel(line.eta) })}</span>
+                  )
+                ) : null}
               </span>
             </button>
             {open && (
@@ -275,8 +362,10 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                                 {it.done}/{it.total}
                               </span>
                               {step && <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('停在 {step}', { step: step.name })}</span>}
+                              <ItemFlags item={it} ctx={ctx} />
                               <span className="min-w-0 flex-1 truncate text-[12px] text-muted-foreground">{itemLine(it)}</span>
                             </button>
+                            <ItemRefs item={it} onOpen={openRef} />
                           </li>
                         )
                       })}
@@ -316,7 +405,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       )}
 
       {picked && (
-        <ItemGraph line={picked.line} item={picked.item} events={events} people={people} onClose={() => setPicked(null)} onJump={onJump} />
+        <ItemGraph key={`${picked.line.name}/${picked.item.name}`} line={picked.line} item={picked.item} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
       )}
     </div>
   )

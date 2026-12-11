@@ -11,7 +11,9 @@ import {
   parseDeps,
   parseNoteSections,
   parsePrefix,
+  parseEta,
   parseProgress,
+  runStatus,
 } from './workstream.ts'
 
 const DAY = 86_400_000
@@ -226,4 +228,121 @@ test('a long-running unfinished step does not pull later sequential work into it
     [['因子开发', '对拍基准开发'], ['对拍基准审计']],
   )
   assert.equal(item.steps.find((s) => s.name === '对拍基准开发').round, 2)
+})
+
+test('stalls a doing step that has not moved for a day', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1) })
+  const step = (now) => buildWorkstreams([l, i, s], [], now).lines[0].items[0].steps[0]
+  // Exactly 24 hours: not stalled yet; a minute later it is.
+  assert.equal(step(at(1, 1)).stalledHours, 0)
+  assert.equal(step(at(1, 1, 1)).stalledHours, 24)
+  assert.equal(step(at(2, 1)).stalledHours, 48)
+  // A progress event counts as movement, even without a new progress line.
+  const ev = [{ at: at(1, 20), day: 0, kind: 'progress', groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, detail: '【正常】测试：还在跑' }]
+  assert.equal(buildWorkstreams([l, i, s], ev, at(3, 1)).lines[0].items[0].steps[0].stalledHours, 29)
+  assert.equal(buildWorkstreams([l, i, s], [], at(3, 1)).lines[0].items[0].steps[0].stalledHours, 72)
+  // Only doing steps stall, and a stalled step is at least at risk.
+  const done = mk('【L·I·S】step', { status: 'done', created: at(0, 1), done: at(0, 2) })
+  const ws = buildWorkstreams([l, i, done], [], at(2, 1))
+  assert.equal(ws.lines[0].items[0].steps[0].stalledHours, 0)
+  assert.equal(ws.lines[0].items[0].health, 'ok')
+  const stalled = buildWorkstreams([l, i, s], [], at(2, 1))
+  assert.equal(stalled.lines[0].items[0].health, 'risk')
+  assert.equal(stalled.lines[0].health, 'risk')
+  assert.equal(stalled.lines[0].counts.stalled, 1)
+})
+
+test('reads an ETA out of a progress line', () => {
+  const now = new Date(2026, 6, 20, 9, 0, 0).getTime()
+  const at2 = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime()
+  assert.equal(parseEta('预计 12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('预计：12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('【正常】★提交：接口好了，预计 12-12', now), at2(2026, 12, 12, 23, 59))
+  assert.equal(parseEta('ETA 12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('due 12-12', now), at2(2026, 12, 12, 23, 59))
+  assert.equal(parseEta('没有承诺时间', now), null)
+  assert.equal(parseEta('预计 13-40', now), null)
+  // A date more than half a year in the past means next year.
+  assert.equal(parseEta('预计 01-05', now), at2(2027, 1, 5, 23, 59))
+  assert.equal(parseEta('预计 08-01', now), at2(2026, 8, 1, 23, 59))
+
+  // Overdue: red, at least at risk, only while unfinished.
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const past = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), progress: '预计 01-01 10:00' })
+  const ws = buildWorkstreams([l, i, past], [], at(0, 20))
+  const step = ws.lines[0].items[0].steps[0]
+  assert.equal(step.eta, at2(2024, 1, 1, 10, 0))
+  assert.equal(step.overdueHours, Math.round((at(0, 20) - step.eta) / 3_600_000))
+  assert.equal(ws.lines[0].items[0].health, 'risk')
+  // A finished step is not overdue even when its ETA has passed.
+  const done = mk('【L·I·S】step', { status: 'done', created: at(0, 1), done: at(0, 2), progress: '预计 01-01 10:00' })
+  assert.equal(buildWorkstreams([l, i, done], [], at(0, 20)).lines[0].items[0].steps[0].overdueHours, 0)
+  // Not due yet: no overdue.
+  const future = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), progress: '预计 12-12 18:00' })
+  assert.equal(buildWorkstreams([l, i, future], [], at(0, 20)).lines[0].items[0].steps[0].overdueHours, 0)
+})
+
+test('blocking across items, by id and by prefix, only while the target is open', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·A】first', { status: 'doing', created: at(0, 1) })
+  const aStep = mk('【L·A·a1】one', { status: 'doing', created: at(0, 2) })
+  const b = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【L·A·a1】' })
+  const bStep = mk('【L·B·b1】two', { status: 'todo', created: at(0, 4) })
+  const ws = buildWorkstreams([l, a, aStep, b, bStep], [], at(0, 6))
+  const item = (n) => ws.lines[0].items.find((x) => x.name === n)
+  assert.deepEqual(item('B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+  assert.deepEqual(item('A').blocks, [{ line: 'L', item: 'B' }])
+  assert.equal(item('B').health, 'ok') // waiting is not a risk
+  // By task id too.
+  const byId = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: `依赖：${aStep.id}` })
+  const ws2 = buildWorkstreams([l, a, aStep, byId, bStep], [], at(0, 6))
+  assert.deepEqual(ws2.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+  // The target is finished: nothing blocks any more.
+  const doneStep = mk('【L·A·a1】one', { status: 'done', created: at(0, 2), done: at(0, 5) })
+  const ws3 = buildWorkstreams([l, a, doneStep, b, bStep], [], at(0, 6))
+  assert.deepEqual(ws3.lines[0].items.find((x) => x.name === 'B').blockedBy, [])
+  // A dependency on an item (2 segments), across lines.
+  const m = mk('【M】other', { status: 'doing', created: at(0, 0) })
+  const mItem = mk('【M·N】theirs', { status: 'doing', created: at(0, 1) })
+  const cross = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【M·N】 的活' })
+  const ws4 = buildWorkstreams([l, a, aStep, cross, bStep, m, mItem], [], at(0, 6))
+  assert.deepEqual(ws4.lines.find((x) => x.name === 'L').items.find((x) => x.name === 'B').blockedBy, [{ line: 'M', item: 'N' }])
+})
+
+test('a 依赖 by prefix orders steps of the same item by column', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·I·A】first', { status: 'done', created: at(0, 10), done: at(0, 11) })
+  // Created before A even started, so only the 依赖 can put it after A.
+  const b = mk('【L·I·B】second', { status: 'todo', created: at(0, 9), note: '依赖：【L·I·A】' })
+  const ws = buildWorkstreams([l, i, a, b], [], at(0, 12))
+  assert.deepEqual(ws.lines[0].items[0].columns.map((c) => c.map((s) => s.name)), [['A'], ['B']])
+})
+
+test('picks what an agent is doing now, and its background job', () => {
+  const working = {
+    g2: { a1: { agentId: 'a1', groupId: 'g2', startedAt: 1, activity: '读 文件 x.ts' } },
+    g1: { a2: { agentId: 'a2', groupId: 'g1', startedAt: 2 } },
+  }
+  const jobs = [
+    { id: 'j1', agentId: 'a1', groupId: 'g9', label: '别的群的任务', startedAt: 0, queued: false, wait: '' },
+    { id: 'j2', agentId: 'a1', groupId: 'g1', label: '本群的任务', startedAt: 0, queued: false, wait: '' },
+  ]
+  // Running elsewhere is still reported; the same group's job wins over another group's.
+  assert.deepEqual(runStatus('a1', { working, jobs, groupId: 'g1', now: 10 * 60_000 }), {
+    run: { groupId: 'g2', activity: '读 文件 x.ts' },
+    job: { label: '本群的任务', queued: false, minutes: 10, sameGroup: true },
+  })
+  // Somewhere else, without a job there.
+  assert.deepEqual(runStatus('a1', { working, jobs: [jobs[0]], groupId: 'g1', now: 10 * 60_000 }), {
+    run: { groupId: 'g2', activity: '读 文件 x.ts' },
+    job: { label: '别的群的任务', queued: false, minutes: 10, sameGroup: false },
+  })
+  // A queued job says so; an idle agent has neither.
+  assert.equal(runStatus('a1', { jobs: [{ ...jobs[1], queued: true }], groupId: 'g1' }).job.queued, true)
+  assert.deepEqual(runStatus('a9', { working, jobs, groupId: 'g1' }), {})
+  assert.deepEqual(runStatus(undefined, { working, jobs, groupId: 'g1' }), {})
 })

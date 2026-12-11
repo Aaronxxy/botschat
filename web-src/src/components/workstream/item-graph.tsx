@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronLeft, Copy } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { activityText } from '@/lib/activity'
 import { copy } from '@/lib/format'
 import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
 import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
@@ -11,13 +12,18 @@ import {
   elapsed,
   eventLabel,
   eventText,
+  etaLabel,
   isMilestone,
   parseNoteSections,
   parsePrefix,
   parseProgress,
+  runStatus,
   type Item,
+  type ItemRef,
   type Line,
   type Step,
+  type WsJob,
+  type WsWorking,
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
@@ -28,6 +34,58 @@ const DOT: Record<TaskStatus, string> = { doing: 'bg-brand', blocked: 'bg-warnin
 
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 const when = (ms: number) => `${dayLabel(ms).date} ${hhmm(ms)}`
+
+/** What the page knows about agents working and jobs running right now. */
+export interface WorkstreamContext {
+  working: Record<string, Record<string, WsWorking>>
+  jobs: WsJob[]
+  groupName: (gid: string) => string
+}
+
+/** a·b·c for an item reference. */
+export const refName = (r: ItemRef) => [r.line, r.item, r.step].filter(Boolean).join('·')
+
+const runText = (run: { groupId: string; activity: string }, groupId: string, groupName: (g: string) => string) => {
+  const act = activityText(run.activity)
+  const where = run.groupId !== groupId ? groupName(run.groupId) : ''
+  if (act) return where ? t('运行中 · {activity}（在 {group}）', { activity: act, group: where }) : t('运行中 · {activity}', { activity: act })
+  return where ? t('运行中（在 {group}）', { group: where }) : t('运行中')
+}
+
+const jobText = (job: { label: string; queued: boolean; minutes: number }) =>
+  job.queued ? t('后台任务：{label}（排队中）', { label: job.label }) : t('后台任务：{label}（已 {n} 分钟）', { label: job.label, n: job.minutes })
+
+/** Stalled / ETA / running / job, for a step that is not finished yet. */
+function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: WorkstreamContext }) {
+  if (step.current.status === 'done') return null
+  const st = runStatus(step.current.assignee?.id, { working: ctx.working, jobs: ctx.jobs, groupId })
+  return (
+    <>
+      {step.stalledHours > 0 && <span className="min-w-0 truncate text-[11px] text-warning">{t('停滞 {n} 小时', { n: step.stalledHours })}</span>}
+      {step.overdueHours > 0 ? (
+        <span className="min-w-0 truncate text-[11px] text-destructive">{t('已超期 {n} 小时', { n: step.overdueHours })}</span>
+      ) : step.eta ? (
+        <span className="min-w-0 truncate text-[11px] text-muted-foreground">{t('预计 {time}', { time: etaLabel(step.eta) })}</span>
+      ) : null}
+      {st.run && <span className="min-w-0 truncate text-[11px] text-brand">{runText(st.run, groupId, ctx.groupName)}</span>}
+      {st.job && <span className="min-w-0 truncate text-[11px] text-muted-foreground">{jobText(st.job)}</span>}
+    </>
+  )
+}
+
+/** Items this one waits for, or that wait for it; each opens the other item. */
+function RefLinks({ items, label, onOpen }: { items: ItemRef[]; label: (name: string) => string; onOpen?: (r: ItemRef) => void }) {
+  if (!items.length) return null
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-2 text-[11.5px] text-muted-foreground">
+      {items.map((r) => (
+        <button key={refName(r)} type="button" disabled={!onOpen} onClick={() => onOpen?.(r)} className="min-w-0 truncate text-left hover:text-foreground hover:underline disabled:no-underline">
+          {label(refName(r))}
+        </button>
+      ))}
+    </span>
+  )
+}
 
 /** Every event of these tasks, newest first. */
 function eventsOf(events: TimelineEvent[], ids: Set<string>): TimelineEvent[] {
@@ -47,7 +105,7 @@ function milestonesOf(item: Item, events: TimelineEvent[]): { at: number; text: 
   return out.sort((a, b) => a.at - b.at)
 }
 
-function StepNode({ step, selected, onSelect }: { step: Step; selected: boolean; onSelect: (s: Step) => void }) {
+function StepNode({ step, selected, onSelect, ctx }: { step: Step; selected: boolean; onSelect: (s: Step) => void; ctx: WorkstreamContext }) {
   const status = step.current.status
   const rejected = step.rejects > 0 || step.round > 1
   return (
@@ -75,12 +133,27 @@ function StepNode({ step, selected, onSelect }: { step: Step; selected: boolean;
         <span>· {t(STATUS_LABEL[status])}</span>
         <span className="tabular-nums">· {elapsed(step)}</span>
       </span>
+      <span className="flex min-w-0 flex-col gap-0.5">
+        <StepStatus step={step} groupId={step.current.groupId} ctx={ctx} />
+      </span>
     </button>
   )
 }
 
 /** One step opened: what it is, where it is, its four note sections and its rounds. */
-function StepDetail({ step, events, people, onJump }: { step: Step; events: TimelineEvent[]; people: Record<string, TimelinePerson>; onJump: (gid: string, seq: number) => void }) {
+function StepDetail({
+  step,
+  events,
+  people,
+  ctx,
+  onJump,
+}: {
+  step: Step
+  events: TimelineEvent[]
+  people: Record<string, TimelinePerson>
+  ctx: WorkstreamContext
+  onJump: (gid: string, seq: number) => void
+}) {
   const cur = step.current
   const rest = parsePrefix(cur.title)?.rest ?? cur.title
   const progress = parseProgress(cur.progress)
@@ -110,6 +183,9 @@ function StepDetail({ step, events, people, onJump }: { step: Step; events: Time
           </span>
         </span>
       </div>
+      <span className="flex flex-wrap gap-x-2 gap-y-0.5">
+        <StepStatus step={step} groupId={cur.groupId} ctx={ctx} />
+      </span>
       <p className="text-[12.5px] whitespace-pre-wrap text-body">
         {progress.health && <span className="mr-1 text-muted-foreground">{t(HEALTH_LABEL[progress.health])}</span>}
         {progress.text || t('没有写进展')}
@@ -176,6 +252,8 @@ export function ItemGraph({
   item,
   events,
   people,
+  ctx,
+  onOpenItem,
   onClose,
   onJump,
 }: {
@@ -183,6 +261,9 @@ export function ItemGraph({
   item: Item
   events: TimelineEvent[]
   people: Record<string, TimelinePerson>
+  ctx: WorkstreamContext
+  /** Open another item (from a "waits for" / "holds up" link). */
+  onOpenItem?: (r: ItemRef) => void
   onClose: () => void
   onJump: (gid: string, seq: number) => void
 }) {
@@ -201,6 +282,8 @@ export function ItemGraph({
               {line.name} · {item.done}/{item.total}
             </span>
           </SheetTitle>
+          <RefLinks items={item.blockedBy} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
+          <RefLinks items={item.blocks} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
           {milestones.length > 0 && (
             <ul className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
               {milestones.map((m) => (
@@ -219,7 +302,7 @@ export function ItemGraph({
                 <ChevronLeft className="size-3.5" />
                 {t('返回')}
               </button>
-              <StepDetail step={sel!} events={events} people={people} onJump={onJump} />
+              <StepDetail step={sel!} events={events} people={people} ctx={ctx} onJump={onJump} />
             </div>
           ) : (
             <ul className="flex flex-col gap-2 pt-1 md:hidden">
@@ -228,7 +311,7 @@ export function ItemGraph({
                   <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}</span>
                   <div className="flex flex-col gap-1.5 pl-2">
                     {col.map((s) => (
-                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} />
+                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
                     ))}
                   </div>
                 </li>
@@ -247,7 +330,7 @@ export function ItemGraph({
                   )}
                   <div className="flex min-w-[150px] flex-1 flex-col gap-2">
                     {col.map((s) => (
-                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} />
+                      <StepNode key={s.name} step={s} selected={selName === s.name} onSelect={setSel} ctx={ctx} />
                     ))}
                   </div>
                 </div>
@@ -255,7 +338,7 @@ export function ItemGraph({
             </div>
             <div className="w-80 shrink-0">
               {sel ? (
-                <StepDetail step={sel} events={events} people={people} onJump={onJump} />
+                <StepDetail step={sel} events={events} people={people} ctx={ctx} onJump={onJump} />
               ) : (
                 <p className="text-[12px] text-muted-foreground">{t('点一个步骤看它的详情。')}</p>
               )}

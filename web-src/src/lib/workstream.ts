@@ -8,7 +8,7 @@
  * Pure functions only, so the grouping is unit-testable without a DOM.
  */
 import type { Task } from './tasks.ts'
-import type { TimelineEvent } from './timeline.ts'
+import type { TimelineEvent, TimelinePerson } from './timeline.ts'
 import { t, tk } from './t.ts'
 
 export type Health = 'ok' | 'risk' | 'blocked'
@@ -34,6 +34,10 @@ export const ACTION_LABEL: Record<ActionKind, string> = {
 const worst = (a: Health, b: Health) => (HEALTH_RANK[b] > HEALTH_RANK[a] ? b : a)
 
 const DAY = 86_400_000
+/** A doing step with no new progress, update or event for this long is stalled. */
+export const STALL_HOURS = 24
+/** An ETA without a year is the next occurrence: a date more than this in the past rolls a year on. */
+const ETA_YEAR_WINDOW = 180 * DAY
 const MAX_SEG = 32
 const MAX_SEGS = 3
 /** A change of goal is "stale" when new items appear within this window and the line note is older. */
@@ -230,14 +234,72 @@ export function parseNoteSections(note: string): NoteSections {
 }
 
 const DEPS_RE = /(?:^|\n)\s*(?:依赖|depends?)\s*[:：]\s*([^\n]*)/gi // i18n-ignore: matched input
+/** One 依赖 item: a bracketed prefix keeps its spaces, a bare one is an id. */
+const DEP_TOKEN = /【[^】\n]*】|\[[^\]\n]*\]|[^,，、\s]+/g
 
-/** Task ids a note depends on: `依赖：t_a, t_b` / `Depends: t_a`. */
-export function parseDeps(note: string): string[] {
-  const out: string[] = []
+/**
+ * One 依赖 entry: a task id (`t_xxx`) or a prefix reference (`【line·item·step】`, `【line·item】`,
+ * `[line / item / step]`). Entries are separated by ，, 、 or spaces.
+ */
+export type Dep = { id?: string; segs?: string[] }
+
+/** Everything a note depends on, ids and prefix references alike. */
+export function parseDepRefs(note: string): Dep[] {
+  const out: Dep[] = []
+  const seen = new Set<string>()
+  const add = (d: Dep) => {
+    const key = d.id ?? (d.segs ?? []).join('·')
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    out.push(d)
+  }
   for (const m of String(note ?? '').matchAll(DEPS_RE)) {
-    for (const id of m[1].split(/[,，、\s]+/)) if (/^t_[\w-]+$/.test(id) && !out.includes(id)) out.push(id)
+    for (const tok of m[1].match(DEP_TOKEN) ?? []) {
+      const t = tok.trim()
+      if (/^t_[\w-]+$/.test(t)) add({ id: t })
+      else if (t.startsWith('【') || t.startsWith('[')) { // i18n-ignore: bracket
+        const p = parsePrefix(t)
+        if (p && p.segs.length >= 2) add({ segs: p.segs })
+      }
+    }
   }
   return out
+}
+
+/** The task ids a note depends on: `依赖：t_a, t_b` / `Depends: t_a`. */
+export function parseDeps(note: string): string[] {
+  return parseDepRefs(note)
+    .map((d) => d.id)
+    .filter((id): id is string => !!id)
+}
+
+const ETA_RE = /(?:预计|eta|due)\s*[:：]?\s*(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{2}))?/i // i18n-ignore: matched input
+
+/**
+ * The time a progress line promises: `预计 12-12 18:00`, `预计：12-12`, `ETA 12-12 18:00`,
+ * `due 12-12`. Month-day in local time; the year is now's, or the next one when that date is more
+ * than ETA_YEAR_WINDOW in the past. A date without a time means the end of that day.
+ */
+export function parseEta(text: string, now = Date.now()): number | null {
+  const m = String(text ?? '').match(ETA_RE)
+  if (!m) return null
+  const month = Number(m[1])
+  const day = Number(m[2])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const at = (year: number) => new Date(year, month - 1, day, m[3] === undefined ? 23 : Number(m[3]), m[3] === undefined ? 59 : Number(m[4]), 0, 0).getTime()
+  let ms = at(new Date(now).getFullYear())
+  if (now - ms > ETA_YEAR_WINDOW) ms = at(new Date(now).getFullYear() + 1)
+  return ms
+}
+
+/** Whole hours something is past due, or 0 while it is not (or has no ETA). */
+export function overdueHours(eta: number | undefined, unfinished: boolean, now = Date.now()): number {
+  return eta && unfinished && now > eta ? Math.max(1, Math.round((now - eta) / 3_600_000)) : 0
+}
+
+/** Whole hours a step has had no new activity, or 0 while it is not stalled. */
+export function stalledHours(last: number, doing: boolean, now = Date.now()): number {
+  return doing && now - last > STALL_HOURS * 3_600_000 ? Math.floor((now - last) / 3_600_000) : 0
 }
 
 // ---- grouping ----
@@ -249,14 +311,34 @@ export interface Step {
   current: Task
   round: number
   rejects: number
+  /** Task ids this step depends on (`deps` of every round's note). */
   deps: string[]
+  /** The same, including prefix references (a step of this item, or another item). */
+  refs: Dep[]
   /** First round's createdAt. */
   start: number
   /** The current round's doneAt, while it is done. */
   end?: number
+  /** The newest of: the current round's progressAt / updatedAt, every round's events. */
+  lastActivity: number
+  /** Hours with nothing new while the current round is doing (0 = moving or not doing). */
+  stalledHours: number
+  /** When the current round's progress promises to be done, from its ETA line. */
+  eta?: number
+  /** Hours past that promise, while unfinished (0 = not due yet, or done). */
+  overdueHours: number
+}
+
+/** An item elsewhere in the tree that blocks this one, or that this one blocks. */
+export interface ItemRef {
+  line: string
+  item: string
+  step?: string
 }
 
 export interface Item {
+  /** The line this item is under. */
+  line: string
   name: string
   /** The 2-segment task, if the team made one. */
   task?: Task
@@ -267,6 +349,13 @@ export interface Item {
   done: number
   total: number
   updatedAt: number
+  /** The item task's own ETA, from its progress line. */
+  eta?: number
+  overdueHours: number
+  /** Items whose steps this item waits for (unfinished work elsewhere). */
+  blockedBy: ItemRef[]
+  /** Items whose steps wait for this one. */
+  blocks: ItemRef[]
 }
 
 export interface Milestone {
@@ -295,7 +384,10 @@ export interface Line {
   summary: string
   goal: string
   lastMilestone?: Milestone
-  counts: { open: number; blocked: number; needsDecision: number }
+  /** The line task's own ETA, from its progress line. */
+  eta?: number
+  overdueHours: number
+  counts: { open: number; blocked: number; needsDecision: number; stalled: number }
   updatedAt: number
   /** New items appeared within STALE_DAYS while the line task's note is older (approximation: task.updatedAt). */
   staleGoal: boolean
@@ -373,8 +465,19 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   const buildStep = (name: string, list: Task[]): Step => {
     const rounds = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
     const current = rounds[rounds.length - 1]
+    const refs: Dep[] = []
     const deps: string[] = []
-    for (const r of rounds) for (const d of parseDeps(r.note)) if (!deps.includes(d)) deps.push(d)
+    for (const r of rounds)
+      for (const d of parseDepRefs(r.note)) {
+        const key = d.id ?? (d.segs ?? []).join('·')
+        if (refs.some((x) => (x.id ?? (x.segs ?? []).join('·')) === key)) continue
+        refs.push(d)
+        if (d.id) deps.push(d.id)
+      }
+    // The last sign of life: progress and the task row itself, or any event of any round.
+    let last = Math.max(current.progressAt || 0, current.updatedAt || 0)
+    for (const r of rounds) for (const e of eventOf.get(r.id) ?? []) last = Math.max(last, e.at)
+    const eta = parseEta(current.progress, now) ?? undefined
     return {
       name,
       rounds,
@@ -382,27 +485,35 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       round: rounds.length,
       rejects: rounds.reduce((n, r) => Math.max(n, r.reviewRounds || 0), 0),
       deps,
+      refs,
       start: rounds[0].createdAt,
       ...(current.status === 'done' && current.doneAt ? { end: current.doneAt } : {}),
+      lastActivity: last,
+      stalledHours: stalledHours(last, current.status === 'doing', now),
+      ...(eta ? { eta } : {}),
+      overdueHours: overdueHours(eta, current.status !== 'done', now),
     }
   }
 
   // Columns, from the order things happened (no stage names are assumed): step B comes after step A
   // when some round of A had finished before B's first round was created; otherwise they run side by
   // side. A step's column is one past the furthest step it comes after, so a long-running step that
-  // never finishes does not pull later work into its column. 依赖 lines add more "after"s.
-  const layout = (steps: Step[]): Step[][] => {
+  // never finishes does not pull later work into its column. 依赖 lines add more "after"s: task ids
+  // and prefix references to a step of the same item alike.
+  const layout = (steps: Step[], lineName: string, itemName: string): Step[][] => {
     const ordered = [...steps].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name))
     const firstEnd = new Map(ordered.map((s) => [s, Math.min(...s.rounds.map((r) => r.doneAt ?? Infinity))]))
     const byTask = (id: string) => ordered.find((x) => x.rounds.some((r) => r.id === id))
+    const byRef = (segs: string[]) =>
+      segs.length === 3 && segs[0] === lineName && segs[1] === itemName ? ordered.find((x) => x.name === segs[2]) : undefined
     const colOf = new Map<Step, number>()
     // Two passes: the second honours a 依赖 on a step created later than the one that names it.
     for (let pass = 0; pass < 2; pass++) {
       for (const s of ordered) {
         let c = 0
         for (const a of ordered) if (a !== s && (firstEnd.get(a) ?? Infinity) <= s.start) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
-        for (const d of s.deps) {
-          const a = byTask(d)
+        for (const d of s.refs) {
+          const a = d.id ? byTask(d.id) : d.segs ? byRef(d.segs) : undefined
           if (a && a !== s) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
         }
         colOf.set(s, c)
@@ -413,48 +524,108 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     return columns.filter(Boolean)
   }
 
-  const buildItem = (d: ItemDraft): Item => {
+  const buildItem = (d: ItemDraft, lineName: string): Item => {
     const steps = [...d.steps.entries()].map(([name, list]) => buildStep(name, list))
     let health: Health = d.task && d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
     let done = 0
     for (const s of steps) {
-      if (s.current.status === 'done') done++
-      else health = worst(health, parseProgress(s.current.progress).health ?? taskHealth(s.current))
+      if (s.current.status === 'done') {
+        done++
+        continue
+      }
+      health = worst(health, parseProgress(s.current.progress).health ?? taskHealth(s.current))
+      // A step that has not moved for a day, or is past the time it promised, is at least at risk.
+      if (s.stalledHours) health = worst(health, 'risk')
+      if (s.overdueHours) health = worst(health, 'risk')
     }
     const total = steps.length || 1
     if (!steps.length && d.task?.status === 'done') done = 1
+    const eta = d.task ? (parseEta(d.task.progress, now) ?? undefined) : undefined
+    const past = overdueHours(eta, done < total, now)
+    if (past) health = worst(health, 'risk')
     const all = [...(d.task ? [d.task] : []), ...steps.flatMap((s) => s.rounds)]
     return {
+      line: lineName,
       name: d.name,
       ...(d.task ? { task: d.task } : {}),
       steps,
-      columns: layout(steps),
+      columns: layout(steps, lineName, d.name),
       health,
       done,
       total,
       updatedAt: Math.max(0, ...all.map((t) => t.updatedAt)),
+      ...(eta ? { eta } : {}),
+      overdueHours: past,
+      blockedBy: [],
+      blocks: [],
     }
   }
 
   const result: Workstreams = { lines: [], unknown: [], unclassified }
-  for (const d of lines.values()) {
+  const built = [...lines.values()].map((d) => ({ d, items: [...d.items.values()].map((it) => buildItem(it, d.name)).sort((a, b) => b.updatedAt - a.updatedAt) }))
+
+  // Blocking across items: a 依赖 that points at unfinished work of another item blocks this one;
+  // the other item knows what waits for it. Waiting is not a risk, so health is left alone.
+  const byName = new Map<string, Item>()
+  const stepOwner = new Map<string, { item: Item; step: Step }>()
+  const itemTaskOwner = new Map<string, Item>()
+  for (const b of built)
+    for (const it of b.items) {
+      byName.set(`${it.line}\u0000${it.name}`, it)
+      if (it.task) itemTaskOwner.set(it.task.id, it)
+      for (const st of it.steps) for (const r of st.rounds) stepOwner.set(r.id, { item: it, step: st })
+    }
+  const sameRef = (a: ItemRef, b: ItemRef) => a.line === b.line && a.item === b.item && a.step === b.step
+  const unfinished = (it: Item) => it.done < it.total || (it.task ? it.task.status !== 'done' : false)
+  for (const b of built)
+    for (const it of b.items) {
+      // A dependency may be written on the item task itself; its steps' notes count as well.
+      const refs: Dep[] = [...(it.task ? parseDepRefs(it.task.note) : [])]
+      for (const st of it.steps) for (const d of st.refs) refs.push(d)
+      for (const dep of refs) {
+          let target: { item: Item; step?: Step } | undefined
+          if (dep.id) {
+            const own = stepOwner.get(dep.id)
+            const item = itemTaskOwner.get(dep.id)
+            if (own) target = { item: own.item, step: own.step }
+            else if (item) target = { item }
+          } else if (dep.segs && dep.segs.length >= 2) {
+            const item = byName.get(`${dep.segs[0]}\u0000${dep.segs[1]}`)
+            if (item) target = { item, step: dep.segs[2] ? item.steps.find((x) => x.name === dep.segs![2]) : undefined }
+          }
+          if (!target || target.item === it) continue
+          const waiting = target.step ? target.step.current.status !== 'done' : unfinished(target.item)
+          if (!waiting) continue
+          const from: ItemRef = { line: target.item.line, item: target.item.name, ...(target.step ? { step: target.step.name } : {}) }
+          const self: ItemRef = { line: it.line, item: it.name }
+          if (!it.blockedBy.some((x) => sameRef(x, from))) it.blockedBy.push(from)
+          if (!target.item.blocks.some((x) => sameRef(x, self))) target.item.blocks.push(self)
+        }
+    }
+
+  for (const { d, items } of built) {
     const all = [...d.tasks].sort((a, b) => a.createdAt - b.createdAt)
     if (!d.task) {
       result.unknown.push({ name: d.name, tasks: all })
       continue
     }
-    const items = [...d.items.values()].map(buildItem).sort((a, b) => b.updatedAt - a.updatedAt)
     const ids = new Set(all.map((t) => t.id))
     let health = d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
     let open = 0
     let blocked = 0
+    let stalled = 0
     for (const it of items) {
+      stalled += it.steps.filter((st) => st.current.status !== 'done' && st.stalledHours > 0).length
       if (it.done < it.total) {
         open++
         health = worst(health, it.health)
         if (it.health === 'blocked') blocked++
       }
     }
+    // The line task's own progress may promise a time too.
+    const lineEta = parseEta(d.task.progress, now) ?? undefined
+    const linePast = overdueHours(lineEta, d.task.status !== 'done', now)
+    if (linePast) health = worst(health, 'risk')
     const notes = parseNoteSections(d.task.note)
     const own = parseProgress(d.task.progress)
     const summary = own.text || firstSentence(notes.summary)
@@ -496,7 +667,9 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       // The title says the goal in one line; the 说明 section is shown when the card is opened.
       goal: parsePrefix(d.task.title)?.rest ?? '',
       ...(lastMilestone ? { lastMilestone } : {}),
-      counts: { open, blocked, needsDecision: open3.length },
+      counts: { open, blocked, needsDecision: open3.length, stalled },
+      ...(lineEta ? { eta: lineEta } : {}),
+      overdueHours: linePast,
       updatedAt: Math.max(0, ...all.map((t) => t.updatedAt)),
       staleGoal: fresh && now - d.task.updatedAt > STALE_DAYS * DAY,
       decisions: open3.sort((a, b) => b.at - a.at),
@@ -510,10 +683,20 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   return result
 }
 
+/** The longest a step of this item has been stuck, over its unfinished steps (0 = moving). */
+export const stalledOf = (item: Item) => Math.max(0, ...item.steps.filter((s) => s.current.status !== 'done').map((s) => s.stalledHours))
+
 /** The step an item is stopped at: the first unfinished one in column order, else the last. */
 export function currentStep(item: Item): Step | undefined {
   for (const col of item.columns) for (const s of col) if (s.current.status !== 'done') return s
   return item.columns.at(-1)?.at(-1)
+}
+
+/** "12-12 18:00" in local time, for a displayed ETA. */
+export function etaLabel(ms: number): string {
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
 }
 
 /** One line about where an item is: its current step's progress, else the item task's summary. */
@@ -571,4 +754,114 @@ export function eventText(e: TimelineEvent): string {
   if (e.kind === 'progress') return parseProgress(e.detail ?? '').text
   if (e.kind === 'status') return e.status ? t(STATUS_KEYS[e.status] ?? e.status) : ''
   return e.detail ?? e.title
+}
+
+// ---- the /workstream answer ----
+
+export interface WsJob {
+  id: string
+  agentId: string
+  groupId: string
+  label: string
+  startedAt: number
+  queued: boolean
+  wait: string
+}
+
+export interface WsWorking {
+  agentId: string
+  groupId: string
+  startedAt: number
+  activity?: string | null
+  activityAt?: number | null
+}
+
+export interface WorkstreamData {
+  events: TimelineEvent[]
+  people: Record<string, TimelinePerson>
+  jobs: WsJob[]
+  /** The snapshot the page starts from; the live store takes over from there. */
+  working: WsWorking[]
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0)
+const str = (v: unknown) => (typeof v === 'string' ? v : '')
+
+/** One answer of GET /workstream: the full history, who is in it, the jobs and who is working now. */
+export function normalizeWorkstream(raw: Record<string, unknown> | undefined): WorkstreamData {
+  const arr = (v: unknown) => (Array.isArray(v) ? (v as Record<string, unknown>[]) : [])
+  const people: Record<string, TimelinePerson> = {}
+  for (const [id, p] of Object.entries((raw?.people as Record<string, Record<string, unknown>>) ?? {}))
+    people[id] = { id, name: str(p?.name) || id, kind: str(p?.kind) }
+  return {
+    people,
+    events: arr(raw?.events).map((e) => ({
+      at: num(e.at),
+      day: num(e.day),
+      kind: str(e.kind) as TimelineEvent['kind'],
+      groupId: str(e.groupId),
+      title: str(e.title),
+      actorId: str(e.actorId),
+      laneId: str(e.laneId),
+      ...(e.taskId ? { taskId: str(e.taskId) } : {}),
+      ...(e.status ? { status: str(e.status) } : {}),
+      ...(e.detail ? { detail: str(e.detail) } : {}),
+      ...(e.seq ? { seq: num(e.seq) } : {}),
+      ...(e.approx ? { approx: true } : {}),
+    })),
+    jobs: arr(raw?.jobs).map((j) => ({
+      id: str(j.id),
+      agentId: str(j.agentId),
+      groupId: str(j.groupId),
+      label: str(j.label),
+      startedAt: num(j.startedAt),
+      queued: j.queued === true,
+      wait: str(j.wait),
+    })),
+    working: arr(raw?.working).map((w) => ({
+      agentId: str(w.agentId),
+      groupId: str(w.groupId),
+      startedAt: num(w.startedAt),
+      ...(w.activity ? { activity: str(w.activity) } : {}),
+      ...(w.activityAt ? { activityAt: num(w.activityAt) } : {}),
+    })),
+  }
+}
+
+export interface RunStatus {
+  /** The agent is running now somewhere (usually in this task's group). */
+  run?: { groupId: string; activity: string }
+  /** Its newest background job, preferring one of this task's group. */
+  job?: { label: string; queued: boolean; minutes: number; sameGroup: boolean }
+}
+
+/**
+ * What an agent is doing for a task right now: running somewhere (the live store knows every
+ * group), and the background job to show. A job of the task's own group wins over one elsewhere;
+ * a running job wins over a queued one.
+ */
+export function runStatus(
+  agentId: string | undefined,
+  o: { working?: Record<string, Record<string, WsWorking>>; jobs?: WsJob[]; groupId: string; now?: number },
+): RunStatus {
+  const out: RunStatus = {}
+  if (!agentId) return out
+  const now = o.now ?? Date.now()
+  const groups = o.working ?? {}
+  let run: WsWorking | undefined
+  for (const gid of Object.keys(groups).sort()) {
+    const w = groups[gid]?.[agentId]
+    if (!w) continue
+    const hit = { ...w, groupId: w.groupId || gid }
+    if (!run || (hit.groupId === o.groupId && run.groupId !== o.groupId)) run = hit
+  }
+  if (run) out.run = { groupId: run.groupId, activity: run.activity ?? '' }
+  const mine = (o.jobs ?? []).filter((j) => j.agentId === agentId)
+  const job =
+    mine.find((j) => !j.queued && j.groupId === o.groupId) ??
+    mine.find((j) => !j.queued) ??
+    mine.find((j) => j.groupId === o.groupId) ??
+    mine[0]
+  if (job) out.job = { label: job.label, queued: job.queued, minutes: Math.max(0, Math.floor((now - job.startedAt) / 60_000)), sameGroup: job.groupId === o.groupId }
+  return out
 }
