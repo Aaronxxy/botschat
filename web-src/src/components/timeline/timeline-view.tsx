@@ -204,6 +204,8 @@ function eventLine(e: TimelineEvent, d: TimelineData) {
       return e.detail ? t('{who} 打回：{detail}', { who, detail: e.detail }) : t('{who} 打回', { who })
     case 'passed':
       return t('{who} 审核通过', { who })
+    case 'progress':
+      return t('{who}：{detail}', { who, detail: e.detail ?? '' })
     default:
       return `${who} ${KIND_LABEL[e.kind] ? t(KIND_LABEL[e.kind]) : e.kind}`
   }

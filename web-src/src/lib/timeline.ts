@@ -2,7 +2,7 @@
 import type { Task } from './tasks'
 import { getLang, locale, t, tk } from './t.ts'
 
-export type TimelineKind = 'created' | 'status' | 'assigned' | 'rejected' | 'passed' | 'deleted' | 'asked' | 'answered'
+export type TimelineKind = 'created' | 'status' | 'assigned' | 'rejected' | 'passed' | 'deleted' | 'asked' | 'answered' | 'progress'
 
 export interface TimelineEvent {
   at: number
@@ -73,6 +73,7 @@ export const KIND_LABEL: Record<TimelineKind, string> = {
   deleted: tk('删除'),
   asked: tk('请人决定'),
   answered: tk('已决定'),
+  progress: tk('进展'),
 }
 
 export const isDone = (e: TimelineEvent) => e.kind === 'passed' || (e.kind === 'status' && e.status === 'done')
