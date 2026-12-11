@@ -1695,12 +1695,13 @@ class Listener {
     const cli = this.beginRunCli();
     // v1.6.0: the CLI changed since the last run: mainSession() replaced a session written by another
     // CLI (or adopted one from a terminal), so this run starts fresh and its prompt says why
-    // (review fix 9: also when switching back to the local CLI and in group-scope sessions).
-    const switchFrom = this.cliSwitchedFrom;
+    // (review fix 9: also when switching back to the local CLI and in group-scope sessions). Read
+    // cliSwitchedFrom after mainSession(): that is the call which records the replacement.
     const prevCli = this.prevCli;
-    this.cliSwitchedFrom = '';
     this.prevCli = cli;
     let main = this.scope === 'agent' ? this.mainSession(cli) : null;
+    const switchFrom = this.cliSwitchedFrom;
+    this.cliSwitchedFrom = '';
     // In group scope each group keeps its own session, written by whichever CLI ran last: once the
     // group's session is known (below), its record decides whether this run is a CLI switch.
     let switchNote = switchFrom ? { from: switchFrom, to: cli } : (main ? cliChangeOf(main, prevCli, cli) : null);
@@ -2248,6 +2249,8 @@ export default function (pi) {
 
   async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, cli = this.cli() }) {
     const isMain = this.scope === 'agent';
+    // The session belongs to the run's pinned CLI (a config event during an earlier run must not
+    // hand this run a session another CLI wrote).
     const s = isMain ? this.mainSession(cli) : this.session(gid, tier, cwd, cli);
     const plan = isMain ? await this.forkPlan(s, env, cli) : {};
     // From here to the spawn everything is synchronous: the last external-use check cannot be
