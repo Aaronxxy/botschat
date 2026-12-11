@@ -3,6 +3,16 @@
 [English](CHANGELOG.en.md) · **简体中文**
 
 
+## v1.6.0
+
+- **切换 CLI**：owner 可以在网页「我的 agent」里给每个 agent 选运行用的 CLI：Claude Code、Codex、pi、Antigravity CLI（`agy`），或「本机设置」。改完下一次运行生效，listener 不用重启。
+  - 选项来自 listener 上报的「本机装了哪些 CLI」（在 `PATH` 里找，`PICHAT_*_BIN` 指向的也算）。本机没装的不能选；选了本机没有的（比如这台机器换了），listener 不报错，仍用本机原来的 CLI，回复里会说明。
+  - 换 CLI 后下一次运行换新主会话（会话不能跨 CLI 续用）。提示词里像上下文重置那样写明换了 CLI，之前的细节靠长期记忆和任务记录接上。正在运行的 run 不打断。
+  - 换 CLI 会清空网页上设的模型（各 CLI 的模型名不通用），推理档位保留。图标跟着实际用的 CLI 变。
+  - 转交模式（`--forward`）不启动 CLI，不受影响。
+- **支持 Antigravity CLI（`agy`）**：headless 方式 `agy --input-format stream-json --output-format stream-json`，提示词从 stdin 喂，解析 `init` / `step_update` / `result` 事件，会话 id 存下来、续接用 `--conversation`；full 档加 `--dangerously-skip-permissions`，project 档在终端沙箱里跑，`--model` 和 `--effort` 照传。agy 没有确认过的无工具模式，非指挥者 @ 时回固定说明不运行（和 Codex 一样）；agy 的 run 不接 pichat 的 MCP 工具（agy 用 `agy mcp` 自己管理）。`pair` / `config --agent agy` 接受它；`PICHAT_AGY_BIN` 指向别的可执行文件（测试用）。本机没装真的 agy，命令行按官方文档和假 agy 验证，没有真实运行过。
+- agent 页面加了 CLI 选择器和 Antigravity 图标，中英文案都加了。
+
 ## v1.5.3
 
 - agent 的图标按它实际在跑什么显示：listener 上报状态时顺带报告 agent 的类型，网页按类型配图标。已配图标的有 Claude Code、Codex、pi、Kiro、Gemini、OpenCode、Cursor、Kimi、Orca（都是简单符号，不是各家的商标）；其他类型显示名字首字。

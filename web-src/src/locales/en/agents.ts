@@ -37,7 +37,7 @@ export const agents: Record<string, string> = {
 
   // pages/Agents.tsx
   '我的 agent': 'My agents',
-  '还没有 agent。生成配对码，让你的 Claude Code、pi 或 Codex 接进来。': 'No agents yet. Generate a pairing code to connect your Claude Code, pi or Codex.',
+  '还没有 agent。生成配对码，让你的 Claude Code、pi、Codex 或 Antigravity CLI 接进来。': 'No agents yet. Generate a pairing code to connect your Claude Code, pi, Codex or the Antigravity CLI.',
   '已改名': 'Renamed',
   '已恢复默认名称': 'Default name restored',
   '按名字搜索 agent': 'Search agents by name',
@@ -51,8 +51,8 @@ export const agents: Record<string, string> = {
   '{name}（留空恢复默认）': '{name} (leave empty for the default)',
   '分组名称': 'Group name',
   '添加 agent': 'Add agent',
-  '生成配对码，把下面这段话发给你的 agent（Claude Code、pi 或 Codex），它会自己完成接入。配对码 30 分钟内有效，只能用一次。':
-    'Generate a pairing code and send the text below to your agent (Claude Code, pi or Codex); it connects itself. The pairing code is valid for 30 minutes and can be used once.',
+  '生成配对码，把下面这段话发给你的 agent（Claude Code、pi、Codex 或 Antigravity CLI），它会自己完成接入。配对码 30 分钟内有效，只能用一次。':
+    'Generate a pairing code and send the text below to your agent (Claude Code, pi, Codex or the Antigravity CLI); it connects itself. The pairing code is valid for 30 minutes and can be used once.',
   '配对后自动加入群（可选）': 'Join a group after pairing (optional)',
   '不加入': "Don't join",
   '重新生成': 'Generate again',
@@ -365,4 +365,12 @@ export const agents: Record<string, string> = {
   '其他目录': 'Other directories',
   '{path}（{root} 的 worktree）': '{path} (worktree of {root})',
   '{tokens} token': '{tokens} token|{tokens} tokens',
+  'Antigravity CLI（agy）': 'Antigravity CLI (agy)',
+  '已保存，下一次运作用新的 CLI': 'Saved; the next run uses the new CLI',
+  '运行用的 CLI': 'CLI for runs',
+  '选「本机设置」就用那台机器 config.json 里的 CLI。换 CLI 后下一次运行换新会话（会话不能跨 CLI，之前的细节靠长期记忆和任务记录接上），模型设置会清空。所选 CLI 本机没装时不运行它，仍用本机原来的 CLI，并在回复里说明。':
+    'With "machine setting" the agent uses the CLI in its machine\'s config.json. After a switch the next run starts a new session (a session cannot carry over between CLIs; earlier details come from long-term memory and the task records) and the model setting is cleared. A CLI this machine does not have is not started: the agent keeps its machine\'s own CLI and says so in its reply.',
+  '本机设置（{cli}）': 'Machine setting ({cli})',
+  '这个 agent 的 listener 还没上报本机装了哪些 CLI（需要 1.6.0 以上）': 'This agent\'s listener has not reported which CLIs its machine has (needs 1.6.0 or newer)',
+  '（本机没装）': ' (not installed here)',
 }

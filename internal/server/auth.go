@@ -369,15 +369,15 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	var platform, ownerName sql.NullString
 	var intro, tier, notes string
 	var runMax sql.NullInt64
-	var runModel, runEffort sql.NullString
-	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
-		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort)
+	var runModel, runEffort, runAgent sql.NullString
+	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort,p.run_agent FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
+		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort, &runAgent)
 	if err != nil {
 		return nil, err
 	}
 	m := obj{"id": a.ID, "kind": "agent", "displayName": a.DisplayName, "ownerId": a.OwnerID, "ownerName": ownerName.String,
 		"platform": platform.String, "intro": intro, "commanderTier": tier, "ownerNotes": notes, "runMaxMinutes": runMaxOf(runMax),
-		"runModel": runModel.String, "runEffort": runEffort.String, "lang": s.actorLang(a)}
+		"runModel": runModel.String, "runEffort": runEffort.String, "runAgent": runAgent.String, "lang": s.actorLang(a)}
 	// v0.7.0: the bot's soul, recent memories, helpers and workspace go into every prompt.
 	var soul string
 	s.db.R.QueryRow(`SELECT soul FROM principals WHERE id=?`, a.ID).Scan(&soul)

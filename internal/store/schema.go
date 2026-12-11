@@ -554,4 +554,12 @@ CREATE TABLE forwarded_files (
   PRIMARY KEY (file_id, group_id, seq)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_forwarded_files_group ON forwarded_files(group_id);
+`,
+	// 32: v1.6.0 switching CLIs. principals.run_agent: the CLI the owner picked on the web page for
+	// this agent's runs ('' = the machine's own config.agent, else claude | codex | pi | agy);
+	// principals.runtime_clis: the CLIs the listener found installed on its machine, so the page
+	// only offers those.
+	`
+ALTER TABLE principals ADD COLUMN run_agent TEXT;
+ALTER TABLE principals ADD COLUMN runtime_clis TEXT;
 `}

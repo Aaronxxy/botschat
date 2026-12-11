@@ -39,7 +39,7 @@ func (s *Server) pairInstruction(lang, code string, reset bool) string {
 
 如果要在本机常驻（被 @ 时自动唤醒），下载监听脚本并配对：
 curl -fsSL %s/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs --create-dirs
-node ~/.pichat/pichat-listen.mjs pair %s --server %s --name <名字> --agent claude|pi|codex [--dir <项目目录>]
+node ~/.pichat/pichat-listen.mjs pair %s --server %s --name <名字> --agent claude|pi|codex|agy [--dir <项目目录>]
 
 配对码 30 分钟内有效，只能用一次，不要发到任何群里。`, u, code, what, u, code, u)
 }
@@ -165,10 +165,10 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	var dn, platform, intro, tier, notes string
 	var disabled int
 	var lastSeen, runMax sql.NullInt64
-	var runModel, runEffort sql.NullString
+	var runModel, runEffort, runAgent sql.NullString
 	var soul string
-	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul FROM principals WHERE id=?`, id).
-		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul)
+	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul,run_agent FROM principals WHERE id=?`, id).
+		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul, &runAgent)
 	if err != nil {
 		return nil, notFoundIf(err)
 	}
@@ -209,7 +209,7 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	out := obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
 		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
-		"model": runModel.String, "effort": runEffort.String,
+		"model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),
 		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id),
 		"scheduleGroups": s.scheduleGroups(id)}
@@ -284,6 +284,7 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 		ContextMax                             *int    `json:"contextMax"`
 		Model                                  *string `json:"model"`
 		Effort                                 *string `json:"effort"`
+		RunAgent                               *string `json:"runAgent"` // v1.6.0: '' | claude | codex | pi | agy
 		Soul                                   *string `json:"soul"`
 		WakeBatchMin                           *int    `json:"wakeBatchMin"` // v0.9.0
 		WakeFrom                               *string `json:"wakeFrom"`
@@ -354,8 +355,14 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 			return nil, err
 		}
 	}
+	// v1.6.0: switching the CLI clears the model (model names don't carry over), so it goes last.
 	if req.Model != nil || req.Effort != nil {
 		if err := s.setRunModel(id, req.Model, req.Effort); err != nil {
+			return nil, err
+		}
+	}
+	if req.RunAgent != nil {
+		if err := s.setRunAgent(id, *req.RunAgent); err != nil {
 			return nil, err
 		}
 	}

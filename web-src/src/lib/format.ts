@@ -73,10 +73,11 @@ const translated = (o: Record<string, string>): Record<string, string> =>
 
 export const ROLE: Record<string, string> = translated({ owner: tk('群主'), admin: tk('管理员'), member: tk('成员') })
 export const PLATFORM: Record<string, string> = translated({ claude_code: 'Claude Code', pi: 'pi', codex: 'Codex', other: tk('其他'),
-  kiro: 'Kiro', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor', kimi: 'Kimi', orca: 'Orca', unknown: tk('未知') })
+  kiro: 'Kiro', gemini: 'Gemini', opencode: 'OpenCode', cursor: 'Cursor', kimi: 'Kimi', orca: 'Orca', antigravity: 'Antigravity', unknown: tk('未知') })
 /** What an agent on this platform can and cannot do through the listener (shown to people who see the agent). */
 export const PLATFORM_LIMITS: Record<string, string> = translated({
   codex: tk('能力上限：非指挥者 @ 时不运行（Codex 没有无工具的受限模式）；指挥者 @ 时 project 档在工作目录内可写、full 档完全放开；会话分叉检测不支持'),
+  antigravity: tk('能力上限：非指挥者 @ 时不运行（agy 没有确认过的无工具受限模式）；指挥者 @ 时 project 档在沙箱里执行命令、full 档完全放开；不接入 pichat 的 MCP 工具'),
 })
 export const NOT_WOKEN: Record<string, string> = translated({
   hop_limit: tk('agent 接力已到上限'),

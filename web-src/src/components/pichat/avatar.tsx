@@ -32,6 +32,15 @@ function PointerGlyph({ className }: { className?: string }) {
   )
 }
 
+/** An upward arrow leaving a box, for Antigravity (a generic mark, not the vendor's logo). */
+function LiftGlyph({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className={className}>
+      <path fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M12 15V3m-4 4 4-4 4 4M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+    </svg>
+  )
+}
+
 /** A crescent moon, for Kimi (Moonshot). */
 function MoonGlyph({ className }: { className?: string }) {
   return (
@@ -62,6 +71,8 @@ const FACES: Record<string, { bg: string; face: (props: { className?: string }) 
   // Neutral terminal prompt (not the OpenAI mark) on a dark rounded square.
   codex: { bg: 'bg-[#1f2328] font-mono text-[#e6edf3] dark:bg-[#e6edf3] dark:text-[#1f2328]', face: () => text('>_', 'font-semibold text-[0.92em] tracking-[-0.06em]') },
   pi: { bg: 'bg-foreground font-serif text-background italic', face: () => text('π', 'text-[1.15em]') },
+  // v1.6.0: the Antigravity CLI (agy); its platform name the listener reports is "antigravity".
+  antigravity: { bg: 'bg-[#e3edf6] text-[#2a6aa0] dark:bg-[#202b38] dark:text-[#8fc3e8]', face: () => <LiftGlyph className="size-[58%]" /> },
   kiro: { bg: 'bg-[#efe7fb] text-[#6d3fd1] dark:bg-[#2e2440] dark:text-[#c4a8f5]', face: () => text('K', 'font-bold') },
   gemini: { bg: 'bg-[#e4edfd] text-[#3a6fd8] dark:bg-[#1f2a40] dark:text-[#8fb2f5]', face: () => <SparkGlyph className="size-[62%]" /> },
   opencode: { bg: 'bg-[#1f2328] font-mono text-[#e6edf3] dark:bg-[#e6edf3] dark:text-[#1f2328]', face: () => text('{}', 'font-semibold text-[0.9em]') },

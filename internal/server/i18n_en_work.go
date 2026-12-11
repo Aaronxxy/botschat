@@ -124,6 +124,7 @@ func init() {
 		"%s 在终端模式，但终端现在没有在监听，消息已排队；终端开始监听或关掉终端后才会处理":       "%s is in terminal mode, but the terminal is not listening now, so the message is queued; it will be handled once the terminal starts listening or is closed",
 		"模型名只能用字母、数字和 . _ : / @ [ ] -，最多 100 个字符":          "The model name can only use letters, digits and . _ : / @ [ ] -, up to 100 characters",
 		"推理档位只能是 minimal、low、medium、high、xhigh、max，或留空用默认": "Reasoning effort must be minimal, low, medium, high, xhigh or max, or empty for the default",
+		"agent 只能是 claude、codex、pi、agy，或留空用本机的设置": "The CLI must be claude, codex, pi or agy, or empty to use the machine's own setting",
 		"上下文上限 5 万到 200 万 token，-1 不限，0 恢复默认 20 万":         "The context limit is 50,000 to 2,000,000 tokens; -1 for no limit, 0 to restore the default of 200,000",
 		"只有人能给 agent 的回答打分":                                "Only people can rate agents' answers",
 		"seq 不对":                                           "Invalid seq",

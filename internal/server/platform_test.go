@@ -12,7 +12,7 @@ func TestPairPlatformCodex(t *testing.T) {
 	h := e.human("alice")
 	for _, c := range []struct{ in, want string }{{"codex", "codex"}, {"pi", "pi"}, {"kiro", "kiro"}, {"Bad Name!", "other"}, {"", "other"}} {
 		pc := h.ok("POST", "/pairing-codes", map[string]any{})
-		if ins, _ := pc["instruction"].(string); !strings.Contains(ins, "--agent claude|pi|codex") {
+		if ins, _ := pc["instruction"].(string); !strings.Contains(ins, "--agent claude|pi|codex|agy") {
 			t.Fatalf("instruction does not mention codex: %q", ins)
 		}
 		r := e.anon().ok("POST", "/pair", map[string]any{"code": pc["code"], "name": "bot-" + c.in, "platform": c.in})

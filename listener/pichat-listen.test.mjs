@@ -654,3 +654,53 @@ test('the agent kind reported for its icon (v1.5.3)', async () => {
   assert.equal(agentKind({ agent: 'claude', forward: '/opt/bot/run.sh', kind: 'kiro' }), 'kiro');
   assert.equal(agentKind({ agent: 'claude', forward: '/x', kind: 'Bad!' }), 'unknown');
 });
+
+test('agy (Antigravity CLI) command, input and output (v1.6.0)', async () => {
+  const { agentCommand, agyInput, outputParser, agentKind } = await import('./pichat-listen.mjs');
+  const s = { id: 'conv-1', started: false };
+  const first = agentCommand({ agent: 'agy', model: 'gemini-x', effort: 'xhigh' }, 'full', s, []);
+  assert.equal(first.cmd, process.env.PICHAT_AGY_BIN || 'agy');
+  assert.deepEqual(first.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-x', '--effort', 'xhigh']);
+  const resume = agentCommand({ agent: 'agy', model: '', effort: 'minimal' }, 'project', { ...s, started: true }, ['/proj']);
+  assert.deepEqual(resume.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation', 'conv-1', '--mode', 'accept-edits', '--sandbox', '--add-dir', '/proj', '--effort', 'low']);
+  assert.equal(agyInput('说 hi'), '{"event":"user","message":{"content":"说 hi"}}\n');
+  assert.equal(agentKind({ agent: 'agy' }), 'antigravity');
+  const p = outputParser('agy');
+  p.line(JSON.stringify({ event: 'init', conversation_id: 'c3b', init: { cwd: '/w', model: 'm-1', permission_mode: 'always-proceed' } }));
+  p.line(JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c3b', step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'echo hi' } } } }));
+  p.line(JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c3b', step_type: 'agent_response', state: 'DONE', text_delta: 'hi', usage: { input_tokens: 100, output_tokens: 3, cache_read_tokens: 40 } } }));
+  p.line(JSON.stringify({ event: 'result', result: { conversation_id: 'c3b', status: 'SUCCESS', response: '答案是 42', usage: { input_tokens: 9999, output_tokens: 1 } } }));
+  const r = p.result();
+  assert.equal(r.ok, true);
+  assert.equal(r.text, '答案是 42');
+  assert.equal(r.conversationId, 'c3b');
+  assert.equal(r.model, 'm-1');
+  assert.equal(r.context, 140); // the turn's last call (input + cache), not the whole session
+  assert.equal(p.activity(), '运行：echo hi');
+  const bad = outputParser('agy');
+  bad.line(JSON.stringify({ event: 'result', result: { conversation_id: 'c4', status: 'ERROR', error: 'quota' } }));
+  assert.equal(bad.result().ok, false);
+  assert.match(bad.result().error, /quota/);
+});
+
+test('installed CLIs are found through PATH and PICHAT_*_BIN (v1.6.0)', async () => {
+  const { findExe, detectClis } = await import('./pichat-listen.mjs');
+  const d = (await import('node:fs')).mkdtempSync('/tmp/pctest-');
+  const { writeFileSync, chmodSync } = await import('node:fs');
+  for (const n of ['claude', 'codex', 'agy']) { writeFileSync(`${d}/${n}`, '#!/bin/sh\n'); chmodSync(`${d}/${n}`, 0o755); }
+  const env = { PATH: d };
+  assert.equal(findExe('claude', env), `${d}/claude`);
+  assert.equal(findExe('pi', env), '');
+  assert.equal(findExe(`${d}/agy`, env), `${d}/agy`);
+  const clis = detectClis({ ...env, PICHAT_PI_BIN: 'pi' });
+  // PICHAT_*_BIN names are read at module load; with the test's env only the three files are found.
+  assert.deepEqual(clis.join(','), 'claude,codex,agy');
+});
+
+test('agy: the conversation id becomes the session and is resumed (v1.6.0)', async () => {
+  const { agentCommand } = await import('./pichat-listen.mjs');
+  const s = { id: '55555555-5555-4555-8555-555555555555', started: true };
+  const args = agentCommand({ agent: 'agy' }, 'project', s, []).args;
+  assert.deepEqual(args.slice(0, 5), ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation']);
+  assert.equal(args[5], s.id);
+});

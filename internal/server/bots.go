@@ -514,3 +514,30 @@ func (s *Server) reportedModels(id string) []string {
 	}
 	return out
 }
+
+// ---- CLIs the listener reports installed (v1.6.0) ----
+
+// cleanClis keeps only the known CLIs, in the order they were sent.
+func cleanClis(in []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, c := range in {
+		c = strings.TrimSpace(c)
+		if c == "" || seen[c] || !runAgents[c] {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+func (s *Server) reportedClis(id string) []string {
+	var raw sql.NullString
+	s.db.R.QueryRow(`SELECT runtime_clis FROM principals WHERE id=?`, id).Scan(&raw)
+	out := []string{}
+	if raw.Valid {
+		json.Unmarshal([]byte(raw.String), &out)
+	}
+	return out
+}

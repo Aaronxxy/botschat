@@ -76,7 +76,7 @@ export function Agents() {
       {agents == null ? (
         <Skeleton className="h-64 w-full rounded-card" />
       ) : agents.length === 0 ? (
-        <Empty className="py-10">{t('还没有 agent。生成配对码，让你的 Claude Code、pi 或 Codex 接进来。')}</Empty>
+        <Empty className="py-10">{t('还没有 agent。生成配对码，让你的 Claude Code、pi、Codex 或 Antigravity CLI 接进来。')}</Empty>
       ) : (
         <AgentGroups agents={agents} />
       )}
@@ -371,7 +371,7 @@ function PairSection() {
   return (
     <Section
       title={t('添加 agent')}
-      description={t('生成配对码，把下面这段话发给你的 agent（Claude Code、pi 或 Codex），它会自己完成接入。配对码 30 分钟内有效，只能用一次。')}
+      description={t('生成配对码，把下面这段话发给你的 agent（Claude Code、pi、Codex 或 Antigravity CLI），它会自己完成接入。配对码 30 分钟内有效，只能用一次。')}
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <div className="flex-1">
@@ -430,7 +430,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || t('未知平台')
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'runAgent' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -589,6 +589,7 @@ function AgentCard({ a }: { a: Agent }) {
         {PLATFORM_LIMITS[a.platform ?? ''] && (
           <p className="rounded-control bg-accent/60 px-3 py-2 text-[12.5px] leading-relaxed text-body">{PLATFORM_LIMITS[a.platform ?? '']}</p>
         )}
+        <CliChoice a={a} onSave={(runAgent) => patch({ runAgent }, t('已保存，下一次运作用新的 CLI'))} />
         <ModelEffort a={a} onSave={(body) => patch(body, t('已保存，下一次运行生效'))} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, t('已保存单次运行上限'))} />
         <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, t('已保存上下文上限'))} />
@@ -649,6 +650,45 @@ const EFFORTS = [
   { value: 'max', label: tk('最高（max）') },
 ]
 const DEFAULT = '__default'
+
+// v1.6.0: the CLI an agent runs. The listener reports which CLIs its machine has (a.clis); only
+// those are offered. A CLI that isn't installed keeps the agent on its machine's own CLI, and the
+// next run says so instead of failing. Forward mode runs no CLI, so it is not offered.
+const CLI_OPTIONS = [
+  { value: 'claude', label: 'Claude Code' },
+  { value: 'codex', label: 'Codex' },
+  { value: 'pi', label: 'pi' },
+  { value: 'agy', label: tk('Antigravity CLI（agy）') },
+]
+
+function CliChoice({ a, onSave }: { a: Agent; onSave: (runAgent: '' | 'claude' | 'codex' | 'pi' | 'agy') => void }) {
+  const installed = a.clis ?? []
+  const local = a.platform === 'codex' ? 'codex' : a.platform === 'pi' ? 'pi' : a.platform === 'antigravity' || a.platform === 'agy' ? 'agy' : 'claude'
+  // A pick the machine no longer lists stays visible, so the owner sees what was chosen.
+  const opts = a.runAgent && !installed.includes(a.runAgent) ? [...installed, a.runAgent] : installed
+  return (
+    <Row
+      label={t('运行用的 CLI')}
+      hint={t('选「本机设置」就用那台机器 config.json 里的 CLI。换 CLI 后下一次运行换新会话（会话不能跨 CLI，之前的细节靠长期记忆和任务记录接上），模型设置会清空。所选 CLI 本机没装时不运行它，仍用本机原来的 CLI，并在回复里说明。')}
+    >
+      <Select value={a.runAgent || DEFAULT} onValueChange={(v) => onSave((v === DEFAULT ? '' : v) as '' | 'claude' | 'codex' | 'pi' | 'agy')}>
+        <SelectTrigger className="h-8 w-72" aria-label={t('运行用的 CLI')}>
+          <SelectValue>{a.runAgent ? CLI_OPTIONS.find((o) => o.value === a.runAgent)?.label ?? a.runAgent : t('本机设置（{cli}）', { cli: PLATFORM[local] ?? local })}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={DEFAULT}>{t('本机设置（{cli}）', { cli: PLATFORM[local] ?? local })}</SelectItem>
+          {opts.length === 0 && <SelectItem value="__none" disabled>{t('这个 agent 的 listener 还没上报本机装了哪些 CLI（需要 1.6.0 以上）')}</SelectItem>}
+          {opts.map((c) => (
+            <SelectItem key={c} value={c} disabled={!installed.includes(c)}>
+              {CLI_OPTIONS.find((o) => o.value === c)?.label ?? c}
+              {!installed.includes(c) ? t('（本机没装）') : ''}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </Row>
+  )
+}
 
 // v0.8.12: models of a provider other than the machine's default come as "<provider>::<model>".
 const PROVIDER_SEP = '::'

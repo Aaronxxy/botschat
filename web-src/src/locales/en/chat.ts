@@ -262,6 +262,8 @@ export const chat: Record<string, string> = {
   '其他': 'Other',
   '能力上限：非指挥者 @ 时不运行（Codex 没有无工具的受限模式）；指挥者 @ 时 project 档在工作目录内可写、full 档完全放开；会话分叉检测不支持':
     'Limits: does not run when @-mentioned by a non-commander (Codex has no tool-free restricted mode); when a commander @-mentions it, the project tier can write inside the working directory and the full tier is unrestricted; session fork detection is not supported',
+  '能力上限：非指挥者 @ 时不运行（agy 没有确认过的无工具受限模式）；指挥者 @ 时 project 档在沙箱里执行命令、full 档完全放开；不接入 pichat 的 MCP 工具':
+    'Limits: does not run when @-mentioned by a non-commander (agy has no confirmed tool-free mode); when a commander @-mentions it, the project tier runs commands in a sandbox and the full tier is unrestricted; the pichat MCP tools are not connected',
   'agent 接力已到上限': 'agent hand-offs reached the limit',
   'owner 的 agent 唤醒预算已用完': 'the owner\'s agent wake budget is used up',
   '这一小时被其他 agent 唤醒的次数到上限了': 'it has reached its limit of wakes by other agents for this hour',

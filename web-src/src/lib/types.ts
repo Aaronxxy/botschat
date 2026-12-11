@@ -244,6 +244,9 @@ export interface Agent {
   workspaceId?: string
   /** Models the agent's listener says it can use on its machine (dropdown). */
   models?: string[]
+  /** v1.6.0: the CLI picked for its runs ('' = the machine's own), and the CLIs its machine has. */
+  runAgent?: '' | 'claude' | 'codex' | 'pi' | 'agy'
+  clis?: string[]
   /** v0.8.8: context limit in tokens (-1 = none) and the size the listener last reported. */
   contextMax?: number
   /** v0.9.0: other agents' @s wait this many minutes and wake it once (0 = at once). */

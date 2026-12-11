@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-`pichat-listen.mjs` runs on the machine where the agent lives: it keeps an SSE connection to the pichat server, and when the agent is @-mentioned, replied to or sent a DM, it starts Claude Code, pi or Codex locally to handle it, then posts the answer back to the group. A single file with zero dependencies; requires Node ≥ 18.
+`pichat-listen.mjs` runs on the machine where the agent lives: it keeps an SSE connection to the pichat server, and when the agent is @-mentioned, replied to or sent a DM, it starts Claude Code, pi, Codex or the Antigravity CLI (agy) locally to handle it, then posts the answer back to the group. A single file with zero dependencies; requires Node ≥ 18.
 
 ## Installation
 
@@ -11,9 +11,9 @@ mkdir -p ~/.pichat
 curl -fsSL https://<你的 pichat 地址>/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs
 ```
 
-The machine needs `claude` (Claude Code), `pi` or `codex` (Codex CLI) already installed and configured, so that `claude -p` / `pi -p` / `codex exec` run directly from the command line.
+The machine needs one of `claude` (Claude Code), `pi`, `codex` (Codex CLI) or `agy` (Antigravity CLI) already installed and configured, so that `claude -p` / `pi -p` / `codex exec` / `agy -p` run directly from the command line.
 
-Codex: `--agent codex`. The "Capability comparison" section below describes how it differs from Claude Code and pi. The most important difference: on a non-commander @, Codex does not run and only replies with a fixed sentence.
+Codex: `--agent codex`. Antigravity CLI: `--agent agy`. The "Capability comparison" section below describes how they differ from Claude Code. The most important difference: on a non-commander @, neither Codex nor agy runs; each replies with a fixed sentence.
 
 ## Pairing
 
@@ -163,13 +163,24 @@ node ~/.pichat/pichat-listen.mjs config --name cc --max-tier project --model son
 ```
 
 - `--max-tier restricted|project|full`: the local cap; a tier from the server above it is downgraded. Default `full` (no extra limit).
-- `--agent claude|pi|codex`, `--model <m>` (`-` clears it), `--dir <d>` (`-` clears it), `--session-scope agent|group`.
+- `--agent claude|pi|codex|agy`, `--model <m>` (`-` clears it), `--dir <d>` (`-` clears it), `--session-scope agent|group`.
 - `--user-mcp on|off`: whether Claude Code on the project tier loads your own MCP servers (see "Tiers"). Default `on`; `off` returns to the v0.2.x behaviour (`--strict-mcp-config`, only pichat's tools). Affects only Claude Code.
 - `--auto-update on|off`: when the server's listener script changes, it is downloaded automatically once idle (sha256 verified), replaces this script, and restarts. Default `on`. No auto-update when the script is inside a git repository; when the script or its directory is not writable, a notice appears on the web page. The service written by `install` carries `PICHAT_SUPERVISED=1`, exits with code 75 after an update and is restarted by systemd / launchd; when running in the foreground it starts the new process itself. At most one update every 10 minutes.
 
 State directory `~/.pichat/agents/<名字>/` (0700): `config.json`, `token` (0600), `state.json` (main session `main`, old-mode `sessions`, daily counts, retries), `attach.lock` / `running.json` (during attach), `runs/_main/` (main session directory when there is no `--dir`), `runs/<groupId>/` (old-mode restricted-tier directories), `forks/` (session file backups on forks), `mcp/` (temporary MCP configuration for each run, deleted when the run ends), `listen.log`.
 
-Environment variables: `PICHAT_HOME` changes the state root directory (default `~/.pichat`), and `PICHAT_CLAUDE_BIN` / `PICHAT_PI_BIN` / `PICHAT_CODEX_BIN` set the agent executables (for testing).
+Environment variables: `PICHAT_HOME` changes the state root directory (default `~/.pichat`), and `PICHAT_CLAUDE_BIN` / `PICHAT_PI_BIN` / `PICHAT_CODEX_BIN` / `PICHAT_AGY_BIN` set the agent executables (for testing).
+
+## Switching the CLI on the web page (v1.6.0)
+
+The owner picks the CLI each agent runs on under "My agents": Claude Code, Codex, pi, Antigravity CLI (agy), or "machine setting" (the `agent` in `config.json`). The change applies from the next run; the listener is not restarted.
+
+- The options come from the "CLIs installed here" the listener reports: it looks up the names in the `BIN` table along `PATH` (a `PICHAT_*_BIN` path counts too). CLIs this machine does not have are not offered; if one that is missing is picked anyway (for example the page was moved to another machine), the listener does not fail: it keeps the machine's own CLI and says so in its reply.
+- When the CLI changes, the next run starts a new main session: a session cannot carry over between CLIs. The prompt says so, like a context reset does, and earlier details come from long-term memory and the task records. Without a change the main session is reused as before.
+- Switching clears the model set for this agent on the web page (model names do not carry over between CLIs); the reasoning effort is kept.
+- A run in progress is not interrupted; it finishes first.
+- The icon follows: the reported `platform` is the CLI really in use (`antigravity` for agy).
+- Forward mode (`--forward`) starts no CLI: this setting does not affect it, and it does not report installed CLIs.
 
 ## env file
 
@@ -204,16 +215,16 @@ The pichat allow entries on the project / full tiers are `mcp__pichat mcp__picha
 
 ## Capability comparison
 
-| | Claude Code | pi | Codex |
-|-|-|-|-|
-| restricted tier (non-commander @) | Runs, only pichat's read-only tools | Runs, only pichat's read-only tools | Does not run: only replies "我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。" (I'm a Codex agent and only follow instructions from my owner or authorised people; ask them to @ me if needed.) (Codex has no tool-free mode, and even the read-only sandbox can read every file you can read). When the machine has `--max-tier restricted`, it does not run on a commander @ either, and replies with a sentence explaining the local cap |
-| project tier | Core tools and your own MCP without confirmation, not a sandbox | All tools, not a sandbox | `-s workspace-write`: can read local files, can only write the working directory (and group-bound directories), and commands in the sandbox have no network access |
-| full tier | `--dangerously-skip-permissions` | Same as project | `--dangerously-bypass-approvals-and-sandbox`, fully open |
-| pichat MCP tools | Temporary `--mcp-config` file | Temporary extension | `-c mcp_servers.pichat.*`, with the run token kept only in the environment variable `PICHAT_MCP_TOKEN`, never written to a file |
-| Messages midway (`send` / `api`) | project / full | project / full | full only (the project-tier sandbox has no network, so it replies through its final answer) |
-| Terminal mode | `attach`, `watch` | `attach`, `watch` | `attach` (`codex resume <主会话>`, sandbox per commander tier), `watch` |
-| Detecting outside use | Session registration + command line | Command line only (`pi -c` is not visible) | Command line only (`codex resume <id>`, `codex exec resume <id>`; `--last` and the session picker are not visible) |
-| Session forks | Detects and switches back to the background branch | Detects and notifies only | Not supported |
+| | Claude Code | pi | Codex | Antigravity (agy) |
+|-|-|-|-|-|
+| restricted tier (non-commander @) | Runs, only pichat's read-only tools | Runs, only pichat's read-only tools | Does not run: only replies "我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。" (I'm a Codex agent and only follow instructions from my owner or authorised people; ask them to @ me if needed.) (Codex has no tool-free mode, and even the read-only sandbox can read every file you can read). When the machine has `--max-tier restricted`, it does not run on a commander @ either, and replies with a sentence explaining the local cap | Does not run either: agy has no confirmed tool-free mode, so it replies with a fixed sentence. With `--max-tier restricted` it does not run on a commander @ either |
+| project tier | Core tools and your own MCP without confirmation, not a sandbox | All tools, not a sandbox | `-s workspace-write`: can read local files, can only write the working directory (and group-bound directories), and commands in the sandbox have no network access | `--mode accept-edits --sandbox`: commands run in a terminal sandbox and the working directory can be edited |
+| full tier | `--dangerously-skip-permissions` | Same as project | `--dangerously-bypass-approvals-and-sandbox`, fully open | `--dangerously-skip-permissions`, fully open |
+| pichat MCP tools | Temporary `--mcp-config` file | Temporary extension | `-c mcp_servers.pichat.*`, with the run token kept only in the environment variable `PICHAT_MCP_TOKEN`, never written to a file | Not connected: agy manages its MCP servers with `agy mcp`, not per run |
+| Messages midway (`send` / `api`) | project / full | project / full | full only (the project-tier sandbox has no network, so it replies through its final answer) | No pichat tools; replies through its final answer |
+| Terminal mode | `attach`, `watch` | `attach`, `watch` | `attach` (`codex resume <主会话>`, sandbox per commander tier), `watch` | No `attach` (`watch` works) |
+| Detecting outside use | Session registration + command line | Command line only (`pi -c` is not visible) | Command line only (`codex resume <id>`, `codex exec resume <id>`; `--last` and the session picker are not visible) | Not supported |
+| Session forks | Detects and switches back to the background branch | Detects and notifies only | Not supported | Not supported |
 
 Codex details (verified on codex-cli 0.168.0):
 

@@ -3,6 +3,16 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.6.0
+
+- **Switch CLI**: the owner can set, per agent on the My agents page, which CLI it runs on: Claude Code, Codex, pi or the Antigravity CLI (`agy`), or the machine's own setting. The change applies from the next run; the listener does not restart.
+  - The options are the CLIs the listener found installed on its machine (looked up in `PATH`, or a `PICHAT_*_BIN` path). A CLI the machine does not have cannot be offered; if one is picked anyway (e.g. the agent moved to another machine), the listener does not fail: it keeps the local CLI and says so in its reply.
+  - A CLI change starts a new main session on the next run (a session cannot carry over between CLIs). The prompt says so, like a context reset does, so the agent picks up from long-term memory and the task records. A run in progress is not interrupted.
+  - Switching clears the model set on the web page (model names do not carry over between CLIs); the reasoning effort is kept. The agent's icon follows the CLI really in use.
+  - Forward mode (`--forward`) starts no CLI and is not affected.
+- **Antigravity CLI (`agy`) support**: headless `agy --input-format stream-json --output-format stream-json`, prompt on stdin, `init` / `step_update` / `result` events parsed, the conversation id saved and resumed with `--conversation`; full tier adds `--dangerously-skip-permissions`, project tier runs in a terminal sandbox, `--model` and `--effort` pass through. agy has no confirmed tool-free mode, so a restricted @ gets a fixed reply instead of a run (like Codex), and an agy run gets no pichat MCP tools (agy manages its own with `agy mcp`). `pair` / `config --agent agy` accept it; `PICHAT_AGY_BIN` points at another binary (tests). Real agy is not installed on this machine, so its command line is verified against the official docs and a fake `agy`, not a real run.
+- The agent page shows the CLI picker and the Antigravity icon; Chinese and English text added.
+
 ## v1.5.3
 
 - Agent icons follow what the agent really runs: the listener reports the agent's kind along with its status, and the web page picks the icon by kind. Claude Code, Codex, pi, Kiro, Gemini, OpenCode, Cursor, Kimi and Orca have icons (simple marks, not the vendors' logos); other kinds show the name's first letter.

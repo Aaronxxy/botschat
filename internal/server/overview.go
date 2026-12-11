@@ -88,6 +88,33 @@ func (s *Server) setRunModel(id string, model, effort *string) error {
 	return nil
 }
 
+// ---- CLI (v1.6.0) ----
+
+// runAgents are the CLIs the owner may pick for an agent's runs ('' = the machine's own config.
+// agent). agy is Google's Antigravity CLI (`agy`).
+var runAgents = map[string]bool{"": true, "claude": true, "codex": true, "pi": true, "agy": true}
+
+// setRunAgent stores the CLI and tells the listener (config event). The model is cleared: model
+// names don't carry over between CLIs.
+func (s *Server) setRunAgent(id, agent string) error {
+	a := strings.TrimSpace(agent)
+	if !runAgents[a] {
+		return badRequest("agent 只能是 claude、codex、pi、agy，或留空用本机的设置")
+	}
+	var old sql.NullString
+	s.db.R.QueryRow(`SELECT run_agent FROM principals WHERE id=?`, id).Scan(&old)
+	if old.String == a {
+		return nil
+	}
+	if _, err := s.db.W.Exec(`UPDATE principals SET run_agent=?, run_model=NULL WHERE id=?`, nullStr(a), id); err != nil {
+		return err
+	}
+	var m, e sql.NullString
+	s.db.R.QueryRow(`SELECT run_model,run_effort FROM principals WHERE id=?`, id).Scan(&m, &e)
+	s.hub.send(id, encodeEvent(0, "config", obj{"runAgent": a, "runModel": m.String, "runEffort": e.String}))
+	return nil
+}
+
 // ---- overview (v0.6.0) ----
 
 // GET /agents/overview: per agent of mine, what it is doing now and today's runs as timeline
@@ -102,10 +129,10 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 	out := []obj{}
 	for _, id := range ids {
 		var name, platform, state string
-		var model sql.NullString
-		s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),COALESCE(runtime_state,''),run_model FROM principals WHERE id=?`, id).Scan(&name, &platform, &state, &model)
+		var model, runAgent sql.NullString
+		s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),COALESCE(runtime_state,''),run_model,run_agent FROM principals WHERE id=?`, id).Scan(&name, &platform, &state, &model, &runAgent)
 		eff := s.effectiveState(id, state)
-		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "model": model.String,
+		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "model": model.String, "runAgent": runAgent.String,
 			"terminalOffline": eff == "attached" && !s.watching(id)}
 		cm, ct, _ := s.contextInfo(id)
 		a["contextMax"], a["contextTokens"] = cm, ct

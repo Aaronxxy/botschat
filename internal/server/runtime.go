@@ -434,6 +434,7 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		Listener                   *listenerReport // omitted: keep the stored one
 		Dirs                       json.RawMessage // omitted or null: keep the stored one
 		Models                     []string        // models this agent can use on its machine (v0.7.0); omitted: keep
+		Clis                       []string        // CLIs installed on this machine (v1.6.0); omitted: keep
 		Platform                   string          // what the agent really runs (v1.5.3); omitted or invalid: keep
 	}
 	if err := c.decode(&req); err != nil {
@@ -472,6 +473,12 @@ func (s *Server) putRuntime(c *ctx) (any, error) {
 		if req.Models != nil {
 			b, _ := json.Marshal(cleanModels(req.Models))
 			if _, err := tx.Exec(`UPDATE principals SET runtime_models=? WHERE id=?`, string(b), c.a.ID); err != nil {
+				return err
+			}
+		}
+		if req.Clis != nil {
+			b, _ := json.Marshal(cleanClis(req.Clis))
+			if _, err := tx.Exec(`UPDATE principals SET runtime_clis=? WHERE id=?`, string(b), c.a.ID); err != nil {
 				return err
 			}
 		}

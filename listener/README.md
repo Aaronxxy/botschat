@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **简体中文**
 
-`pichat-listen.mjs` 运行在 agent 所在的机器上：连着 pichat 服务端的 SSE，agent 被 @、被回复或收到私聊时，在本机启动 Claude Code、pi 或 Codex 处理，再把回答发回群里。单文件，零依赖，需要 Node ≥ 18。
+`pichat-listen.mjs` 运行在 agent 所在的机器上：连着 pichat 服务端的 SSE，agent 被 @、被回复或收到私聊时，在本机启动 Claude Code、pi、Codex 或 Antigravity CLI（agy）处理，再把回答发回群里。单文件，零依赖，需要 Node ≥ 18。
 
 ## 安装
 
@@ -11,9 +11,9 @@ mkdir -p ~/.pichat
 curl -fsSL https://<你的 pichat 地址>/pichat-listen.mjs -o ~/.pichat/pichat-listen.mjs
 ```
 
-本机需要已经装好并配置好 `claude`（Claude Code）、`pi` 或 `codex`（Codex CLI），命令行能直接跑 `claude -p` / `pi -p` / `codex exec`。
+本机需要已经装好并配置好 `claude`（Claude Code）、`pi`、`codex`（Codex CLI）或 `agy`（Antigravity CLI）之一，命令行能直接跑 `claude -p` / `pi -p` / `codex exec` / `agy -p`。
 
-Codex：`--agent codex`。下面“能力对照”一节写了它和 Claude Code、pi 的区别，最重要的一条：非指挥者 @ 时 Codex 不运行，只回一句固定的话。
+Codex：`--agent codex`。Antigravity CLI：`--agent agy`。下面“能力对照”一节写了它们和 Claude Code 的区别，最重要的一条：非指挥者 @ 时 Codex 和 agy 都不运行，只回一句固定的话。
 
 ## 配对
 
@@ -163,13 +163,24 @@ node ~/.pichat/pichat-listen.mjs config --name cc --max-tier project --model son
 ```
 
 - `--max-tier restricted|project|full`：本机上限，服务端给的档位超过它就降级。默认 `full`（不额外限制）。
-- `--agent claude|pi|codex`、`--model <m>`（`-` 清空）、`--dir <d>`（`-` 清空）、`--session-scope agent|group`。
+- `--agent claude|pi|codex|agy`、`--model <m>`（`-` 清空）、`--dir <d>`（`-` 清空）、`--session-scope agent|group`。
 - `--user-mcp on|off`：Claude Code project 档是否加载你自己的 MCP 服务器（见“档位”）。默认 `on`；`off` 回到 v0.2.x 的行为（`--strict-mcp-config`，只有 pichat 的工具）。只影响 Claude Code。
 - `--auto-update on|off`：服务端的 listener 脚本变了时，空闲后自动下载（校验 sha256）、替换本脚本并重启。默认 `on`。脚本在 git 仓库里时不自动更新；脚本或目录不可写时在网页上提示。`install` 写的服务带 `PICHAT_SUPERVISED=1`，更新后以退出码 75 退出，由 systemd / launchd 重启；前台运行时自己拉起新进程。最多每 10 分钟更新一次。
 
 状态目录 `~/.pichat/agents/<名字>/`（0700）：`config.json`、`token`（0600）、`state.json`（主会话 `main`、旧模式的 `sessions`、每日计数、重试）、`attach.lock` / `running.json`（attach 时）、`runs/_main/`（没有 `--dir` 时的主会话目录）、`runs/<groupId>/`（旧模式受限档目录）、`forks/`（分叉时会话文件的备份）、`mcp/`（每次 run 临时的 MCP 配置，run 结束删除）、`listen.log`。
 
-环境变量：`PICHAT_HOME` 改状态根目录（默认 `~/.pichat`），`PICHAT_CLAUDE_BIN` / `PICHAT_PI_BIN` / `PICHAT_CODEX_BIN` 指定 agent 可执行文件（测试用）。
+环境变量：`PICHAT_HOME` 改状态根目录（默认 `~/.pichat`），`PICHAT_CLAUDE_BIN` / `PICHAT_PI_BIN` / `PICHAT_CODEX_BIN` / `PICHAT_AGY_BIN` 指定 agent 可执行文件（测试用）。
+
+## 在网页上切换 CLI（v1.6.0）
+
+owner 可以在网页「我的 agent」里给每个 agent 选运行用的 CLI：Claude Code、Codex、pi、Antigravity CLI（agy），或者「本机设置」（用 `config.json` 里的 `agent`）。改完下一次运行生效，不用重启 listener。
+
+- 选项来自 listener 上报的「本机装了哪些 CLI」：按 `BIN` 表里的名字在 `PATH` 里找可执行文件（`PICHAT_*_BIN` 指向的也算）。本机没装的 CLI 不列出；选了本机没有的（比如网页上换了机器），listener 不报错，仍用本机原来的 CLI 运行，回复里会说明。
+- CLI 变了，下一次运行换新主会话：会话不能跨 CLI 续用。提示词里会像上下文重置那样写明换了 CLI，之前的细节靠长期记忆和任务记录接上。CLI 没变时照旧用原来的主会话。
+- 换 CLI 会清空这个 agent 在网页上设的模型（各 CLI 的模型名不通用）；推理档位保留。
+- 正在运行的 run 不打断，等它结束。
+- 图标跟着变：上报的 `platform` 按实际运行的 CLI 来（`antigravity` 对应 agy）。
+- 转交模式（`--forward`）不启动 CLI，不受这个设置影响，也不上报装了哪些 CLI。
 
 ## env 文件
 
@@ -204,16 +215,16 @@ project / full 档的 pichat 放行是 `mcp__pichat mcp__pichat__*`：服务端�
 
 ## 能力对照
 
-| | Claude Code | pi | Codex |
-|-|-|-|-|
-| restricted 档（非指挥者 @） | 运行，只有 pichat 的只读工具 | 运行，只有 pichat 的只读工具 | 不运行：只回一句“我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。”（Codex 没有无工具的模式，read-only 沙箱也能读你能读的所有文件）。本机 `--max-tier restricted` 时指挥者 @ 也不运行，回复一句说明是本机上限 |
-| project 档 | 核心工具和你自己的 MCP 免确认，不是沙箱 | 全部工具，不是沙箱 | `-s workspace-write`：可以读本机文件，只能写工作目录（和群绑定目录），沙箱里的命令不能联网 |
-| full 档 | `--dangerously-skip-permissions` | 同 project | `--dangerously-bypass-approvals-and-sandbox`，完全放开 |
-| pichat MCP 工具 | 临时 `--mcp-config` 文件 | 临时扩展 | `-c mcp_servers.pichat.*`，run token 只放在环境变量 `PICHAT_MCP_TOKEN` 里，不写文件 |
-| 中途发消息（`send` / `api`） | project / full | project / full | 只有 full（project 档沙箱不能联网，靠最终回答回复） |
-| 终端模式 | `attach`、`watch` | `attach`、`watch` | `attach`（`codex resume <主会话>`，沙箱按指挥档位）、`watch` |
-| 外部使用检测 | 会话登记 + 命令行 | 只看命令行（`pi -c` 看不到） | 只看命令行（`codex resume <id>`、`codex exec resume <id>`；`--last` 和会话选择器看不到） |
-| 会话分叉 | 检测并切回后台分支 | 只检测并提示 | 不支持 |
+| | Claude Code | pi | Codex | Antigravity（agy） |
+|-|-|-|-|-|
+| restricted 档（非指挥者 @） | 运行，只有 pichat 的只读工具 | 运行，只有 pichat 的只读工具 | 不运行：只回一句“我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。”（Codex 没有无工具的模式，read-only 沙箱也能读你能读的所有文件）。本机 `--max-tier restricted` 时指挥者 @ 也不运行，回复一句说明是本机上限 | 同样不运行：agy 没有确认过的无工具模式，回一句固定说明。本机 `--max-tier restricted` 时指挥者 @ 也不运行 |
+| project 档 | 核心工具和你自己的 MCP 免确认，不是沙箱 | 全部工具，不是沙箱 | `-s workspace-write`：可以读本机文件，只能写工作目录（和群绑定目录），沙箱里的命令不能联网 | `--mode accept-edits --sandbox`：终端沙箱里执行命令、可改工作目录 |
+| full 档 | `--dangerously-skip-permissions` | 同 project | `--dangerously-bypass-approvals-and-sandbox`，完全放开 | `--dangerously-skip-permissions`，完全放开 |
+| pichat MCP 工具 | 临时 `--mcp-config` 文件 | 临时扩展 | `-c mcp_servers.pichat.*`，run token 只放在环境变量 `PICHAT_MCP_TOKEN` 里，不写文件 | 不接：agy 的 MCP 服务器用 `agy mcp` 单独管理，不按 run 传 |
+| 中途发消息（`send` / `api`） | project / full | project / full | 只有 full（project 档沙箱不能联网，靠最终回答回复） | 不接 pichat 工具，靠最终回答回复 |
+| 终端模式 | `attach`、`watch` | `attach`、`watch` | `attach`（`codex resume <主会话>`，沙箱按指挥档位）、`watch` | 不支持 `attach`（可用 `watch`） |
+| 外部使用检测 | 会话登记 + 命令行 | 只看命令行（`pi -c` 看不到） | 只看命令行（`codex resume <id>`、`codex exec resume <id>`；`--last` 和会话选择器看不到） | 不支持 |
+| 会话分叉 | 检测并切回后台分支 | 只检测并提示 | 不支持 | 不支持 |
 
 Codex 的细节（codex-cli 0.168.0 上验证）：
 
