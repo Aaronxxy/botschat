@@ -387,38 +387,30 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     }
   }
 
-  // Columns: a step joins the current column while it starts before that column's earliest finish
-  // (an unfinished step never finishes); otherwise the next column. A step with 依赖 goes to the
-  // column after the last step it depends on, so those are placed once their dependencies are.
+  // Columns, from the order things happened (no stage names are assumed): step B comes after step A
+  // when some round of A had finished before B's first round was created; otherwise they run side by
+  // side. A step's column is one past the furthest step it comes after, so a long-running step that
+  // never finishes does not pull later work into its column. 依赖 lines add more "after"s.
   const layout = (steps: Step[]): Step[][] => {
-    const columns: Step[][] = []
-    const colOf = new Map<Step, number>()
     const ordered = [...steps].sort((a, b) => a.start - b.start || a.name.localeCompare(b.name))
-    const depsOf = (s: Step) => s.deps.map((d) => ordered.find((x) => x.rounds.some((r) => r.id === d)))
-    const pending = [...ordered]
-    const placed = new Set<Step>()
-    while (pending.length) {
-      // Dependencies first: a step waits until every step it depends on has a column.
-      const ready = pending.findIndex((s) => depsOf(s).every((d) => !d || placed.has(d)))
-      const s = pending.splice(ready < 0 ? 0 : ready, 1)[0]
-      let c = -1
-      for (const d of depsOf(s)) {
-        const at = d ? colOf.get(d) : undefined
-        if (at !== undefined) c = Math.max(c, at + 1)
-      }
-      if (c < 0) {
-        c = 0
-        while (c < columns.length) {
-          if (s.start < Math.min(...columns[c].map((x) => x.end ?? Infinity))) break
-          c++
+    const firstEnd = new Map(ordered.map((s) => [s, Math.min(...s.rounds.map((r) => r.doneAt ?? Infinity))]))
+    const byTask = (id: string) => ordered.find((x) => x.rounds.some((r) => r.id === id))
+    const colOf = new Map<Step, number>()
+    // Two passes: the second honours a 依赖 on a step created later than the one that names it.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const s of ordered) {
+        let c = 0
+        for (const a of ordered) if (a !== s && (firstEnd.get(a) ?? Infinity) <= s.start) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
+        for (const d of s.deps) {
+          const a = byTask(d)
+          if (a && a !== s) c = Math.max(c, (colOf.get(a) ?? 0) + 1)
         }
+        colOf.set(s, c)
       }
-      while (columns.length <= c) columns.push([])
-      columns[c].push(s)
-      colOf.set(s, c)
-      placed.add(s)
     }
-    return columns
+    const columns: Step[][] = []
+    for (const s of ordered) (columns[colOf.get(s) ?? 0] ??= []).push(s)
+    return columns.filter(Boolean)
   }
 
   const buildItem = (d: ItemDraft): Item => {
@@ -501,7 +493,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       items,
       health,
       summary,
-      goal: [parsePrefix(d.task.title)?.rest ?? '', notes.context].filter(Boolean).join(' '),
+      // The title says the goal in one line; the 说明 section is shown when the card is opened.
+      goal: parsePrefix(d.task.title)?.rest ?? '',
       ...(lastMilestone ? { lastMilestone } : {}),
       counts: { open, blocked, needsDecision: open3.length },
       updatedAt: Math.max(0, ...all.map((t) => t.updatedAt)),

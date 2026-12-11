@@ -15,6 +15,7 @@ import {
   eventText,
   HEALTH_LABEL,
   itemLine,
+  parseNoteSections,
   parsePrefix,
   type Health,
   type Item,
@@ -48,6 +49,29 @@ function TaskLine({ task }: { task: Task }) {
         {t(STATUS_LABEL[task.status])} · {task.assignee?.name ?? t('未指派')} · {dayLabel(task.updatedAt).date}
       </span>
     </li>
+  )
+}
+
+/** The line's own 说明 / 重点 / 产物, at the top of an opened card. */
+function LineNotes({ note }: { note: string }) {
+  const n = parseNoteSections(note)
+  const rows: [string, string, boolean][] = [
+    [t('说明'), n.context, false],
+    [t('重点'), n.highlights, false],
+    [t('产物'), n.artifacts, true],
+  ]
+  if (!rows.some(([, body]) => body)) return null
+  return (
+    <dl className="flex flex-col gap-1 rounded-control bg-muted/40 px-2 py-1.5">
+      {rows.map(([label, body, mono]) =>
+        body ? (
+          <div key={label} className="flex min-w-0 gap-2 text-[12.5px]">
+            <dt className="shrink-0 font-medium text-muted-foreground">{label}</dt>
+            <dd className={cn('min-w-0 break-words whitespace-pre-wrap text-body', mono && 'font-mono text-[12px]')}>{body}</dd>
+          </div>
+        ) : null,
+      )}
+    </dl>
   )
 }
 
@@ -223,6 +247,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
             </button>
             {open && (
               <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
+                {line.task && <LineNotes note={line.task.note} />}
                 <Segmented
                   label={t('显示方式')}
                   value={tab}

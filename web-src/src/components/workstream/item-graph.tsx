@@ -186,13 +186,14 @@ export function ItemGraph({
   onClose: () => void
   onJump: (gid: string, seq: number) => void
 }) {
-  const [sel, setSel] = useState<Step | undefined>(() => currentStep(item))
+  // Desktop opens on the step the item is at; a phone opens on the list and shows a step when tapped.
+  const [sel, setSel] = useState<Step | undefined>(() => (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item) : undefined))
   const milestones = useMemo(() => milestonesOf(item, events), [item, events])
   const open = !!sel
   const selName = sel?.name
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-[900px]">
+      <SheetContent side="right" className="w-full gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-[1100px]">
         <SheetHeader className="gap-1 border-b border-border">
           <SheetTitle className="flex min-w-0 items-baseline gap-2">
             <span className="min-w-0 truncate">{item.name}</span>
@@ -221,7 +222,7 @@ export function ItemGraph({
               <StepDetail step={sel!} events={events} people={people} onJump={onJump} />
             </div>
           ) : (
-            <ul className="flex flex-col gap-2 md:hidden">
+            <ul className="flex flex-col gap-2 pt-1 md:hidden">
               {item.columns.map((col, ci) => (
                 <li key={ci} className="flex flex-col gap-1">
                   <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}</span>
@@ -236,7 +237,7 @@ export function ItemGraph({
           )}
           {/* Desktop: columns left to right, the selected step's detail on the right. */}
           <div className="hidden gap-3 md:flex">
-            <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto">
+            <div className="flex min-w-0 flex-1 items-stretch gap-1 overflow-x-auto pt-2">
               {item.columns.map((col, ci) => (
                 <div key={ci} className="flex min-w-0 flex-1 items-stretch gap-1">
                   {ci > 0 && (

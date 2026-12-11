@@ -91,7 +91,7 @@ test('groups tasks into lines, items and steps, and lays the steps out by column
   // The line carries its own title and note.
   assert.equal(n8.rest, 'N8 策略优化（目标待写）')
   assert.equal(n8.summary, '结算出口先合入，作废功能随后。')
-  assert.equal(n8.goal, 'N8 策略优化（目标待写） 把 N8 优化收敛到可验证的改动')
+  assert.equal(n8.goal, 'N8 策略优化（目标待写）')
 })
 
 test('rolls health up from progress, ignoring finished work', () => {
@@ -210,4 +210,20 @@ test('timeline labels for progress and decisions', () => {
   assert.equal(eventLabel({ kind: 'status', status: 'blocked' }), '卡住')
   assert.equal(eventText({ kind: 'progress', detail: '【正常】★提交：第一步' }), '第一步')
   assert.equal(eventText({ kind: 'progress', detail: '[At risk] fix: retried' }), 'retried')
+})
+
+test('a long-running unfinished step does not pull later sequential work into its column', () => {
+  // 因子开发 never finishes; 对拍基准开发 → 对拍基准审计 alternate for two rounds next to it.
+  const f = mk('【L·I·因子开发】…', { status: 'doing', created: at(1, 8) })
+  const b1 = mk('【L·I·对拍基准开发】…', { status: 'done', created: at(1, 9), done: at(1, 10) })
+  const a1 = mk('【L·I·对拍基准审计】…', { status: 'done', created: at(1, 11), done: at(1, 12) })
+  const b2 = mk('【L·I·对拍基准开发】…', { status: 'blocked', created: at(1, 13) })
+  const a2 = mk('【L·I·对拍基准审计】…', { status: 'todo', created: at(1, 14) })
+  const w = buildWorkstreams([mk('【L】…'), f, b1, a1, b2, a2], [], at(2, 0))
+  const item = w.lines.find((l) => l.name === 'L').items[0]
+  assert.deepEqual(
+    item.columns.map((c) => c.map((s) => s.name)),
+    [['因子开发', '对拍基准开发'], ['对拍基准审计']],
+  )
+  assert.equal(item.steps.find((s) => s.name === '对拍基准开发').round, 2)
 })
