@@ -50,6 +50,13 @@ function findExe(name, env = process.env) {
 function detectClis(env = process.env) {
   return CLI_NAMES.filter((c) => findExe(BIN[c], env));
 }
+// Review fix 7: the fresh check a run and the runtime report both make (the listener's own PATH is a
+// floor: the env file need not carry one), so one installed since startup is found without a restart.
+function detectsOnNextRun(cli, env = process.env) {
+  const e = { ...env };
+  if (!e.PATH) e.PATH = process.env.PATH;
+  return detectClis(e).filter((c) => c === cli);
+}
 
 // agentKind: config with the CLI in use (the listener passes the resolved one, see cliConfig).
 // agentKind with the CLI in use made explicit (the listener reads it from its config).
@@ -84,6 +91,18 @@ const cliMissing = (lang, want, have) => tr(lang,
 const CODEX_MISSING = /No saved session found|no rollout found|thread not found|Session not found/i;
 // agy --conversation with an id it doesn't have (wording unverified: agy isn't installed here).
 const AGY_MISSING = /conversation (not found|does not exist)|no such conversation|unknown conversation/i;
+// v1.6.0 (review fix 3): whether a failed agy run should drop the conversation and start a new one.
+// Keep it when it ran, never resumed one (nothing to drop), came back with its conversation id (it
+// resumed and the turn itself failed), or failed temporarily (a gateway outage must not throw a
+// working conversation away; the retry will resume it). Drop it when a resume failed without
+// returning the conversation id, or when the same conversation has just failed to resume twice in a
+// row (failStreak 2): AGY_MISSING's wording is unverified, so a resume agy rejects in words we don't
+// match must not fail every run from then on. A one-off failure never drops a working conversation.
+function agyResumeStale({ ok, started, conversationId, stderr = '', error = '', failStreak = 0 }) {
+  if (ok || !started) return false;
+  if (conversationId) return failStreak >= 2;
+  return !(TRANSIENT.test(stderr) || TRANSIENT.test(error)) || failStreak >= 2;
+}
 const PROJECT_TOOLS = 'Bash Read Edit Write MultiEdit Glob Grep LS NotebookEdit TodoWrite WebFetch WebSearch';
 // Read-only tools the pichat server offers over MCP (POST <server>/mcp, run token as bearer): the
 // restricted allowlist. task_list (v0.3.2) is the only task tool restricted runs see; the server
@@ -828,25 +847,18 @@ const today = () => new Date().toLocaleDateString('sv');
 // v1.6.0: the CLI a run starts: the owner's pick (/me runAgent) when this machine has it, else the
 // agent's config.agent. A pick this machine lacks is logged once and the local CLI runs; the reply
 // says so (see runJob). Forward mode starts no CLI and is left alone.
-function applyRunAgent(listener, agent) {
-  if (listener.config.forward) return;
-  if (typeof agent !== 'string') return;
-  listener.serverAgent = agent || '';
-  listener.clis ??= detectClis();
-  const prev = listener.cliChecked || listener.config.agent;
-  const has = listener.clis.includes(agent);
-  listener.cliChecked = agent && agent !== listener.config.agent && has ? agent : listener.config.agent;
-  if (listener.cliChecked !== prev) {
-    listener.log(listener.cliChecked !== listener.config.agent
-      ? `这次运行按网页设置改用 ${listener.cliChecked}（之前是 ${prev}）`
-      : `这次运行用本机的 ${listener.config.agent}${agent && agent !== listener.config.agent ? `（网页设置的 ${agent} 本机没装）` : ''}`);
-  }
-}
+// The pick is only *recorded* here: the next run resolves it once, at its start (beginRunCli), so a
+// config event can never switch the CLI of a run that is already going.
+const pickedCli = (pick, localCli, clis) => (pick && pick !== localCli && clis.includes(pick) ? pick : localCli);
+// v1.6.0: the owner's pick as the listener last recorded it in state.json (saveState). An older
+// listener or a server older than 1.6.0 leaves it empty: config.agent runs, as before.
+const serverRunAgent = (st) => (typeof st?.runAgent === 'string' ? st.runAgent : '');
 
 // The notice a run puts first when the CLI changed (v1.6.0): a session cannot carry over between
-// CLIs, so this run started a new one. Empty when the CLI did not change or this run did not switch.
-function cliNoteOf(change, cliInUse, localCli, lang) {
-  if (!change || cliInUse === localCli) return '';
+// CLIs, so this run started a new one. Empty when the CLI did not change, or when this run only
+// fell back to the local CLI because the owner's pick is not installed (the missing note says that).
+function cliNoteOf(change, fallback, lang) {
+  if (!change || fallback) return '';
   return tr(lang,
     `（owner 把运行用的 CLI 从 ${change.from || '原来的 CLI'} 换成了 ${change.to}，会话不能跨 CLI，所以这次开了一个新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒 owner。）\n\n`,
     `(The owner switched the CLI this agent runs on from ${change.from || 'the old CLI'} to ${change.to}; a session can't carry over between CLIs, so this run starts a new one. Earlier details come from your long-term memory and the task records; ask the owner if something is missing.)\n\n`);
@@ -861,11 +873,35 @@ function cliChangeOf(main, prevCli, cliInUse) {
   return switched ? { from: sessionCli || prevCli, to: cliInUse } : null;
 }
 
-// The notice a run posts when the owner's CLI pick is not on this machine (once; see runJob).
-function missingCliNote(listener, lang) {
-  const want = listener.serverAgent;
-  if (!want || want === listener.cli() || listener.clis?.includes(want)) return '';
-  return cliMissing(lang, want, listener.cli());
+// The same decision in group scope (review fix 9), where the session belongs to this group and tier
+// and was written by whichever CLI ran it last: cliChangeOf over that group's session record, so a
+// switch back to the local CLI or any other change is announced there too.
+function groupCliChange(state, gid, tier, prevCli, cli) {
+  const cat = tier === 'restricted' ? 'restricted' : 'commander';
+  const sess = state?.sessions?.[`${gid}:${cat}`];
+  return sess?.agent ? cliChangeOf(sess, prevCli, cli) : null;
+}
+
+// The local tier ceiling (review fix 6): from config.maxTier, and no 'full' for claude when the
+// listener runs as root. Computed once the run's CLI is known, not before (the CLI decides).
+const localCeiling = (maxTier, cli, isRoot) => {
+  let ceiling = TIERS.includes(maxTier) ? maxTier : 'full';
+  if (ceiling === 'full' && cli === 'claude' && isRoot) ceiling = 'project';
+  return ceiling;
+};
+
+// The CLI a run pinned (review fix 1): the owner's pick when this machine has it, else config.agent.
+function resolvedCli(listener, clis = listener.detectClisSafe()) {
+  if (listener.config.forward) return listener.config.agent;
+  return pickedCli(listener.serverAgent, listener.config.agent, clis);
+}
+
+// The notice a run posts when the owner's CLI pick is not on this machine (review fix 7): the
+// machine's CLIs are checked fresh at the start of the run, so one installed since the listener
+// started is used without a restart. Empty when there is nothing missing.
+function missingCliNote(want, clis, cli, lang) {
+  if (!want || want === cli || clis?.includes(want)) return '';
+  return cliMissing(lang, want, cli);
 }
 
 // v1.1.1: retries saved in state.json that still have to run, with how long to wait for each.
@@ -897,13 +933,15 @@ class Listener {
     this.children = new Set();
     this.childGroups = new Set(); // process groups of spawned runs (detached): never "external"
     this.isRoot = process.getuid?.() === 0;
-    // v1.6.0: the CLI in use starts as the local one; hello/config may switch it to the owner's pick.
+    // v1.6.0: the CLI in use starts as the owner's pick recorded in state.json (a switch survives the
+    // listener's restart) or the local one; hello/config record the pick and the next run resolves it.
+    // A run pins it once (beginRunCli) and never reads this again (fix 1).
+    this.serverAgent = serverRunAgent(this.state);
     this.cliChecked = a.config.agent;
-    this.serverAgent = '';
     this.clis = detectClis();
-    // v1.6.0: the CLI of the main session mainSession() just replaced because the CLI changed; the
-    // next run tells the agent (see runJob). The config event switches the CLI between runs, so the
-    // replacement happens silently at the start of the next run, before any of its code compares.
+    // v1.6.0: the CLI that ran here last, and the one the main session mainSession() just replaced
+    // because the CLI changed: the next run tells the agent (see runJob).
+    this.prevCli = a.config.agent;
     this.cliSwitchedFrom = '';
   }
 
@@ -977,38 +1015,80 @@ class Listener {
   }
 
   saveState() {
+    // v1.6.0: the owner's CLI pick, for `attach` (it refuses when it differs from config.agent).
+    if (this.serverAgent !== undefined) this.state.runAgent = this.serverAgent || '';
     for (const [k, t] of Object.entries(this.state.retries)) if (Date.now() - (t?.at ?? t) > 864e5) delete this.state.retries[k];
     // Never overwrite a main session that `attach` recorded more recently.
     const disk = readJSON(path.join(this.dir, 'state.json'), {});
     if (disk.main?.id && (disk.main.setAt || 0) > (this.state.main?.setAt || 0)) this.state.main = disk.main;
     writeJSON(path.join(this.dir, 'state.json'), this.state);
   }
-  // The CLI this run uses (v1.6.0): the owner's pick on the web page when this machine has it,
-  // else config.agent. This is the `agent` every command, parser and session check must read.
+  // The CLI this listener last resolved. Only the listener's own background work (runtime report,
+  // session cleanup, skills, model list) uses it; a run pins its CLI once (beginRunCli) and passes
+  // it down instead of reading this again.
   cli() {
     return this.cliChecked || this.config.agent;
   }
 
-  // v1.6.0: resolve the owner's runAgent against this machine. A CLI this machine has switches now
-  // (the main session follows on the next run, see mainSession); one it lacks is reported once and
-  // the local config.agent keeps running. Forward mode starts no CLI: it is not affected.
+  // v1.6.0: record the owner's runAgent only (review fix 1). The next run resolves it once in
+  // beginRunCli; a run already going keeps the CLI it pinned, so a config event can never make one
+  // run use two CLIs. A CLI this machine has switches on the next run; one it lacks is logged and
+  // the local config.agent keeps running.
   applyServerAgent(agent) {
+    const before = this.serverAgent;
     this.serverAgent = agent || '';
-    this.clis ??= detectClis();
-    const prev = this.cli();
-    const want = this.serverAgent && this.serverAgent !== this.config.agent && this.clis.includes(this.serverAgent) ? this.serverAgent : '';
-    const checked = want || this.config.agent;
-    if (this.cliChecked === checked) return;
-    this.cliChecked = checked;
-    if (want) this.log(`网页上把 CLI 改成了 ${want}（本机有），下一次 run 生效；主会话随之换新（之前的会话属于 ${prev}）`);
+    this.clis = this.detectClisSafe();
+    // A run that is going keeps the CLI it pinned: reportRuntime reads cliChecked, so leaving both
+    // alone until it ends keeps the run's icon, session and commands on one CLI (review fix 1). The
+    // next run resolves the new pick in beginRunCli.
+    if (this.active) {
+      if (this.serverAgent !== before) this.log(`网页上把 CLI 的设置在运行中改了（${before || '本机设置'} → ${this.serverAgent || '本机设置'}），这次运行结束后生效`);
+      return;
+    }
+    const next = pickedCli(this.serverAgent, this.config.agent, this.clis);
+    const old = this.cliChecked;
+    this.cliChecked = next;
+    if (next === old) return;
+    if (next !== this.config.agent) this.log(`网页上把 CLI 改成 ${next}（本机有），下一次 run 生效；主会话随之换新（之前的会话属于 ${old}）`);
     else if (this.serverAgent && this.serverAgent !== this.config.agent) this.log(`网页上把 CLI 改成 ${this.serverAgent}，但这台机器上没装（${BIN[this.serverAgent]}），仍用 ${this.config.agent} 运行`);
     else this.log(`CLI 改回本机设置 ${this.config.agent}，下一次 run 生效`);
-    if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle');
+    if (this.free()) this.reportRuntime('idle');
   }
+
+  // v1.6.0: the CLI a run pins at its start (review fix 1): the owner's pick when this machine has
+  // it now, else config.agent. Detected fresh with the run's PATH, so a CLI installed since the
+  // listener started is found without a restart (review fix 7). From here on the run uses `cli`
+  // for everything — command, parser, session, context — never this.cli().
+  beginRunCli(want) {
+    if (this.config.forward) return this.config.agent;
+    if (typeof want === 'string') this.serverAgent = want;
+    // Review fix 7: checked again at the start of every run with the run's PATH, so a CLI installed
+    // after the listener started is found (and the missing-CLI note can stop) without a restart.
+    this.clis = this.detectClisSafe();
+    const prev = this.cliChecked;
+    const picked = pickedCli(this.serverAgent, this.config.agent, this.clis);
+    this.cliChecked = picked;
+    if (picked !== prev) {
+      this.log(picked !== this.config.agent
+        ? `这次运行按网页设置用 ${picked}（之前是 ${prev}）`
+        : `这次运行用本机的 ${this.config.agent}${this.serverAgent && this.serverAgent !== this.config.agent ? `（网页设置的 ${this.serverAgent} 本机没装）` : ''}`);
+    }
+    return picked;
+  }
+
+  // detectClis over the env a run gets (env file + hostlessEnv), with the listener's own PATH as a
+  // floor (the env file need not carry one). The result is this listener's current `clis`.
+  detectClisSafe() {
+    const env = { ...this.agentEnv() };
+    if (!env.PATH) env.PATH = process.env.PATH;
+    return detectClis(env);
+  }
+
   // config.json plus the model, effort and CLI the owner set on the web page (those win when set).
   // v0.9.0: a schedule may name the model one firing runs on (model = that override).
-  runConfig(model) {
-    return { ...this.config, agent: this.cli(), model: model || this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
+  // v1.6.0: cli is the run's pinned CLI (a command line, parser or session needs it, not this.cli()).
+  runConfig(model, cli = this.cli()) {
+    return { ...this.config, agent: cli, model: model || this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
   }
   call(method, p, body, token = this.token) { return api(this.config.server, token, method, p, body); }
   reloadConfig() { this.config = readJSON(path.join(this.dir, 'config.json'), this.config); this.scope = sessionScope(this.config); }
@@ -1024,9 +1104,12 @@ class Listener {
     body.listener = { sha256: SELF.sha256.slice(0, 12), version: SELF.version, autoUpdate: autoUpdateOn(this.config) };
     if (this.models?.provider) body.listener.provider = this.models.provider;
     if (this.config.forward) body.listener.forward = /\borca\b/i.test(this.config.forward) ? 'orca' : 'other';
+    // Between runs this is the resolved CLI; a run going keeps the CLI it pinned (applyServerAgent
+    // leaves cliChecked alone while this.active), so the icon cannot change mid-run (review fix 1).
     body.platform = agentKind({ ...this.config, agent: this.cli() });
-    // v1.6.0: the CLIs this machine has (forward mode starts none of them).
-    this.clis ??= detectClis();
+    // v1.6.0: the CLIs this machine has, checked fresh with the run's PATH (review fix 7), so one
+    // installed since the listener started is reported without a restart (forward starts none).
+    this.clis = this.detectClisSafe();
     if (!this.config.forward) body.clis = this.clis;
     // Why this copy never updates itself, so the web page doesn't promise an update that won't come.
     this.selfSkip ??= inGitTree(SELF.path) ? 'git' : unwritable(SELF.path) ? 'readonly' : '';
@@ -1046,31 +1129,30 @@ class Listener {
     }
   }
 
-  // The single session used for every group, DM and tier in agent scope.
-  mainSession() {
+  // The single session used for every group, DM and tier in agent scope. cli is the run's pinned
+  // CLI (see beginRunCli): a session belongs to the CLI that wrote it, so a different one starts a
+  // new session, and the run's prompt says why (see runJob).
+  mainSession(cli = this.cli()) {
     this.syncMain();
     let s = this.state.main;
     const reset = this.resetPending;
     this.resetPending = false;
-    // v1.6.0: a session belongs to the CLI that wrote it; switching CLIs starts a new one (its
-    // prompt says so, see runJob). v1.6.0: a CLI the owner picked that this machine lacks keeps
-    // this.cli() on the local CLI, so it never gets here.
-    const why = reset ? 'owner 重置' : !s ? '还没有主会话' : s.agent !== this.cli() ? `agent 类型变成了 ${this.cli()}`
+    const why = reset ? 'owner 重置' : !s ? '还没有主会话' : s.agent !== cli ? `agent 类型变成了 ${cli}`
       : !isDir(s.cwd) ? `主会话目录 ${s.cwd} 不存在` : '';
     if (why) {
-      if (s?.agent && s.agent !== this.cli()) this.cliSwitchedFrom = s.agent;
-      s = this.newMain(why);
+      if (s?.agent && s.agent !== cli) this.cliSwitchedFrom = s.agent;
+      s = this.newMain(why, cli);
     }
     return s;
   }
 
-  newMain(why) {
+  newMain(why, cli = this.cli()) {
     const old = this.state.main;
     // v0.9.4: remember the session it replaces; its files are deleted after RETIRED_KEEP_MS.
-    if (old?.id && old.started !== false) (this.state.retired ||= []).push({ id: old.id, agent: old.agent || this.cli(), at: Date.now() });
+    if (old?.id && old.started !== false) (this.state.retired ||= []).push({ id: old.id, agent: old.agent || cli, at: Date.now() });
     const cwd = fixedCwd(this.dir, this.config, old);
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    const s = this.state.main = { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, cwd, agent: this.cli(), setAt: Date.now() };
+    const s = this.state.main = { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, cwd, agent: cli, setAt: Date.now() };
     this.log(`新建主会话 ${s.id}（${why}），目录 ${cwd}`);
     this.saveState();
     return s;
@@ -1300,8 +1382,11 @@ class Listener {
     this.flushOutbox();
     this.recoverInflight();
     this.resumeRetries();
-    // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed hourly.
-    const refreshModels = () => listModels(this.config, this.agentEnv()).then((m) => {
+    // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed
+    // hourly. v1.6.0 (review fix 5): listed for the CLI this listener resolved, not config.agent, so
+    // the dropdown follows the owner's pick (claude models after switching to claude, codex's after
+    // switching to codex). A run passes its pinned CLI before it starts.
+    const refreshModels = (cli = this.cli()) => listModels(this.runConfig(undefined, cli), this.agentEnv()).then((m) => {
       if (m.length && (JSON.stringify(m) !== JSON.stringify(this.models) || m.provider !== this.models?.provider)) { this.models = m; if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle'); }
     });
     refreshModels();
@@ -1392,6 +1477,8 @@ class Listener {
       if (typeof data.you?.contextMax === 'number') this.contextMax = data.you.contextMax;
       if (typeof data.you?.runModel === 'string') this.serverModel = data.you.runModel;
       if (typeof data.you?.runEffort === 'string') this.serverEffort = data.you.runEffort;
+      // Review fix 8: a server older than 1.6.0 sends no runAgent; the config --agent then runs as
+      // before (serverAgent stays empty, and a later config --agent change is followed at next run).
       if (typeof data.you?.runAgent === 'string') this.applyServerAgent(data.you.runAgent);
       this.cliChecked ??= this.config.agent;
       if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle');
@@ -1602,10 +1689,25 @@ class Listener {
     this.reloadConfig();
     const { groupId: gid, wake } = job;
     const me = this.config.agentId;
-    let main = this.scope === 'agent' ? this.mainSession() : null;
-    // Local ceiling known before the run: config.maxTier, and no 'full' for claude as root.
-    let ceiling = TIERS.includes(this.config.maxTier) ? this.config.maxTier : 'full';
-    if (ceiling === 'full' && this.cli() === 'claude' && this.isRoot) ceiling = 'project';
+    // v1.6.0 (review fix 1): this run pins the CLI once, before anything is fetched, and uses it from
+    // here on (runConfig, the command, the parser, the session, the context). A config event or a
+    // /me during this run only reaches later runs. A pick this machine lacks falls back to the
+    // local CLI, and the reply says so (cliMissing).
+    const cli = this.beginRunCli();
+    // v1.6.0: the CLI changed since the last run: mainSession() replaced a session written by another
+    // CLI (or adopted one from a terminal), so this run starts fresh and its prompt says why
+    // (review fix 9: also when switching back to the local CLI and in group-scope sessions).
+    const switchFrom = this.cliSwitchedFrom;
+    const prevCli = this.prevCli;
+    this.cliSwitchedFrom = '';
+    this.prevCli = cli;
+    let main = this.scope === 'agent' ? this.mainSession(cli) : null;
+    // In group scope each group keeps its own session, written by whichever CLI ran last: once the
+    // group's session is known (below), its record decides whether this run is a CLI switch.
+    let switchNote = switchFrom ? { from: switchFrom, to: cli } : (main ? cliChangeOf(main, prevCli, cli) : null);
+    // Local ceiling computed once the run's CLI is known (review fix 6): config.maxTier, and no
+    // 'full' for claude as root.
+    const ceiling = localCeiling(this.config.maxTier, cli, this.isRoot);
     let tokenSession = main?.id, tokenTier = ceiling, ranSession = main?.id;
     let useWake = wake?.wakeId;
     // v1.4.4: a retry's messages were already marked read by its first attempt, so without a live
@@ -1688,25 +1790,21 @@ class Listener {
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
       const lang = langOf(meRes);
-      // v1.6.0: the owner's CLI pick (config.json's agent if empty) decides which CLI this run starts;
-      // it is resolved before the main session, which follows a CLI change with a new session.
-      const prevCli = this.cli();
-      applyRunAgent(this, meRes.runAgent);
-      const cliInUse = this.cli();
-      // v1.6.0: the CLI changed: this run starts a new main session (mainSession() below sees the new
-      // cli()), and the prompt says why (cliNote below).
-      const cliChange = this.cliSwitchedFrom ? { from: this.cliSwitchedFrom, to: cliInUse } : cliChangeOf(main, prevCli, cliInUse);
-      this.cliSwitchedFrom = '';
-      const cliMissing = missingCliNote(this, lang);
-      if (tier === 'restricted' && this.cli() === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
-      if (tier === 'restricted' && this.cli() === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
+      // v1.6.0: this run's CLI is the one pinned in beginRunCli() before anything was fetched; /me's
+      // runAgent (and any config event during this run) belongs to later runs, never to this one.
+      const cliMissing = missingCliNote(this.serverAgent, this.clis, cli, lang);
+      const cliChange = switchNote;
+      if (tier === 'restricted' && cli === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
+      if (tier === 'restricted' && cli === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang);
       if (!this.countRun()) {
         this.log(`今日 run 已达上限 ${DAILY_CAP}，跳过群 ${gid}`);
         await this.call('POST', '/runs', { groupId: gid, ok: false, detail: `本机今日 run 已达上限 ${DAILY_CAP}` }).catch(() => {});
         return;
       }
       // v1.2.1: other groups already waiting for this agent come along in the same run.
-      extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !(this.cli() === 'codex' && tier === 'project')
+      // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
+      // merge other groups' queued messages: nobody there could be answered (review fix 2).
+      extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
 
       if (extras.length) saveInflight();
@@ -1724,12 +1822,20 @@ class Listener {
         cwd = tier === 'restricted' ? restrictedDir : (this.config.binds?.[gid] || this.config.dir || restrictedDir);
         if (!isDir(cwd)) { this.log(`目录不存在 ${cwd}，改用受限目录`); cwd = restrictedDir; }
         fs.mkdirSync(restrictedDir, { recursive: true, mode: 0o700 });
+        // Group scope: the group's own session was written by whichever CLI ran it last (runWithSession
+        // replaces it below). The record decides whether this run is a CLI switch (review fix 9).
+        if (!switchFrom) switchNote = groupCliChange(this.state, gid, tier, prevCli, cli);
       }
 
-      // Every tier gets the server's read-only tools when the server has them (older servers: none).
+      // Every tier gets the server's read-only tools when the server has them (older servers: none);
+      // agy is the exception: it manages its MCP servers apart from a run (`agy mcp`), so its prompt
+      // must not promise tools (review fix 2).
       const hasMcp = await this.mcpAvailable();
+      // v1.6.0 (review fix 2): the prompt promises pichat tools only to a CLI that actually gets
+      // them; agy's servers are managed with `agy mcp` apart from a run.
+      const tools = hasMcp && !NO_MCP_CLIS.has(cli);
       if (meRes.runMaxMinutes > 0) this.runMaxMs = meRes.runMaxMinutes * 60e3;
-      this.refreshModels?.();
+      this.refreshModels?.(cli);
       // Model and reasoning effort picked on the web page (v0.6.0) win over config.json.
       if (typeof meRes.runModel === 'string') this.serverModel = meRes.runModel;
       if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
@@ -1738,8 +1844,8 @@ class Listener {
       // v1.6.0: the CLI changed, so this run starts a new session: say it in the prompt, like a context
       // reset does, so the agent knows the earlier details come from its memory and the task records.
       // Only a pick that really switched the CLI (not a fallback to the local one) gets a note.
-      const cliNote = cliNoteOf(cliChange, cliInUse, this.config.agent, lang);
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools: hasMcp, agent: this.cli(), askers, lang,
+      const cliNote = cliNoteOf(cliChange, cli !== this.config.agent && !this.clis.includes(cli), lang);
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org } };
       // v0.9.5: the main session already has the stable blocks from an earlier run: send only what
       // changed. Everything again every PROMPT_FULL_EVERY runs (the model may have compacted them).
@@ -1756,7 +1862,7 @@ class Listener {
             : tr(lang, '中断前你没有在群里发过消息。）', 'You had posted nothing to the group before it was cut off.)'));
       }
       // v1.6.0: the CLI switch note goes into the prompt itself (first), so a lean prompt carries it too.
-      const extraText = cliNote + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, hasMcp, lang) : '') + interruptNote
+      const extraText = cliNote + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
         + (cliMissing ? '\n\n' + cliMissing : '');
       const prompt = buildPrompt({ ...promptArgs, seen: fullSeen }) + extraText;
       const ps = this.state.promptSeen;
@@ -1769,11 +1875,11 @@ class Listener {
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
       const runModel = trigger.kind === 'system' && typeof trigger.meta?.runModel === 'string' ? trigger.meta.runModel : '';
       if (runModel) this.log(`定时任务指定模型 ${runModel}（只用于这一次运行）`);
-      if (tier === 'restricted' && this.cli() === 'claude') applyClaudeGateway(env, this.runConfig(runModel));
+      if (tier === 'restricted' && cli === 'claude') applyClaudeGateway(env, this.runConfig(runModel, cli));
       for (const k of ['PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
-      if (hasMcp && this.cli() === 'codex') env.PICHAT_MCP_TOKEN = runToken;
+      if (hasMcp && cli === 'codex') env.PICHAT_MCP_TOKEN = runToken;
 
       this.log(`开始 run：群 ${gid} 档位 ${tier} 触发 #${trigger.seq} 目录 ${cwd}${bindDir ? ` 项目目录 ${bindDir}` : ''}${main ? ` 主会话 ${main.id}` : ''}${extras.length ? `，一起处理排队的 ${extras.map((x) => x.gid).join('、')}` : ''}`);
       if (process.env.PICHAT_DEBUG) this.log('prompt:\n' + lean);
@@ -1798,15 +1904,17 @@ class Listener {
       const t0 = Date.now();
       let r, mcp;
       try {
-        if (hasMcp) mcp = this.writeMcpFile(runToken, tier);
+        // v1.6.0: agy gets no MCP file, so its prompt promises no tools either (review fix 2).
+        if (hasMcp && !NO_MCP_CLIS.has(cli)) mcp = this.writeMcpFile(runToken, tier, cli);
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart, lang })
-          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel });
+          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, cli });
         ranSession = r.session || ranSession;
       } finally {
         clearInterval(beatTimer);
         this.onActivity = null;
         if (mcp?.file) fs.rmSync(mcp.file, { force: true });
+        // Another run still going keeps the CLI it pinned; this one just ended.
         if (this.free()) this.reportRuntime(this.active > 1 ? 'running' : 'idle');
       }
       // The listener is stopping and killed the agent: the next process runs this job again. A run
@@ -1845,16 +1953,16 @@ class Listener {
         ? `(My previous session ${r.contextReset === 'rejected' ? 'ran into trouble: the model gateway kept rejecting its requests' : 'ran out of context'}, so it was replaced with a new session automatically; I'm picking up the earlier details from memory and task records, so remind me if I miss something.)`
         : `（我之前的会话${r.contextReset === 'rejected' ? '出了问题，模型网关一直拒绝它的请求' : '上下文满了'}，已自动换成新会话；之前的细节靠长期记忆和任务记录接上，有遗漏请提醒我。）`) + `\n\n${text}`;
       if (job.retry?.interrupted && text && !isSilentReply(text)) text = tr(lang, '（上次运行被中断了（listener 重启或机器重启），这是重新跑的结果。）', '(My previous run was interrupted (the listener or the machine restarted); this is the result of running it again.)') + `\n\n${text}`;
-      let detail = `${this.config.forward ? '转交' : this.cli()} ${tier} ${secs}s`;
-      if (cliMissing) detail += `（网页设置的 ${this.serverAgent} 本机没装，用了 ${this.cli()}）`;
+      let detail = `${this.config.forward ? '转交' : cli} ${tier} ${secs}s`;
+      if (cliMissing) detail += `（网页设置的 ${this.serverAgent} 本机没装，用了 ${cli}）`;
       if (r.repeated) detail += ' 运行中已回复';
       // v0.8.14: the model the run really used (from the agent's output when it says) and its provider.
-      const picked = splitModel(this.runConfig(runModel).model);
+      const picked = splitModel(this.runConfig(runModel, cli).model);
       const ran = { model: r.model || picked.model, provider: picked.provider || this.models?.provider || '' };
       const usage = r.usage && (r.usage.inputTokens || r.usage.outputTokens) ? { ...r.usage, durationMs: Date.now() - t0, ...ran } : { durationMs: Date.now() - t0, ...ran };
-      if (this.cli() === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
+      if (cli === 'claude' && ranSession) r.context = claudeContext(env, ranSession) || r.context;
       // Codex: never the run's summed usage; 0 (unknown) rather than a wrong number.
-      if (this.cli() === 'codex') r.context = ranSession ? codexContext(env, ranSession) : 0;
+      if (cli === 'codex') r.context = ranSession ? codexContext(env, ranSession) : 0;
       if (r.context > 0) usage.contextTokens = r.context;
       if (r.promptInfo) Object.assign(usage, r.promptInfo);
       if (r.contextWindow > 0) usage.contextWindow = r.contextWindow;
@@ -1873,7 +1981,7 @@ class Listener {
       }
       // Claude's total_cost_usd counts the whole resumed session, not this run: report the change
       // since the last run of the same session, and nothing when there is no earlier total.
-      if (this.cli() === 'claude' && usage.costUsd) {
+      if (cli === 'claude' && usage.costUsd) {
         const key = ranSession || main?.id || '';
         const costs = (this.state.costTotals ||= {});
         const prev = costs[key];
@@ -1917,7 +2025,7 @@ class Listener {
             let deferred = false;
             try {
               if (tier !== 'restricted') env.PICHAT_TOKEN = await freshToken(tier);
-              const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel });
+              const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel, cli });
               deferred = !!r2.deferred;
               if (r2.ok) again = normalizeMentions((r2.text || '').trim(), group.members || [], { ownerId });
               else if (!deferred) this.log(`群 ${gid} 追问失败：${r2.error}`);
@@ -2063,13 +2171,13 @@ class Listener {
     await this.call('POST', '/runs', { groupId: gid, ok, detail: detail.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
   }
 
-  session(gid, tier, cwd) {
+  session(gid, tier, cwd, cli = this.cli()) {
     const cat = tier === 'restricted' ? 'restricted' : 'commander';
     const key = `${gid}:${cat}`;
     let s = this.state.sessions[key];
-    const stale = s && (s.cwd !== cwd || s.agent !== this.cli()
+    const stale = s && (s.cwd !== cwd || s.agent !== cli
       || (cat === 'commander' && (Date.now() - s.createdAt > 24 * 3600e3 || s.runs >= 30)));
-    if (!s || stale) s = this.state.sessions[key] = { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, cwd, agent: this.cli() };
+    if (!s || stale) s = this.state.sessions[key] = { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, cwd, agent: cli };
     return s;
   }
 
@@ -2091,14 +2199,17 @@ class Listener {
   // Per-run file (0600, deleted after the run) that connects the agent CLI to the server's MCP
   // endpoint with this run's token: an --mcp-config file for claude, a tiny extension for pi
   // (it registers the server with pi's MCP support, built-in or pi-mcp-adapter).
-  writeMcpFile(runToken, tier) {
+  // cli is the run's pinned CLI; agy never gets a file (its MCP servers are managed apart from a run,
+  // see agyMcpArgs, and its prompt promises no tools: review fix 2).
+  writeMcpFile(runToken, tier, cli = this.cli()) {
     const dir = path.join(this.dir, 'mcp');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const server = { url: this.config.server.replace(/\/+$/, '') + '/mcp', headers: { Authorization: `Bearer ${runToken}` } };
     // Codex: -c overrides on the command line, bearer from env PICHAT_MCP_TOKEN; nothing is written.
-    if (this.cli() === 'codex') return { codex: true, url: server.url };
+    if (cli === 'codex') return { codex: true, url: server.url };
+    if (cli === 'agy') return null;
     const id = crypto.randomBytes(6).toString('hex');
-    if (this.cli() === 'claude') {
+    if (cli === 'claude') {
       const file = path.join(dir, `run-${id}.json`);
       writeSecure(file, JSON.stringify({ mcpServers: { pichat: { type: 'http', ...server } } }) + '\n');
       return { file };
@@ -2134,10 +2245,10 @@ export default function (pi) {
     for (const n of names) if (/^run-[0-9a-f]+\.(json|mjs)$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
   }
 
-  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model }) {
+  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, cli = this.cli() }) {
     const isMain = this.scope === 'agent';
-    const s = isMain ? this.mainSession() : this.session(gid, tier, cwd);
-    const plan = isMain ? await this.forkPlan(s, env) : {};
+    const s = isMain ? this.mainSession(cli) : this.session(gid, tier, cwd, cli);
+    const plan = isMain ? await this.forkPlan(s, env, cli) : {};
     // From here to the spawn everything is synchronous: the last external-use check cannot be
     // overtaken by a terminal that starts while we were parsing the session file or fetching.
     const busy = () => (isMain ? this.externalUsers()[0] : undefined);
@@ -2155,10 +2266,10 @@ export default function (pi) {
     };
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
-      const cmdCfg = this.runConfig(model);
+      const cmdCfg = this.runConfig(model, cli);
       const { cmd, args } = agentCommand(cmdCfg, tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
 
-      r = await this.spawnAgent(cmd, args, cwd, env, pick());
+      r = await this.spawnAgent(cmd, args, cwd, env, pick(), cli);
       // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
       // same way every time, so start a fresh one (any agent type) and run the job again; what came
       // before survives in the agent's long-term memory and the group's tasks and messages.
@@ -2176,7 +2287,13 @@ export default function (pi) {
         this.saveState();
         continue;
       }
-      if (this.cli() === 'agy') {
+      if (cli === 'agy') {
+        // Whether this run tried to resume an existing conversation (before the id is updated below).
+        const resumed = s.started;
+        // This conversation's consecutive failed resumes (review fix 3): cleared on success, counted
+        // on every failure of a resumed conversation.
+        const streak = r.ok ? 0 : (s.resumeFail || 0) + (resumed ? 1 : 0);
+        s.resumeFail = streak;
         // v1.6.0: agy's conversation id is only known once it started the conversation (init/result).
         // The first conversation gets agy's own id; --conversation resumes it next time.
         if (r.conversationId && r.conversationId !== s.id) {
@@ -2184,14 +2301,22 @@ export default function (pi) {
           Object.assign(s, { id: r.conversationId, setAt: Date.now() });
           if (isMain) { this.log(`主会话是 agy 会话 ${s.id}`); this.reportRuntime('running'); }
         }
-        // A conversation agy no longer has: start a new one.
-        if (r.ok || !s.started || r.conversationId || !AGY_MISSING.test(r.stderr)) break;
-        this.log(`agy 会话 ${s.id} 不存在，新建会话重试`);
-        Object.assign(s, { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, setAt: Date.now() });
+        // v1.6.0 (review fix 3): a conversation agy no longer has would make every run fail; a
+        // conversation that failed to resume twice in a row is replaced even when its wording is
+        // unrecognised. This only replaces one that was actually resumed (s.started is read before
+        // this run sets it).
+        if (r.ok || !resumed) break;
+        const old = s.id; // still the conversation this run resumed (the id above only changes with one)
+        if (!agyResumeStale({ ok: r.ok, started: resumed, conversationId: r.conversationId, stderr: r.stderr, error: r.error, failStreak: streak })) {
+          this.log(`agy 续接会话 ${s.id} 失败但看起来是暂时的，保留会话（连续失败 ${streak} 次）`);
+          break;
+        }
+        this.log(`agy 续接会话 ${old} 失败（连续 ${streak} 次），换新会话重试`);
+        Object.assign(s, { id: crypto.randomUUID(), createdAt: Date.now(), runs: 0, started: false, resumeFail: 0, setAt: Date.now() });
         this.saveState();
         continue;
       }
-      if (this.cli() === 'codex') {
+      if (cli === 'codex') {
         // The thread id is only known once Codex has started the session (thread.started).
         if (r.threadId && r.threadId !== s.id) {
           if (s.started) this.log(`Codex 会话 ${s.id} 续用后变成 ${r.threadId}`);
@@ -2204,7 +2329,7 @@ export default function (pi) {
         this.saveState();
         continue;
       }
-      if (this.cli() !== 'claude' || r.ok) break;
+      if (cli !== 'claude' || r.ok) break;
       if (plan.resumeAt && !r.leaf && r.subtype === 'error_during_execution') {
         // The recorded leaf is unusable: continue the latest branch instead (the file is backed up).
         // Withdraw our checkpoint first (the row Claude writes itself), else it still loads our branch.
@@ -2225,7 +2350,7 @@ export default function (pi) {
     }
     if (contextReset) r.contextReset = contextReset;
     // Codex: a session exists only once Codex reported its thread id.
-    s.started = this.cli() === 'codex' ? s.started || !!r.threadId : this.cli() === 'agy' ? s.started || !!r.conversationId : true;
+    s.started = cli === 'codex' ? s.started || !!r.threadId : cli === 'agy' ? s.started || !!r.conversationId : true;
     s.lastUsedAt = Date.now();
     if (r.ok) s.runs++;
     // v0.9.5: what the main session now has. A failed run starts over with the full prompt.
@@ -2235,9 +2360,9 @@ export default function (pi) {
       if (usedLean) this.log(`本次只发了有变化的提示词（${prompt.lean.length} 字，全量 ${prompt.full.length} 字）`);
     }
     if (typeof prompt !== 'string') r.promptInfo = { promptMode: usedLean ? 'lean' : 'full', promptChars: (usedLean ? prompt.lean : prompt.full).length };
-    if (isMain && this.cli() !== 'codex' && this.cli() !== 'agy') {
+    if (isMain && cli !== 'codex' && cli !== 'agy') {
       // Where this run left the conversation: claude reports it, pi's is the end of its file.
-      const h = this.cli() === 'claude' ? await claudeLeaf(env, s.id, r.leaves) : await sessionHead(env, 'pi', s.id);
+      const h = cli === 'claude' ? await claudeLeaf(env, s.id, r.leaves) : await sessionHead(env, 'pi', s.id);
       if (h.leaf) { s.leaf = h.leaf; this.parsed = { id: s.id, leaf: h.leaf, sig: h.sig }; }
     }
     this.saveState();
@@ -2248,8 +2373,7 @@ export default function (pi) {
   // loaded the history earlier), forking it. A plain --resume follows the most recently written
   // branch, which would silently drop the background runs: resume at our own leaf instead.
   // Only reads here; plan.apply() (backup + checkpoint) runs right before the spawn.
-  async forkPlan(s, env) {
-    const agent = this.cli();
+  async forkPlan(s, env, agent = this.cli()) {
     // Codex: no fork detection or repair (its rollout files are not a tree of resumable entries).
     if (!s.started || !s.leaf || agent === 'codex') return {};
     const file = findSessionFile(env, agent, s.id);
@@ -2295,7 +2419,7 @@ export default function (pi) {
     return plan;
   }
 
-  spawnAgent(cmd, args, cwd, env, prompt) {
+  spawnAgent(cmd, args, cwd, env, prompt, cli = this.cli()) {
     return new Promise((resolve) => {
       let child;
       try { child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
@@ -2305,7 +2429,7 @@ export default function (pi) {
         this.childGroups.add(child.pid);
         if (this.childGroups.size > 50) this.childGroups.delete(this.childGroups.values().next().value);
       }
-      const parser = outputParser(this.cli());
+      const parser = outputParser(cli);
       let out = '', stderr = '', why = '', idle;
       const kill = (reason) => {
         why = reason;
@@ -2330,7 +2454,7 @@ export default function (pi) {
       child.stderr.on('data', (d) => { stderr = (stderr + d).slice(-4000); });
       child.stdin.on('error', () => {});
       // agy takes the prompt as one stream-json user event on stdin, not as plain text.
-      child.stdin.end(this.cli() === 'agy' ? agyInput(prompt) : prompt);
+      child.stdin.end(cli === 'agy' ? agyInput(prompt) : prompt);
       let finished = false;
       const done = (code, signal, err) => {
         if (finished) return;
@@ -2545,11 +2669,13 @@ function failReason(err, lang = 'zh') {
   if (CONTEXT_FULL.test(e) || COMPACT_FAILED.test(e)) return T('会话上下文满了（会话太长），已经自动换了新会话，再 @ 我一次就行', 'The session context was full (the session got too long); it has been replaced with a new session automatically, just @ me again');
   if (sessionRejected(e)) return T('模型网关拒绝了请求（400），换了新会话也没好，请 owner 看看网关或者这次的消息内容', 'The model gateway rejected the request (400), and a new session did not help; the owner should check the gateway or this message');
   if (/Not logged in|\/login/i.test(e)) return T('模型未登录（这台机器的网关配置没有生效）', 'The model is not logged in (the gateway settings on this machine did not take effect)');
-  if (/unrecognized_model|model.*not (found|exist|support)/i.test(e)) return T('模型名不被网关识别', 'The gateway does not recognise the model name');
   if (/超过 \d+ 分钟|没有输出/.test(e)) return T('运行超时（长任务请用 job 命令放到后台跑，或让 owner 在「我的 agent」里调高单次运行上限）', 'The run timed out (run long tasks in the background with the job command, or ask the owner to raise the run time limit in My agents)');
   if (/content safety|安全/i.test(e)) return T('请求被模型网关的内容安全策略拒绝', 'The model gateway\'s content safety policy rejected the request');
-  if (/rate.?limit|\b429\b|quota|额度|insufficient.?(balance|credit)/i.test(e)) return T('模型服务额度不足或被限流（429），请 owner 检查模型网关的额度', 'The model service is out of quota or rate limited (429); the owner should check the gateway\'s quota');
-  if (/\b(502|503|504|529)\b|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|overloaded/i.test(e)) return T('模型服务暂时不可用（网关返回 5xx），稍后会自动重试', 'The model service is temporarily unavailable (the gateway returned 5xx); it will retry automatically later');
+  // v1.6.0 (review fix 11): a temporary gateway error is named first, before any text that could
+  // look permanent, e.g. a 503/429 body that also quotes "unrecognized_model" (dev group #521).
+  if (TEMPORARY_5XX.test(e)) return T('模型服务暂时不可用（网关返回 5xx），稍后会自动重试', 'The model service is temporarily unavailable (the gateway returned 5xx); it will retry automatically later');
+  if (QUOTA.test(e)) return T('模型服务额度不足或被限流（429），请 owner 检查模型网关的额度', 'The model service is out of quota or rate limited (429); the owner should check the gateway\'s quota');
+  if (/unrecognized_model|model.*not (found|exist|support)/i.test(e)) return T('模型名不被网关识别', 'The gateway does not recognise the model name');
   if (/\b(401|403)\b|invalid.?api.?key|unauthorized|authentication/i.test(e)) return T('模型服务鉴权失败（key 无效或没有权限）', 'The model service rejected the credentials (invalid key or no permission)');
   if (/ECONNREFUSED|ENOTFOUND|ETIMEDOUT|Reconnecting|stream disconnected|network|fetch failed/i.test(e)) return T('连不上模型服务（网络问题）', 'Can\'t reach the model service (network problem)');
   return T('运行出错', 'The run failed');
@@ -2560,14 +2686,25 @@ function failReason(err, lang = 'zh') {
 // three, 5, 15 and 45 minutes apart, since a gateway outage often outlasts 5 minutes. Context,
 // credential, model-name and timeout failures are not temporary. prev is the saved retry record.
 const TRANSIENT = /\b(429|502|503|504|529)\b|rate.?limit|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|overloaded|No available accounts|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|Reconnecting|stream disconnected|fetch failed/i;
+// A request the gateway itself rejected as malformed (400, 401, 403) is permanent even when the
+// error text also quotes a temporary status from elsewhere (review fix 11): "400 bad request: 503".
+const REJECTED_400 = /\b(400|401|403)\b[^\n]*?(invalid|bad request|could not be completed|unauthorized|forbidden|error)/i;
+// v1.6.0 (review fix 11): anything that names a temporary gateway failure (5xx, 429, overload) is
+// never counted as permanent, even if it also quotes "unrecognized_model" (dev group #521).
 const PERMANENT = /\b(400|401|403)\b|invalid.?api.?key|unauthorized|authentication|Not logged in|unrecognized_model|model.*not (found|exist|support)|insufficient.?(balance|credit)|超过 \d+ 分钟|没有输出/i;
+// Named separately so failReason can put a temporary gateway error first: a 429 or 5xx body may
+// quote "unrecognized_model" from the upstream call it could not satisfy (dev group #521).
+const TEMPORARY_5XX = /\b(502|503|504|529)\b|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|overloaded|No available accounts/i;
+const QUOTA = /\b429\b|rate.?limit|quota|额度|insufficient.?(balance|credit)/i;
+const TEMPORARY = /\b(429|502|503|504|529)\b|Service (Temporarily )?Unavailable|Bad Gateway|Gateway Time-?out|overloaded|No available accounts/i;
+const isPermanent = (e) => PERMANENT.test(e) && (!TEMPORARY.test(e) || REJECTED_400.test(e));
 // Failed attempts a saved retry record stands for: older records have no count (one failure), and a
 // run interrupted by a restart (v1.5.2) is saved with attempt 0, since it never failed.
 const retryAttempts = (prev) => (!prev ? 0 : typeof prev === 'object' ? prev.attempt ?? 1 : 1);
 function retryDelay(err, prev) {
   const done = retryAttempts(prev);
   const e = String(err || '');
-  const transient = TRANSIENT.test(e) && !PERMANENT.test(e) && !CONTEXT_FULL.test(e) && !COMPACT_FAILED.test(e);
+  const transient = TRANSIENT.test(e) && !isPermanent(e) && !CONTEXT_FULL.test(e) && !COMPACT_FAILED.test(e);
   if (!transient) return done ? 0 : RETRY_MS;
   return TRANSIENT_DELAYS[done] || 0;
 }
@@ -2618,6 +2755,11 @@ function codexCommand(config, tier, s, addDirs, mcp) {
 // its MCP servers are managed with `agy mcp`, not per run, so its prompt must not promise tools).
 function agyMcpArgs() { return []; }
 
+// v1.6.0 (review fix 2): a CLI that cannot use the server's MCP tools and therefore cannot post a
+// message part-way through a run. agy manages its MCP servers apart from a run (`agy mcp`), so its
+// prompt promises no tools and it never merges other groups' queued messages (they'd wait unanswered).
+const NO_MCP_CLIS = new Set(['agy']);
+
 // agy (Antigravity CLI, v1.6.0) headless: one process per run, one prompt on stdin as a stream-json
 // user event (no argv length limit), stream-json events out. `--conversation <id>` resumes; full runs
 // skip permission prompts; project runs accept edits in a terminal sandbox; agy has no confirmed
@@ -2627,7 +2769,8 @@ function agyCommand(config, tier, s, addDirs) {
   if (s.started) args.push('--conversation', s.id);
   if (tier === 'full') args.push('--dangerously-skip-permissions');
   else if (tier === 'project') args.push('--mode', 'accept-edits', '--sandbox');
-  if (tier !== 'restricted') for (const d of addDirs) args.push('--add-dir', d);
+  // No --add-dir: the official headless flags don't list it, and an unknown flag could abort the run
+  // (review fix: unverified flags stay out; paths can be named in the prompt instead).
   const { model } = splitModel(config.model);
   if (model) args.push('--model', model);
   // agy --effort low..max ("minimal" is the lowest on).
@@ -2774,7 +2917,9 @@ function outputParser(agent) {
           if (r.conversation_id) convId = r.conversation_id;
           status = typeof r.status === 'string' ? r.status : '';
           if (typeof r.response === 'string') { text = r.response; hasMsg = true; }
-          if (r.error) failed = String(r.error);
+          // v1.6.0 (review fix 10): agy may report the error as an object; show its message, not
+          // "[object Object]".
+          if (r.error) failed = typeof r.error === 'string' ? r.error : String(r.error.message || JSON.stringify(r.error));
           // The result's usage is the whole session, not this turn: keep the last turn's context.
           if (r.usage && !hasMsg) addUsage(r.usage);
         }
@@ -3364,6 +3509,19 @@ function oldListenerPid(dir, name) {
   return 0;
 }
 
+// v1.6.0 (review fix 4): attach can only start config.agent against the main session. When the owner
+// picked another CLI on the web page and this machine has it, that session belongs to the picked CLI:
+// attach refuses instead of starting config.agent against a session another CLI wrote (and overwriting
+// the main session's CLI). A pick this machine lacks never ran, so the local session stays attachable.
+// Exported so the refusal can be tested without a real terminal.
+const ATTACH_AGY_REFUSAL = 'agy agent 暂不支持 attach 进终端：它按会话 id（--conversation）续接，后台照常处理群消息。';
+function attachCliRefusal(name, config, state, clis) {
+  if (config.agent === 'agy') return ATTACH_AGY_REFUSAL;
+  const picked = pickedCli(serverRunAgent(state), config.agent, clis);
+  if (picked === config.agent) return '';
+  return `网页上把这个 agent 的 CLI 设成了 ${picked}，主会话现在是 ${picked} 的，attach 进终端只能用它；先 \`node ${SCRIPT} config --name ${name} --agent ${picked}\`（或在网页上把 CLI 改回 ${config.agent}）。`;
+}
+
 // attach runs Codex with the sandbox of the agent's commander tier (as the server and maxTier set it).
 async function codexAttachSandbox(a) {
   let tier = 'project';
@@ -3389,6 +3547,11 @@ async function cmdAttach({ opt }) {
   }
   if (lockAlive(lockFile)) die(`已经有一个终端 attach 着这个 agent（pid ${readJSON(lockFile)?.pid}）`);
   const agentEnv = { ...process.env, ...readEnvFile(a.dir) };
+  // v1.6.0 (review fix 4): attach starts config.agent on the main session. When the owner picked
+  // another CLI on the web page, that session belongs to a different CLI: refuse rather than run one
+  // CLI in a terminal against a session another CLI wrote (and overwrite the main session's CLI).
+  const refusal = attachCliRefusal(a.name, a.config, readJSON(stFile, {}), detectClis(agentEnv));
+  if (refusal) die(refusal);
   const ext = sessionUsers(readJSON(stFile, {}).main?.id, agentEnv, [process.pid, liveNew ? lj.pid : 0]);
   if (ext.length) die(`主会话正在被进程 ${ext.map((u) => u.pid).join(', ')} 使用（${ext[0].cmd.slice(0, 80)}）。先退出那个终端里的 ${a.config.agent}，再 attach。`);
   const lockInfo = { ...procId(process.pid), at: Date.now() };
@@ -3430,6 +3593,10 @@ async function cmdAttach({ opt }) {
   }
 
   const st = readJSON(stFile, {});
+  // The owner may have switched the CLI on the web page while attach waited: refused before the lock
+  // is dropped on the main session's record (review fix 4).
+  const refusal2 = attachCliRefusal(a.name, a.config, st, detectClis(agentEnv));
+  if (refusal2) { await release(); die(refusal2); }
   // A listener run may have finished meanwhile; check again for terminals that took the session.
   const ext2 = st.main?.id ? sessionUsers(st.main.id, agentEnv, [process.pid, liveNew ? lj.pid : 0]) : [];
   if (ext2.length) { await release(); die(`主会话正在被进程 ${ext2[0].pid} 使用（${ext2[0].cmd.slice(0, 80)}），先退出它再 attach。`); }
@@ -3442,7 +3609,7 @@ async function cmdAttach({ opt }) {
   }
   // v1.6.0: agy keeps no files in this layout and attach has no `--conversation` path to resume from
   // state.json reliably; keep the old terminal out of the way instead of risking a wrong session.
-  if (a.config.agent === 'agy') { await release(); die('agy agent 暂不支持 attach 进终端：它按会话 id（--conversation）续接，后台照常处理群消息。'); }
+  if (a.config.agent === 'agy') { await release(); die(ATTACH_AGY_REFUSAL); }
   if (!main?.id || main.agent !== a.config.agent || !isDir(main.cwd)) {
     const cwd = fixedCwd(a.dir, a.config, main);
     fs.mkdirSync(cwd, { recursive: true, mode: 0o700 });
@@ -4002,7 +4169,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { Listener, pickedCli, resolvedCli, attachCliRefusal, localCeiling, groupCliChange, detectsOnNextRun, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

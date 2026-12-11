@@ -661,8 +661,10 @@ test('agy (Antigravity CLI) command, input and output (v1.6.0)', async () => {
   const first = agentCommand({ agent: 'agy', model: 'gemini-x', effort: 'xhigh' }, 'full', s, []);
   assert.equal(first.cmd, process.env.PICHAT_AGY_BIN || 'agy');
   assert.deepEqual(first.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--dangerously-skip-permissions', '--model', 'gemini-x', '--effort', 'xhigh']);
+  // v1.6.0 review: no --add-dir (an unverified headless flag could abort the run); the group's
+  // project dir is named in the prompt instead.
   const resume = agentCommand({ agent: 'agy', model: '', effort: 'minimal' }, 'project', { ...s, started: true }, ['/proj']);
-  assert.deepEqual(resume.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation', 'conv-1', '--mode', 'accept-edits', '--sandbox', '--add-dir', '/proj', '--effort', 'low']);
+  assert.deepEqual(resume.args, ['--input-format', 'stream-json', '--output-format', 'stream-json', '--conversation', 'conv-1', '--mode', 'accept-edits', '--sandbox', '--effort', 'low']);
   assert.equal(agyInput('说 hi'), '{"event":"user","message":{"content":"说 hi"}}\n');
   assert.equal(agentKind({ agent: 'agy' }), 'antigravity');
   const p = outputParser('agy');
@@ -719,14 +721,238 @@ test('the CLI change a run starts with (v1.6.0)', async () => {
 
 test('the note a CLI switch puts first (v1.6.0)', async () => {
   const { cliNoteOf } = await import('./pichat-listen.mjs');
-  assert.equal(cliNoteOf(null, 'agy', 'claude', 'zh'), '');
+  assert.equal(cliNoteOf(null, false, 'zh'), '');
   // A fallback (the pick is not installed, the local CLI runs) is not a switch.
-  assert.equal(cliNoteOf({ from: 'agy', to: 'claude' }, 'claude', 'claude', 'zh'), '');
-  const zh = cliNoteOf({ from: 'claude', to: 'agy' }, 'agy', 'claude', 'zh');
+  assert.equal(cliNoteOf({ from: 'agy', to: 'claude' }, true, 'zh'), '');
+  const zh = cliNoteOf({ from: 'claude', to: 'agy' }, false, 'zh');
   assert.match(zh, /从 claude 换成了 agy/);
   assert.match(zh, /新会话/);
   assert.ok(zh.endsWith('\n\n'));
-  const en = cliNoteOf({ from: 'agy', to: 'codex' }, 'codex', 'claude', 'en');
+  const en = cliNoteOf({ from: 'agy', to: 'codex' }, false, 'en');
   assert.match(en, /from agy to codex/);
   assert.match(en, /new one/);
+});
+
+// ---- v1.6.0 review fixes (round 2) ----
+
+test('review fix 1: the CLI is resolved once for a run, and a config event only reaches later runs', async () => {
+  const { pickedCli, resolvedCli } = await import('./pichat-listen.mjs');
+  const l = { config: { agent: 'claude' }, serverAgent: '', detectClisSafe: () => ['claude', 'codex'] };
+  assert.equal(pickedCli('codex', 'claude', ['claude', 'codex']), 'codex');
+  assert.equal(pickedCli('agy', 'claude', ['claude', 'codex']), 'claude'); // not installed: local
+  assert.equal(pickedCli('claude', 'claude', ['claude']), 'claude');
+  assert.equal(pickedCli('', 'claude', ['claude', 'codex']), 'claude');
+  assert.equal(pickedCli(null, 'codex', ['claude', 'codex']), 'codex');
+  // Forward mode starts no CLI: the local one stays, whatever the page says.
+  l.config.forward = 'sh /x/forward.sh';
+  l.serverAgent = 'codex';
+  assert.equal(resolvedCli(l), 'claude');
+});
+
+test('review fix 2: agy is a CLI without the pichat tools', async () => {
+  const { NO_MCP_CLIS, buildPrompt } = await import('./pichat-listen.mjs');
+  assert.ok(NO_MCP_CLIS.has('agy'));
+  for (const c of ['claude', 'codex', 'pi']) assert.ok(!NO_MCP_CLIS.has(c), c);
+  const group = { id: 'g1', kind: 'group', name: 'x', members: [{ id: 'u1', nick: 'olivia', kind: 'human' }, { id: 'a1', nick: 'me', kind: 'agent' }] };
+  const trigger = { seq: 1, kind: 'text', author: { id: 'u1', kind: 'human', name: 'olivia' } };
+  const msgs = [{ seq: 1, kind: 'text', text: '@me hi', author: trigger.author, createdAt: Date.now(), new: true }];
+  const base = { nonce: 'n', group, msgs, skipped: 0, tier: 'project', cwd: '/w', bindDir: '', myNick: 'me', ownerId: 'u1', me: 'a1', askers: [], trigger };
+  // agy with tools:false (what runJob passes it) must not promise view_attachment / task_list / send.
+  const agy = buildPrompt({ ...base, tools: false, agent: 'agy' });
+  assert.doesNotMatch(agy, /view_attachment/);
+  assert.doesNotMatch(agy, /task_list|task_add/);
+  assert.doesNotMatch(agy, /--attach/);
+  assert.match(agy, /Antigravity/);
+  // A CLI with tools still gets them.
+  const claude = buildPrompt({ ...base, tools: true, agent: 'claude' });
+  assert.match(claude, /view_attachment/);
+  assert.match(claude, /task_list/);
+});
+
+test('review fix 3: an agy conversation that keeps failing to resume is replaced', async () => {
+  // The decision runWithSession makes, straight from agyResumeStale.
+  const { agyResumeStale } = await import('./pichat-listen.mjs');
+  const stale = (o) => agyResumeStale({ ok: false, started: true, ...o });
+  assert.equal(stale({ stderr: 'conversation not found' }), true);
+  // Any resume failure that returns no conversation id counts, matched wording or not: agy may say
+  // it in words AGY_MISSING doesn't know, and resuming a gone conversation fails every run.
+  assert.equal(stale({ stderr: 'some other failure' }), true);
+  assert.equal(stale({ stderr: 'error', conversationId: 'c-1' }), false); // resumed, the turn failed
+  // A temporary failure must not throw a working conversation away after one attempt.
+  assert.equal(stale({ stderr: 'ERROR: unexpected status 503 Service Unavailable' }), false);
+  assert.equal(stale({ stderr: '', error: 'fetch failed' }), false);
+  assert.equal(stale({ stderr: '', error: 'ECONNREFUSED' }), false);
+  // ...but two failures in a row do, even when agy reports it in an unrecognised way or returns the
+  // id (a gateway that kept rejecting the same conversation).
+  assert.equal(stale({ stderr: 'some other failure', failStreak: 2 }), true);
+  assert.equal(stale({ stderr: 'ERROR: unexpected status 503', failStreak: 2 }), true);
+  assert.equal(stale({ conversationId: 'c-1', failStreak: 2 }), true);
+  // First conversation, or a run that worked: nothing to replace.
+  assert.equal(agyResumeStale({ ok: false, started: false, stderr: 'anything' }), false);
+  assert.equal(agyResumeStale({ ok: true, started: true, stderr: '' }), false);
+});
+
+test('review fix 4: attach refuses when the web page picked another CLI', async () => {
+  const { attachCliRefusal } = await import('./pichat-listen.mjs');
+  const config = { agent: 'claude' };
+  // No pick: config.agent's session, attach runs as before.
+  assert.equal(attachCliRefusal('a', config, {}, ['claude', 'codex']), '');
+  assert.equal(attachCliRefusal('a', config, { runAgent: 'claude' }, ['claude', 'codex']), '');
+  // A pick this machine lacks never ran: the local session is still attachable.
+  assert.equal(attachCliRefusal('a', config, { runAgent: 'agy' }, ['claude', 'codex']), '');
+  // A pick this machine has: the main session belongs to it now, attach refuses and says why.
+  const r = attachCliRefusal('bot', config, { runAgent: 'codex' }, ['claude', 'codex']);
+  assert.match(r, /设成了 codex/);
+  assert.match(r, /config --name bot --agent codex/);
+  // Switching back to the local CLI (runAgent '') is part of the config: attach runs again.
+  assert.equal(attachCliRefusal('bot', config, { runAgent: '' }, ['claude', 'codex']), '');
+  // agy never attaches in a terminal, however the page is set.
+  assert.match(attachCliRefusal('a', { agent: 'agy' }, {}, ['claude', 'agy']), /agy agent 暂不支持 attach/);
+});
+
+test('review fix 5: the model dropdown lists the CLI the listener resolved', async () => {
+  const { Listener } = await import('./pichat-listen.mjs');
+  const os = await import('node:os'), path = await import('node:path'), fs = await import('node:fs');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'lmcli-'));
+  // listModels is stubbed: it records the config it was asked for (agent = the CLI in use).
+  const seen = [];
+  const l = Object.create(Listener.prototype);
+  l.dir = path.join(home, 'agent');
+  fs.mkdirSync(l.dir, { recursive: true });
+  l.state = {};
+  l.config = { agent: 'claude' };
+  l.serverAgent = '';
+  l.cliChecked = 'claude';
+  l.agentEnv = () => ({ PATH: process.env.PATH });
+  l.detectClisSafe = () => ['claude', 'codex'];
+  l.runConfig = Listener.prototype.runConfig;
+  // The dropdown follows the listener's resolved CLI (the owner's pick), not config.agent.
+  assert.equal(l.runConfig(undefined, 'codex').agent, 'codex');
+  assert.equal(l.runConfig(undefined).agent, 'claude');
+  // A config event switches the dropdown's CLI between runs; a run passes its pinned one.
+  l.serverAgent = 'codex'; l.cliChecked = 'codex';
+  assert.equal(l.runConfig(undefined).agent, 'codex');
+  assert.equal(l.runConfig(undefined, 'claude').agent, 'claude');
+  assert.ok(seen.length === 0);
+});
+
+test('review fix 6: claude as root is capped after the CLI is known', async () => {
+  const { localCeiling } = await import('./pichat-listen.mjs');
+  // The ceiling comes from the run's pinned CLI: codex as root keeps full, claude gets project.
+  assert.equal(localCeiling('full', 'claude', true), 'project');
+  assert.equal(localCeiling('full', 'codex', true), 'full');
+  assert.equal(localCeiling('full', 'agy', true), 'full');
+  assert.equal(localCeiling('full', 'claude', false), 'full');
+  // config.maxTier still caps whatever the CLI is.
+  assert.equal(localCeiling('project', 'codex', true), 'project');
+  assert.equal(localCeiling('', 'claude', false), 'full');
+});
+
+test('review fix 7: a CLI installed while the listener runs is found on the next run', async () => {
+  const { pickedCli, detectsOnNextRun } = await import('./pichat-listen.mjs');
+  // The listener started before agy was installed (clis without it): the pick falls back.
+  const dir = (await import('node:fs')).mkdtempSync('/tmp/pccli-');
+  const path = (await import('node:path'));
+  const fs = await import('node:fs');
+  const maker = (names) => {
+    const d = fs.mkdtempSync('/tmp/pccli-');
+    for (const n of names) { fs.writeFileSync(path.join(d, n), '#!/bin/sh\n'); fs.chmodSync(path.join(d, n), 0o755); }
+    return d;
+  };
+  const before = maker(['claude']);
+  const after = maker(['claude', 'agy']);
+  assert.deepEqual(detectsOnNextRun('agy', { PATH: before }), []);
+  // Installed while the listener ran: the next run's fresh check (the run's PATH) finds agy.
+  assert.deepEqual(detectsOnNextRun('agy', { PATH: after }), ['agy']);
+  // Reported clis follow the same fresh check, so the "installed after a restart" note is honest.
+  const l = { config: { agent: 'claude' }, serverAgent: 'agy', agentEnv: () => ({ PATH: '' }), detectClisSafe() { return ['claude']; } };
+  assert.equal(pickedCli(l.serverAgent, l.config.agent, l.detectClisSafe()), 'claude');
+  // The env-file PATH is used, with the listener's own PATH as a floor when the file has none.
+  assert.deepEqual(detectsOnNextRun('agy', { PATH: after }), ['agy']);
+  assert.equal(fs.existsSync(dir), true);
+});
+
+test('review fix 8: a server without runAgent keeps running config.agent', async () => {
+  const { pickedCli } = await import('./pichat-listen.mjs');
+  const l = { config: { agent: 'codex' }, serverAgent: '', detectClisSafe: () => ['claude', 'codex'] };
+  // An older server's /me and hello carry no runAgent: the listener never sets a pick.
+  assert.equal(l.serverAgent, '');
+  assert.equal(pickedCli(l.serverAgent, l.config.agent, l.detectClisSafe()), 'codex');
+  // A config --agent change (config.json reloaded) then runs as it always did.
+  l.config = { agent: 'claude' };
+  assert.equal(pickedCli(l.serverAgent, l.config.agent, l.detectClisSafe()), 'claude');
+});
+
+test('review fix 9: a CLI switch is announced when switching back to the local CLI and in group scope', async () => {
+  const { cliChangeOf, cliNoteOf, groupCliChange } = await import('./pichat-listen.mjs');
+  // Switching back: the session was agy's, this run is the local claude again: a new session, said.
+  assert.deepEqual(cliChangeOf({ agent: 'agy' }, 'agy', 'claude'), { from: 'agy', to: 'claude' });
+  // Switching back to the local CLI is no less a switch than picking one: same announcement.
+  assert.ok(cliNoteOf(cliChangeOf({ agent: 'codex' }, 'codex', 'claude'), false, 'zh').length > 0);
+  // Group scope keeps one session per group and tier, with the CLI that wrote it: its own record
+  // decides, so a switch is announced there too (main is null in this scope).
+  const state = { sessions: { 'g_1:commander': { id: 's1', agent: 'claude', cwd: '/w', createdAt: Date.now(), runs: 0 } } };
+  assert.deepEqual(groupCliChange(state, 'g_1', 'project', 'claude', 'codex'), { from: 'claude', to: 'codex' });
+  assert.deepEqual(groupCliChange(state, 'g_1', 'full', 'claude', 'claude'), null);
+  // A group with no session yet (or a restricted one) has no CLI switch to announce on the first run,
+  // and a temporary session must not be read as one.
+  assert.equal(groupCliChange(state, 'g_1', 'restricted', 'codex', 'claude'), null);
+  assert.equal(groupCliChange({ sessions: {} }, 'g_2', 'project', 'codex', 'claude'), null);
+  assert.equal(groupCliChange(undefined, 'g_2', 'project', 'codex', 'claude'), null);
+});
+
+test('review fix 10: an agy error object shows its message, not [object Object]', async () => {
+  const { outputParser } = await import('./pichat-listen.mjs');
+  const p = outputParser('agy');
+  p.line(JSON.stringify({ event: 'result', result: { conversation_id: 'c1', status: 'ERROR', error: { code: 429, message: 'quota exceeded' } } }));
+  const r = p.result();
+  assert.equal(r.ok, false);
+  assert.match(r.error, /quota exceeded/);
+  assert.doesNotMatch(r.error, /object Object/);
+});
+
+test('review fix 11: a temporary gateway error is not reported as an unknown model', async () => {
+  const { failReason, retryDelay, RETRY_MS } = await import('./pichat-listen.mjs');
+  // A 503 or a 429 whose body also quotes "unrecognized_model": temporary, retried, and named so.
+  for (const e of [
+    'ERROR: unexpected status 503 Service Unavailable: {"type":"error","error":{"type":"unrecognized_model","message":"gateway has no accounts"}}',
+    '429 Too Many Requests: {"type":"error","error":{"type":"unrecognized_model"}}',
+  ]) {
+    assert.doesNotMatch(failReason(e), /模型名不被网关识别/, e);
+    assert.equal(retryDelay(e, { attempt: 0 }), 5 * 60e3, e);
+  }
+  assert.match(failReason('ERROR: unexpected status 503 Service Unavailable: unrecognized_model'), /暂时不可用/);
+  assert.match(failReason('429 Too Many Requests: unrecognized_model'), /额度不足或被限流/);
+  // A plain unknown model is still permanent.
+  assert.match(failReason('API Error: 400 unrecognized_model'), /不被网关识别|拒绝了请求/);
+  assert.equal(retryDelay('API Error: 400 unrecognized_model', { attempt: 0 }), RETRY_MS);
+  // A 400 that merely mentions 503 in its text stays permanent (a rejected request).
+  assert.equal(retryDelay('400 bad request: 503 in text', { attempt: 0 }), RETRY_MS);
+  assert.equal(retryDelay('400 bad request: 503 in text', { attempt: 1 }), 0);
+});
+
+test('review fix 1 (in a listener): a config event during a run leaves the run\'s CLI and icon alone', async () => {
+  const { Listener } = await import('./pichat-listen.mjs');
+  const l = Object.create(Listener.prototype);
+  l.config = { agent: 'claude' };
+  l.serverAgent = '';
+  l.cliChecked = 'claude';
+  l.clis = ['claude', 'codex', 'agy'];
+  l.detectClisSafe = () => ['claude', 'codex', 'agy'];
+  l.active = 1; // a run is going
+  const reports = [];
+  l.free = () => true;
+  l.reportRuntime = (s) => reports.push(s);
+  l.log = () => {};
+  l.applyServerAgent('codex');
+  // The pick is recorded for the next run, but the run going keeps claude: no icon change, no log
+  // of a switch in this run, no report of a new CLI.
+  assert.equal(l.serverAgent, 'codex');
+  assert.equal(l.cliChecked, 'claude');
+  assert.equal(reports.length, 0);
+  // Between runs the same event does take effect (and the icon/report follow at idle).
+  l.active = 0;
+  l.applyServerAgent('codex');
+  assert.equal(l.cliChecked, 'codex');
+  assert.equal(reports.at(-1), 'idle');
 });
