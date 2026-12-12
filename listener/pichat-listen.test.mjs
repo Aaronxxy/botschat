@@ -838,7 +838,7 @@ test('runJob: a failed read is retried in place, then saved as a retry', async (
     await done;
     assert.equal(n, READ_RETRY_WAITS.length + 1);
     assert.deepEqual(a.l.state.retries, {});
-    assert.equal(a.calls.some((c) => c.p === '/runs'), false);
+    assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /未找到.*191/);
 
     // keeps failing: saved retry of #191–#191 with the wake, reported, enqueued after 5 minutes
     const b = stubListener(async (method, p) => {
@@ -858,7 +858,7 @@ test('runJob: a failed read is retried in place, then saved as a retry', async (
     assert.equal(b.calls.some((c) => c.method === 'DELETE' && c.p === '/run-tokens'), true);
     assert.equal(b.queued.length, 0);
     mock.timers.tick(TRANSIENT_DELAYS[0]);
-    assert.deepEqual(b.queued, [{ gid: 'g', retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191 } }]);
+    assert.deepEqual(b.queued, [{ gid: 'g', retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191, exact: true, seqs: [191] } }]);
 
     // the last retry fails too: give up, say so in the group (reply to the wake), no new retry
     b.l.state.retries['g:191'].attempt = TRANSIENT_DELAYS.length;
@@ -939,4 +939,212 @@ test('read retry keeps the wake when the server already marked messages read', (
   const patched = msgs.map((m) => (m.seq >= 599 ? { ...m, new: true } : m));
   const got = pickTrigger(patched, group, me, true);
   assert.equal(got.trigger?.seq, 599);
+});
+
+// Exercise the real dispatcher, not a copy of its recovery expression.
+function deliveryFixture(messages) {
+  const group = { id: 'g', name: 'test', kind: 'group', members: [] };
+  const a = stubListener(async (method, p) => {
+    if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+    if (p === '/groups/g') return { group };
+    if (p.startsWith('/groups/g/messages?')) return { messages: await messages(p) };
+    return {};
+  });
+  const runs = [];
+  a.l.mcpAvailable = async () => false;
+  a.l.reportRuntime = () => {};
+  a.l.runWithSession = async ({ prompt, tier }) => {
+    runs.push({ prompt: prompt.full, tier });
+    return { ok: true, text: '[SILENT]' };
+  };
+  return { ...a, runs };
+}
+
+const delivered = (seq, fields = {}) => ({ seq, new: false, kind: 'text', text: `work ${seq}`, createdAt: Date.now(),
+  author: { id: 'a_pm', name: 'PM', kind: 'agent', canCommandYou: true }, mentions: ['a_me'], ...fields });
+const wakeJob = (seq) => ({ groupId: 'g', lastSeq: seq, wake: { groupId: 'g', wakeId: `w_${seq}`, seq, commander: true } });
+
+test('a wake received during another run survives new=false; a repeated wake is not executed twice', async () => {
+  const a = deliveryFixture(() => [delivered(215), delivered(216)]);
+  const job = wakeJob(216);
+  await a.l.runJob(job);
+  assert.equal(a.runs.length, 1);
+  await a.l.runJob(job);
+  assert.equal(a.runs.length, 1);
+  const state = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+  assert.ok(state.wakeAcks['g:216']);
+  assert.equal(state.wakeAcks['g:215'], undefined);
+});
+
+test('a wake outside the five context messages is recovered by exact sequence only', async () => {
+  const a = deliveryFixture((p) => p.includes('after=614') ? [delivered(615)] : [delivered(622)]);
+  await a.l.runJob({ ...wakeJob(615), lastSeq: 622 });
+  assert.equal(a.runs.length, 1);
+  assert.ok(a.l.state.wakeAcks['g:615']);
+  assert.equal(a.l.state.wakeAcks['g:622'], undefined);
+});
+
+test('an old wake cannot turn recalled or unrelated context into instructions', async () => {
+  for (const msg of [delivered(216, { recalled: true }), delivered(216, { mentions: [] }), delivered(216, { author: { id: 'a_me' } })]) {
+    const a = deliveryFixture(() => [msg]);
+    await a.l.runJob(wakeJob(216));
+    assert.equal(a.runs.length, 0);
+  }
+});
+
+test('a later successful run cannot retire a disjoint saved retry', async () => {
+  const a = deliveryFixture(() => [delivered(219, { new: true })]);
+  const earlier = { at: Date.now(), gid: 'g', wake: wakeJob(216).wake, lastSeq: 216, fromSeq: 216 };
+  a.l.state.retries['g:216'] = earlier;
+  await a.l.runJob(wakeJob(219));
+  assert.deepEqual(a.l.state.retries['g:216'], earlier);
+});
+
+test('persist before polling, recover once, and respect a delayed retry across restart', async () => {
+  const a = deliveryFixture(() => []);
+  const job = wakeJob(216);
+  const polling = a.l.pollInbox('wake', job.wake);
+  const restart = () => new Listener({ dir: a.dir, config: a.l.config, token: 't0' });
+  const b = restart();
+  assert.equal(b.state.pendingWakes['g:216'].wake.wakeId, 'w_216');
+  await polling;
+  await a.l.pollInbox('wake', job.wake);
+  assert.equal(a.queued.length, 1);
+  const queued = [];
+  b.enqueue = (gid, opts) => queued.push({ gid, ...opts });
+  b.resumeWakes();
+  assert.equal(queued.length, 1);
+  b.state.retries['g:216'] = { gid: 'g', fromSeq: 216, lastSeq: 216, wake: job.wake, seqs: [216], exact: true, at: Date.now(), due: Date.now() + 10000 };
+  b.saveState();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const c = restart();
+    c.enqueue = b.enqueue;
+    c.resumeRetries();
+    c.resumeWakes();
+    assert.equal(queued.length, 1);
+    mock.timers.tick(11000);
+    assert.equal(queued.length, 2);
+    assert.equal(queued[1].retry.exact, true);
+    c.ackMessages('g', [delivered(216)]);
+    c.saveState();
+    const d = restart();
+    assert.deepEqual(d.state.pendingWakes, {});
+    assert.deepEqual(d.state.retries, {});
+  } finally { mock.timers.reset(); }
+});
+
+test('the real #599 timeout path does not promote subsequent context or elevate tier', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let attempts = 0;
+    const a = deliveryFixture(() => {
+      if (!attempts++) throw new Error('read timeout');
+      return [delivered(599, { author: { id: 'a_peer', kind: 'agent', canCommandYou: false } }), delivered(600)];
+    });
+    const done = a.l.runJob({ ...wakeJob(599), lastSeq: 600 });
+    for (let i = 0; i < 8; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done;
+    assert.equal(a.runs.length, 1);
+    assert.equal(a.runs[0].tier, 'restricted');
+    assert.ok(a.l.state.wakeAcks['g:599']);
+    assert.equal(a.l.state.wakeAcks['g:600'], undefined);
+  } finally { mock.timers.reset(); }
+});
+
+test('two coalesced explicit wakes survive a read cursor beyond both', async () => {
+  const a = deliveryFixture(() => [delivered(216), delivered(217), delivered(218)]);
+  await a.l.runJob({ ...wakeJob(218), seqs: [216, 218] });
+  assert.deepEqual(Object.keys(a.l.state.wakeAcks).sort(), ['g:216', 'g:218']);
+  assert.equal(a.runs.length, 1);
+});
+
+test('replyWakes can wake the recipient even when @ points elsewhere', async () => {
+  const a = deliveryFixture(() => [delivered(615, { mentions: ['a_other'], replyWakes: ['a_me'] })]);
+  await a.l.runJob(wakeJob(615));
+  assert.equal(a.runs.length, 1);
+  assert.ok(a.l.state.wakeAcks['g:615']);
+});
+
+test('a second wake arriving during a group run waits and is handled after the first completes', async () => {
+  const a = deliveryFixture((p) => [delivered(Number(new URL(p, 'http://local').searchParams.get('until')))]);
+  const { l } = a;
+  delete l.enqueue;
+  l.attachLive = () => false;
+  l.externalUsers = () => [];
+  const run = l.runWithSession;
+  l.runWithSession = async (args) => {
+    if (!a.runs.length) await l.pollInbox('wake', wakeJob(216).wake);
+    return run(args);
+  };
+  await l.pollInbox('wake', wakeJob(191).wake);
+  for (let i = 0; i < 20 && l.active; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(a.runs.length, 2);
+  assert.deepEqual(Object.keys(l.state.wakeAcks).sort(), ['g:191', 'g:216']);
+  assert.deepEqual(l.state.pendingWakes, {});
+  assert.equal(l.active, 0);
+});
+
+test('expired wake: request authority from the server for that sequence and respect its lower tier', async () => {
+  const a = deliveryFixture(() => [delivered(216)]);
+  const original = a.l.call;
+  const issued = [];
+  a.l.call = async (method, p, body, token) => {
+    if (p !== '/run-tokens' || method !== 'POST') return original(method, p, body, token);
+    issued.push(body);
+    if (body.wakeId) throw Object.assign(new Error('expired'), { status: 404 });
+    return { token: 'rt', tier: 'restricted', commander: false };
+  };
+  await a.l.runJob({ ...wakeJob(216), lastSeq: 222 });
+  assert.equal(issued.at(-1).fromSeq, 216);
+  assert.equal(issued.at(-1).untilSeq, 216);
+  assert.equal(a.runs[0].tier, 'restricted');
+});
+
+test('permanent token failure cannot revive a pending or delayed retry after restart', async () => {
+  const a = stubListener(async () => { throw Object.assign(new Error('not a member'), { status: 403 }); });
+  const job = wakeJob(216);
+  const retry = { gid: 'g', wake: job.wake, at: Date.now(), fromSeq: 216, lastSeq: 216 };
+  a.l.state.retries['g:216'] = retry;
+  a.l.state.pendingWakes['g:216'] = { at: Date.now(), wake: job.wake };
+  await a.l.runJob({ ...job, retry });
+  const disk = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+  assert.equal(disk.retries['g:216'].gaveUp, true);
+  assert.deepEqual(disk.pendingWakes, {});
+  assert.deepEqual(disk.wakeAcks, {});
+});
+
+test('a delayed duplicate cannot cause an unrelated new text to run', async () => {
+  let duplicate = false;
+  const a = deliveryFixture(() => duplicate
+    ? [delivered(216), delivered(217, { new: true, mentions: [] })]
+    : [delivered(216, { new: true })]);
+  await a.l.runJob(wakeJob(216));
+  duplicate = true;
+  await a.l.runJob({ ...wakeJob(216), lastSeq: 217 });
+  assert.equal(a.runs.length, 1);
+  assert.equal(a.l.state.wakeAcks['g:217'], undefined);
+});
+
+test('a restricted fixed reply settles every addressed wake in its batch', async () => {
+  const a = deliveryFixture(() => [delivered(599), delivered(600, { new: true })]);
+  a.l.config.agent = 'codex';
+  a.l.config.maxTier = 'restricted';
+  a.l.reloadConfig = () => {};
+  a.l.state.pendingWakes['g:599'] = { at: Date.now(), wake: wakeJob(599).wake };
+  await a.l.runJob({ ...wakeJob(599), lastSeq: 600 });
+  assert.deepEqual(a.l.state.pendingWakes, {});
+  assert.deepEqual(Object.keys(a.l.state.wakeAcks).sort(), ['g:599', 'g:600']);
+  assert.equal(a.runs.length, 0);
+});
+
+test('an old unconfirmed wake is surfaced on restart, not deleted during an unrelated save', () => {
+  const a = deliveryFixture(() => []);
+  a.l.state.pendingWakes['g:191'] = { at: Date.now() - 86400001, wake: wakeJob(191).wake };
+  a.l.saveState();
+  assert.ok(a.l.state.pendingWakes['g:191']);
+  a.l.resumeWakes();
+  assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /191.*24/);
+  assert.deepEqual(a.l.state.pendingWakes, {});
+  assert.deepEqual(a.queued, []);
 });
