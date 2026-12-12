@@ -1260,7 +1260,10 @@ class Listener {
       // 错峰：新版本首次出现时，按 agent 名给各 listener 定一个不同的最早更新时间。
       // 12-12 第一次实现把偏移加在 SELF_UPDATE_EVERY 上，结果距上次更新早已超过 10 分钟，
       // 所有 agent 同时满足条件、5 秒内一起重启。必须记在"看到新版之后"。
-      this.updateNotBefore = Date.now() + (this.selfUpdateJitter || 0);
+      // 还要和"上次更新后 10 分钟内不再更新"的速率限制取最大，否则刚更新过的机器会马上又一起更新，
+      // 把抖动整个吞掉（12-12 第二次实测就是被这个限制压平：02:23 更新过，速率点 02:33 晚于所有抖动）。
+      const rateFloor = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY;
+      this.updateNotBefore = Math.max(Date.now(), rateFloor) + (this.selfUpdateJitter || 0);
     }
     this.updateTarget = { sha256: want, version: cleanVersion(remote.version) };
     if (!this.updateTimer) {
@@ -1278,7 +1281,7 @@ class Listener {
     if (this.active || this.attachLive() || this.extTimer) return;
     // Never restart with a reply still waiting to be posted (v0.8.4): post it first.
     if (Object.keys(this.state.outbox || {}).length) { this.flushOutbox(); return; }
-    const wait = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY + (this.selfUpdateJitter || 0) - Date.now();
+    const wait = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY - Date.now();
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
     try {
