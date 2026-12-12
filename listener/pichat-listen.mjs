@@ -1255,7 +1255,13 @@ class Listener {
       }
       return;
     }
-    if (!this.updateTarget || this.updateTarget.sha256 !== want) this.log(`服务端有新版 listener（${want.slice(0, 12)}，服务端 ${remote.version || '?'}），空闲时自动更新`);
+    if (!this.updateTarget || this.updateTarget.sha256 !== want) {
+      this.log(`服务端有新版 listener（${want.slice(0, 12)}，服务端 ${remote.version || '?'}），空闲时自动更新`);
+      // 错峰：新版本首次出现时，按 agent 名给各 listener 定一个不同的最早更新时间。
+      // 12-12 第一次实现把偏移加在 SELF_UPDATE_EVERY 上，结果距上次更新早已超过 10 分钟，
+      // 所有 agent 同时满足条件、5 秒内一起重启。必须记在"看到新版之后"。
+      this.updateNotBefore = Date.now() + (this.selfUpdateJitter || 0);
+    }
     this.updateTarget = { sha256: want, version: cleanVersion(remote.version) };
     if (!this.updateTimer) {
       this.updateTimer = setInterval(() => this.trySelfUpdate(), SELF_UPDATE_POLL_MS);
@@ -1267,6 +1273,7 @@ class Listener {
   async trySelfUpdate() {
     const t = this.updateTarget;
     if (!t || this.updating || this.stopping) return;
+    if (this.updateNotBefore && Date.now() < this.updateNotBefore) return; // 错峰窗口内先不更新
     // Idle: no job running, no attach, no terminal process using the main session.
     if (this.active || this.attachLive() || this.extTimer) return;
     // Never restart with a reply still waiting to be posted (v0.8.4): post it first.
