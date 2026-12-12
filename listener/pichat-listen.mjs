@@ -444,9 +444,11 @@ function freeMemory() {
   if (!(limit > 0)) {
     limit = num('/sys/fs/cgroup/memory/memory.limit_in_bytes'); used = num('/sys/fs/cgroup/memory/memory.usage_in_bytes');
     // cgroup v1: total_inactive_file 只算 inactive 那一半；active_file 在内存压力下同样可回收。
-    // 用 total_cache（文件页总量）估算，否则大页缓存机器会一直判成没内存（m2 曾因此卡住 8 GiB 的任务 5 小时）。
+    // 用 total_cache 估算，但必须减掉 shmem：tmpfs 页没有 swap 就回收不了，算进去会高估。
+    // （实测：往 /dev/shm 写 64 MiB，total_cache 和 shmem 各涨 64 MiB，total_cache 减去 shmem 不变。）
     const tc = stat('/sys/fs/cgroup/memory/memory.stat', 'total_cache');
-    cache = tc > 0 ? tc : stat('/sys/fs/cgroup/memory/memory.stat', 'total_inactive_file');
+    const shm = stat('/sys/fs/cgroup/memory/memory.stat', 'total_shmem');
+    cache = tc > 0 ? tc - (shm > 0 ? shm : 0) : stat('/sys/fs/cgroup/memory/memory.stat', 'total_inactive_file');
   }
   const cg = limit > 0 && limit < 1e17 && used >= 0 ? limit - (used - (cache > 0 ? cache : 0)) : Infinity;
   return Math.min(cg, host);
