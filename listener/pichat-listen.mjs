@@ -77,6 +77,17 @@ const MCP_ALLOWED = MCP_TOOLS.map((t) => `mcp__pichat__${t}`).join(' ');
 const MCP_ALLOWED_ALL = 'mcp__pichat mcp__pichat__*';
 const QUIET_MS = 90e3, INBOX_EVERY = 10 * 60e3, IDLE_MS = 15 * 60e3, MAX_MS = 60 * 60e3;
 const SELF_UPDATE_EVERY = 10 * 60e3, SELF_UPDATE_POLL_MS = 15e3, RESTART_EXIT = 75;
+// 自更新的错峰窗口：一次部署后所有 listener 都会在 10 分钟内看到新版，若不加抖动会在同一分钟一起重启
+// （12-12 实测：两机 14 个 listener 在 01:45:25 同时更新，01:45:51 前后集体断线重连约 30 秒）。
+// 按 agent 名算一个 0..SELF_UPDATE_SPREAD 的确定性偏移，把重启摊到几分钟里；同名 agent 每次算出来一样，
+// 行为可预期，也不会因为进程重启而漂移。
+const SELF_UPDATE_SPREAD = 6 * 60e3;
+const selfUpdateJitter = (name) => {
+  // FNV-1a：相邻名字（pm-1 / pm-2）也要打散，否则它们的偏移只差毫秒。
+  let h = 2166136261;
+  for (const c of String(name || '')) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h % SELF_UPDATE_SPREAD;
+};
 // v1.5.2: a temporary failure (gateway 5xx, 429, network) is tried again 5, 15 and 45 minutes later.
 const TRANSIENT_DELAYS = [5 * 60e3, 15 * 60e3, 45 * 60e3];
 // v1.5.2: how many restarts may interrupt the same run before it is dropped.
@@ -958,6 +969,7 @@ class Listener {
     Object.assign(this, a);
     this.logFile = path.join(a.dir, 'listen.log');
     this.state = readJSON(path.join(a.dir, 'state.json'), {});
+    this.selfUpdateJitter = selfUpdateJitter(a.name); // 错峰自更新，避免全体同分钟重启
     this.state.sessions ||= {};
     this.state.retries ||= {};
     this.scope = sessionScope(a.config);
@@ -1259,7 +1271,7 @@ class Listener {
     if (this.active || this.attachLive() || this.extTimer) return;
     // Never restart with a reply still waiting to be posted (v0.8.4): post it first.
     if (Object.keys(this.state.outbox || {}).length) { this.flushOutbox(); return; }
-    const wait = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY - Date.now();
+    const wait = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY + (this.selfUpdateJitter || 0) - Date.now();
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
     try {
@@ -3971,7 +3983,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, jobWrapperPid, goneJobs, pidFileText, logTail, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, jobWrapperPid, goneJobs, pidFileText, logTail, agentKind, langOf, fmtInbox, freeMemory, selfUpdateJitter, SELF_UPDATE_SPREAD, parseAfter, parseSize, queueTurn, codexContext, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

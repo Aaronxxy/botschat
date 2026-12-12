@@ -5,7 +5,7 @@ import { mock } from 'node:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, TRANSIENT_DELAYS } from './pichat-listen.mjs';
+import { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, TRANSIENT_DELAYS, selfUpdateJitter, SELF_UPDATE_SPREAD } from './pichat-listen.mjs';
 import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
 
 test('silent markers', () => {
@@ -902,4 +902,23 @@ test('runJob: a 4xx read is not retried, only reported', async () => {
   assert.equal(a.calls.some((c) => c.p === '/groups/g/messages' && c.method === 'POST'), false);
   assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /不再重试.*403/);
   assert.equal(a.queued.length, 0);
+});
+
+test('self-update jitter spreads agents out and is deterministic', () => {
+  const names = ['pm-1', 'rm-1', 'dev-1', 'audit-1', 'fqa-1', 'sqa-1', 'chainkeeper', 'repolead', 'toolingops',
+    'pm-2', 'rm-2', 'dev-2', 'audit-2', 'fqa-2', 'sqa-2'];
+  const ms = names.map((n) => selfUpdateJitter(n));
+  // 同名每次一样：进程重启不会让窗口漂移
+  assert.deepEqual(ms, names.map((n) => selfUpdateJitter(n)));
+  // 范围
+  for (const v of ms) assert.ok(v >= 0 && v < SELF_UPDATE_SPREAD, `jitter ${v} 越界`);
+  // 不是全都挤在一起：15 个名字至少分出 10 档，且铺开超过一半窗口
+  assert.ok(new Set(ms).size >= 10, `只有 ${new Set(ms).size} 档`);
+  const span = Math.max(...ms) - Math.min(...ms);
+  assert.ok(span > SELF_UPDATE_SPREAD * 0.5, `只铺开 ${span} ms`);
+  // 相邻名字（pm-1 / pm-2）也要错开 1 秒以上，否则等于没打散
+  assert.ok(Math.abs(selfUpdateJitter('pm-1') - selfUpdateJitter('pm-2')) > 1000);
+  // 单机 9 个 agent 两两间隔不小于 5 秒（重启几秒内完成，够它们错开）
+  const one = names.slice(0, 9).map((n) => selfUpdateJitter(n)).sort((a, b) => a - b);
+  for (let i = 1; i < one.length; i++) assert.ok(one[i] - one[i - 1] >= 5000, `m1 上相邻两个只差 ${one[i] - one[i - 1]} ms`);
 });
