@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, TRANSIENT_DELAYS, selfUpdateJitter, SELF_UPDATE_SPREAD } from './pichat-listen.mjs';
-import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
+import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, pickTrigger } from './pichat-listen.mjs';
 
 test('silent markers', () => {
   for (const t of ['[SILENT]', '[silent]', '  [SILENT] 没有新问题', '[静默] 只是知会', '【静默】', 'SILENT', 'silent',
@@ -921,4 +921,22 @@ test('self-update jitter spreads agents out and is deterministic', () => {
   // 单机 9 个 agent 两两间隔不小于 5 秒（重启几秒内完成，够它们错开）
   const one = names.slice(0, 9).map((n) => selfUpdateJitter(n)).sort((a, b) => a - b);
   for (let i = 1; i < one.length; i++) assert.ok(one[i] - one[i - 1] >= 5000, `m1 上相邻两个只差 ${one[i] - one[i - 1]} ms`);
+});
+
+test('read retry keeps the wake when the server already marked messages read', () => {
+  // 12-12 audit-1：10:24:12 收到 #599 的唤醒，10:24:44 读超时（服务端已把这些消息标记已读），
+  // 10:24:49 内联重试成功但消息全是 new=false，pickTrigger 找不到 trigger，唤醒丢失。
+  const me = 'a_audit1';
+  const group = { kind: 'group' };
+  const msgs = [
+    { seq: 597, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [] },
+    { seq: 598, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [] },
+    { seq: 599, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [me] },
+  ];
+  // 未兜底时：全是 false，找不到 trigger —— 这正是线上丢唤醒的现象
+  assert.equal(pickTrigger(msgs, group, me, true).trigger, undefined);
+  // 兜底后：唤醒点及之后算新的，能选到 #599
+  const patched = msgs.map((m) => (m.seq >= 599 ? { ...m, new: true } : m));
+  const got = pickTrigger(patched, group, me, true);
+  assert.equal(got.trigger?.seq, 599);
 });

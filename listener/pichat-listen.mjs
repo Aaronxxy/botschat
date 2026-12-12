@@ -1736,12 +1736,13 @@ class Listener {
         this.call('GET', '/me', undefined, runToken).catch(() => ({})),
       ]);
       // v1.5.4: the token already marked these messages read, so a failed read must not drop the job.
-      let msgRes, grpRes, meRes, haveRead = false;
+      let msgRes, grpRes, meRes, haveRead = false, readRetried = false;
       for (let i = 0; !haveRead; i++) {
         try { [msgRes, grpRes, meRes] = await read(); haveRead = true; }
         catch (e) {
           if (i < READ_RETRY_WAITS.length && transientHttp(e)) {
             this.log(`群 ${gid} 读消息失败，${READ_RETRY_WAITS[i] / 1e3} 秒后再试：`, e.message);
+            readRetried = true;
             await new Promise((r) => setTimeout(r, READ_RETRY_WAITS[i]));
             continue;
           }
@@ -1752,6 +1753,11 @@ class Listener {
       let msgs = msgRes.messages || [];
       const group = grpRes.group;
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
+      // 内联重试成功时，服务端在第一次（超时的）请求里已经把消息标记成已读，重试拿回来全是 new=false，
+      // 于是被当成"没有需要处理的新消息"，这次唤醒就丢了（12-12 audit-1 在 PM-1 工作区 #599 就是这样：
+      // 10:24:12 收到唤醒，10:24:44 读超时，10:24:49 重试后报没有新消息，没有对应 run）。
+      // 用这次唤醒的 seq 兜底，把唤醒点及之后的消息当作新的；真正的重复回复由 opKey 去重。
+      if (readRetried && !job.retry && job.wake?.seq) msgs = msgs.map((m) => (m.seq >= job.wake.seq ? { ...m, new: true } : m));
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
       if (!trigger) {
         this.log(`群 ${gid} 没有需要处理的新消息`);
