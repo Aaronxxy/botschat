@@ -1675,6 +1675,29 @@ class Listener {
     if (this.active === 0) this.clearRunning();
   }
 
+  // Inbox-only work has no saved SSE wake. A paged read leaves the cursor alone until
+  // saveInflight has recorded the range. Keep the same five context messages as /messages.
+  async peekInbox(gid, lastSeq, token) {
+    const { group } = await this.call('GET', `/groups/${gid}`, undefined, token);
+    const cursor = group.members?.find((m) => m.id === this.config.agentId)?.lastReadSeq;
+    // Start at the oldest unread page. Even after a restart the 50-row retry fits this batch.
+    if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('缺少有效的 lastReadSeq');
+    const top = Math.min(lastSeq, cursor + 40);
+    const page = await this.call('GET', `/groups/${gid}/messages?before=${top + 1}&limit=45`, undefined, token);
+    const rows = page.messages || [];
+    const first = rows.findIndex((m) => m.new);
+    const messages = first < 0 ? [] : rows.slice(Math.max(0, first - 5));
+    return { group, messages, more: top < lastSeq };
+  }
+
+  async markInboxRead(gid, seq, more) {
+    // An ambiguous response is safe: the cursor is monotonic and a repeated delivery checks ACKs.
+    try {
+      await this.call('POST', `/groups/${gid}/read`, { seq });
+      if (more) void this.pollInbox('分页');
+    } catch (e) { this.log(`群 ${gid} 确认已读 #${seq} 失败：`, e.message); }
+  }
+
   // v1.2.1: groups already queued for this agent (fresh @s, not retries) whose own run would get
   // the same tier: their unread messages go into this run, so a backlog across groups is one run.
   // A group whose token comes back at another tier (a non-commander @ while this run is a
@@ -1694,23 +1717,16 @@ class Listener {
       const drop = () => this.call('DELETE', '/run-tokens', undefined, tok.token).catch(() => {});
       if ((tok.tier || 'restricted') !== tier) { await drop(); continue; }
       try {
-        const q = g.lastSeq ? `?until=${g.lastSeq}` : '';
-        const [mr, gr] = await Promise.all([this.call('GET', `/groups/${gid}/messages${q}`, undefined, tok.token), this.call('GET', `/groups/${gid}`, undefined, tok.token)]);
-        const msgs = mr.messages || [];
-        if (g.wake || (g.lastSeq && q !== `?until=${g.lastSeq}`)) continue;
-        const pick = pickTrigger(msgs, gr.group, me, tok.commander);
-        // Read now (the fetch marked them); nothing aimed at me: nothing to answer there.
-        const wakeX = g.wake, lastSeqX = Math.max(g.lastSeq || 0, ...msgs.map((m) => m.seq));
+        const top = g.lastSeq;
+        if (!top || g.wake) continue;
+        const mr = await this.peekInbox(gid, top, tok.token);
+        if (mr.more || g.wake || g.lastSeq !== top) continue;
+        const msgs = await this.wakeMessages(gid, mr.messages, [], mr.group, tok.token);
+        const pick = pickTrigger(msgs, mr.group, me, tok.commander);
+        if (!pick.cmdTrigger) continue; // keep it queued for its own tier
         this.queue.splice(this.queue.indexOf(gid), 1);
         g.queued = false; g.pending = false; g.wake = undefined; g.lastSeq = undefined;
-        if (!pick.trigger) continue;
-        // Same rule as the main group: a commander-tier run is driven by a commander's message.
-        // Without one this group runs on its own (at its own, lower tier) instead.
-        if (!pick.cmdTrigger) {
-          this.enqueue(gid, { retry: { wake: wakeX, lastSeq: lastSeqX, fromSeq: pick.fresh[0].seq } });
-          continue;
-        }
-        out.push({ gid, group: gr.group, msgs, skipped: mr.skipped, trigger: pick.cmdTrigger, wake: wakeX, lastSeq: lastSeqX, fromSeq: pick.fresh[0].seq });
+        out.push({ gid, group: mr.group, msgs, trigger: pick.cmdTrigger, lastSeq: msgs.at(-1).seq, fromSeq: pick.fresh[0].seq });
       } catch (e) {
         this.log(`合并群 ${gid} 时读消息失败，留着单独跑：`, e.message);
       } finally { await drop(); }
@@ -1822,10 +1838,11 @@ class Listener {
     let extras = [], extrasDone = false, inflight = false, keepInflight = false;
     try {
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
+      const inboxOnly = !job.retry && !wake && job.lastSeq > 0;
       const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
       const read = () => Promise.all([
-        this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
-        this.call('GET', `/groups/${gid}`, undefined, runToken),
+        inboxOnly ? this.peekInbox(gid, job.lastSeq, runToken) : this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
+        inboxOnly ? null : this.call('GET', `/groups/${gid}`, undefined, runToken),
         this.call('GET', '/me', undefined, runToken).catch(() => ({})),
       ]);
       // A timed-out GET /messages may already have advanced the server's read cursor.
@@ -1833,6 +1850,7 @@ class Listener {
       for (let i = 0; !haveRead; i++) {
         try {
           [msgRes, grpRes, meRes] = await read();
+          if (inboxOnly) grpRes = msgRes;
           msgs = msgRes.messages || [];
           if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m,
             new: m.seq >= job.retry.fromSeq && (!job.retry.exact || seqs.includes(m.seq)) }));
@@ -1845,17 +1863,21 @@ class Listener {
             await new Promise((r) => setTimeout(r, READ_RETRY_WAITS[i]));
             continue;
           }
-          await this.readFailed({ ...job, seqs }, e, runToken);
+          // A failed peek consumed nothing. Reuse inbox polling instead of inventing a retry
+          // range from the tail of an unread group (it might not contain the mention).
+          if (inboxOnly) this.wakeNotice(gid, `收件箱读取失败，未推进已读位置：${e.message}`);
+          else await this.readFailed({ ...job, seqs }, e, runToken);
           return;
         }
       }
       const group = grpRes.group;
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
-      if (!trigger) {
+      if (!trigger || (inboxOnly && !aimedFresh.length)) {
         this.log(`群 ${gid} 没有需要处理的新消息（唤醒 ${seqs.join(',') || 'inbox'}，已确认或不再指向本 agent）`);
         for (const seq of seqs) delete this.state.pendingWakes[`${gid}:${seq}`];
         if (job.retry) delete this.state.retries[`${gid}:${job.lastSeq}`];
         if (job.retry || seqs.length) this.saveState();
+        if (inboxOnly && msgs.length) await this.markInboxRead(gid, msgs.at(-1).seq, msgRes.more);
         return;
       }
       // The reply goes to the trigger; every other human who asked this agent in this batch is @'d too,
@@ -1865,7 +1887,7 @@ class Listener {
       const lastSeq = job.retry ? job.lastSeq : Math.max(...msgs.map((m) => m.seq));
       const fromSeq = fresh[0].seq;
       // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
-      // Written as soon as the range is known: these messages are already marked read.
+      // Never advance the inbox cursor before this write succeeds.
       const saveInflight = () => {
         (this.state.inflight ||= {})[gid] = { at: Date.now(), gid, wake, seqs, exact: job.retry?.exact, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
           extras: extras.map((x) => ({ gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq })) };
@@ -1873,6 +1895,7 @@ class Listener {
         inflight = true;
       };
       saveInflight();
+      if (inboxOnly) await this.markInboxRead(gid, lastSeq, msgRes.more);
       let tier = rt.commander && !cmdTrigger ? 'restricted' : rt.tier || 'restricted';
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
@@ -1888,7 +1911,10 @@ class Listener {
       extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !(this.config.agent === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
 
-      if (extras.length) saveInflight();
+      if (extras.length) {
+        saveInflight();
+        await Promise.all(extras.map((x) => this.markInboxRead(x.gid, x.lastSeq)));
+      }
 
       const restrictedDir = path.join(this.dir, 'runs', gid);
       let cwd, bindDir = '';
@@ -2105,7 +2131,7 @@ class Listener {
       if (r.ok && text) {
         const cps = Array.from(text);
         if (cps.length > MAX_TEXT) text = cps.slice(0, MAX_TEXT - 20).join('') + tr(lang, '\n…（回答过长，已截断）', '\n… (answer too long, cut off)');
-        const body = { text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `${wake?.wakeId || 'job'}:${lastSeq}`, ignoreNew: true };
+        const body = { text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `reply:${gid}:${trigger.seq}`, ignoreNew: true };
         // v0.8.4: a network blip must not lose a finished reply. Retry in place (the opKey makes a
         // repeat a no-op on the server); if the server stays unreachable, keep the reply in
         // state.json and post it later instead of re-running the whole job.

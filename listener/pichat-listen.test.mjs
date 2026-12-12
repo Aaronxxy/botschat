@@ -943,7 +943,7 @@ test('read retry keeps the wake when the server already marked messages read', (
 
 // Exercise the real dispatcher, not a copy of its recovery expression.
 function deliveryFixture(messages) {
-  const group = { id: 'g', name: 'test', kind: 'group', members: [] };
+  const group = { id: 'g', name: 'test', kind: 'group', members: [{ id: 'a_me', lastReadSeq: 0 }] };
   const a = stubListener(async (method, p) => {
     if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
     if (p === '/groups/g') return { group };
@@ -1147,4 +1147,99 @@ test('an old unconfirmed wake is surfaced on restart, not deleted during an unre
   assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /191.*24/);
   assert.deepEqual(a.l.state.pendingWakes, {});
   assert.deepEqual(a.queued, []);
+});
+
+test('an inbox-only delivery persists its work before marking the fetched page read', async () => {
+  const a = deliveryFixture(() => [delivered(20), delivered(21, { new: true })]);
+  const order = [];
+  const call = a.l.call;
+  a.l.call = async (method, p, body, token) => {
+    if (method === 'POST' && p === '/groups/g/read') {
+      const disk = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+      order.push([disk.inflight?.g?.fromSeq, disk.inflight?.g?.lastSeq, body.seq]);
+    }
+    return call(method, p, body, token);
+  };
+  await a.l.runJob({ groupId: 'g', lastSeq: 21 });
+  assert.deepEqual(order, [[21, 21, 21]]);
+  assert.ok(a.calls.some((c) => c.p === '/groups/g/messages?before=22&limit=45'));
+  assert.equal(a.runs.length, 1);
+});
+
+test('the same final reply uses one idempotency key across wake and inbox redelivery', async () => {
+  async function key(job, trigger) {
+    const a = deliveryFixture(() => [delivered(trigger, { new: true }), delivered(job.lastSeq, { mentions: [] })]);
+    a.l.runWithSession = async () => ({ ok: true, text: 'finished' });
+    await a.l.runJob(job);
+    return a.calls.find((c) => c.method === 'POST' && c.p === '/groups/g/messages').body.opKey;
+  }
+  const first = await key({ ...wakeJob(21), lastSeq: 22 }, 21);
+  const second = await key({ groupId: 'g', lastSeq: 23 }, 21);
+  assert.equal(first, second);
+  assert.notEqual(first, await key({ groupId: 'g', lastSeq: 23 }, 22));
+});
+
+test('an inbox backlog starts at the unread cursor, not at the newest page', async () => {
+  const a = deliveryFixture((p) => {
+    const q = new URL(p, 'http://local').searchParams;
+    const top = Number(q.get('before')) - 1;
+    return Array.from({ length: Math.min(top, Number(q.get('limit'))) }, (_, i) => {
+      const seq = top - Math.min(top, Number(q.get('limit'))) + i + 1;
+      return delivered(seq, { new: seq > 20, mentions: seq === 21 ? ['a_me'] : [] });
+    });
+  });
+  const call = a.l.call;
+  a.l.call = (method, p, ...args) => p === '/groups/g'
+    ? Promise.resolve({ group: { id: 'g', kind: 'group', members: [{ id: 'a_me', lastReadSeq: 20 }] } })
+    : call(method, p, ...args);
+  const polls = [];
+  a.l.pollInbox = (why) => polls.push(why);
+  await a.l.runJob({ groupId: 'g', lastSeq: 240 });
+  assert.ok(a.l.state.wakeAcks['g:21']);
+  assert.equal(a.calls.find((c) => c.p === '/groups/g/read').body.seq, 60);
+  assert.equal(polls.length, 1);
+});
+
+test('a lost read confirmation does not rerun the agent on unrelated context', async () => {
+  const a = deliveryFixture(() => [delivered(21, { new: true }), delivered(22, { new: true, mentions: [] })]);
+  const call = a.l.call;
+  let reads = 0;
+  a.l.call = async (method, p, ...args) => {
+    if (p === '/groups/g/read' && !reads++) throw new Error('timeout');
+    return call(method, p, ...args);
+  };
+  await a.l.runJob({ groupId: 'g', lastSeq: 22 });
+  await a.l.runJob({ groupId: 'g', lastSeq: 22 });
+  assert.equal(a.runs.length, 1);
+  assert.equal(reads, 2);
+});
+
+test('a wake racing an inbox merge stays queued and the speculative read never marks it read', async () => {
+  const g = { pending: true, queued: true, lastSeq: 21 };
+  const a = deliveryFixture(() => {
+    g.wake = wakeJob(22).wake;
+    g.lastSeq = 22;
+    return [delivered(21, { new: true })];
+  });
+  a.l.groups.set('g', g);
+  a.l.queue.push('g');
+  assert.deepEqual(await a.l.takeQueued('primary', 'project', 'a_me'), []);
+  assert.deepEqual(a.l.queue, ['g']);
+  assert.ok(a.calls.some((c) => c.p.includes('messages?before=22')));
+  assert.ok(!a.calls.some((c) => c.p === '/groups/g/read'));
+});
+
+test('a missing inbox cursor never authorizes advancing to the newest page', async () => {
+  const a = stubListener(async () => ({ group: { members: [] } }));
+  await assert.rejects(a.l.peekInbox('g', 240, 'rt'), /lastReadSeq/);
+  assert.equal(a.calls.length, 1);
+});
+
+test('an inbox reply to an older thread is addressed by the server reply marker', async () => {
+  const a = deliveryFixture(() => [delivered(31, {
+    new: true, mentions: [], replyTo: 1, replyWakes: ['a_me'], author: { id: 'u_a', kind: 'human' },
+  })]);
+  a.l.runWithSession = async () => ({ ok: true, text: 'finished' });
+  await a.l.runJob({ groupId: 'g', lastSeq: 31 });
+  assert.ok(a.l.state.wakeAcks['g:31']);
 });
