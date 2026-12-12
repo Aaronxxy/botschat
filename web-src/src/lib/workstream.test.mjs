@@ -1,0 +1,564 @@
+// Run: node --test src/lib/workstream.test.mjs (Node 22.18+ strips the TypeScript types).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { normalizeTask } from './tasks.ts'
+import {
+  buildWorkstreams,
+  currentStep,
+  itemBlocker,
+  itemProgress,
+  itemStatus,
+  elapsed,
+  stepAge,
+  edgeState,
+  alertOf,
+  eventLabel,
+  eventText,
+  parseDeps,
+  parseNoteSections,
+  parsePrefix,
+  parseEta,
+  parseProgress,
+  sharedDoing,
+  stepRun,
+  peopleNow,
+} from './workstream.ts'
+
+const DAY = 86_400_000
+const base = Date.UTC(2024, 4, 6)
+const at = (day, hh = 0, mm = 0) => base + day * DAY + hh * 3_600_000 + mm * 60_000
+
+let n = 0
+const mk = (title, o = {}) => {
+  const created = o.created ?? at(2, 8, 0)
+  const updated = o.updated ?? o.done ?? created
+  return normalizeTask({
+    id: o.id ?? `t_${++n}`,
+    groupId: 'g1',
+    groupName: '研发',
+    title,
+    note: o.note ?? '',
+    status: o.status ?? 'todo',
+    assignee: { id: o.who ?? 'a1', name: (o.who ?? 'a1').toUpperCase(), kind: 'agent' },
+    createdAt: created,
+    updatedAt: updated,
+    doneAt: o.done ?? null,
+    reviewRounds: o.reviewRounds ?? 0,
+    progress: o.progress ?? '',
+    progressAt: o.progress ? updated : 0,
+  })
+}
+
+const ev = (kind, taskId, time, extra = {}) => ({ at: time, day: 0, kind, groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId, ...extra })
+
+// The fixture from the specification: one real line with an item of parallel/sequential steps and
+// a dependency, one line that only has 2/3-segment tasks, one plain title, and an English team.
+const lineTask = mk('【N8优化】N8 策略优化（目标待写）', {
+  status: 'doing',
+  created: at(0, 8),
+  note: '说明：把 N8 优化收敛到可验证的改动\n总结：结算出口先合入，作废功能随后。',
+})
+const itemTask = mk('【N8优化·研究账本】给卡死的尝试留结算出口，并把作废功能合进主干', { status: 'doing', created: at(2, 8, 5) })
+const dev = mk('【N8优化·研究账本·结算出口开发】…', { status: 'done', created: at(2, 8, 9), done: at(2, 12, 9), progress: '【卡住】开发：中途卡过一次' })
+const audit = mk('【N8优化·研究账本·结算出口审计】…', { status: 'done', created: at(2, 13, 9), done: at(2, 15, 9), progress: '【正常】审核：过' })
+const fwtest = mk('【N8优化·研究账本·结算出口框架测试】…', { status: 'done', created: at(2, 13, 9), done: at(2, 15, 39), progress: '【正常】测试：过' })
+const merge = mk('【N8优化·研究账本·结算出口合入】…', { id: 't_merge', status: 'doing', created: at(2, 14, 30), progress: '【正常】合入：等验收' })
+const fix = mk('【N8优化·研究账本·作废合入修复】…', { status: 'todo', created: at(2, 10, 24), note: '依赖：t_merge', progress: '【有风险】修复：作废功能合不进去' })
+const bench1 = mk('【三策略对比·R30移植·对拍基准开发】…', { status: 'blocked', created: at(1, 9) })
+const bench2 = mk('【三策略对比·R30移植·对拍基准开发】…', { status: 'doing', created: at(1, 10), reviewRounds: 1 })
+const orphanStep = mk('【主干合入·终审·x】…', { status: 'doing', created: at(1, 11) })
+const loose = mk('## 派活 m1-abc', { status: 'doing', created: at(1, 12) })
+const perfLine = mk('[Perf] …', { status: 'doing', created: at(1, 13) })
+const perfStep = mk('[Perf / cache-fix / review] …', { status: 'doing', created: at(1, 13, 30), progress: '[At risk] review: half done' })
+
+const tasks = [lineTask, itemTask, dev, audit, fwtest, merge, fix, bench1, bench2, orphanStep, loose, perfLine, perfStep]
+const events = [
+  ev('progress', 't_merge', at(2, 15, 30), { detail: '【正常】★提交：结算出口合入主干，等验收' }),
+  ev('asked', 't_merge', at(2, 16), { title: '批准合入吗', seq: 42 }),
+  ev('asked', fix.id, at(2, 16, 30), { title: '要拆吗', seq: 43 }),
+  ev('answered', fix.id, at(2, 17), { title: '要拆吗', detail: '拆', actorId: 'u1', seq: 44 }),
+]
+const now = at(3, 12)
+const ws = buildWorkstreams(tasks, events, now)
+const line = (name) => ws.lines.find((l) => l.name === name)
+
+test('groups tasks into lines, items and steps, and lays the steps out by column', () => {
+  const n8 = line('N8优化')
+  assert.ok(n8, 'the N8 line')
+  assert.equal(n8.items.length, 1)
+  const item = n8.items[0]
+  assert.equal(item.name, '研究账本')
+  // Parallel steps share a column; the dependent one comes after the step it depends on.
+  assert.deepEqual(
+    item.columns.map((c) => c.map((s) => s.name)),
+    [['结算出口开发'], ['结算出口审计', '结算出口框架测试', '结算出口合入'], ['作废合入修复']],
+  )
+  const fixStep = item.steps.find((s) => s.name === '作废合入修复')
+  assert.deepEqual(fixStep.deps, ['t_merge'])
+  assert.equal(item.done, 3) // 开发 / 审计 / 框架测试
+  assert.equal(item.total, 5)
+  assert.equal(currentStep(item)?.name, '结算出口合入')
+  // The line carries its own title and note.
+  assert.equal(n8.rest, 'N8 策略优化（目标待写）')
+  assert.equal(n8.summary, '结算出口先合入，作废功能随后。')
+  assert.equal(n8.goal, 'N8 策略优化（目标待写）')
+})
+
+test('item progress shows the latest report even while an earlier step stays blocked', () => {
+  const top = mk('【移植】', { status: 'doing' })
+  const parent = mk('【移植·对拍】', { status: 'doing', updated: at(2, 10), progress: '【卡住】审计：等复审放行' })
+  const factor = mk('【移植·对拍·因子开发】', { status: 'blocked', created: at(2, 8), updated: at(2, 12), progress: '【卡住】等基准' })
+  factor.progressAt = at(2, 9) // A late metadata edit should not promote the old progress.
+  const review = mk('【移植·对拍·复审】', { status: 'doing', created: at(2, 10), updated: at(2, 11), progress: '【正常】审计：核对运行入口' })
+  const getItem = (list) => buildWorkstreams(list, [], at(2, 12)).lines[0].items[0]
+  const item = getItem([top, parent, factor, review])
+  assert.equal(item.health, 'blocked')
+  assert.equal(currentStep(item)?.name, '因子开发')
+  assert.deepEqual(itemProgress(item), { step: '复审', at: at(2, 11), text: '核对运行入口' })
+  assert.deepEqual(itemProgress(getItem([top, parent, factor])), { at: at(2, 10), text: '等复审放行' })
+})
+
+test('item badges distinguish active work, unmet dependencies, risk and blocked work', () => {
+  const top = mk('【移植】', { status: 'doing' })
+  const parent = mk('【移植·对拍】', { status: 'doing' })
+  const audit = mk('【移植·复审】', { status: 'todo' })
+  const step = mk('【移植·对拍·核对】', { status: 'todo' })
+  const getStatus = (task, child) => {
+    const item = buildWorkstreams([top, task, audit, ...(child ? [child] : [])], [], at(2, 9)).lines[0].items.find((x) => x.name === '对拍')
+    return itemStatus(item)
+  }
+  const waiting = { ...parent, note: '依赖：【移植·复审】' }
+  assert.equal(getStatus(waiting, step), 'waiting')
+  assert.equal(getStatus(waiting, { ...step, status: 'doing' }), 'doing')
+  assert.equal(getStatus({ ...parent, progress: '【卡住】重跑等放行' }, { ...step, status: 'doing' }), 'blocked')
+  assert.equal(getStatus({ ...parent, progress: '【有风险】等外部确认' }, step), 'risk')
+  assert.equal(getStatus(parent, { ...step, status: 'done' }), 'doing')
+  assert.equal(getStatus({ ...parent, status: 'done' }, { ...step, status: 'done' }), 'done')
+  assert.equal(getStatus({ ...parent, status: 'todo' }, step), 'todo')
+  const line = buildWorkstreams([
+    top,
+    { ...parent, progress: '【卡住】重跑等放行' },
+    { ...step, status: 'doing' },
+    { ...audit, status: 'doing' },
+    mk('【移植·最后一项】…', { status: 'todo' }),
+  ], [], at(2, 9)).lines[0]
+  assert.deepEqual(line.counts.items, { blocked: 1, risk: 0, waiting: 0, doing: 1, todo: 1, done: 0 })
+  assert.equal(Object.values(line.counts.items).reduce((sum, n) => sum + n, 0), line.items.length)
+  assert.equal(itemBlocker(line.items.find((item) => item.name === '对拍')), '重跑等放行')
+  assert.equal(line.health, 'blocked')
+  const blockedByStatus = buildWorkstreams([
+    top, parent, { ...step, status: 'blocked', progress: '【正常】交付材料已提交' },
+  ], [], at(2, 9)).lines[0]
+  assert.equal(blockedByStatus.health, 'blocked')
+  assert.equal(blockedByStatus.counts.items.blocked, 1)
+  assert.equal(itemStatus(blockedByStatus.items[0]), 'blocked')
+})
+
+test('rolls health up from progress, ignoring finished work', () => {
+  const n8 = line('N8优化')
+  const item = n8.items[0]
+  // 开发 was once blocked but is done; 作废合入修复 is at risk.
+  assert.equal(item.health, 'risk')
+  assert.equal(n8.health, 'risk')
+  // A blocked, unfinished step drags the item and the line down.
+  const blocked = mk('【N8优化·研究账本·作废合入修复】…', { status: 'blocked', created: at(2, 18) })
+  const ws2 = buildWorkstreams(
+    tasks.map((t) => (t.id === fix.id ? blocked : t)),
+    events,
+    now,
+  )
+  const item2 = ws2.lines.find((l) => l.name === 'N8优化').items[0]
+  assert.equal(item2.health, 'blocked')
+  assert.equal(ws2.lines.find((l) => l.name === 'N8优化').health, 'blocked')
+  assert.equal(ws2.lines.find((l) => l.name === 'N8优化').counts.items.blocked, 1)
+})
+
+test('picks milestones and open decisions out of the events', () => {
+  const n8 = line('N8优化')
+  assert.equal(n8.lastMilestone?.text, '结算出口合入主干，等验收')
+  assert.equal(n8.lastMilestone?.at, at(2, 15, 30))
+  assert.equal(n8.counts.needsDecision, 1)
+  assert.deepEqual(n8.decisions.map((d) => [d.seq, d.title]), [[42, '批准合入吗']])
+  // Without events the task's own progress still gives a milestone.
+  const only = mk('【L】line', { status: 'doing', created: at(1, 8), progress: '★提交：第一步' })
+  const ws3 = buildWorkstreams([only], [], now)
+  assert.equal(ws3.lines[0].lastMilestone?.text, '第一步')
+})
+
+test('separates unknown lines from unclassified tasks', () => {
+  assert.deepEqual(ws.unknown.map((u) => u.name).sort(), ['三策略对比', '主干合入'].sort())
+  const bench = ws.unknown.find((u) => u.name === '三策略对比')
+  assert.equal(bench.tasks.length, 2)
+  assert.ok(ws.unclassified.some((t) => t.title.startsWith('## 派活')))
+  assert.ok(!ws.lines.some((l) => l.name === '三策略对比' || l.name === '主干合入'))
+  // A line with only a 1-segment task is a line, with no items yet.
+  assert.deepEqual(line('Perf').items.map((i) => i.name), ['cache-fix'])
+})
+
+test('flags a stale goal when new items appear under an old note', () => {
+  assert.equal(line('N8优化').staleGoal, true)
+  const fresh = mk('【N8优化】N8 策略优化', { status: 'doing', created: at(0, 8), updated: at(3, 11) })
+  const ws2 = buildWorkstreams(tasks.map((t) => (t.id === lineTask.id ? fresh : t)), events, now)
+  assert.equal(ws2.lines.find((l) => l.name === 'N8优化').staleGoal, false)
+})
+
+test('a step name used twice is another round', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(1, 8) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(1, 9) })
+  const r1 = mk('【L·I·S】step', { status: 'done', created: at(1, 10), done: at(1, 11), reviewRounds: 0 })
+  const r2 = mk('【L·I·S】step', { status: 'doing', created: at(1, 12), reviewRounds: 1 })
+  const ws2 = buildWorkstreams([l, i, r1, r2], [], now)
+  const step = ws2.lines[0].items[0].steps[0]
+  assert.equal(step.round, 2)
+  assert.equal(step.rounds.length, 2)
+  assert.equal(step.rejects, 1)
+  assert.equal(step.current.id, r2.id)
+  assert.equal(eventLabel({ kind: 'rejected' }, 2), '打回第 2 轮')
+  assert.equal(elapsed(step, at(1, 17)), '7h') // from the first round's start
+})
+
+test('parses the title prefix', () => {
+  assert.deepEqual(parsePrefix('【N8优化·研究账本】给卡死的尝试留结算出口'), { segs: ['N8优化', '研究账本'], rest: '给卡死的尝试留结算出口' })
+  assert.deepEqual(parsePrefix('[Perf / cache-fix / review] ...'), { segs: ['Perf', 'cache-fix', 'review'], rest: '...' })
+  assert.deepEqual(parsePrefix('【 A ・ B 】 x'), { segs: ['A', 'B'], rest: 'x' })
+  assert.deepEqual(parsePrefix('[A]x'), { segs: ['A'], rest: 'x' })
+  for (const bad of ['普通任务', '【A·B·C·D】x', `【${'长'.repeat(33)}】x`, '【A]x', '[A】x', '【】x', '## 派活 m1-abc', '【A']) {
+    assert.equal(parsePrefix(bad), null, bad)
+  }
+})
+
+test('parses a progress line', () => {
+  assert.deepEqual(parseProgress('【正常】★提交：第一步'), { health: 'ok', milestone: true, goalChange: false, action: 'submit', label: '提交', text: '第一步' })
+  const en = parseProgress('[At Risk] ◆Audit: checked the ledger')
+  assert.equal(en.health, 'risk')
+  assert.equal(en.goalChange, true)
+  assert.equal(en.action, 'review')
+  assert.equal(en.text, 'checked the ledger')
+  assert.equal(parseProgress('【有风险】审计：过').action, 'review')
+  // Words outside the vocabulary stay as written, with no colour.
+  const odd = parseProgress('【卡住】没词表：照原样显示')
+  assert.equal(odd.health, 'blocked')
+  assert.equal(odd.action, null)
+  assert.equal(odd.label, '没词表')
+  assert.equal(odd.text, '照原样显示')
+  // Plain text: no tags, no action.
+  assert.deepEqual(parseProgress('随便写一句'), { health: null, milestone: false, goalChange: false, action: null, label: '', text: '随便写一句' })
+})
+
+test('parses the four note sections and the dependencies', () => {
+  const s = parseNoteSections('其余记录\n说明：做什么\n第二行\n总结：结果\n重点：要点一\n重点：要点二\n产物：out.csv')
+  assert.equal(s.context, '做什么\n第二行')
+  assert.equal(s.summary, '结果')
+  assert.equal(s.highlights, '要点一\n要点二')
+  assert.equal(s.artifacts, 'out.csv')
+  assert.equal(s.records, '其余记录')
+  const en = parseNoteSections('Context: what\nSummary: how it went\nArtifacts: a.log')
+  assert.equal(en.context, 'what')
+  assert.equal(en.summary, 'how it went')
+  assert.equal(en.artifacts, 'a.log')
+  assert.deepEqual(parseDeps('依赖：t_a, t_b\n别的'), ['t_a', 't_b'])
+  assert.deepEqual(parseDeps('Depends: t_c'), ['t_c'])
+  assert.deepEqual(parseDeps('没有依赖'), [])
+})
+
+test('timeline labels for progress and decisions', () => {
+  assert.equal(eventLabel({ kind: 'progress', detail: '★提交：第一步' }), '★里程碑')
+  assert.equal(eventLabel({ kind: 'progress', detail: '◆目标变更' }), '◆目标变更')
+  assert.equal(eventLabel({ kind: 'progress', detail: '【正常】审计：过' }), '审核')
+  assert.equal(eventLabel({ kind: 'progress', detail: '随便一句' }), '进展')
+  assert.equal(eventLabel({ kind: 'asked' }), '审批申请')
+  assert.equal(eventLabel({ kind: 'status', status: 'blocked' }), '卡住')
+  assert.equal(eventText({ kind: 'progress', detail: '【正常】★提交：第一步' }), '第一步')
+  assert.equal(eventText({ kind: 'progress', detail: '[At risk] fix: retried' }), 'retried')
+})
+
+test('a long-running unfinished step does not pull later sequential work into its column', () => {
+  // 因子开发 never finishes; 对拍基准开发 → 对拍基准审计 alternate for two rounds next to it.
+  const f = mk('【L·I·因子开发】…', { status: 'doing', created: at(1, 8) })
+  const b1 = mk('【L·I·对拍基准开发】…', { status: 'done', created: at(1, 9), done: at(1, 10) })
+  const a1 = mk('【L·I·对拍基准审计】…', { status: 'done', created: at(1, 11), done: at(1, 12) })
+  const b2 = mk('【L·I·对拍基准开发】…', { status: 'blocked', created: at(1, 13) })
+  const a2 = mk('【L·I·对拍基准审计】…', { status: 'todo', created: at(1, 14) })
+  const w = buildWorkstreams([mk('【L】…'), f, b1, a1, b2, a2], [], at(2, 0))
+  const item = w.lines.find((l) => l.name === 'L').items[0]
+  assert.deepEqual(
+    item.columns.map((c) => c.map((s) => s.name)),
+    [['因子开发', '对拍基准开发'], ['对拍基准审计']],
+  )
+  assert.equal(item.steps.find((s) => s.name === '对拍基准开发').round, 2)
+})
+
+test('stalls a doing step that has not moved for a day', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1) })
+  const step = (now) => buildWorkstreams([l, i, s], [], now).lines[0].items[0].steps[0]
+  // Exactly 24 hours: not stalled yet; a minute later it is.
+  assert.equal(step(at(1, 1)).stalledHours, 0)
+  assert.equal(step(at(1, 1, 1)).stalledHours, 24)
+  assert.equal(step(at(2, 1)).stalledHours, 48)
+  // A progress event counts as movement, even without a new progress line.
+  const ev = [{ at: at(1, 20), day: 0, kind: 'progress', groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, detail: '【正常】测试：还在跑' }]
+  assert.equal(buildWorkstreams([l, i, s], ev, at(3, 1)).lines[0].items[0].steps[0].stalledHours, 29)
+  assert.equal(buildWorkstreams([l, i, s], [], at(3, 1)).lines[0].items[0].steps[0].stalledHours, 72)
+  // Only doing steps stall, and a stalled step is at least at risk.
+  const done = mk('【L·I·S】step', { status: 'done', created: at(0, 1), done: at(0, 2) })
+  const ws = buildWorkstreams([l, i, done], [], at(2, 1))
+  assert.equal(ws.lines[0].items[0].steps[0].stalledHours, 0)
+  assert.equal(ws.lines[0].items[0].health, 'ok')
+  const stalled = buildWorkstreams([l, i, s], [], at(2, 1))
+  assert.equal(stalled.lines[0].items[0].health, 'risk')
+  assert.equal(stalled.lines[0].health, 'risk')
+  assert.equal(stalled.lines[0].counts.stalled, 1)
+})
+
+test('reads an ETA out of a progress line', () => {
+  const now = new Date(2026, 6, 20, 9, 0, 0).getTime()
+  const at2 = (y, mo, d, h = 0, mi = 0) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime()
+  assert.equal(parseEta('预计 12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('预计：12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('【正常】★提交：接口好了，预计 12-12', now), at2(2026, 12, 12, 23, 59))
+  assert.equal(parseEta('ETA 12-12 18:00', now), at2(2026, 12, 12, 18, 0))
+  assert.equal(parseEta('due 12-12', now), at2(2026, 12, 12, 23, 59))
+  assert.equal(parseEta('没有承诺时间', now), null)
+  assert.equal(parseEta('预计 13-40', now), null)
+  // A date more than half a year in the past means next year.
+  assert.equal(parseEta('预计 01-05', now), at2(2027, 1, 5, 23, 59))
+  assert.equal(parseEta('预计 08-01', now), at2(2026, 8, 1, 23, 59))
+
+  // Overdue: red, at least at risk, only while unfinished.
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const past = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), progress: '预计 01-01 10:00' })
+  const ws = buildWorkstreams([l, i, past], [], at(0, 20))
+  const step = ws.lines[0].items[0].steps[0]
+  assert.equal(step.eta, at2(2024, 1, 1, 10, 0))
+  assert.equal(step.overdueHours, Math.round((at(0, 20) - step.eta) / 3_600_000))
+  assert.equal(ws.lines[0].items[0].health, 'risk')
+  // A finished step is not overdue even when its ETA has passed.
+  const done = mk('【L·I·S】step', { status: 'done', created: at(0, 1), done: at(0, 2), progress: '预计 01-01 10:00' })
+  assert.equal(buildWorkstreams([l, i, done], [], at(0, 20)).lines[0].items[0].steps[0].overdueHours, 0)
+  // Not due yet: no overdue.
+  const future = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), progress: '预计 12-12 18:00' })
+  assert.equal(buildWorkstreams([l, i, future], [], at(0, 20)).lines[0].items[0].steps[0].overdueHours, 0)
+})
+
+test('blocking across items, by id and by prefix, only while the target is open', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·A】first', { status: 'doing', created: at(0, 1) })
+  const aStep = mk('【L·A·a1】one', { status: 'doing', created: at(0, 2) })
+  const b = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【L·A·a1】' })
+  const bStep = mk('【L·B·b1】two', { status: 'todo', created: at(0, 4) })
+  const ws = buildWorkstreams([l, a, aStep, b, bStep], [], at(0, 6))
+  const item = (n) => ws.lines[0].items.find((x) => x.name === n)
+  assert.deepEqual(item('B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+  assert.deepEqual(item('A').blocks, [{ line: 'L', item: 'B' }])
+  assert.equal(item('B').health, 'ok') // waiting is not a risk
+  // By task id too.
+  const byId = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: `依赖：${aStep.id}` })
+  const ws2 = buildWorkstreams([l, a, aStep, byId, bStep], [], at(0, 6))
+  assert.deepEqual(ws2.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+  // The target is finished: nothing blocks any more.
+  const doneStep = mk('【L·A·a1】one', { status: 'done', created: at(0, 2), done: at(0, 5) })
+  const ws3 = buildWorkstreams([l, a, doneStep, b, bStep], [], at(0, 6))
+  assert.deepEqual(ws3.lines[0].items.find((x) => x.name === 'B').blockedBy, [])
+  // A dependency on an item (2 segments), across lines.
+  const m = mk('【M】other', { status: 'doing', created: at(0, 0) })
+  const mItem = mk('【M·N】theirs', { status: 'doing', created: at(0, 1) })
+  const cross = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【M·N】 的活' })
+  const ws4 = buildWorkstreams([l, a, aStep, cross, bStep, m, mItem], [], at(0, 6))
+  assert.deepEqual(ws4.lines.find((x) => x.name === 'L').items.find((x) => x.name === 'B').blockedBy, [{ line: 'M', item: 'N' }])
+  // The item and one of its steps both named: shown once, as the step.
+  const both = mk('【L·B】second', { status: 'todo', created: at(0, 3), note: '依赖：【L·A】' })
+  const bStep2 = mk('【L·B·b1】two', { status: 'todo', created: at(0, 4), note: '依赖：【L·A·a1】' })
+  const ws5 = buildWorkstreams([l, a, aStep, both, bStep2], [], at(0, 6))
+  assert.deepEqual(ws5.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: 'a1' }])
+})
+
+test('external dependencies count only for current unfinished work and suppress premature ready alerts', () => {
+  const line = mk('【L】', { status: 'doing', created: at(0) })
+  const upstream = mk('【L·A】', { status: 'doing', created: at(0) })
+  const item = mk('【L·B】', { status: 'todo', created: at(0) })
+  const step = mk('【L·B·S】', { status: 'todo', created: at(0), note: '依赖：【L·A】' })
+  const compose = (...steps) => buildWorkstreams([line, upstream, item, ...steps], [], at(1, 6)).lines[0].items.find((x) => x.name === 'B')
+  assert.equal(itemStatus(compose(step)), 'waiting')
+  assert.equal(compose(step).steps[0].alert, undefined)
+  const missingStep = { ...step, note: '依赖：【L·A·不存在】' }
+  assert.deepEqual(compose(missingStep).blockedBy, [])
+  assert.equal(compose(missingStep).steps[0].alert, undefined)
+  assert.deepEqual(compose({ ...step, status: 'done' }).blockedBy, [])
+  const newRound = mk('【L·B·S】', { status: 'doing', created: at(1, 4) })
+  assert.deepEqual(compose(step, newRound).blockedBy, [])
+})
+
+test('a superseded round stops accumulating blocked time at the next round', () => {
+  const line = mk('【L】', { status: 'doing', created: at(0) })
+  const older = mk('【L·I·S】', { status: 'blocked', created: at(0, 1), updated: at(0, 2) })
+  const younger = mk('【L·I·S】', { status: 'doing', created: at(0, 4) })
+  const events = [ev('status', older.id, at(0, 2), { status: 'blocked' })]
+  const elapsedAt = (now) => buildWorkstreams([line, older, younger], events, now).lines[0].items[0].steps[0].blockedMs
+  assert.equal(elapsedAt(at(0, 5)), 2 * 3_600_000)
+  assert.equal(elapsedAt(at(2)), elapsedAt(at(0, 5)))
+})
+
+test('a step is not stalled while its assignee is at work in its group', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】step', { status: 'doing', created: at(0, 1), updated: at(0, 1), who: 'a7' })
+  const item = (busy) => buildWorkstreams([l, i, s], [], at(3, 1), busy).lines[0].items[0]
+  assert.equal(item(undefined).steps[0].stalledHours, 72)
+  assert.equal(item(new Set(['g1/a7'])).steps[0].stalledHours, 0)
+  assert.equal(item(new Set(['g1/a7'])).health, 'ok')
+  // Busy in another group, or another agent busy here: still stalled.
+  assert.equal(item(new Set(['g2/a7', 'g1/a8'])).steps[0].stalledHours, 72)
+})
+
+test('a 依赖 by prefix orders steps of the same item by column', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·I·A】first', { status: 'done', created: at(0, 10), done: at(0, 11) })
+  // Created before A even started, so only the 依赖 can put it after A.
+  const b = mk('【L·I·B】second', { status: 'todo', created: at(0, 9), note: '依赖：【L·I·A】' })
+  const ws = buildWorkstreams([l, i, a, b], [], at(0, 12))
+  assert.deepEqual(ws.lines[0].items[0].columns.map((c) => c.map((s) => s.name)), [['A'], ['B']])
+})
+
+test('a run shows on a step only when it surely is for that step; people show their jobs', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0), who: 'pm' })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0), who: 'pm' })
+  const s1 = mk('【L·I·S1】one', { status: 'doing', created: at(0, 1), who: 'a1' })
+  const s2 = mk('【L·I·S2】two', { status: 'todo', created: at(0, 1), who: 'a1' })
+  const s3 = mk('【L·I·S3】three', { status: 'doing', created: at(0, 1), who: 'a2' })
+  const tasks = [l, i, s1, s2, s3]
+  const item = buildWorkstreams(tasks, [], at(0, 2)).lines[0].items[0]
+  const step = (n) => item.steps.find((x) => x.name === n)
+  const working = { g1: { a1: { agentId: 'a1', groupId: 'g1', startedAt: 1, activity: '读 文件 x.ts' } }, g2: { a2: { agentId: 'a2', groupId: 'g2', startedAt: 1 } } }
+  // Containers (line, item) do not count: a1 has one step in progress in g1.
+  assert.deepEqual([...sharedDoing(tasks)], [])
+  assert.deepEqual(stepRun(step('S1'), working, new Set()), { activity: '读 文件 x.ts' })
+  // Not in progress, or running in another group: not on the step.
+  assert.equal(stepRun(step('S2'), working, new Set()), undefined)
+  assert.equal(stepRun(step('S3'), working, new Set()), undefined)
+  // Two steps in progress in the same group: the run could be for either.
+  const s4 = mk('【M·J·S4】four', { status: 'doing', created: at(0, 1), who: 'a1' })
+  assert.deepEqual([...sharedDoing([...tasks, s4])], ['g1/a1'])
+  assert.equal(stepRun(step('S1'), working, sharedDoing([...tasks, s4])), undefined)
+  // People: their run anywhere and every job, running first.
+  const jobs = [
+    { id: 'j1', agentId: 'a1', groupId: 'g9', label: '排队的', startedAt: 0, queued: true, wait: '' },
+    { id: 'j2', agentId: 'a1', groupId: 'g1', label: '在跑的', startedAt: 60_000, queued: false, wait: '' },
+  ]
+  assert.deepEqual(peopleNow(item, working, jobs, 11 * 60_000), [
+    { agentId: 'a1', name: 'A1', run: { groupId: 'g1', activity: '读 文件 x.ts' }, jobs: [
+      { label: '在跑的', queued: false, minutes: 10, groupId: 'g1' },
+      { label: '排队的', queued: true, minutes: 11, groupId: 'g9' },
+    ] },
+    { agentId: 'a2', name: 'A2', run: { groupId: 'g2', activity: '' }, jobs: [] },
+  ])
+  assert.deepEqual(peopleNow(item, {}, [], 0), [])
+})
+
+test('a step reopened after a done round still orders later work after it', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const dev = mk('【L·I·基准开发】dev', { status: 'blocked', created: at(0, 1), updated: at(0, 9) })
+  const audit = mk('【L·I·基准审计】audit', { status: 'todo', created: at(0, 12) })
+  const other = mk('【L·I·因子开发】f', { status: 'doing', created: at(0, 0) })
+  const passed = [{ at: at(0, 5), day: 0, kind: 'passed', status: 'done', groupId: 'g1', title: '', actorId: 'a2', laneId: 'a1', taskId: dev.id }]
+  const cols = (ev) => buildWorkstreams([l, i, dev, audit, other], ev, at(1, 0)).lines[0].items[0].columns.map((c) => c.map((s) => s.name))
+  // Without the event nothing has finished: everything runs side by side.
+  assert.deepEqual(cols([]), [['因子开发', '基准开发', '基准审计']])
+  // It passed once (then reopened): the audit created later comes after it.
+  assert.deepEqual(cols(passed), [['因子开发', '基准开发'], ['基准审计']])
+})
+
+test('age by status, counted from when the current status began', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const s = mk('【L·I·S】s', { status: 'doing', created: at(0, 0), updated: at(0, 6) })
+  const ev = [
+    { at: at(0, 0), kind: 'created', status: 'todo' },
+    { at: at(0, 2), kind: 'status', status: 'doing' },
+    { at: at(0, 3), kind: 'status', status: 'blocked' },
+    { at: at(0, 6), kind: 'status', status: 'doing' },
+  ].map((e) => ({ day: 0, groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, ...e }))
+  const step = buildWorkstreams([l, i, s], ev, at(0, 16)).lines[0].items[0].steps[0]
+  assert.equal(step.since, at(0, 6))
+  assert.deepEqual(stepAge(step, at(0, 16)), { key: '已做 {d}', d: '10h' })
+  const todo = mk('【L·I·S】s', { status: 'todo', created: at(0, 0) })
+  assert.deepEqual(stepAge(buildWorkstreams([l, i, todo], [], at(0, 0, 40)).lines[0].items[0].steps[0], at(0, 0, 40)), { key: '已等 {d}', d: '40m' })
+})
+
+test('what a person does to a task is not the step moving', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const owner = { id: 'u1', name: 'owner', kind: 'human' }
+  const s = { ...mk('【L·I·S】s', { status: 'doing', created: at(0, 1), updated: at(2, 0), progress: '【正常】开工：x' }), updatedBy: owner }
+  const tidy = [{ at: at(2, 0), day: 0, kind: 'progress', groupId: 'g1', title: '', actorId: 'u1', laneId: 'a1', taskId: s.id, detail: 'x' }]
+  const step = buildWorkstreams([l, i, s], tidy, at(2, 2)).lines[0].items[0].steps[0]
+  assert.equal(step.lastActivity, at(0, 1))
+  assert.equal(step.stalledHours, 49)
+})
+
+test('lines: what comes after what, without the links implied by others', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·I·A】a', { status: 'done', created: at(0, 1), done: at(0, 2) })
+  const b = mk('【L·I·B】b', { status: 'done', created: at(0, 3), done: at(0, 4) })
+  const c = mk('【L·I·C】c', { status: 'doing', created: at(0, 5) })
+  // D names A as a 依赖 though B already comes in between: a written link is kept.
+  const d = mk('【L·I·D】d', { status: 'todo', created: at(0, 6), note: '依赖：【L·I·A】' })
+  const it = buildWorkstreams([l, i, a, b, c, d], [], at(0, 7)).lines[0].items[0]
+  const e = it.edges.map((x) => `${x.from}>${x.to}${x.declared ? '!' : ''}`).sort()
+  // A→C and A→D (inferred) are implied by A→B→…; A→D stays because it is written.
+  assert.deepEqual(e, ['A>B', 'A>D!', 'B>C', 'B>D'])
+})
+
+test('a line says how the later step stands towards the earlier one', () => {
+  const st = (status, extra = {}) => ({ current: { status, progress: '' }, stalledHours: 0, ...extra })
+  assert.equal(edgeState(st('done'), st('done')), 'past')
+  assert.equal(edgeState(st('doing'), st('done')), 'past')
+  assert.equal(edgeState(st('done'), st('todo')), 'handed')
+  assert.equal(edgeState(st('doing'), st('todo')), 'waiting')
+  assert.equal(edgeState(st('blocked'), st('todo')), 'stuck')
+  assert.equal(edgeState(st('blocked'), st('todo'), false), 'sequence')
+  assert.equal(edgeState(st('doing', { stalledHours: 30 }), st('todo')), 'stuck')
+})
+
+test('held-up steps: blocked long in all, or able to start and not started', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  // Blocked 2h, moved on, then blocked again 3h ago: 5h in all.
+  const s = mk('【L·I·S】s', { status: 'blocked', created: at(0, 0), updated: at(0, 13) })
+  const ev = [
+    { at: at(0, 1), status: 'doing' },
+    { at: at(0, 2), status: 'blocked' },
+    { at: at(0, 4), status: 'doing' },
+    { at: at(0, 13), status: 'blocked' },
+  ].map((e) => ({ day: 0, kind: 'status', groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId: s.id, ...e }))
+  const a = mk('【L·I·A】a', { status: 'done', created: at(0, 0), done: at(0, 1) })
+  const r = mk('【L·I·R】r', { status: 'todo', created: at(0, 2) })
+  const it = buildWorkstreams([l, i, s, a, r], ev, at(0, 16)).lines[0].items[0]
+  const by = (n) => it.steps.find((x) => x.name === n)
+  assert.equal(by('S').blockedMs, 5 * 3_600_000)
+  assert.deepEqual(by('S').alert, { level: 'warn', kind: 'blocked', hours: 5 })
+  // R comes after A (done at 1:00), created 2:00: ready for 14h.
+  assert.deepEqual(by('R').alert, { level: 'warn', kind: 'ready', hours: 14 })
+  assert.equal(it.health, 'blocked')
+  assert.equal(alertOf(it).step.name, 'R')
+  // 12h in all is red, and wins over a longer yellow.
+  const it2 = buildWorkstreams([l, i, s, a, r], ev, at(0, 23)).lines[0].items[0]
+  assert.deepEqual(it2.steps.find((x) => x.name === 'S').alert, { level: 'bad', kind: 'blocked', hours: 12 })
+  assert.equal(alertOf(it2).step.name, 'S')
+})
+
+test('a fix round waiting for the review of the round before is a rework link, not a column', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  const dev1 = mk('【L·I·开发】dev', { status: 'done', created: at(0, 1), done: at(0, 2), reviewRounds: 1 })
+  const rev = mk('【L·I·审计】rev', { status: 'done', created: at(0, 3), done: at(0, 4) })
+  const dev2 = mk('【L·I·开发】dev', { status: 'doing', created: at(0, 5), note: `依赖：${rev.id}` })
+  const it = buildWorkstreams([l, i, dev1, rev, dev2], [], at(0, 6)).lines[0].items[0]
+  assert.deepEqual(it.columns.map((c) => c.map((s) => s.name)), [['开发'], ['审计']])
+  assert.deepEqual(it.edges, [{ from: '开发', to: '审计', declared: false }, { from: '审计', to: '开发', declared: true, back: true }])
+})

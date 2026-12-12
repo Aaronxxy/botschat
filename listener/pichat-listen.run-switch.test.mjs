@@ -38,7 +38,7 @@ const { Listener } = await import('./pichat-listen.mjs');
 
 // A listener whose server calls are canned: enough of the API for one commander run of each kind.
 function makeListener(runs, reply = '[claude] hi') {
-  const dir = path.join(tmp, 'agent');
+  const dir = fs.mkdtempSync(path.join(tmp, 'agent-'));
   fs.mkdirSync(path.join(dir, 'runs'), { recursive: true });
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ server: 'http://127.0.0.1:9', agentId: 'a_me', agent: 'claude', maxTier: 'full', dir: path.join(tmp, 'proj') }));
   const l = new Listener({ name: 'switch', dir, token: 'tok', config: JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')) });

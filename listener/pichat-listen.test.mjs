@@ -1,7 +1,12 @@
 // node --test listener/pichat-listen.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
+import { mock } from 'node:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Listener, readRetryPlan, transientHttp, READ_RETRY_WAITS, TRANSIENT_DELAYS, selfUpdateJitter, SELF_UPDATE_SPREAD } from './pichat-listen.mjs';
+import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, pickTrigger } from './pichat-listen.mjs';
 
 test('silent markers', () => {
   for (const t of ['[SILENT]', '[silent]', '  [SILENT] 没有新问题', '[静默] 只是知会', '【静默】', 'SILENT', 'silent',
@@ -535,8 +540,11 @@ test('l10n: the Chinese prompt is unchanged (zh and no lang give the v1.3 text)'
   const crypto = await import('node:crypto');
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
+  // Fork-local: the jobs rule gained one sentence (job-stop); without it, the text is unchanged.
+  const stop = /要停掉一个后台任务，用 `[^`]*job-stop <id>`：命令会停下，任务照常回报结果。/g
+  assert.match(zh, stop)
   // sha256 of the same fixture rendered by the listener before English was added.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '4cc216b40c67131d85c74162802fd6f8c993268a9dfdf1c6786941e86213aa04');
+  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '4cc216b40c67131d85c74162802fd6f8c993268a9dfdf1c6786941e86213aa04');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -1020,4 +1028,585 @@ test('review fix 1 (in a listener): a config event during a run leaves the run\'
   l.applyServerAgent('codex');
   assert.equal(l.cliChecked, 'codex');
   assert.equal(reports.at(-1), 'idle');
+});
+
+// ---- fork-local: background jobs never stay "running" after they ended ----
+import { jobWrapperPid, goneJobs, pidFileText, logTail } from './pichat-listen.mjs';
+import { spawn as spawnJob } from 'node:child_process';
+import http2 from 'node:http';
+import fsj from 'node:fs';
+import osj from 'node:os';
+import pathj from 'node:path';
+
+test('a job wrapper is found by its pid file, or by its command line', { skip: process.platform !== 'linux' }, async () => {
+  const dir = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'jobs-'));
+  // No pid file and no such process: gone.
+  assert.equal(jobWrapperPid('j_nosuchjob1', [dir]), 0);
+  // A pid file pointing at a process that is not this job's wrapper (reused pid): gone.
+  fsj.writeFileSync(pathj.join(dir, 'j_reused1.pid'), pidFileText(process.pid));
+  assert.equal(jobWrapperPid('j_reused1', [dir]), 0);
+  // An old wrapper (no pid file) is found among the processes.
+  const p = spawnJob(process.execPath, ['-e', 'setTimeout(() => {}, 20000)', 'job-run', 'j_oldwrap1'], { stdio: 'ignore' });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
+  fsj.writeFileSync(pathj.join(dir, 'j_oldwrap1.pid'), pidFileText(p.pid));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), p.pid);
+  // Another host's pid file (a shared jobs dir) cannot be judged here; one from before a reboot is gone.
+  const f = JSON.parse(pidFileText(p.pid));
+  fsj.writeFileSync(pathj.join(dir, 'j_other1.pid'), JSON.stringify({ ...f, host: 'elsewhere' }));
+  assert.equal(jobWrapperPid('j_other1', [dir]), -1);
+  fsj.writeFileSync(pathj.join(dir, 'j_reboot1.pid'), JSON.stringify({ ...f, boot: 'older-boot' }));
+  assert.equal(jobWrapperPid('j_reboot1', [dir]), f.boot ? 0 : p.pid);
+  fsj.writeFileSync(pathj.join(dir, 'j_bad1.pid'), 'garbage');
+  assert.equal(jobWrapperPid('j_bad1', [dir]), -1);
+  p.kill('SIGKILL');
+  await new Promise((r) => p.on('exit', r));
+  assert.equal(jobWrapperPid('j_oldwrap1', [dir]), 0);
+  fsj.writeFileSync(pathj.join(dir, 'x.log'), Array.from({ length: 60 }, (_, i) => `line ${i}`).join('\n'));
+  assert.equal(logTail(pathj.join(dir, 'x.log')).split('\n')[0], 'line 20');
+});
+
+// Runs `job-run` against a fake server; returns what it reported.
+async function runJob(id, cmd, stop, extra = {}, delay = 0) {
+  const reports = [];
+  const srv = http2.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => { reports.push({ url: req.url, body: JSON.parse(b || '{}') }); setTimeout(() => { res.setHeader('Content-Type', 'application/json'); res.end('{"status":"failed"}'); }, req.url.endsWith('/started') ? delay : 0); });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const home = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'pichat-home-'));
+  const work = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'work-'));
+  const jobs = pathj.join(home, 'jobs');
+  fsj.mkdirSync(jobs);
+  const log = pathj.join(jobs, `${id}.log`);
+  const out = fsj.openSync(log, 'a');
+  const w = spawnJob(process.execPath, [new URL('./pichat-listen.mjs', import.meta.url).pathname, 'job-run', id], {
+    cwd: work, detached: true, stdio: ['ignore', out, out],
+    env: { ...process.env, PICHAT_HOME: home, PICHAT_JOB_SECRET: 's', PICHAT_JOB_SERVER: `http://127.0.0.1:${srv.address().port}`, PICHAT_JOB_CMD: cmd, PICHAT_JOB_LOG: log, ...extra },
+  });
+  const pidFile = pathj.join(jobs, `${id}.pid`);
+  for (let i = 0; i < 50 && !fsj.existsSync(pidFile); i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 500));
+  // The wrapper waits in the jobs dir; the command runs where the job was started.
+  const cwd = fsj.readlinkSync(`/proc/${w.pid}/cwd`);
+  await stop(w, work);
+  await new Promise((r) => w.on('exit', r));
+  srv.close();
+  return { reports, cwd, jobs, work, pidLeft: fsj.existsSync(pidFile), log: fsj.readFileSync(log, 'utf8') };
+}
+
+test('a job stopped by SIGTERM to its wrapper still reports', { skip: process.platform !== 'linux' }, async () => {
+  const r = await runJob('j_stopwrap1', 'pwd; sleep 30', async (w) => process.kill(w.pid, 'SIGTERM'));
+  assert.equal(r.cwd, fsj.realpathSync(r.jobs));
+  assert.match(r.log, new RegExp(fsj.realpathSync(r.work)));
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopwrap1/done']);
+  assert.equal(r.reports[0].body.exitCode, 143);
+  assert.equal(r.pidLeft, false);
+  assert.match(r.log, /收到 SIGTERM/);
+});
+
+test('a job whose command is killed by an agent (every process under the worktree) still reports', { skip: process.platform !== 'linux' }, async () => {
+  const r = await runJob('j_stopcmd1', 'sleep 30', async (w, work) => {
+    // What agents do: kill every process whose working directory is under the worktree.
+    const real = fsj.realpathSync(work);
+    for (const p of fsj.readdirSync('/proc')) {
+      if (!/^\d+$/.test(p)) continue;
+      let c = '';
+      try { c = fsj.readlinkSync(`/proc/${p}/cwd`); } catch { continue; }
+      if (c === real) try { process.kill(Number(p), 'SIGTERM'); } catch {}
+    }
+  });
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopcmd1/done']);
+  assert.equal(r.reports[0].body.exitCode, 143);
+  assert.equal(r.pidLeft, false);
+});
+
+test('a job stopped while queued reports, and leaves no ticket', { skip: process.platform !== 'linux' }, async () => {
+  // Waits for far more free memory than any machine has.
+  const r = await runJob('j_stopq1', 'echo never', async (w) => process.kill(w.pid, 'SIGTERM'), { PICHAT_JOB_MEM: String(2 ** 50), PICHAT_JOB_LABEL: 'q' })
+  assert.deepEqual(r.reports.map((x) => x.url), ['/api/v1/jobs/j_stopq1/done'])
+  assert.equal(r.reports[0].body.exitCode, 143)
+  assert.doesNotMatch(r.log, /never/)
+  assert.equal(r.pidLeft, false)
+  assert.deepEqual(fsj.readdirSync(pathj.join(r.jobs, '..', 'job-queue')), [])
+})
+
+test('the sweep reports only running jobs of this machine whose wrapper is surely gone', () => {
+  const dir = fsj.mkdtempSync(pathj.join(osj.tmpdir(), 'jobs-'));
+  for (const id of ['j_a', 'j_b', 'j_c', 'j_d']) fsj.writeFileSync(pathj.join(dir, `${id}.log`), 'x');
+  const now = 10 * 60e3;
+  const list = [
+    { id: 'j_a', status: 'running', startedAt: 0 }, // gone: reported
+    { id: 'j_b', status: 'running', startedAt: 0 }, // alive
+    { id: 'j_c', status: 'running', startedAt: 0 }, // cannot tell
+    { id: 'j_d', status: 'running', startedAt: now - 60e3 }, // just started
+    { id: 'j_e', status: 'running', startedAt: 0 }, // no log here: another machine
+    { id: 'j_f', status: 'done', startedAt: 0 },
+  ]
+  const pidOf = (id) => ({ j_a: 0, j_b: 123, j_c: -1, j_d: 0, j_e: 0, j_f: 0 })[id]
+  assert.deepEqual(goneJobs(list, [dir], now, pidOf), [{ id: 'j_a', dir }])
+})
+
+test('a stop that arrives while the job tells the server it started does not start the command', { skip: process.platform !== 'linux' }, async () => {
+  // A queue that lets it go at once (time already passed); the server answers /started slowly.
+  const r = await runJob('j_racest1', 'echo ran > ran.txt; sleep 30', async (w) => process.kill(w.pid, 'SIGTERM'), { PICHAT_JOB_AFTER: '1', PICHAT_JOB_LABEL: 'q' }, 1500)
+  assert.equal(fsj.existsSync(pathj.join(r.work, 'ran.txt')), false)
+  assert.deepEqual(r.reports.filter((x) => x.url.endsWith('/done')).map((x) => x.body.exitCode), [143])
+})
+// v1.5.4: a read that fails right after the run token was issued must not lose the wake.
+test('read retry plan', () => {
+  const net = new TypeError('fetch failed');
+  const wakeJob = { groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 193 };
+  assert.deepEqual(readRetryPlan(wakeJob, net, {}), { key: 'g:193', lastSeq: 193, fromSeq: 191, delay: TRANSIENT_DELAYS[0], attempt: 1 });
+  assert.equal(readRetryPlan(wakeJob, net, { 'g:193': { attempt: 1 } }).delay, TRANSIENT_DELAYS[1]);
+  assert.equal(readRetryPlan(wakeJob, net, { 'g:193': { attempt: TRANSIENT_DELAYS.length } }).delay, 0);
+  // unprocessed messages before the wake count too, but never more than 40 back
+  assert.equal(readRetryPlan(wakeJob, net, {}, 185).fromSeq, 186);
+  assert.equal(readRetryPlan(wakeJob, net, {}, 10).fromSeq, 153);
+  // inbox-only job (no wake): from the last finished run, at most 40 back
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}).fromSeq, 10);
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 30 }, net, {}).fromSeq, 1);
+  assert.equal(readRetryPlan({ groupId: 'g', lastSeq: 50 }, net, {}, 45).fromSeq, 46);
+  // a retry keeps its own range
+  const r = readRetryPlan({ groupId: 'g', lastSeq: 9, retry: { lastSeq: 9, fromSeq: 4 } }, net, { 'g:9': { attempt: 1 } }, 2);
+  assert.deepEqual([r.fromSeq, r.lastSeq, r.attempt], [4, 9, 2]);
+  assert.equal(readRetryPlan({ groupId: 'g' }, net, {}), null);
+  assert.equal(transientHttp(net), true);
+  assert.equal(transientHttp(Object.assign(new Error('x'), { status: 502 })), true);
+  assert.equal(transientHttp(Object.assign(new Error('x'), { status: 429 })), true);
+  assert.equal(readRetryPlan(wakeJob, Object.assign(new Error('x'), { status: 403 }), {}).delay, 0);
+});
+
+function stubListener(call) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-read-'));
+  const config = { agentId: 'a_me', agent: 'pi', maxTier: 'project', sessionScope: 'group', server: 'http://x' };
+  fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify(config));
+  const l = new Listener({ dir, config, token: 't0' });
+  const calls = [], queued = [];
+  l.call = async (method, p, body, token) => { calls.push({ method, p, body, token }); return call(method, p, body, token); };
+  l.enqueue = (gid, opts) => queued.push({ gid, ...opts });
+  return { l, dir, calls, queued };
+}
+
+test('runJob: a failed read is retried in place, then saved as a retry', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    // fails twice, then succeeds: no retry saved, no failure reported
+    let n = 0;
+    const a = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+      if (method === 'GET' && p === '/groups/g') { if (n++ < READ_RETRY_WAITS.length) throw new TypeError('fetch failed'); return { group: {} }; }
+      if (method === 'GET') return { messages: [] };
+      return {};
+    });
+    const done = a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191 });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done;
+    assert.equal(n, READ_RETRY_WAITS.length + 1);
+    assert.deepEqual(a.l.state.retries, {});
+    assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /未找到.*191/);
+
+    // keeps failing: saved retry of #191–#191 with the wake, reported, enqueued after 5 minutes
+    const b = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+      if (method === 'GET' && p === '/groups/g') throw new TypeError('fetch failed');
+      if (method === 'GET') return { messages: [] };
+      return {};
+    });
+    const done2 = b.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191 });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done2;
+    const saved = b.l.state.retries['g:191'];
+    assert.equal(saved.fromSeq, 191); assert.equal(saved.lastSeq, 191); assert.equal(saved.wake.wakeId, 'w'); assert.equal(saved.attempt, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(b.dir, 'state.json'), 'utf8')).retries['g:191'].lastSeq, 191);
+    const runs = b.calls.find((c) => c.p === '/runs');
+    assert.equal(runs.body.ok, false); assert.match(runs.body.detail, /读群消息失败.*#191–#191 重跑/);
+    assert.equal(b.calls.some((c) => c.method === 'DELETE' && c.p === '/run-tokens'), true);
+    assert.equal(b.queued.length, 0);
+    mock.timers.tick(TRANSIENT_DELAYS[0]);
+    assert.deepEqual(b.queued, [{ gid: 'g', retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191, exact: true, seqs: [191] } }]);
+
+    // the last retry fails too: give up, say so in the group (reply to the wake), no new retry
+    b.l.state.retries['g:191'].attempt = TRANSIENT_DELAYS.length;
+    b.calls.length = 0;
+    const done3 = b.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, retry: { wake: { wakeId: 'w', seq: 191 }, lastSeq: 191, fromSeq: 191 } });
+    for (let i = 0; i < 40; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done3;
+    assert.equal(b.l.state.retries['g:191'].gaveUp, true);
+    const msg = b.calls.find((c) => c.method === 'POST' && c.p === '/groups/g/messages');
+    assert.equal(msg.body.replyTo, 191); assert.equal(msg.body.opKey, 'w:191:readfail'); assert.equal(msg.token, 'rt');
+    assert.match(b.calls.find((c) => c.p === '/runs').body.detail, /不再重试.*已在群里说明/);
+  } finally { mock.timers.reset(); }
+});
+
+test('runJob: a retry whose run token fails stays a retry', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const a = stubListener(async (method, p) => {
+      if (method === 'POST' && p === '/run-tokens') throw new TypeError('fetch failed');
+      return {};
+    });
+    const retry = { wake: undefined, lastSeq: 9, fromSeq: 4 };
+    await a.l.runJob({ groupId: 'g', lastSeq: 9, retry });
+    // a fresh job keeps its wake
+    await a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 12 }, lastSeq: 12 });
+    mock.timers.tick(5 * 60e3);
+    assert.deepEqual(a.queued, [{ gid: 'g', retry }, { gid: 'g', wake: { wakeId: 'w', seq: 12 }, lastSeq: 12 }]);
+  } finally { mock.timers.reset(); }
+});
+
+test('runJob: a 4xx read is not retried, only reported', async () => {
+  const a = stubListener(async (method, p) => {
+    if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+    if (method === 'GET' && p === '/groups/g') throw Object.assign(new Error('GET /groups/g -> 403'), { status: 403 });
+    if (method === 'GET') return { messages: [] };
+    return {};
+  });
+  await a.l.runJob({ groupId: 'g', wake: { wakeId: 'w', seq: 7 }, lastSeq: 7 });
+  assert.deepEqual(a.l.state.retries, {});
+  assert.equal(a.calls.filter((c) => c.method === 'GET' && c.p === '/groups/g').length, 1);
+  assert.equal(a.calls.some((c) => c.p === '/groups/g/messages' && c.method === 'POST'), false);
+  assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /不再重试.*403/);
+  assert.equal(a.queued.length, 0);
+});
+
+test('self-update jitter spreads agents out and is deterministic', () => {
+  const names = ['pm-1', 'rm-1', 'dev-1', 'audit-1', 'fqa-1', 'sqa-1', 'chainkeeper', 'repolead', 'toolingops',
+    'pm-2', 'rm-2', 'dev-2', 'audit-2', 'fqa-2', 'sqa-2'];
+  const ms = names.map((n) => selfUpdateJitter(n));
+  // 同名每次一样：进程重启不会让窗口漂移
+  assert.deepEqual(ms, names.map((n) => selfUpdateJitter(n)));
+  // 范围
+  for (const v of ms) assert.ok(v >= 0 && v < SELF_UPDATE_SPREAD, `jitter ${v} 越界`);
+  // 不是全都挤在一起：15 个名字至少分出 10 档，且铺开超过一半窗口
+  assert.ok(new Set(ms).size >= 10, `只有 ${new Set(ms).size} 档`);
+  const span = Math.max(...ms) - Math.min(...ms);
+  assert.ok(span > SELF_UPDATE_SPREAD * 0.5, `只铺开 ${span} ms`);
+  // 相邻名字（pm-1 / pm-2）也要错开 1 秒以上，否则等于没打散
+  assert.ok(Math.abs(selfUpdateJitter('pm-1') - selfUpdateJitter('pm-2')) > 1000);
+  // 单机 9 个 agent 两两间隔不小于 5 秒（重启几秒内完成，够它们错开）
+  const one = names.slice(0, 9).map((n) => selfUpdateJitter(n)).sort((a, b) => a - b);
+  for (let i = 1; i < one.length; i++) assert.ok(one[i] - one[i - 1] >= 5000, `m1 上相邻两个只差 ${one[i] - one[i - 1]} ms`);
+});
+
+test('read retry keeps the wake when the server already marked messages read', () => {
+  // 12-12 audit-1：10:24:12 收到 #599 的唤醒，10:24:44 读超时（服务端已把这些消息标记已读），
+  // 10:24:49 内联重试成功但消息全是 new=false，pickTrigger 找不到 trigger，唤醒丢失。
+  const me = 'a_audit1';
+  const group = { kind: 'group' };
+  const msgs = [
+    { seq: 597, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [] },
+    { seq: 598, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [] },
+    { seq: 599, kind: 'text', new: false, author: { id: 'a_pm1', canCommandYou: true }, mentions: [me] },
+  ];
+  // 未兜底时：全是 false，找不到 trigger —— 这正是线上丢唤醒的现象
+  assert.equal(pickTrigger(msgs, group, me, true).trigger, undefined);
+  // 兜底后：唤醒点及之后算新的，能选到 #599
+  const patched = msgs.map((m) => (m.seq >= 599 ? { ...m, new: true } : m));
+  const got = pickTrigger(patched, group, me, true);
+  assert.equal(got.trigger?.seq, 599);
+});
+
+// Exercise the real dispatcher, not a copy of its recovery expression.
+function deliveryFixture(messages) {
+  const group = { id: 'g', name: 'test', kind: 'group', members: [{ id: 'a_me', lastReadSeq: 0 }] };
+  const a = stubListener(async (method, p) => {
+    if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
+    if (p === '/groups/g') return { group };
+    if (p.startsWith('/groups/g/messages?')) return { messages: await messages(p) };
+    return {};
+  });
+  const runs = [];
+  a.l.mcpAvailable = async () => false;
+  a.l.reportRuntime = () => {};
+  a.l.runWithSession = async ({ prompt, tier }) => {
+    runs.push({ prompt: prompt.full, tier });
+    return { ok: true, text: '[SILENT]' };
+  };
+  return { ...a, runs };
+}
+
+const delivered = (seq, fields = {}) => ({ seq, new: false, kind: 'text', text: `work ${seq}`, createdAt: Date.now(),
+  author: { id: 'a_pm', name: 'PM', kind: 'agent', canCommandYou: true }, mentions: ['a_me'], ...fields });
+const wakeJob = (seq) => ({ groupId: 'g', lastSeq: seq, wake: { groupId: 'g', wakeId: `w_${seq}`, seq, commander: true } });
+
+test('a wake received during another run survives new=false; a repeated wake is not executed twice', async () => {
+  const a = deliveryFixture(() => [delivered(215), delivered(216)]);
+  const job = wakeJob(216);
+  await a.l.runJob(job);
+  assert.equal(a.runs.length, 1);
+  await a.l.runJob(job);
+  assert.equal(a.runs.length, 1);
+  const state = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+  assert.ok(state.wakeAcks['g:216']);
+  assert.equal(state.wakeAcks['g:215'], undefined);
+});
+
+test('a wake outside the five context messages is recovered by exact sequence only', async () => {
+  const a = deliveryFixture((p) => p.includes('after=614') ? [delivered(615)] : [delivered(622)]);
+  await a.l.runJob({ ...wakeJob(615), lastSeq: 622 });
+  assert.equal(a.runs.length, 1);
+  assert.ok(a.l.state.wakeAcks['g:615']);
+  assert.equal(a.l.state.wakeAcks['g:622'], undefined);
+});
+
+test('an old wake cannot turn recalled or unrelated context into instructions', async () => {
+  for (const msg of [delivered(216, { recalled: true }), delivered(216, { mentions: [] }), delivered(216, { author: { id: 'a_me' } })]) {
+    const a = deliveryFixture(() => [msg]);
+    await a.l.runJob(wakeJob(216));
+    assert.equal(a.runs.length, 0);
+  }
+});
+
+test('a later successful run cannot retire a disjoint saved retry', async () => {
+  const a = deliveryFixture(() => [delivered(219, { new: true })]);
+  const earlier = { at: Date.now(), gid: 'g', wake: wakeJob(216).wake, lastSeq: 216, fromSeq: 216 };
+  a.l.state.retries['g:216'] = earlier;
+  await a.l.runJob(wakeJob(219));
+  assert.deepEqual(a.l.state.retries['g:216'], earlier);
+});
+
+test('persist before polling, recover once, and respect a delayed retry across restart', async () => {
+  const a = deliveryFixture(() => []);
+  const job = wakeJob(216);
+  const polling = a.l.pollInbox('wake', job.wake);
+  const restart = () => new Listener({ dir: a.dir, config: a.l.config, token: 't0' });
+  const b = restart();
+  assert.equal(b.state.pendingWakes['g:216'].wake.wakeId, 'w_216');
+  await polling;
+  await a.l.pollInbox('wake', job.wake);
+  assert.equal(a.queued.length, 1);
+  const queued = [];
+  b.enqueue = (gid, opts) => queued.push({ gid, ...opts });
+  b.resumeWakes();
+  assert.equal(queued.length, 1);
+  b.state.retries['g:216'] = { gid: 'g', fromSeq: 216, lastSeq: 216, wake: job.wake, seqs: [216], exact: true, at: Date.now(), due: Date.now() + 10000 };
+  b.saveState();
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const c = restart();
+    c.enqueue = b.enqueue;
+    c.resumeRetries();
+    c.resumeWakes();
+    assert.equal(queued.length, 1);
+    mock.timers.tick(11000);
+    assert.equal(queued.length, 2);
+    assert.equal(queued[1].retry.exact, true);
+    c.ackMessages('g', [delivered(216)]);
+    c.saveState();
+    const d = restart();
+    assert.deepEqual(d.state.pendingWakes, {});
+    assert.deepEqual(d.state.retries, {});
+  } finally { mock.timers.reset(); }
+});
+
+test('the real #599 timeout path does not promote subsequent context or elevate tier', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let attempts = 0;
+    const a = deliveryFixture(() => {
+      if (!attempts++) throw new Error('read timeout');
+      return [delivered(599, { author: { id: 'a_peer', kind: 'agent', canCommandYou: false } }), delivered(600)];
+    });
+    const done = a.l.runJob({ ...wakeJob(599), lastSeq: 600 });
+    for (let i = 0; i < 8; i++) { await new Promise((r) => setImmediate(r)); mock.timers.tick(1000); }
+    await done;
+    assert.equal(a.runs.length, 1);
+    assert.equal(a.runs[0].tier, 'restricted');
+    assert.ok(a.l.state.wakeAcks['g:599']);
+    assert.equal(a.l.state.wakeAcks['g:600'], undefined);
+  } finally { mock.timers.reset(); }
+});
+
+test('two coalesced explicit wakes survive a read cursor beyond both', async () => {
+  const a = deliveryFixture(() => [delivered(216), delivered(217), delivered(218)]);
+  await a.l.runJob({ ...wakeJob(218), seqs: [216, 218] });
+  assert.deepEqual(Object.keys(a.l.state.wakeAcks).sort(), ['g:216', 'g:218']);
+  assert.equal(a.runs.length, 1);
+});
+
+test('replyWakes can wake the recipient even when @ points elsewhere', async () => {
+  const a = deliveryFixture(() => [delivered(615, { mentions: ['a_other'], replyWakes: ['a_me'] })]);
+  await a.l.runJob(wakeJob(615));
+  assert.equal(a.runs.length, 1);
+  assert.ok(a.l.state.wakeAcks['g:615']);
+});
+
+test('a second wake arriving during a group run waits and is handled after the first completes', async () => {
+  const a = deliveryFixture((p) => [delivered(Number(new URL(p, 'http://local').searchParams.get('until')))]);
+  const { l } = a;
+  delete l.enqueue;
+  l.attachLive = () => false;
+  l.externalUsers = () => [];
+  const run = l.runWithSession;
+  l.runWithSession = async (args) => {
+    if (!a.runs.length) await l.pollInbox('wake', wakeJob(216).wake);
+    return run(args);
+  };
+  await l.pollInbox('wake', wakeJob(191).wake);
+  for (let i = 0; i < 20 && l.active; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(a.runs.length, 2);
+  assert.deepEqual(Object.keys(l.state.wakeAcks).sort(), ['g:191', 'g:216']);
+  assert.deepEqual(l.state.pendingWakes, {});
+  assert.equal(l.active, 0);
+});
+
+test('expired wake: request authority from the server for that sequence and respect its lower tier', async () => {
+  const a = deliveryFixture(() => [delivered(216)]);
+  const original = a.l.call;
+  const issued = [];
+  a.l.call = async (method, p, body, token) => {
+    if (p !== '/run-tokens' || method !== 'POST') return original(method, p, body, token);
+    issued.push(body);
+    if (body.wakeId) throw Object.assign(new Error('expired'), { status: 404 });
+    return { token: 'rt', tier: 'restricted', commander: false };
+  };
+  await a.l.runJob({ ...wakeJob(216), lastSeq: 222 });
+  assert.equal(issued.at(-1).fromSeq, 216);
+  assert.equal(issued.at(-1).untilSeq, 216);
+  assert.equal(a.runs[0].tier, 'restricted');
+});
+
+test('permanent token failure cannot revive a pending or delayed retry after restart', async () => {
+  const a = stubListener(async () => { throw Object.assign(new Error('not a member'), { status: 403 }); });
+  const job = wakeJob(216);
+  const retry = { gid: 'g', wake: job.wake, at: Date.now(), fromSeq: 216, lastSeq: 216 };
+  a.l.state.retries['g:216'] = retry;
+  a.l.state.pendingWakes['g:216'] = { at: Date.now(), wake: job.wake };
+  await a.l.runJob({ ...job, retry });
+  const disk = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+  assert.equal(disk.retries['g:216'].gaveUp, true);
+  assert.deepEqual(disk.pendingWakes, {});
+  assert.deepEqual(disk.wakeAcks, {});
+});
+
+test('a delayed duplicate cannot cause an unrelated new text to run', async () => {
+  let duplicate = false;
+  const a = deliveryFixture(() => duplicate
+    ? [delivered(216), delivered(217, { new: true, mentions: [] })]
+    : [delivered(216, { new: true })]);
+  await a.l.runJob(wakeJob(216));
+  duplicate = true;
+  await a.l.runJob({ ...wakeJob(216), lastSeq: 217 });
+  assert.equal(a.runs.length, 1);
+  assert.equal(a.l.state.wakeAcks['g:217'], undefined);
+});
+
+for (const cli of ['codex', 'agy']) test(`a restricted ${cli} reply settles every addressed wake in its batch`, async () => {
+  const a = deliveryFixture(() => [delivered(599), delivered(600, { new: true })]);
+  a.l.config.agent = cli;
+  a.l.config.maxTier = 'restricted';
+  a.l.reloadConfig = () => {};
+  a.l.state.pendingWakes['g:599'] = { at: Date.now(), wake: wakeJob(599).wake };
+  await a.l.runJob({ ...wakeJob(599), lastSeq: 600 });
+  assert.deepEqual(a.l.state.pendingWakes, {});
+  assert.deepEqual(Object.keys(a.l.state.wakeAcks).sort(), ['g:599', 'g:600']);
+  assert.equal(a.runs.length, 0);
+});
+
+test('an old unconfirmed wake is surfaced on restart, not deleted during an unrelated save', () => {
+  const a = deliveryFixture(() => []);
+  a.l.state.pendingWakes['g:191'] = { at: Date.now() - 86400001, wake: wakeJob(191).wake };
+  a.l.saveState();
+  assert.ok(a.l.state.pendingWakes['g:191']);
+  a.l.resumeWakes();
+  assert.match(a.calls.find((c) => c.p === '/runs').body.detail, /191.*24/);
+  assert.deepEqual(a.l.state.pendingWakes, {});
+  assert.deepEqual(a.queued, []);
+});
+
+test('an inbox-only delivery persists its work before marking the fetched page read', async () => {
+  const a = deliveryFixture(() => [delivered(20), delivered(21, { new: true })]);
+  const order = [];
+  const call = a.l.call;
+  a.l.call = async (method, p, body, token) => {
+    if (method === 'POST' && p === '/groups/g/read') {
+      const disk = JSON.parse(fs.readFileSync(path.join(a.dir, 'state.json'), 'utf8'));
+      order.push([disk.inflight?.g?.fromSeq, disk.inflight?.g?.lastSeq, body.seq]);
+    }
+    return call(method, p, body, token);
+  };
+  await a.l.runJob({ groupId: 'g', lastSeq: 21 });
+  assert.deepEqual(order, [[21, 21, 21]]);
+  assert.ok(a.calls.some((c) => c.p === '/groups/g/messages?before=22&limit=45'));
+  assert.equal(a.runs.length, 1);
+});
+
+test('the same final reply uses one idempotency key across wake and inbox redelivery', async () => {
+  async function key(job, trigger) {
+    const a = deliveryFixture(() => [delivered(trigger, { new: true }), delivered(job.lastSeq, { mentions: [] })]);
+    a.l.runWithSession = async () => ({ ok: true, text: 'finished' });
+    await a.l.runJob(job);
+    return a.calls.find((c) => c.method === 'POST' && c.p === '/groups/g/messages').body.opKey;
+  }
+  const first = await key({ ...wakeJob(21), lastSeq: 22 }, 21);
+  const second = await key({ groupId: 'g', lastSeq: 23 }, 21);
+  assert.equal(first, second);
+  assert.notEqual(first, await key({ groupId: 'g', lastSeq: 23 }, 22));
+});
+
+test('an inbox backlog starts at the unread cursor, not at the newest page', async () => {
+  const a = deliveryFixture((p) => {
+    const q = new URL(p, 'http://local').searchParams;
+    const top = Number(q.get('before')) - 1;
+    return Array.from({ length: Math.min(top, Number(q.get('limit'))) }, (_, i) => {
+      const seq = top - Math.min(top, Number(q.get('limit'))) + i + 1;
+      return delivered(seq, { new: seq > 20, mentions: seq === 21 ? ['a_me'] : [] });
+    });
+  });
+  const call = a.l.call;
+  a.l.call = (method, p, ...args) => p === '/groups/g'
+    ? Promise.resolve({ group: { id: 'g', kind: 'group', members: [{ id: 'a_me', lastReadSeq: 20 }] } })
+    : call(method, p, ...args);
+  const polls = [];
+  a.l.pollInbox = (why) => polls.push(why);
+  await a.l.runJob({ groupId: 'g', lastSeq: 240 });
+  assert.ok(a.l.state.wakeAcks['g:21']);
+  assert.equal(a.calls.find((c) => c.p === '/groups/g/read').body.seq, 60);
+  assert.equal(polls.length, 1);
+});
+
+test('a lost read confirmation does not rerun the agent on unrelated context', async () => {
+  const a = deliveryFixture(() => [delivered(21, { new: true }), delivered(22, { new: true, mentions: [] })]);
+  const call = a.l.call;
+  let reads = 0;
+  a.l.call = async (method, p, ...args) => {
+    if (p === '/groups/g/read' && !reads++) throw new Error('timeout');
+    return call(method, p, ...args);
+  };
+  await a.l.runJob({ groupId: 'g', lastSeq: 22 });
+  await a.l.runJob({ groupId: 'g', lastSeq: 22 });
+  assert.equal(a.runs.length, 1);
+  assert.equal(reads, 2);
+});
+
+test('a wake racing an inbox merge stays queued and the speculative read never marks it read', async () => {
+  const g = { pending: true, queued: true, lastSeq: 21 };
+  const a = deliveryFixture(() => {
+    g.wake = wakeJob(22).wake;
+    g.lastSeq = 22;
+    return [delivered(21, { new: true })];
+  });
+  a.l.groups.set('g', g);
+  a.l.queue.push('g');
+  assert.deepEqual(await a.l.takeQueued('primary', 'project', 'a_me'), []);
+  assert.deepEqual(a.l.queue, ['g']);
+  assert.ok(a.calls.some((c) => c.p.includes('messages?before=22')));
+  assert.ok(!a.calls.some((c) => c.p === '/groups/g/read'));
+});
+
+test('a missing inbox cursor never authorizes advancing to the newest page', async () => {
+  const a = stubListener(async () => ({ group: { members: [] } }));
+  await assert.rejects(a.l.peekInbox('g', 240, 'rt'), /lastReadSeq/);
+  assert.equal(a.calls.length, 1);
+});
+
+test('an inbox reply to an older thread is addressed by the server reply marker', async () => {
+  const a = deliveryFixture(() => [delivered(31, {
+    new: true, mentions: [], replyTo: 1, replyWakes: ['a_me'], author: { id: 'u_a', kind: 'human' },
+  })]);
+  a.l.runWithSession = async () => ({ ok: true, text: 'finished' });
+  await a.l.runJob({ groupId: 'g', lastSeq: 31 });
+  assert.ok(a.l.state.wakeAcks['g:31']);
 });

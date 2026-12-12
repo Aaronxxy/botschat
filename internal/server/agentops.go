@@ -396,6 +396,11 @@ func (s *Server) jobDone(c *ctx) (any, error) {
 
 // endJob records the result and posts it to the agent; output is untrusted text from a command.
 func (s *Server) endJob(id, status string, code *int, tail, errText string) error {
+	// Fork-local: "gone" (jobs_gone.go) is recorded as lost, with its own headline.
+	headKey := status
+	if status == "gone" {
+		status = "lost"
+	}
 	var agent, gid, label string
 	var cmd int
 	var started int64
@@ -421,7 +426,7 @@ func (s *Server) endJob(id, status string, code *int, tail, errText string) erro
 			return nil
 		}
 		dur := time.Duration(now()-started) * time.Millisecond
-		head := s.t(map[string]string{"done": i18n.K("✅ 后台任务完成"), "failed": i18n.K("❌ 后台任务失败"), "lost": i18n.K("⚠️ 后台任务超时没有回报")}[status])
+		head := s.t(map[string]string{"done": i18n.K("✅ 后台任务完成"), "failed": i18n.K("❌ 后台任务失败"), "lost": i18n.K("⚠️ 后台任务超时没有回报"), "gone": i18n.K("⚠️ 后台任务的进程已经不在")}[headKey])
 		text := s.t("%s：%s 的「%s」（%s，用时 %s）", head, s.principalName(tx, gid, agent), label, id, fmtDur(s.instanceLang(), dur))
 		if code != nil {
 			text += s.t("，退出码 %d", *code)
@@ -489,7 +494,7 @@ func (s *Server) getJobs(c *ctx) (any, error) {
 	if !c.a.isAgent() {
 		return nil, errForbidden()
 	}
-	rows, err := s.db.R.Query(`SELECT id,group_id,label,status,exit_code,started_at,ended_at FROM jobs WHERE agent_id=? ORDER BY started_at DESC LIMIT 20`, c.a.ID)
+	rows, err := s.db.R.Query(`SELECT id,group_id,label,status,exit_code,started_at,ended_at FROM jobs WHERE agent_id=? ORDER BY status='running' DESC, started_at DESC LIMIT 20`, c.a.ID)
 	if err != nil {
 		return nil, err
 	}

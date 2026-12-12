@@ -455,8 +455,9 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if back == "" {
 		back = s.ta(a, "原来的群")
 	}
-	return toolText(s.ta(a, "已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",
-		nick, ws, seq, tasks, back))
+	// Fork-local: a delegated title may carry a 【主线·事项·步骤】 prefix too; advise when new.
+	return toolText(s.withWorkstreamHint(a, s.ta(a, "已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",
+		nick, ws, seq, tasks, back), title))
 }
 
 // send_message: post to a group the agent is in (a bot reporting back from its workspace, or any

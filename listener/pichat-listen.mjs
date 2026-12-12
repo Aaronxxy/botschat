@@ -13,6 +13,32 @@ const SCRIPT = fileURLToPath(import.meta.url);
 // PICHAT_HOME overrides the state root (tests, several setups on one machine).
 const HOME = process.env.PICHAT_HOME ? path.resolve(process.env.PICHAT_HOME) : path.join(os.homedir(), '.pichat');
 const ROOT = path.join(HOME, 'agents');
+// Cloudflare Access service token, when the server sits behind Access: every request (pair,
+// events, self-update, MCP for the agent) carries the two headers. The file is re-read on every
+// request so rotating the token needs no restart. See docs/cf-access.md.
+const CF_FILE = process.env.PICHAT_CF_ACCESS_FILE || path.join(process.env.PICHAT_HOME ? path.resolve(process.env.PICHAT_HOME) : path.join(os.homedir(), '.pichat'), 'cf-access.json');
+const CF_UA = process.env.PICHAT_CF_ACCESS_UA || 'pichat-listener';
+function cfEnv() {
+  if (process.env.PICHAT_CF_ACCESS_ID && process.env.PICHAT_CF_ACCESS_SECRET)
+    return { id: process.env.PICHAT_CF_ACCESS_ID, secret: process.env.PICHAT_CF_ACCESS_SECRET, extra: '' };
+  try {
+    const j = JSON.parse(fs.readFileSync(CF_FILE, 'utf8'));
+    if (!j.id || !j.secret) return null;
+    return { id: String(j.id), secret: String(j.secret), extra: Array.isArray(j.to) ? j.to : j.to ? [j.to] : [] };
+  } catch { return null; }
+}
+const cfTarget = (u) => {
+  const t = cfEnv();
+  if (!t) return false;
+  try { return (t.extra.length ? t.extra : [new URL(u).host]).includes(new URL(u).host); } catch { return false; }
+};
+function cfHeaders(u, h = {}) {
+  const t = cfEnv();
+  if (!t || !cfTarget(u)) return h;
+  return { ...h, 'CF-Access-Client-Id': t.id, 'CF-Access-Client-Secret': t.secret, 'User-Agent': h['User-Agent'] || CF_UA };
+}
+const cfFetch = (u, o = {}) => fetch(u, { ...o, headers: cfHeaders(u, o.headers || {}) });
+
 const BIN = { claude: process.env.PICHAT_CLAUDE_BIN || 'claude', pi: process.env.PICHAT_PI_BIN || 'pi', codex: process.env.PICHAT_CODEX_BIN || 'codex', agy: process.env.PICHAT_AGY_BIN || 'agy' };
 const HOST = os.hostname().replace(/[^A-Za-z0-9._-]/g, '').slice(0, 64);
 const TIERS = ['restricted', 'project', 'full'];
@@ -113,6 +139,17 @@ const MCP_ALLOWED = MCP_TOOLS.map((t) => `mcp__pichat__${t}`).join(' ');
 const MCP_ALLOWED_ALL = 'mcp__pichat mcp__pichat__*';
 const QUIET_MS = 90e3, INBOX_EVERY = 10 * 60e3, IDLE_MS = 15 * 60e3, MAX_MS = 60 * 60e3;
 const SELF_UPDATE_EVERY = 10 * 60e3, SELF_UPDATE_POLL_MS = 15e3, RESTART_EXIT = 75;
+// 自更新的错峰窗口：一次部署后所有 listener 都会在 10 分钟内看到新版，若不加抖动会在同一分钟一起重启
+// （12-12 实测：两机 14 个 listener 在 01:45:25 同时更新，01:45:51 前后集体断线重连约 30 秒）。
+// 按 agent 名算一个 0..SELF_UPDATE_SPREAD 的确定性偏移，把重启摊到几分钟里；同名 agent 每次算出来一样，
+// 行为可预期，也不会因为进程重启而漂移。
+const SELF_UPDATE_SPREAD = 6 * 60e3;
+const selfUpdateJitter = (name) => {
+  // FNV-1a：相邻名字（pm-1 / pm-2）也要打散，否则它们的偏移只差毫秒。
+  let h = 2166136261;
+  for (const c of String(name || '')) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }
+  return h % SELF_UPDATE_SPREAD;
+};
 // v1.5.2: a temporary failure (gateway 5xx, 429, network) is tried again 5, 15 and 45 minutes later.
 const TRANSIENT_DELAYS = [5 * 60e3, 15 * 60e3, 45 * 60e3];
 // v1.5.2: how many restarts may interrupt the same run before it is dropped.
@@ -204,7 +241,7 @@ async function api(server, token, method, p, body, extraHeaders) {
   const headers = { ...extraHeaders };
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
-  const r = await fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30e3) });
+  const r = await cfFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(30e3) });
   const text = await r.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { data = text; }
@@ -349,7 +386,7 @@ async function uploadFile(server, token, file, extraHeaders) {
   const fd = new FormData();
   fd.append('file', new Blob([content]), path.basename(file));
   const headers = { ...extraHeaders, Authorization: `Bearer ${token}` };
-  const r = await fetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
+  const r = await cfFetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
   return data.file?.id || data.id;
@@ -482,7 +519,12 @@ function freeMemory() {
   let limit = num('/sys/fs/cgroup/memory.max'), used = num('/sys/fs/cgroup/memory.current'), cache = stat('/sys/fs/cgroup/memory.stat', 'inactive_file');
   if (!(limit > 0)) {
     limit = num('/sys/fs/cgroup/memory/memory.limit_in_bytes'); used = num('/sys/fs/cgroup/memory/memory.usage_in_bytes');
-    cache = stat('/sys/fs/cgroup/memory/memory.stat', 'total_inactive_file');
+    // cgroup v1: total_inactive_file 只算 inactive 那一半；active_file 在内存压力下同样可回收。
+    // 用 total_cache 估算，但必须减掉 shmem：tmpfs 页没有 swap 就回收不了，算进去会高估。
+    // （实测：往 /dev/shm 写 64 MiB，total_cache 和 shmem 各涨 64 MiB，两者相减前后只差 132 KB。）
+    const tc = stat('/sys/fs/cgroup/memory/memory.stat', 'total_cache');
+    const shm = stat('/sys/fs/cgroup/memory/memory.stat', 'total_shmem');
+    cache = tc > 0 ? tc - (shm > 0 ? shm : 0) : stat('/sys/fs/cgroup/memory/memory.stat', 'total_inactive_file');
   }
   const cg = limit > 0 && limit < 1e17 && used >= 0 ? limit - (used - (cache > 0 ? cache : 0)) : Infinity;
   return Math.min(cg, host);
@@ -525,9 +567,7 @@ async function waitInQueue(id, after, mem, label) {
   const file = path.join(JOB_QUEUE, `${id}.json`);
   const ticket = { id, pid: process.pid, at: Date.now(), after, mem, label };
   writeJSON(file, ticket);
-  // Killed while waiting: leave no ticket behind.
-  const drop = () => { try { fs.rmSync(file, { force: true }); } catch {} };
-  for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.once(sig, () => { drop(); process.exit(128 + ({ SIGTERM: 15, SIGINT: 2, SIGHUP: 1 })[sig]); });
+  // Stopped while waiting: job-run's signal handler deletes the ticket and reports the job.
   let said = '';
   for (;;) {
     const turn = queueTurn(readTickets(), id, Date.now(), freeMemory());
@@ -542,7 +582,87 @@ async function waitInQueue(id, after, mem, label) {
   return cleanup;
 }
 
+const STOP_SIGNALS = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+const sigCode = (sig) => 128 + (os.constants.signals[sig] || 0);
+const jobDirs = (agentDir) => [...new Set([path.join(HOME, 'jobs'), ...(agentDir ? [path.join(agentDir, 'jobs')] : [])])];
+
+/** The last 40 lines of a job's log (at most 16 KB read), sent with its result. */
+function logTail(log) {
+  try {
+    const st = fs.statSync(log), n = Math.min(st.size, 16384), buf = Buffer.alloc(n), fd = fs.openSync(log, 'r');
+    fs.readSync(fd, buf, 0, n, st.size - n); fs.closeSync(fd);
+    return buf.toString('utf8').split('\n').slice(-40).join('\n');
+  } catch { return ''; }
+}
+
+/** This boot of this machine: a pid file written by another host, or before a reboot, says nothing here. */
+function bootId() {
+  let boot = '';
+  try { boot = fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim(); } catch {}
+  return { host: os.hostname(), boot };
+}
+
+/** What the wrapper writes to <jobs dir>/<id>.pid. */
+const pidFileText = (pid) => JSON.stringify({ pid, ...bootId() });
+
+/**
+ * The pid of job `id`'s wrapper (the job-run process that reports the job's end): 0 when it is
+ * surely gone, -1 when this cannot be told (then nothing is reported: the server's timeout still
+ * ends the job). The wrapper writes <jobs dir>/<id>.pid with its host and boot; wrappers started
+ * by an older listener wrote none, so on Linux every process is looked at.
+ */
+function jobWrapperPid(id, dirs) {
+  // true / false, or null when /proc could not be read for another reason than the process being gone.
+  const ours = (p) => {
+    try { const a = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0'); return a.includes('job-run') && a.includes(id); }
+    catch (e) { return e.code === 'ENOENT' || e.code === 'ESRCH' ? false : null; }
+  };
+  const me = bootId();
+  for (const d of dirs) {
+    let f;
+    try { f = JSON.parse(fs.readFileSync(path.join(d, `${id}.pid`), 'utf8')); } catch (e) { if (e.code === 'ENOENT') continue; return -1; }
+    const pid = Number(f?.pid);
+    if (!pid) return -1;
+    if (f.host && f.host !== me.host) return -1; // a jobs dir shared with another machine
+    if (f.boot && me.boot && f.boot !== me.boot) return 0; // written before this machine restarted
+    if (process.platform === 'linux') { const o = ours(pid); return o === null ? -1 : o ? pid : 0; }
+    try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'ESRCH' ? 0 : -1; }
+  }
+  if (process.platform !== 'linux') return -1;
+  let unsure = false;
+  try {
+    for (const p of fs.readdirSync('/proc')) {
+      if (!/^\d+$/.test(p)) continue;
+      const o = ours(p);
+      if (o) return Number(p);
+      if (o === null) unsure = true;
+    }
+  } catch { return -1; }
+  return unsure ? -1 : 0;
+}
+
+/**
+ * Which of an agent's jobs (GET /jobs) to report as gone: running for over 2 minutes, started on
+ * this machine (its log is in one of `dirs`), and its wrapper surely gone.
+ */
+function goneJobs(list, dirs, now = Date.now(), pidOf = jobWrapperPid) {
+  const out = [];
+  for (const j of list || []) {
+    if (j.status !== 'running' || now - j.startedAt < 2 * 60e3) continue;
+    const dir = dirs.find((d) => fs.existsSync(path.join(d, `${j.id}.log`)));
+    if (dir && pidOf(j.id, [dir]) === 0) out.push({ id: j.id, dir });
+  }
+  return out;
+}
+
 // job-run <id> (internal): runs PICHAT_JOB_CMD in a shell, then reports exit code and output tail.
+// Fork-local hardening, so that a job never stays "running" on the server after it ended:
+//  - the wrapper waits in the jobs dir, not in the job's working dir (agents stopping work tend to
+//    kill every process under a worktree, which used to take the reporter with the command);
+//  - SIGTERM / SIGINT / SIGHUP stop the command (its whole process group) and the job still
+//    reports, with exit code 128+n; while queued they cancel the wait and report;
+//  - <id>.pid stays until the end is reported, so if this process dies anyway (kill -9, out of
+//    memory, a reboot) the agent's listener sees the job has no process and closes it (sweepJobs).
 async function cmdJobRun({ pos }) {
   const id = pos[1], secret = process.env.PICHAT_JOB_SECRET, server = process.env.PICHAT_JOB_SERVER, cmd = process.env.PICHAT_JOB_CMD;
   const log = process.env.PICHAT_JOB_LOG, isArgv = process.env.PICHAT_JOB_ARGV === '1';
@@ -550,34 +670,87 @@ async function cmdJobRun({ pos }) {
   if (!id || !secret || !server || !cmd) die('job-run 只由 job 命令内部调用');
   const after = Number(process.env.PICHAT_JOB_AFTER || 0), mem = Number(process.env.PICHAT_JOB_MEM || 0), label = process.env.PICHAT_JOB_LABEL || '';
   for (const k of ['PICHAT_JOB_AFTER', 'PICHAT_JOB_MEM', 'PICHAT_JOB_LABEL']) delete process.env[k];
+  const dir = log ? path.dirname(log) : path.join(HOME, 'jobs');
+  const workdir = process.cwd();
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); process.chdir(dir); } catch {}
+  const pidFile = path.join(dir, `${id}.pid`);
+  try { fs.writeFileSync(pidFile, pidFileText(process.pid), { mode: 0o600 }); } catch {}
+  const now = () => new Date().toISOString();
+  const report = async (code, tries = 20) => {
+    const tail = logTail(log);
+    for (let i = 0; ; i++) {
+      try { await api(server, '', 'POST', `/jobs/${id}/done`, { secret, exitCode: code, tail }); break; }
+      catch (e) {
+        if (e.status === 404) break;
+        // Never got through: the pid file stays, and the listener closes the job once this is gone.
+        if (i >= tries - 1) return;
+        await new Promise((r) => setTimeout(r, Math.min(300e3, 5e3 * 2 ** i)));
+      }
+    }
+    try { fs.rmSync(pidFile, { force: true }); } catch {}
+  };
+  // waiting (queued, or about to start) → running (the command runs) → reporting (it ended).
+  let phase = 'waiting', child = null, stopped = '';
+  // The command leads its own process group (not on Windows): a stop reaches what it started,
+  // and never this wrapper.
+  const killCommand = (sig) => { try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, sig); } catch { try { child.kill(sig); } catch {} } };
+  const onStop = (sig) => {
+    if (stopped) return;
+    stopped = sig;
+    if (phase === 'running') {
+      console.log(`[${now()}] 收到 ${sig}，停止命令`);
+      killCommand(sig);
+      setTimeout(() => killCommand('SIGKILL'), 30e3).unref();
+      return; // the command's exit is reported as usual
+    }
+    if (phase === 'reporting') {
+      // Stopped while retrying its report: the pid file stays, and the listener closes the job.
+      console.log(`[${now()}] 收到 ${sig}，还没回报成功就退出`);
+      process.exit(sigCode(sig));
+    }
+    console.log(`[${now()}] 收到 ${sig}，命令还没开始，取消`);
+    try { fs.rmSync(path.join(JOB_QUEUE, `${id}.json`), { force: true }); } catch {}
+    phase = 'reporting';
+    report(sigCode(sig), 3).finally(() => process.exit(sigCode(sig)));
+  };
+  for (const sig of STOP_SIGNALS) process.on(sig, onStop);
   if (after || mem) {
     await waitInQueue(id, after, mem, label);
+    if (stopped) return new Promise(() => {}); // onStop reports and exits
     // The server starts the job's timeout from here, not from when it was submitted.
     for (let i = 0; i < 5; i++) {
       try { await api(server, '', 'POST', `/jobs/${id}/started`, { secret }); break; }
       catch (e) { if (e.status === 404) return; await new Promise((r) => setTimeout(r, 5e3)); }
     }
   }
+  if (stopped) return new Promise(() => {}); // stopped while telling the server it started
   let file = '/bin/sh', args = ['-c', cmd];
   if (isArgv) { try { const a = JSON.parse(cmd); [file, args] = [a[0], a.slice(1)]; } catch {} }
-  console.log(`[${new Date().toISOString()}] 开始：${isArgv ? JSON.parse(cmd).join(' ') : cmd}`);
+  console.log(`[${now()}] 开始：${isArgv ? JSON.parse(cmd).join(' ') : cmd}`);
   const t0 = Date.now();
   const code = await new Promise((res) => {
-    const c = spawn(file, args, { stdio: ['ignore', 'inherit', 'inherit'], env: process.env });
-    c.on('error', (e) => { console.log(`启动失败：${e.message}`); res(127); });
-    c.on('exit', (c2, sig) => res(c2 ?? (sig ? 128 : 1)));
+    // No await between the stop check above and here: a signal cannot slip in between.
+    child = spawn(file, args, { cwd: workdir, stdio: ['ignore', 'inherit', 'inherit'], env: process.env, detached: process.platform !== 'win32' });
+    phase = 'running';
+    child.on('error', (e) => { console.log(`启动失败：${e.message}`); res(127); });
+    child.on('exit', (c2, sig) => res(c2 ?? (sig ? sigCode(sig) : 1)));
   });
-  console.log(`[${new Date().toISOString()}] 结束：退出码 ${code}，用时 ${Math.round((Date.now() - t0) / 1000)}s`);
-  let tail = '';
-  try {
-    const st = fs.statSync(log), n = Math.min(st.size, 16384), buf = Buffer.alloc(n), fd = fs.openSync(log, 'r');
-    fs.readSync(fd, buf, 0, n, st.size - n); fs.closeSync(fd);
-    tail = buf.toString('utf8').split('\n').slice(-40).join('\n');
-  } catch {}
-  for (let i = 0; i < 20; i++) {
-    try { await api(server, '', 'POST', `/jobs/${id}/done`, { secret, exitCode: code, tail }); return; }
-    catch (e) { if (e.status === 404) return; await new Promise((r) => setTimeout(r, Math.min(300e3, 5e3 * 2 ** i))); }
-  }
+  phase = 'reporting';
+  console.log(`[${now()}] 结束：退出码 ${code}，用时 ${Math.round((Date.now() - t0) / 1000)}s${stopped ? `（收到 ${stopped} 后停止）` : ''}`);
+  await report(code);
+}
+
+// job-stop <id>: stop a background job running on this machine. Its command (the whole process
+// group) gets SIGTERM, and the job reports its end as usual.
+async function cmdJobStop({ pos }) {
+  const id = pos[1];
+  if (!/^j_[a-z0-9]+$/.test(id || '')) die('用法: job-stop <后台任务 id>');
+  let agentDirs = [];
+  try { agentDirs = fs.readdirSync(path.join(HOME, 'agents')).map((n) => path.join(HOME, 'agents', n)); } catch {}
+  const pid = jobWrapperPid(id, [...new Set(agentDirs.flatMap((d) => jobDirs(d)))]);
+  if (pid <= 0) die(pid === 0 ? `这台机器上没有在跑的后台任务 ${id}（已经结束，或在别的机器上）` : `找不到后台任务 ${id} 的进程`);
+  process.kill(pid, 'SIGTERM');
+  console.log(`已让后台任务 ${id}（进程 ${pid}）停止：命令收到 SIGTERM，结束后照常回报结果。`);
 }
 
 // watch marks the groups it handed to the terminal (the page shows "正在处理…" with a timer);
@@ -915,8 +1088,11 @@ class Listener {
     Object.assign(this, a);
     this.logFile = path.join(a.dir, 'listen.log');
     this.state = readJSON(path.join(a.dir, 'state.json'), {});
+    this.selfUpdateJitter = selfUpdateJitter(a.name); // 错峰自更新，避免全体同分钟重启
     this.state.sessions ||= {};
     this.state.retries ||= {};
+    this.state.wakeAcks ||= {};
+    this.state.pendingWakes ||= {};
     this.scope = sessionScope(a.config);
     if (this.scope === 'agent') {
       const adopted = migrateMain(this.state, a.config.agent);
@@ -974,12 +1150,12 @@ class Listener {
   resumeRetries() {
     for (const { r, wait } of pendingRetries(this.state.retries)) {
       this.log(`接着做上次没重试完的：群 ${r.gid}（到 #${r.lastSeq}），${Math.round(wait / 1000)} 秒后`);
-      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
+      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, seqs: r.seqs, exact: r.exact, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
     }
   }
 
   // v1.5.2: runs that were going when the last process stopped (SIGTERM, reboot, kill). Their
-  // messages were marked read when the run token was issued, so nothing else would bring them back:
+  // messages may have been marked read by GET /messages before the process stopped:
   // each becomes a retry due now, unless a retry for the same messages is already saved.
   // A run that is interrupted again and again (e.g. it restarts its own listener) is dropped after
   // MAX_INTERRUPTS, and the drop is reported on the owner's My agents page.
@@ -997,11 +1173,13 @@ class Listener {
         const n = Math.max(interrupts, (old?.interrupts || 0) + 1);
         if (n > MAX_INTERRUPTS) {
           if (old) old.gaveUp = true;
+          for (const seq of x.seqs || [x.wake?.seq]) delete this.state.pendingWakes[`${x.gid}:${seq}`];
           this.log(`群 ${x.gid}（到 #${x.lastSeq}）的运行已经被中断 ${n} 次，不再重跑`);
           this.call('POST', '/runs', { groupId: x.gid, ok: false, detail: `运行被 listener 重启中断了 ${n} 次（可能是这次的活本身会让 listener 重启），不再重跑` }).catch(() => {});
           continue;
         }
-        this.state.retries[key] = { at: now, due: now, gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq, attempt: 0, interrupted: true, interrupts: n };
+        if (this.retryCovered(x.gid, x)) continue;
+        this.state.retries[key] = { at: now, due: now, gid: x.gid, wake: x.wake, seqs: x.seqs, exact: x.exact, lastSeq: x.lastSeq, fromSeq: x.fromSeq, attempt: 0, interrupted: true, interrupts: n };
         this.log(`上次退出时群 ${x.gid}（到 #${x.lastSeq}）的运行还没做完，马上重跑`);
       }
     }
@@ -1012,6 +1190,8 @@ class Listener {
   saveState() {
     // v1.6.0: the owner's CLI pick, for `attach` (it refuses when it differs from config.agent).
     if (this.serverAgent !== undefined) this.state.runAgent = this.serverAgent || '';
+    const cutoff = Date.now() - 864e5;
+    for (const [key, at] of Object.entries(this.state.wakeAcks || {})) if (at < cutoff) delete this.state.wakeAcks[key];
     for (const [k, t] of Object.entries(this.state.retries)) if (Date.now() - (t?.at ?? t) > 864e5) delete this.state.retries[k];
     // Never overwrite a main session that `attach` recorded more recently.
     const disk = readJSON(path.join(this.dir, 'state.json'), {});
@@ -1285,7 +1465,16 @@ class Listener {
       }
       return;
     }
-    if (!this.updateTarget || this.updateTarget.sha256 !== want) this.log(`服务端有新版 listener（${want.slice(0, 12)}，服务端 ${remote.version || '?'}），空闲时自动更新`);
+    if (!this.updateTarget || this.updateTarget.sha256 !== want) {
+      this.log(`服务端有新版 listener（${want.slice(0, 12)}，服务端 ${remote.version || '?'}），空闲时自动更新`);
+      // 错峰：新版本首次出现时，按 agent 名给各 listener 定一个不同的最早更新时间。
+      // 12-12 第一次实现把偏移加在 SELF_UPDATE_EVERY 上，结果距上次更新早已超过 10 分钟，
+      // 所有 agent 同时满足条件、5 秒内一起重启。必须记在"看到新版之后"。
+      // 还要和"上次更新后 10 分钟内不再更新"的速率限制取最大，否则刚更新过的机器会马上又一起更新，
+      // 把抖动整个吞掉（12-12 第二次实测就是被这个限制压平：02:23 更新过，速率点 02:33 晚于所有抖动）。
+      const rateFloor = (this.state.selfUpdate?.at || 0) + SELF_UPDATE_EVERY;
+      this.updateNotBefore = Math.max(Date.now(), rateFloor) + (this.selfUpdateJitter || 0);
+    }
     this.updateTarget = { sha256: want, version: cleanVersion(remote.version) };
     if (!this.updateTimer) {
       this.updateTimer = setInterval(() => this.trySelfUpdate(), SELF_UPDATE_POLL_MS);
@@ -1297,6 +1486,7 @@ class Listener {
   async trySelfUpdate() {
     const t = this.updateTarget;
     if (!t || this.updating || this.stopping) return;
+    if (this.updateNotBefore && Date.now() < this.updateNotBefore) return; // 错峰窗口内先不更新
     // Idle: no job running, no attach, no terminal process using the main session.
     if (this.active || this.attachLive() || this.extTimer) return;
     // Never restart with a reply still waiting to be posted (v0.8.4): post it first.
@@ -1305,7 +1495,7 @@ class Listener {
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
     try {
-      const res = await fetch(this.config.server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
+      const res = await cfFetch(this.config.server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
       if (!res.ok) throw new Error(`/pichat-listen.mjs -> ${res.status}`);
       const buf = Buffer.from(await res.arrayBuffer());
       const got = crypto.createHash('sha256').update(buf).digest('hex');
@@ -1357,6 +1547,21 @@ class Listener {
     process.exit(0);
   }
 
+  // Background jobs of this agent that were started on this machine (their log is here) and whose
+  // wrapper is gone without reporting (kill -9, out of memory, a reboot): tell the server, which
+  // would otherwise show them as running until their timeout (a day; a week while queued).
+  async sweepJobs() {
+    let list;
+    try { list = (await this.call('GET', '/jobs'))?.jobs ?? []; } catch { return; }
+    for (const j of goneJobs(list, jobDirs(this.dir))) {
+      const dir = j.dir;
+      try { await this.call('POST', `/jobs/${j.id}/gone`, { tail: logTail(path.join(dir, `${j.id}.log`)) }); }
+      catch (e) { this.log(`后台任务 ${j.id} 的进程已经不在，报给平台失败：${e.message}`); continue; }
+      this.log(`后台任务 ${j.id} 的进程已经不在，已报给平台`);
+      try { fs.rmSync(path.join(dir, `${j.id}.pid`), { force: true }); } catch {}
+    }
+  }
+
   writeRunning(groupId) { writeJSON(path.join(this.dir, 'running.json'), { ...procId(process.pid), groupId, at: Date.now() }); }
   clearRunning() { fs.rmSync(path.join(this.dir, 'running.json'), { force: true }); }
 
@@ -1376,9 +1581,13 @@ class Listener {
     // v0.9.4: delete the files of main sessions this listener retired more than 7 days ago.
     setTimeout(() => this.cleanRetired(), 60e3).unref();
     setInterval(() => this.cleanRetired(), 6 * 3600e3).unref();
+    // Fork-local: close this agent's background jobs whose process is gone without a report.
+    setTimeout(() => this.sweepJobs(), 90e3).unref();
+    setInterval(() => this.sweepJobs(), 10 * 60e3).unref();
     this.flushOutbox();
     this.recoverInflight();
     this.resumeRetries();
+    this.resumeWakes();
     // The web page's model dropdown (v0.7.0): what this agent can use on this machine, refreshed
     // hourly. v1.6.0 (review fix 5): listed for the CLI this listener resolved, not config.agent, so
     // the dropdown follows the owner's pick (claude models after switching to claude, codex's after
@@ -1426,7 +1635,7 @@ class Listener {
     touch();
     let gotHello = false;
     try {
-      const res = await fetch(this.config.server + '/api/v1/events', {
+      const res = await cfFetch(this.config.server + '/api/v1/events', {
         headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' }, signal: ac.signal,
       });
       if (res.status === 401) return this.shutdown('token 无效（401），agent 可能已被删除或 token 已重置', 0);
@@ -1510,14 +1719,87 @@ class Listener {
     }
   }
 
+  // The shared read cursor is not a receipt. Only confirm messages actually in a successful run.
+  ackMessages(gid, fresh) {
+    const now = Date.now();
+    for (const m of fresh) {
+      this.state.wakeAcks[`${gid}:${m.seq}`] = now;
+      delete this.state.pendingWakes[`${gid}:${m.seq}`];
+    }
+    for (const [key, r] of Object.entries(this.state.retries)) {
+      if (r?.gid === gid && this.retryCovered(gid, r)) delete this.state.retries[key];
+    }
+  }
+
+  retryCovered(gid, r) {
+    const seqs = r.seqs?.length ? r.seqs : [r.wake?.seq || r.lastSeq];
+    return seqs.length > 0 && seqs.every((seq) => this.state.wakeAcks[`${gid}:${seq}`]);
+  }
+
+  resumeWakes() {
+    for (const { wake, at } of Object.values(this.state.pendingWakes)) {
+      const gid = wake.groupId;
+      if (this.state.wakeAcks[`${gid}:${wake.seq}`]) continue;
+      if (Object.values(this.state.retries).some((r) => r?.gid === gid && (r.wake?.seq === wake.seq || r.seqs?.includes(wake.seq)))) continue;
+      if (Date.now() - at > 864e5) {
+        this.wakeNotice(gid, `未确认唤醒 #${wake.seq} 超过 24 小时，请核对原任务后决定是否补派`);
+        this.retireWakes(gid, [wake.seq]);
+        continue;
+      }
+      this.log(`恢复未确认唤醒：群 ${gid} #${wake.seq}`);
+      this.enqueue(gid, { wake, lastSeq: wake.seq });
+    }
+  }
+
+  wakeNotice(gid, detail) {
+    this.log(`群 ${gid} ${detail}`);
+    this.call('POST', '/runs', { groupId: gid, ok: false, detail }).catch((e) => this.log('上报唤醒异常失败：', e.message));
+  }
+
+  // A terminal failure is not a successful ACK. Retire the pending entry so restarting cannot
+  // silently bypass a permanent error, exhausted budget or explicit drop.
+  retireWakes(gid, seqs, retry) {
+    const saved = retry && this.state.retries[`${gid}:${retry.lastSeq}`];
+    if (saved && typeof saved === 'object') saved.gaveUp = true;
+    for (const seq of seqs) delete this.state.pendingWakes[`${gid}:${seq}`];
+    if (seqs.length || saved) this.saveState();
+  }
+
+  async wakeMessages(gid, msgs, seqs, group, token) {
+    const wanted = new Set(seqs.filter((seq) => !this.state.wakeAcks[`${gid}:${seq}`]));
+    const bySeq = new Map(msgs.map((m) => [m.seq, m]));
+    for (const seq of wanted) {
+      if (bySeq.has(seq)) continue;
+      // The shared cursor can leave the wake outside the five context rows.
+      const page = await this.call('GET', `/groups/${gid}/messages?after=${seq - 1}&limit=1`, undefined, token);
+      const exact = page.messages?.find((m) => m.seq === seq);
+      if (exact) bySeq.set(seq, { ...exact, new: false });
+    }
+    const missing = [...wanted].filter((seq) => !bySeq.has(seq));
+    if (missing.length) this.wakeNotice(gid, `未找到唤醒原文 #${missing.join(', #')}，请核对是否需要补派`);
+    const candidates = [...bySeq.values()].sort((a, b) => a.seq - b.seq).map((m) => ({ ...m,
+      new: !m.recalled && !this.state.wakeAcks[`${gid}:${m.seq}`] && (m.new || wanted.has(m.seq)) }));
+    // Recovered context must be addressed to us; never use the unaddressed text fallback for it.
+    const aimed = new Set(pickTrigger(candidates, group, this.config.agentId, false).aimedFresh.map((m) => m.seq));
+    if (seqs.length && !aimed.size) return candidates.map((m) => ({ ...m, new: false }));
+    return candidates.map((m) => m.new && wanted.has(m.seq) && !aimed.has(m.seq) ? { ...m, new: false } : m);
+  }
+
   async pollInbox(why, wake) {
     const targets = new Map();
-    if (wake?.groupId) targets.set(wake.groupId, { wake, lastSeq: wake.seq });
+    if (wake?.groupId && Number.isSafeInteger(wake.seq) && wake.seq > 0) {
+      const key = `${wake.groupId}:${wake.seq}`;
+      if (!this.state.wakeAcks[key] && !this.state.pendingWakes[key]) {
+        this.state.pendingWakes[key] = { wake, at: Date.now() };
+        this.saveState();
+        targets.set(wake.groupId, { wake, lastSeq: wake.seq });
+      }
+    }
     try {
       const inbox = await this.call('GET', '/inbox');
       for (const g of inbox.groups || []) {
         if ((g.mentionsMe || 0) + (g.repliesToMe || 0) <= 0) continue;
-        targets.set(g.id, { ...targets.get(g.id), lastSeq: g.lastSeq });
+        targets.set(g.id, { ...targets.get(g.id), lastSeq: Math.max(targets.get(g.id)?.lastSeq || 0, g.lastSeq) });
       }
     } catch (e) {
       this.log(`拉 inbox 失败（${why}）：`, e.message);
@@ -1538,6 +1820,7 @@ class Listener {
     else {
       // keep a commander wake over a later non-commander one
       if (wake && !(g.wake?.commander && !wake.commander)) g.wake = wake;
+      if (wake?.seq) (g.wakeSeqs ||= new Set()).add(wake.seq);
       if (lastSeq) g.lastSeq = Math.max(g.lastSeq || 0, lastSeq);
       g.pending = true;
     }
@@ -1573,11 +1856,11 @@ class Listener {
       g.queued = false;
       let job;
       if (g.pending) {
-        job = { groupId: gid, wake: g.wake, lastSeq: g.lastSeq };
+        job = { groupId: gid, wake: g.wake, lastSeq: g.lastSeq, seqs: [...(g.wakeSeqs || [])] };
+        g.wakeSeqs = undefined;
         g.pending = false; g.wake = undefined; g.lastSeq = undefined;
       } else {
-        // A later successful run already covered these messages.
-        g.retries = g.retries.filter((r) => r.lastSeq > g.doneSeq);
+        g.retries = g.retries.filter((r) => !this.retryCovered(gid, r));
         const r = g.retries.shift();
         if (!r) continue;
         job = { groupId: gid, wake: r.wake, lastSeq: r.lastSeq, retry: r };
@@ -1604,6 +1887,29 @@ class Listener {
     if (this.active === 0) this.clearRunning();
   }
 
+  // Inbox-only work has no saved SSE wake. A paged read leaves the cursor alone until
+  // saveInflight has recorded the range. Keep the same five context messages as /messages.
+  async peekInbox(gid, lastSeq, token) {
+    const { group } = await this.call('GET', `/groups/${gid}`, undefined, token);
+    const cursor = group.members?.find((m) => m.id === this.config.agentId)?.lastReadSeq;
+    // Start at the oldest unread page. Even after a restart the 50-row retry fits this batch.
+    if (!Number.isSafeInteger(cursor) || cursor < 0) throw new Error('缺少有效的 lastReadSeq');
+    const top = Math.min(lastSeq, cursor + 40);
+    const page = await this.call('GET', `/groups/${gid}/messages?before=${top + 1}&limit=45`, undefined, token);
+    const rows = page.messages || [];
+    const first = rows.findIndex((m) => m.new);
+    const messages = first < 0 ? [] : rows.slice(Math.max(0, first - 5));
+    return { group, messages, more: top < lastSeq };
+  }
+
+  async markInboxRead(gid, seq, more) {
+    // An ambiguous response is safe: the cursor is monotonic and a repeated delivery checks ACKs.
+    try {
+      await this.call('POST', `/groups/${gid}/read`, { seq });
+      if (more) void this.pollInbox('分页');
+    } catch (e) { this.log(`群 ${gid} 确认已读 #${seq} 失败：`, e.message); }
+  }
+
   // v1.2.1: groups already queued for this agent (fresh @s, not retries) whose own run would get
   // the same tier: their unread messages go into this run, so a backlog across groups is one run.
   // A group whose token comes back at another tier (a non-commander @ while this run is a
@@ -1614,6 +1920,8 @@ class Listener {
       if (out.length >= MERGE_MAX) break;
       const g = this.groups.get(gid);
       if (!g?.pending || g.running || gid === primary) continue;
+      // Explicit wakes have their own receipt. Only merge inbox-only groups.
+      if (g.wake) continue;
       let tok;
       try {
         tok = await this.call('POST', '/run-tokens', { groupId: gid, ...(g.wake?.wakeId ? { wakeId: g.wake.wakeId } : {}), host: HOST, maxTier: tier });
@@ -1621,22 +1929,16 @@ class Listener {
       const drop = () => this.call('DELETE', '/run-tokens', undefined, tok.token).catch(() => {});
       if ((tok.tier || 'restricted') !== tier) { await drop(); continue; }
       try {
-        const q = g.lastSeq ? `?until=${g.lastSeq}` : '';
-        const [mr, gr] = await Promise.all([this.call('GET', `/groups/${gid}/messages${q}`, undefined, tok.token), this.call('GET', `/groups/${gid}`, undefined, tok.token)]);
-        const msgs = mr.messages || [];
-        const pick = pickTrigger(msgs, gr.group, me, tok.commander);
-        // Read now (the fetch marked them); nothing aimed at me: nothing to answer there.
-        const wakeX = g.wake, lastSeqX = Math.max(g.lastSeq || 0, ...msgs.map((m) => m.seq));
+        const top = g.lastSeq;
+        if (!top || g.wake) continue;
+        const mr = await this.peekInbox(gid, top, tok.token);
+        if (mr.more || g.wake || g.lastSeq !== top) continue;
+        const msgs = await this.wakeMessages(gid, mr.messages, [], mr.group, tok.token);
+        const pick = pickTrigger(msgs, mr.group, me, tok.commander);
+        if (!pick.cmdTrigger) continue; // keep it queued for its own tier
         this.queue.splice(this.queue.indexOf(gid), 1);
         g.queued = false; g.pending = false; g.wake = undefined; g.lastSeq = undefined;
-        if (!pick.trigger) continue;
-        // Same rule as the main group: a commander-tier run is driven by a commander's message.
-        // Without one this group runs on its own (at its own, lower tier) instead.
-        if (!pick.cmdTrigger) {
-          this.enqueue(gid, { retry: { wake: wakeX, lastSeq: lastSeqX, fromSeq: pick.fresh[0].seq } });
-          continue;
-        }
-        out.push({ gid, group: gr.group, msgs, skipped: mr.skipped, trigger: pick.cmdTrigger, wake: wakeX, lastSeq: lastSeqX, fromSeq: pick.fresh[0].seq });
+        out.push({ gid, group: mr.group, msgs, trigger: pick.cmdTrigger, lastSeq: msgs.at(-1).seq, fromSeq: pick.fresh[0].seq });
       } catch (e) {
         this.log(`合并群 ${gid} 时读消息失败，留着单独跑：`, e.message);
       } finally { await drop(); }
@@ -1658,6 +1960,8 @@ class Listener {
       if (replied) {
         const g = this.groups.get(x.gid);
         if (g) g.doneSeq = Math.max(g.doneSeq, x.lastSeq);
+        this.ackMessages(x.gid, x.msgs.filter((m) => m.new && m.author?.id !== me));
+        this.saveState();
         await this.call('POST', '/runs', { groupId: x.gid, ok: true, detail: `和群 ${primary} 一起处理，已回复` }).catch(() => {});
       } else {
         this.requeueExtras([x], ok ? '一起处理时没有回复' : '一起处理的运行失败');
@@ -1684,6 +1988,8 @@ class Listener {
 
   async runJob(job) {
     const { groupId: gid, wake } = job;
+    const seqs = job.retry?.seqs ?? job.seqs ?? (wake?.seq ? [wake.seq] : []);
+    if (job.retry && this.retryCovered(gid, job.retry)) return;
     this.reloadConfig();
     const me = this.config.agentId;
     // v1.6.0 (review fix 1): this run pins the CLI once, before anything is fetched, and uses it from
@@ -1713,7 +2019,8 @@ class Listener {
     // v1.4.4: a retry's messages were already marked read by its first attempt, so without a live
     // wake it names its range and the server judges commander from those messages (older servers
     // ignore the range and fall back to unread @s). Kept for every token of this run.
-    const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq } : null;
+    const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq }
+      : wake?.seq ? { fromSeq: wake.seq, untilSeq: wake.seq } : null;
     const newToken = async () => {
       tokenSession = main ? ranSession : undefined;
       const body = { groupId: gid, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
@@ -1735,7 +2042,12 @@ class Listener {
     catch (e) {
       this.log(`群 ${gid} 拿 run token 失败：`, e.message);
       // Not a member any more / bad request: drop. Otherwise (network, 5xx) try again later.
-      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, { lastSeq: job.lastSeq }), RETRY_MS);
+      // v1.5.4: a retry stays a retry (its messages are already read) and a wake keeps its wakeId.
+      if (transientHttp(e)) setTimeout(() => {
+        if (job.retry || seqs.length <= 1) this.enqueue(gid, job.retry ? { retry: job.retry } : { wake, lastSeq: job.lastSeq });
+        else for (const seq of seqs) this.enqueue(gid, { wake: this.state.pendingWakes[`${gid}:${seq}`]?.wake, lastSeq: seq });
+      }, RETRY_MS);
+      else this.retireWakes(gid, seqs, job.retry);
       return;
     }
     let runToken = rt.token, runExp = rt.expiresAt || Date.now() + MAX_MS, issuedTier = rt.tier || 'restricted';
@@ -1756,19 +2068,46 @@ class Listener {
     let extras = [], extrasDone = false, inflight = false, keepInflight = false;
     try {
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
+      const inboxOnly = !job.retry && !wake && job.lastSeq > 0;
       const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
-      const [msgRes, grpRes, meRes] = await Promise.all([
-        this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
-        this.call('GET', `/groups/${gid}`, undefined, runToken),
+      const read = () => Promise.all([
+        inboxOnly ? this.peekInbox(gid, job.lastSeq, runToken) : this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
+        inboxOnly ? null : this.call('GET', `/groups/${gid}`, undefined, runToken),
         this.call('GET', '/me', undefined, runToken).catch(() => ({})),
       ]);
-      let msgs = msgRes.messages || [];
+      // A timed-out GET /messages may already have advanced the server's read cursor.
+      let msgRes, grpRes, meRes, msgs, haveRead = false;
+      for (let i = 0; !haveRead; i++) {
+        try {
+          [msgRes, grpRes, meRes] = await read();
+          if (inboxOnly) grpRes = msgRes;
+          msgs = msgRes.messages || [];
+          if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m,
+            new: m.seq >= job.retry.fromSeq && (!job.retry.exact || seqs.includes(m.seq)) }));
+          msgs = await this.wakeMessages(gid, msgs, seqs, grpRes.group, runToken);
+          haveRead = true;
+        }
+        catch (e) {
+          if (i < READ_RETRY_WAITS.length && transientHttp(e)) {
+            this.log(`群 ${gid} 读消息失败，${READ_RETRY_WAITS[i] / 1e3} 秒后再试：`, e.message);
+            await new Promise((r) => setTimeout(r, READ_RETRY_WAITS[i]));
+            continue;
+          }
+          // A failed peek consumed nothing. Reuse inbox polling instead of inventing a retry
+          // range from the tail of an unread group (it might not contain the mention).
+          if (inboxOnly) this.wakeNotice(gid, `收件箱读取失败，未推进已读位置：${e.message}`);
+          else await this.readFailed({ ...job, seqs }, e, runToken);
+          return;
+        }
+      }
       const group = grpRes.group;
-      if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
-      if (!trigger) {
-        this.log(`群 ${gid} 没有需要处理的新消息`);
-        if (job.retry) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
+      if (!trigger || (inboxOnly && !aimedFresh.length)) {
+        this.log(`群 ${gid} 没有需要处理的新消息（唤醒 ${seqs.join(',') || 'inbox'}，已确认或不再指向本 agent）`);
+        for (const seq of seqs) delete this.state.pendingWakes[`${gid}:${seq}`];
+        if (job.retry) delete this.state.retries[`${gid}:${job.lastSeq}`];
+        if (job.retry || seqs.length) this.saveState();
+        if (inboxOnly && msgs.length) await this.markInboxRead(gid, msgs.at(-1).seq, msgRes.more);
         return;
       }
       // The reply goes to the trigger; every other human who asked this agent in this batch is @'d too,
@@ -1778,14 +2117,15 @@ class Listener {
       const lastSeq = job.retry ? job.lastSeq : Math.max(...msgs.map((m) => m.seq));
       const fromSeq = fresh[0].seq;
       // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
-      // Written as soon as the range is known: these messages are already marked read.
+      // Never advance the inbox cursor before this write succeeds.
       const saveInflight = () => {
-        (this.state.inflight ||= {})[gid] = { at: Date.now(), gid, wake, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
+        (this.state.inflight ||= {})[gid] = { at: Date.now(), gid, wake, seqs, exact: job.retry?.exact, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
           extras: extras.map((x) => ({ gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq })) };
         this.saveState();
         inflight = true;
       };
       saveInflight();
+      if (inboxOnly) await this.markInboxRead(gid, lastSeq, msgRes.more);
       let tier = rt.commander && !cmdTrigger ? 'restricted' : rt.tier || 'restricted';
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
@@ -1796,11 +2136,12 @@ class Listener {
       const cliChange = switchNote;
       // A restricted trigger gets a fixed reply and no run: the CLI switch this run would have
       // announced stays pending for the next run that really starts (review round 2 item C).
-      if (tier === 'restricted' && cli === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom);
-      if (tier === 'restricted' && cli === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom);
+      if (tier === 'restricted' && cli === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, fresh, seqs, job.retry);
+      if (tier === 'restricted' && cli === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, fresh, seqs, job.retry);
       this.cliSwitchedFrom = '';
       if (!this.countRun()) {
         this.log(`今日 run 已达上限 ${DAILY_CAP}，跳过群 ${gid}`);
+        this.retireWakes(gid, seqs, job.retry);
         await this.call('POST', '/runs', { groupId: gid, ok: false, detail: `本机今日 run 已达上限 ${DAILY_CAP}` }).catch(() => {});
         return;
       }
@@ -1810,7 +2151,10 @@ class Listener {
       extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
 
-      if (extras.length) saveInflight();
+      if (extras.length) {
+        saveInflight();
+        await Promise.all(extras.map((x) => this.markInboxRead(x.gid, x.lastSeq)));
+      }
 
       const restrictedDir = path.join(this.dir, 'runs', gid);
       let cwd, bindDir = '';
@@ -1965,7 +2309,7 @@ class Listener {
         if (this.state.daily?.count > 0) this.state.daily.count--;
         this.saveState();
         // (waitExternal is already polling, so this only queues.)
-        this.enqueue(gid, { retry: job.retry || { wake, lastSeq, fromSeq } });
+        this.enqueue(gid, { retry: job.retry || { wake, seqs, lastSeq, fromSeq } });
         this.requeueExtras(extras, '主会话被终端占用');
         extrasDone = true;
         if (r.started) await this.call('POST', '/runs', { groupId: gid, ok: false, detail: '主会话被终端进程占用，已排队，稍后重试' }).catch(() => {});
@@ -2084,7 +2428,7 @@ class Listener {
       if (r.ok && text) {
         const cps = Array.from(text);
         if (cps.length > MAX_TEXT) text = cps.slice(0, MAX_TEXT - 20).join('') + tr(lang, '\n…（回答过长，已截断）', '\n… (answer too long, cut off)');
-        const body = { text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `${wake?.wakeId || 'job'}:${lastSeq}`, ignoreNew: true };
+        const body = { text, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: `reply:${gid}:${trigger.seq}`, ignoreNew: true };
         // v0.8.4: a network blip must not lose a finished reply. Retry in place (the opKey makes a
         // repeat a no-op on the server); if the server stays unreachable, keep the reply in
         // state.json and post it later instead of re-running the whole job.
@@ -2112,7 +2456,8 @@ class Listener {
       if (r.ok) {
         const g = this.groups.get(gid);
         if (g) g.doneSeq = Math.max(g.doneSeq, lastSeq);
-        delete this.state.retries[`${gid}:${lastSeq}`];
+        this.ackMessages(gid, fresh);
+        if (job.retry) delete this.state.retries[`${gid}:${lastSeq}`];
         this.saveState();
         this.log(`run 完成：群 ${gid} ${detail}`);
       } else {
@@ -2126,12 +2471,13 @@ class Listener {
           // v1.1.1: the retry is kept in state.json, so a restart before it is due (auto-update,
           // reboot) still runs it: the first attempt already marked these messages read.
           const now = Date.now();
-          this.state.retries[key] = { at: now, due: now + delay, gid, wake, lastSeq, fromSeq, attempt: retryAttempts(prev) + 1 };
+          this.state.retries[key] = { at: now, due: now + delay, gid, wake, seqs, exact: job.retry?.exact, lastSeq, fromSeq, attempt: retryAttempts(prev) + 1 };
           this.saveState();
           detail += `（${Math.round(delay / 60e3)} 分钟后重试）`;
-          setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq, fromSeq } }), delay);
+          setTimeout(() => this.enqueue(gid, { retry: { wake, seqs, exact: job.retry?.exact, lastSeq, fromSeq } }), delay);
         } else {
           if (typeof this.state.retries[key] === 'object') { this.state.retries[key].gaveUp = true; this.saveState(); }
+          this.retireWakes(gid, seqs);
           // Second failure for the same messages: say so, so whoever asked isn't left waiting.
           const text = lang === 'en' ? `I couldn't run this time: ${failReason(`${r.error}\n${r.stderr || ''}`, 'en')}. Details are on my owner's My agents page; @ me again once it's fixed.` : `我这次没能运行：${why}。详情在 owner 的「我的 agent」页面，修好后再 @ 我。`;
           try {
@@ -2151,6 +2497,36 @@ class Listener {
       if (inflight && !keepInflight) { delete this.state.inflight?.[gid]; this.saveState(); }
       await revoke();
     }
+  }
+
+  // Reading the group failed even after the quick retries in runJob. The messages may already
+  // be marked read, so the inbox alone cannot reliably bring this wake back
+  // (a lost wake stalled an agent for 7 hours): save a retry of the same range in state.json (it
+  // survives restarts, see resumeRetries), report the failure on the My agents page, and when the
+  // retries run out say so in the group, so whoever asked isn't left waiting.
+  async readFailed(job, e, runToken) {
+    const gid = job.groupId, wake = job.wake;
+    const plan = readRetryPlan(job, e, this.state.retries, this.groups.get(gid)?.doneSeq || 0);
+    let detail;
+    if (plan?.delay) {
+      const now = Date.now();
+      const range = { wake, lastSeq: plan.lastSeq, fromSeq: plan.fromSeq, ...(job.seqs?.length ? { seqs: job.seqs, exact: job.retry?.exact ?? !job.retry } : {}) };
+      this.state.retries[plan.key] = { at: now, due: now + plan.delay, gid, ...range, attempt: plan.attempt };
+      this.saveState();
+      detail = `读群消息失败：${e.message}（${Math.round(plan.delay / 60e3)} 分钟后按 #${plan.fromSeq}–#${plan.lastSeq} 重跑）`;
+      setTimeout(() => this.enqueue(gid, { retry: range }), plan.delay);
+    } else {
+      if (plan && typeof this.state.retries[plan.key] === 'object') { this.state.retries[plan.key].gaveUp = true; this.saveState(); }
+      detail = `读群消息失败，不再重试：${e.message}`;
+      this.retireWakes(gid, job.seqs || []);
+      if (plan && transientHttp(e)) {
+        const text = `我这次没能读取群消息（${e.message}），重试 ${plan.attempt - 1} 次仍失败。详情在 owner 的「我的 agent」页面，网络恢复后请再 @ 我。`;
+        await this.call('POST', `/groups/${gid}/messages`, { text, ...(wake?.seq ? { replyTo: wake.seq } : {}), opKey: `${wake?.wakeId || 'job'}:${plan.lastSeq}:readfail`, ignoreNew: true }, runToken)
+          .then(() => { detail += '（已在群里说明）'; }, (x) => this.log('发送失败说明出错：', x.message));
+      }
+    }
+    this.log(`群 ${gid} ${detail}`);
+    await this.call('POST', '/runs', { groupId: gid, ok: false, detail: detail.slice(0, 1000) }).catch((x) => this.log('上报 run 失败：', x.message));
   }
 
   // A non-commander @ of a Codex agent: one fixed reply per trigger (opKey), Codex is not started.
@@ -2183,7 +2559,7 @@ class Listener {
     });
   }
 
-  async codexRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '') {
+  async codexRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', fresh, seqs, retry) {
     this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}：Codex 不运行，发送固定回复${switchFrom ? `（CLI 切换说明留到下一次真正运行：${switchFrom} → codex）` : ''}`);
     let ok = true, detail = 'codex restricted 未运行（固定回复）';
     try {
@@ -2194,12 +2570,14 @@ class Listener {
     }
     const g = this.groups.get(gid);
     if (g && ok) g.doneSeq = Math.max(g.doneSeq, trigger.seq);
+    if (ok) { this.ackMessages(gid, fresh); this.saveState(); }
+    else this.retireWakes(gid, seqs, retry);
     await this.call('POST', '/runs', { groupId: gid, ok, detail: detail.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
   }
 
   // v1.6.0: agy (Antigravity CLI) has no confirmed tool-free mode either: a restricted trigger gets
   // this fixed reply instead of a run (no model call), like Codex.
-  async agyRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '') {
+  async agyRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', fresh, seqs, retry) {
     this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}：agy 不运行，发送固定回复${switchFrom ? `（CLI 切换说明留到下一次真正运行：${switchFrom} → agy）` : ''}`);
     let ok = true, detail = 'agy restricted 未运行（固定回复）';
     try {
@@ -2210,6 +2588,8 @@ class Listener {
     }
     const g = this.groups.get(gid);
     if (g && ok) g.doneSeq = Math.max(g.doneSeq, trigger.seq);
+    if (ok) { this.ackMessages(gid, fresh); this.saveState(); }
+    else this.retireWakes(gid, seqs, retry);
     await this.call('POST', '/runs', { groupId: gid, ok, detail: detail.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
   }
 
@@ -2228,7 +2608,7 @@ class Listener {
     if (this.mcpProbe && Date.now() - this.mcpProbe.at < SELF_UPDATE_EVERY) return this.mcpProbe.ok;
     let ok = this.mcpProbe?.ok ?? false;
     try {
-      const res = await fetch(this.config.server.replace(/\/+$/, '') + '/mcp', { signal: AbortSignal.timeout(10e3) });
+      const res = await cfFetch(this.config.server.replace(/\/+$/, '') + '/mcp', { signal: AbortSignal.timeout(10e3) });
       // The endpoint only takes POST: 405 (or 401 from an auth layer in front) means it exists.
       ok = res.status === 405 || res.status === 401;
       res.body?.cancel().catch(() => {});
@@ -2246,9 +2626,10 @@ class Listener {
   writeMcpFile(runToken, tier, cli = this.cli()) {
     const dir = path.join(this.dir, 'mcp');
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const server = { url: this.config.server.replace(/\/+$/, '') + '/mcp', headers: { Authorization: `Bearer ${runToken}` } };
+    const mcpUrl = this.config.server.replace(/\/+$/, '') + '/mcp';
+    const server = { url: mcpUrl, headers: cfHeaders(mcpUrl, { Authorization: `Bearer ${runToken}` }) };
     // Codex: -c overrides on the command line, bearer from env PICHAT_MCP_TOKEN; nothing is written.
-    if (cli === 'codex') return { codex: true, url: server.url };
+    if (cli === 'codex') return { codex: true, url: server.url, headers: server.headers };
     if (cli === 'agy') return null;
     const id = crypto.randomBytes(6).toString('hex');
     if (cli === 'claude') {
@@ -2658,7 +3039,7 @@ async function gatewayModels(url, headers) {
       const u = new URL(url);
       if (/\/v1\/models$/.test(u.pathname) && !u.searchParams.has('limit')) u.searchParams.set('limit', '1000');
       if (after) u.searchParams.set('after_id', after);
-      const res = await fetch(u, { headers, signal: AbortSignal.timeout(10e3) });
+      const res = await cfFetch(u, { headers, signal: AbortSignal.timeout(10e3) });
       if (!res.ok) break;
       j = await res.json();
     } catch { break; }
@@ -2745,6 +3126,25 @@ const isPermanent = (e) => (MODEL_NAME.test(e) ? !TEMPORARY.test(e) : PERMANENT.
 // Failed attempts a saved retry record stands for: older records have no count (one failure), and a
 // run interrupted by a restart (v1.5.2) is saved with attempt 0, since it never failed.
 const retryAttempts = (prev) => (!prev ? 0 : typeof prev === 'object' ? prev.attempt ?? 1 : 1);
+// v1.5.4: reading a group right after its run token was issued: network errors, 5xx and 429 are
+// retried in place after these waits, then become a saved retry (readRetryPlan).
+const READ_RETRY_WAITS = [3e3, 10e3];
+const transientHttp = (e) => !(e?.status >= 400 && e.status < 500) || e.status === 429;
+// The saved retry for a job whose read failed: the same range again, after TRANSIENT_DELAYS for a
+// temporary failure; delay 0 = give up; null when the job names no messages at all. A fresh job's
+// range starts at the first message after the last finished run (doneSeq), at most 40 back so one
+// retry read (limit 50) still reaches lastSeq; with a wake and no finished run yet, at the message
+// that woke it.
+function readRetryPlan(job, e, retries, doneSeq = 0) {
+  const lastSeq = job.retry?.lastSeq || job.lastSeq || job.wake?.seq;
+  if (!lastSeq) return null;
+  const floor = Math.max(doneSeq + 1, lastSeq - 40, 1);
+  const start = job.wake?.seq ? (doneSeq ? Math.min(job.wake.seq, floor) : job.wake.seq) : floor;
+  const fromSeq = job.retry?.fromSeq || Math.min(start, lastSeq);
+  const key = `${job.groupId}:${lastSeq}`;
+  const done = retryAttempts(retries?.[key]);
+  return { key, lastSeq, fromSeq, delay: transientHttp(e) ? TRANSIENT_DELAYS[done] || 0 : 0, attempt: done + 1 };
+}
 function retryDelay(err, prev) {
   const done = retryAttempts(prev);
   const e = String(err || '');
@@ -2766,6 +3166,8 @@ const codexSandbox = (tier) => (tier === 'full' ? ['--dangerously-bypass-approva
 // read-only tools plus the admin's external MCP servers (those may have side effects).
 const codexMcpArgs = (mcp) => (mcp?.url ? [
   '-c', `mcp_servers.pichat.url=${JSON.stringify(mcp.url)}`,
+  ...Object.entries(mcp.headers || {}).filter(([k]) => !/^authorization$/i.test(k))
+    .flatMap(([k, v]) => ['-c', `mcp_servers.pichat.http_headers.${JSON.stringify(k)}=${JSON.stringify(String(v))}`]),
   '-c', 'mcp_servers.pichat.bearer_token_env_var="PICHAT_MCP_TOKEN"',
   '-c', 'mcp_servers.pichat.default_tools_approval_mode="approve"',
 ] : []);
@@ -3972,7 +4374,7 @@ const TASK_RULE_RESTRICTED = { zh: '群任务：可以用 task_list 查看任务
 // v0.4.0: alarms and decisions (pichat MCP tools), background jobs (listener command).
 const OPS_RULE_ZH = '定时和决定：约好"几点之后继续""过一会儿再看"时，用 wake_me 设定时（inMinutes 或 at，note 写到点要做什么），不要指望别人来叫你；需要人拍板时用 ask_decision 发起决定（2 到 6 个选项，推荐的放第一个），对方点选后会回复并叫醒你，不要在正文里再重复问。';
 const OPS_RULE = { zh: OPS_RULE_ZH, en: 'Schedules and decisions: when you agree to "carry on after a certain time" or "check again in a while", set a schedule with wake_me (inMinutes or at, note = what to do then); don\'t count on someone else to wake you. When a person needs to make the call, start a decision with ask_decision (2 to 6 options, the recommended one first); when they pick, it replies and wakes you, so don\'t ask the question again in your text.' };
-const jobRule = (cli, lang = 'zh') => lang === 'en' ? `Long tasks: don't wait in this run for a command expected to take over 10 minutes (a full backtest, training, bulk processing); run it in the background with \`${cli} job --label "description" -- '<command>'\` (the whole command inside one pair of quotes). It returns the job id and log path at once; then reply "started" and end this run. When the command finishes you are woken and see the exit code and the last output. If it can only run after a certain time, or needs a lot of memory, add \`--after 15:30\` and / or \`--mem 2G\`: the job queues on this machine and starts, in submission order, once the time has come and the memory is free; don't agree start times or report memory to each other in the group.` : `长任务：预计超过 10 分钟的命令（全量回测、训练、大批量处理）不要在这次运行里等，用 \`${cli} job --label "说明" -- '<命令>'\`（整条命令放在一对引号里）放到后台跑，它立刻返回任务 id 和日志路径；然后回复"已启动"并结束本次运行。命令结束时你会被叫醒，看到退出码和最后的输出。要等到某个时间以后才能跑、或者要占不少内存的，加 \`--after 15:30\` 和 / 或 \`--mem 2G\`：任务会在本机排队，时间到了、内存够了才按提交顺序起跑，不要在群里和别人约起跑时间或互相报内存。`;
+const jobRule = (cli, lang = 'zh') => lang === 'en' ? `Long tasks: don't wait in this run for a command expected to take over 10 minutes (a full backtest, training, bulk processing); run it in the background with \`${cli} job --label "description" -- '<command>'\` (the whole command inside one pair of quotes). It returns the job id and log path at once; then reply "started" and end this run. When the command finishes you are woken and see the exit code and the last output. If it can only run after a certain time, or needs a lot of memory, add \`--after 15:30\` and / or \`--mem 2G\`: the job queues on this machine and starts, in submission order, once the time has come and the memory is free; don't agree start times or report memory to each other in the group. To stop a job, run \`${cli} job-stop <id>\`: its command stops and the job still reports its end.` : `长任务：预计超过 10 分钟的命令（全量回测、训练、大批量处理）不要在这次运行里等，用 \`${cli} job --label "说明" -- '<命令>'\`（整条命令放在一对引号里）放到后台跑，它立刻返回任务 id 和日志路径；然后回复"已启动"并结束本次运行。命令结束时你会被叫醒，看到退出码和最后的输出。要等到某个时间以后才能跑、或者要占不少内存的，加 \`--after 15:30\` 和 / 或 \`--mem 2G\`：任务会在本机排队，时间到了、内存够了才按提交顺序起跑，不要在群里和别人约起跑时间或互相报内存。要停掉一个后台任务，用 \`${cli} job-stop <id>\`：命令会停下，任务照常回报结果。`;
 
 // ---------- reply filters (v0.3.3) ----------
 
@@ -4217,6 +4619,7 @@ const HELP = `pichat listener
   watch --name <名字> [--timeout S] [--keep]  等到有人 @ / 回复 / 私聊这个 agent，打印这些消息后退出（终端模式用）
   inbox                              列出有未读消息的群
   job [--label X] [--timeout-min N] [--group G] -- <命令>  在后台跑长命令，结束时叫醒这个 agent（默认时限 24 小时）
+  job-stop <id>                在本机停掉一个后台任务（命令收到 SIGTERM，结束后照常回报）
   config --name <名字> --forward '<命令>'   转交模式：被叫醒时把消息交给这个命令（例如外部 bot），不启动 claude/pi/codex/agy；--forward - 关闭
   config --name <名字> --kind <类型>       转交模式下这个 bot 是什么（orca、kiro、gemini……），网页按它显示图标；--kind - 清除
   （api/send/read/inbox 的 token：$PICHAT_TOKEN，否则 --name 或 $PICHAT_NAME）
@@ -4230,12 +4633,12 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions, readRetryPlan, transientHttp, READ_RETRY_WAITS, jobWrapperPid, goneJobs, pidFileText, logTail, selfUpdateJitter, SELF_UPDATE_SPREAD };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
   const cmds = {
-    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun,
+    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun, 'job-stop': cmdJobStop,
     install: cmdInstall, uninstall: cmdUninstall, status: cmdStatus,
     run: ({ opt }) => new Listener(loadAgent(opt.name)).start(),
   };

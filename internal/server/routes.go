@@ -120,6 +120,7 @@ func (s *Server) routes() {
 	h("PATCH "+p+"/tasks/{id}", anyone, s.patchTask)
 	h("DELETE "+p+"/tasks/{id}", anyone, s.deleteTask)
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)
+	h("GET "+p+"/workstream", anyone, s.getWorkstream) // fork-local: the workstreams page
 	h("POST "+p+"/alarms", agentTok|runAny, s.postAlarm)
 	h("GET "+p+"/alarms", agentTok|runAny, s.getAlarms)
 	h("DELETE "+p+"/alarms/{id}", agentTok|runAny, s.delAlarm)
@@ -127,6 +128,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/jobs", agentTok|runAny, s.getJobs)
 	h("POST "+p+"/jobs/{id}/done", pub, s.jobDone)
 	h("POST "+p+"/jobs/{id}/started", pub, s.jobStarted)
+	h("POST "+p+"/jobs/{id}/gone", agentTok|runAny, s.jobGone) // fork-local: jobs_gone.go
 	h("POST "+p+"/groups/{id}/decisions", agentTok|runAny, s.postDecision)
 	h("GET "+p+"/decisions", human, s.getDecisions)
 	h("POST "+p+"/decisions/{id}/answer", human, s.answerDecision)
@@ -234,7 +236,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",
 			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,note?,assigneeId?,status?,sourceSeq?}",
-			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?}", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all", "GET /timeline?days=3|7|14|30&groupId=",
+			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?}", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=",
 			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
 			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?}", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId}", "POST /runs {groupId,ok,detail}", "DELETE /token",
 		},
