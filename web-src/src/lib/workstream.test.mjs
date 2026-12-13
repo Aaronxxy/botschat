@@ -16,11 +16,13 @@ import {
   eventLabel,
   eventText,
   parseDeps,
+  parseDepRefs,
   parseNoteSections,
   parsePrefix,
   parseEta,
   parseProgress,
   sharedDoing,
+  visibleWorking,
   stepRun,
   peopleNow,
 } from './workstream.ts'
@@ -260,6 +262,12 @@ test('parses the four note sections and the dependencies', () => {
   assert.deepEqual(parseDeps('依赖：t_a, t_b\n别的'), ['t_a', 't_b'])
   assert.deepEqual(parseDeps('Depends: t_c'), ['t_c'])
   assert.deepEqual(parseDeps('没有依赖'), [])
+})
+
+test('dependencies appended by task_update keep the timestamp and author outside the reference', () => {
+  const note = 'Notes\n[2026-12-13 19:44 Dev Team] Depends: [Release / Docs / Draft]\n[2026-12-13 19:45 开发] 依赖：t_qa'
+  assert.deepEqual(parseDepRefs(note), [{ segs: ['Release', 'Docs', 'Draft'] }, { id: 't_qa' }])
+  assert.deepEqual(parseDeps('[WIP] Depends: t_tag\n[2026-12-13 19:44 Dev] Maybe depends: t_text'), [])
 })
 
 test('timeline labels for progress and decisions', () => {
@@ -584,6 +592,19 @@ test('simultaneous imports cannot imply a dependency cycle', () => {
   const item = buildWorkstreams([line, ...steps], []).lines[0].items[0]
   assert.equal(item.columns.length, 1)
   assert.deepEqual(item.edges, [])
+})
+
+test('a late heartbeat or snapshot from a former group never supplies activity for a retained item', () => {
+  const run = { agentId: 'agent', groupId: 'old', startedAt: 1, activity: 'private' }
+  const item = { steps: [{ current: { status: 'doing', groupId: 'keep', assignee: { id: 'agent', name: 'Dev' } } }] }
+  const groups = new Set(['keep'])
+  for (const live of [{}, { old: { agent: 1 }, keep: {} }]) {
+    const working = visibleWorking(groups, live, { old: { agent: run } }, [run])
+    assert.deepEqual(peopleNow(item, working, []), [])
+  }
+  const retained = { ...run, groupId: 'keep', activity: 'public' }
+  const working = visibleWorking(groups, { keep: { agent: 1 } }, {}, [run, retained])
+  assert.deepEqual(peopleNow(item, working, [])[0].run, { groupId: 'keep', activity: 'public' })
 })
 
 test('standalone issue tags are not workstreams', () => {
