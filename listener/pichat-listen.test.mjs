@@ -1022,8 +1022,8 @@ test('review fix 1 (in a listener): a config event during a run leaves the run\'
   assert.equal(reports.at(-1), 'idle');
 });
 
-test('v1.6.2: an org-change handoff note appears in exactly one run', async () => {
-  // The server sends handoffNote with /me and clears it when the run starts (POST /runs/start).
+test('v1.6.2: the prompt includes an org-change note while pending', async () => {
+  // The server sends handoffNote with /me and clears it on a successful version-matched report.
   // The prompt carries it as an always-sent block, so a lean prompt (same session, unchanged
   // blocks) still shows it, and the next run (note cleared) has nothing.
   const { botBlocksKeyed } = await import('./pichat-listen.mjs');

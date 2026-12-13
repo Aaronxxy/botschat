@@ -110,7 +110,7 @@ func TestReplaceLead(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("notices in g2: %d", n)
 	}
-	// The notes: /me says it once, POST /runs/start clears it, the next /me has nothing.
+	// The note survives until the listener acknowledges its version.
 	if note := e.s.handoffNoteOf(next.id); !strings.Contains(note, "接替了 Lead") || !strings.Contains(note, "1 个直接下属") {
 		t.Fatalf("next note: %q", note)
 	}
@@ -130,7 +130,7 @@ func TestReplaceLead(t *testing.T) {
 	}
 	// A successful run consumes it: the next /me has nothing.
 	next.ok("POST", "/runs/start", map[string]any{"groupId": ws})
-	next.ok("POST", "/runs", map[string]any{"groupId": ws, "ok": true, "detail": "运行完成"})
+	next.ok("POST", "/runs", map[string]any{"groupId": ws, "ok": true, "handoffNoteSeq": me(next)["handoffNoteSeq"], "detail": "运行完成"})
 	if got := me(next)["handoffNote"]; got != nil {
 		t.Fatalf("note said twice: %v", got)
 	}
@@ -307,16 +307,16 @@ func TestHandoffNoteClearedOnSuccessOnly(t *testing.T) {
 	alice := e.human("alice")
 	gid := alice.group("g")
 	a := e.agent(alice, "A", gid)
-	e.s.db.W.Exec(`UPDATE principals SET handoff_note='组织变动：测试' WHERE id=?`, a.id)
+	e.s.db.W.Exec(`UPDATE principals SET handoff_note='组织变动：测试',handoff_note_seq=1 WHERE id=?`, a.id)
 	a.ok("POST", "/runs/start", map[string]any{"groupId": gid})
 	if got := e.s.handoffNoteOf(a.id); got == "" {
 		t.Fatal("runs/start cleared the note")
 	}
-	a.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": false, "detail": "codex 失败：503"})
+	a.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": false, "handoffNoteSeq": 1, "detail": "codex 失败：503"})
 	if got := e.s.handoffNoteOf(a.id); got == "" {
 		t.Fatal("a failed run cleared the note")
 	}
-	a.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "运行完成"})
+	a.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "handoffNoteSeq": 1, "detail": "运行完成"})
 	if got := e.s.handoffNoteOf(a.id); got != "" {
 		t.Fatalf("a successful run did not clear the note: %q", got)
 	}

@@ -618,8 +618,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		// v0.8.8: how much context the model read on the run's last call (the session's size).
 		ContextTokens int64 `json:"contextTokens"`
 		// v1.0.0: the message this run posted (a rating on it rates the run) and the model's window.
-		ReplySeq      int64 `json:"replySeq"`
-		ContextWindow int64 `json:"contextWindow"`
+		ReplySeq       int64 `json:"replySeq"`
+		ContextWindow  int64 `json:"contextWindow"`
+		HandoffNoteSeq int64 `json:"handoffNoteSeq"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -630,10 +631,17 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	// Usage is self-reported by the agent's listener: clamp it so a bad report can't wreck the totals.
 	clamp := func(v, hi int64) int64 { return min(max(v, 0), hi) }
 	cost := min(max(req.CostUSD, 0), 1000)
-	_, err := s.db.W.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
-		clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7),
-		clamp(req.ContextTokens, 1e8), clamp(req.ReplySeq, 1e12))
+	err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		_, err := tx.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
+			clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7),
+			clamp(req.ContextTokens, 1e8), clamp(req.ReplySeq, 1e12))
+		// A run started before a replacement cannot consume its successor's note.
+		if err == nil && req.OK && req.HandoffNoteSeq > 0 {
+			_, err = tx.Exec(`UPDATE principals SET handoff_note='' WHERE id=? AND handoff_note_seq=? AND handoff_note<>''`, c.a.ID, req.HandoffNoteSeq)
+		}
+		return err
+	})
 	if req.ContextWindow >= 8000 && req.ContextWindow <= 1e8 {
 		s.db.W.Exec(`UPDATE principals SET context_window=? WHERE id=?`, req.ContextWindow, c.a.ID)
 	}
@@ -641,11 +649,6 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		s.db.W.Exec(`UPDATE principals SET context_tokens=?, context_at=? WHERE id=?`, min(req.ContextTokens, int64(1e8)), now(), c.a.ID)
 	}
 	s.finishRun(req.GroupID, c.a.ID)
-	// v1.6.2: a run that really finished (ok) consumes the one-time org-change note; a failure leaves
-	// it for the next attempt, so a retried run still learns about the replacement.
-	if req.OK {
-		s.db.W.Exec(`UPDATE principals SET handoff_note='' WHERE id=? AND handoff_note<>''`, c.a.ID)
-	}
 	if err == nil {
 		s.failureAlerts(c.a.ID, req.GroupID, req.OK, req.Detail)
 	}

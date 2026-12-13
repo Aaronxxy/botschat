@@ -2171,7 +2171,8 @@ class Listener {
       }
       if (replySeq) usage.replySeq = replySeq;
       if (extras.length) detail += ` 一起处理了 ${extras.length} 个排队的群`;
-      await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage }).catch((e) => this.log('上报 run 失败：', e.message));
+      const handoffNoteSeq = r.ok && meRes.handoffNote?.trim() ? meRes.handoffNoteSeq : undefined;
+      await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage, handoffNoteSeq }).catch((e) => this.log('上报 run 失败：', e.message));
       if (extras.length) await this.settleExtras(extras, r.ok, me, gid);
       extrasDone = true;
     } finally {
@@ -3945,8 +3946,7 @@ function botBlocksKeyed(bot, group, nonce, tier, tools, lang = 'zh') {
   if (clean(bot.soul)) push('soul', tr(lang, '你的角色设定（owner 写的，一直按这个做事）：', 'Your soul (written by your owner; always work this way):') + `\n${clean(bot.soul)}`);
   const org = orgBlock(bot.org, clean, nonce, lang);
   if (org) push('org', org);
-  // v1.6.2: a one-time note about an org change (a lead replaced): the server sends it with /me once
-  // and clears it when the run starts, so it is said in one run only. Always sent (key '').
+  // Always include the org note (key '') until a successful run acknowledges this version.
   if (clean(bot.handoffNote)) push('', tr(lang, '（交接说明，只在这次运行里出现一次）', '(Handoff note; this run only)') + '\n' + clean(bot.handoffNote));
   const canWrite = tools && tier !== 'restricted';
   const mem = memoryBlock(bot.memories, clean, tools, lang);

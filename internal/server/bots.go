@@ -223,7 +223,9 @@ func (s *Server) putHelpers(c *ctx) (any, error) {
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
-	if err := s.setHelpers(c.a, bot, req.HelperIDs); err != nil {
+	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		return s.setHelpers(tx, after, c.a, bot, req.HelperIDs)
+	}); err != nil {
 		return nil, err
 	}
 	a, err := s.agentJSON(bot)
@@ -232,101 +234,81 @@ func (s *Server) putHelpers(c *ctx) (any, error) {
 
 // setHelpers makes helperIDs the bot's helpers (owner's agents only): the workspace is made on first
 // use, helpers join it and get the grants that let the bot command them there (only there).
-func (s *Server) setHelpers(owner *actor, bot string, helperIDs []string) error {
-	c := struct{ a *actor }{owner}
-	req := struct{ HelperIDs []string }{helperIDs}
-	if len(req.HelperIDs) > maxHelpers {
+func (s *Server) setHelpers(tx *sql.Tx, after *[]func(), owner *actor, bot string, helperIDs []string) error {
+	if err := s.ownAgent(tx, owner, bot); err != nil {
+		return err
+	}
+	if len(helperIDs) > maxHelpers {
 		return badRequest("一个 bot 最多 %d 个手下", maxHelpers)
 	}
 	want := map[string]bool{}
-	for _, h := range req.HelperIDs {
+	for _, h := range helperIDs {
 		if h == bot {
 			return badRequest("bot 不能是自己的手下")
 		}
-		if err := s.ownAgent(s.db.R, c.a, h); err != nil {
+		if err := s.ownAgent(tx, owner, h); err != nil {
 			return badRequest("手下必须是你自己的 agent")
 		}
 		var isBot int
-		s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_helpers WHERE bot_id=? AND helper_id=?`, h, bot).Scan(&isBot)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM bot_helpers WHERE bot_id=? AND helper_id=?`, h, bot).Scan(&isBot); err != nil {
+			return err
+		}
 		if isBot > 0 {
-			return badRequest("%s 已经把这个 bot 当手下了，不能互为手下", s.principalName(s.db.R, "", h))
+			return badRequest("%s 已经把这个 bot 当手下了，不能互为手下", s.principalName(tx, "", h))
 		}
 		want[h] = true
 	}
-	var botName string
-	s.db.R.QueryRow(`SELECT display_name FROM principals WHERE id=?`, bot).Scan(&botName)
-	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		var ws string
-		tx.QueryRow(`SELECT id FROM groups WHERE work_of=?`, bot).Scan(&ws)
-		if ws == "" && len(want) > 0 {
-			ws = store.NewID("g_")
-			if _, err := tx.Exec(`INSERT INTO groups(id,kind,name,topic,owner_id,created_at,work_of) VALUES(?,?,?,?,?,?,?)`,
-				ws, "group", workspaceName(botName), s.t("上级和下属私下干活的地方：下属在这里接活、交付，上级验收后把结论发回原来的群。"), c.a.ID, now(), bot); err != nil {
-				return err
-			}
-			if _, err := s.addMember(tx, after, ws, c.a.ID, "owner"); err != nil {
-				return err
-			}
-			if _, err := s.addMember(tx, after, ws, bot, "member"); err != nil {
-				return err
-			}
-			// Bot and helpers pass work back and forth here: no hop cap (the per-agent hourly budget still applies).
-			if _, err := tx.Exec(`UPDATE groups SET hop_limit=? WHERE id=?`, unlimitedHopLimit, ws); err != nil {
-				return err
-			}
-		}
-		cur, err := scanStrings(tx.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=?`, bot))
+
+	ws, err := workspaceID(tx, owner.ID, bot)
+	if err != nil {
+		return err
+	}
+	if ws == "" && len(want) > 0 {
+		ws, err = s.newWorkspace(tx, after, owner.ID, bot, s.principalName(tx, "", bot))
 		if err != nil {
 			return err
 		}
-		for _, h := range cur {
-			if want[h] {
-				delete(want, h)
-				continue
-			}
-			if _, err := tx.Exec(`DELETE FROM bot_helpers WHERE bot_id=? AND helper_id=?`, bot, h); err != nil {
-				return err
-			}
-			if ws != "" {
-				tx.Exec(`DELETE FROM grants WHERE group_id=? AND ((agent_id=? AND user_id=?) OR (agent_id=? AND user_id=?))`, ws, h, bot, bot, h)
-				if err := s.removeMember(tx, after, ws, h, s.t(" 不再是手下，离开了工作区")); err != nil {
-					return err
-				}
-			}
+	}
+	cur, err := scanStrings(tx.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=?`, bot))
+	if err != nil {
+		return err
+	}
+	for _, h := range cur {
+		if want[h] {
+			delete(want, h)
+			continue
 		}
-		for h := range want {
-			if _, err := tx.Exec(`INSERT INTO bot_helpers(bot_id,helper_id,created_at) VALUES(?,?,?)`, bot, h, now()); err != nil {
-				return err
-			}
-			if _, err := s.addMemberBy(tx, after, ws, h, "member", ""); err != nil {
-				return err
-			}
-			// The bot commands its helpers in the workspace, and their deliveries there wake the bot
-			// with its commander tier (so it can report back); both only in the workspace.
-			for _, g := range [][2]string{{h, bot}, {bot, h}} {
-				if _, err := tx.Exec(`INSERT OR IGNORE INTO grants(agent_id,user_id,group_id,created_at) VALUES(?,?,?,?)`, g[0], g[1], ws, now()); err != nil {
-					return err
-				}
-			}
+		if _, err := tx.Exec(`DELETE FROM bot_helpers WHERE bot_id=? AND helper_id=?`, bot, h); err != nil {
+			return err
 		}
-		// v1.6.2: a bot without a single helper is not a boss any more: dissolve its workspace in the
-		// same transaction (the owner asked for it to go, chat records included). A later helper
-		// makes a fresh one.
 		if ws != "" {
-			var left int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM bot_helpers h JOIN principals p ON p.id=h.helper_id WHERE h.bot_id=? AND p.deleted_at IS NULL`, bot).Scan(&left); err != nil {
+			// removeMember unassigns tasks even when the workspace itself survives.
+			if err := checkDeparture(tx, ws, h); err != nil {
 				return err
 			}
-			if left == 0 {
-				if err := s.dissolve(tx, after, ws); err != nil {
-					return err
-				}
+			if _, err := tx.Exec(`DELETE FROM grants WHERE group_id=? AND ((agent_id=? AND user_id=?) OR (agent_id=? AND user_id=?))`, ws, h, bot, bot, h); err != nil {
+				return err
+			}
+			if err := s.removeMember(tx, after, ws, h, s.t(" 不再是手下，离开了工作区")); err != nil {
+				return err
 			}
 		}
-		*after = append(*after, func() { s.hub.sendHumans(c.a.ID, encodeEvent(0, "groups", obj{})) })
-		return nil
-	})
-	return err
+	}
+	for h := range want {
+		if _, err := tx.Exec(`INSERT INTO bot_helpers(bot_id,helper_id,created_at) VALUES(?,?,?)`, bot, h, now()); err != nil {
+			return err
+		}
+		if err := s.joinReport(tx, after, ws, bot, h); err != nil {
+			return err
+		}
+	}
+	if ws != "" {
+		if _, err := s.dissolveIfEmpty(tx, after, bot, ws); err != nil {
+			return err
+		}
+	}
+	*after = append(*after, func() { s.hub.sendHumans(owner.ID, encodeEvent(0, "groups", obj{})) })
+	return nil
 }
 
 // sweepEmptyWorkspaces (v1.6.2): dissolve every workspace whose bot has no helper left. Run once at
@@ -348,9 +330,20 @@ func (s *Server) sweepEmptyWorkspaces() {
 	}
 	rows.Close()
 	for _, w := range list {
-		err := s.tx(func(tx *sql.Tx, after *[]func()) error { return s.dissolve(tx, after, w.gid) })
+		var removed bool
+		err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+			var err error
+			removed, err = s.dissolveIfEmpty(tx, after, w.bot, w.gid)
+			return err
+		})
+		if e, ok := err.(*apiError); ok && e.status == 409 {
+			continue
+		}
 		if err != nil {
 			s.log.Error("解散空工作区失败", "group", w.gid, "bot", w.bot, "err", err)
+			continue
+		}
+		if !removed {
 			continue
 		}
 		s.log.Info("解散了没有手下的工作区", "group", w.gid, "bot", w.bot, "name", w.name)

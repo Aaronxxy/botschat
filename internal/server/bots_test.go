@@ -170,8 +170,13 @@ func TestBotDelegation(t *testing.T) {
 	if !found {
 		t.Fatal("workspace not marked in /groups")
 	}
-	// v1.6.2: the last helper leaving dissolves the whole workspace (see also
-	// TestWorkspaceDissolvedWithLastHelper).
+	// Removing the last helper must not cascade-delete its unfinished delegation.
+	if r := alice.do("PUT", "/agents/"+bot.id+"/helpers", obj{"helperIds": []string{}}); r.status != 409 || e.s.bossOf(h1.id) != bot.id {
+		t.Fatalf("lost outstanding work: %d", r.status)
+	}
+	checkGrantPair(t, e, ws, bot.id, h1.id)
+	alice.ok("PATCH", "/tasks/"+ts[0].(map[string]any)["id"].(string), obj{"status": "done"})
+	// Once the work is closed, the last helper leaving dissolves the workspace.
 	alice.ok("PUT", "/agents/"+bot.id+"/helpers", map[string]any{"helperIds": []string{}})
 	if r := alice.do("GET", "/groups/"+ws, nil); r.status != 404 {
 		t.Fatalf("workspace without helpers: %d", r.status)

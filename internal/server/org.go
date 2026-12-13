@@ -258,85 +258,102 @@ func (s *Server) putOrg(c *ctx) (any, error) {
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
-	if req.Title != nil {
-		t := strings.TrimSpace(*req.Title)
-		if utf8.RuneCountInString(t) > maxOrgTitle {
-			return nil, badRequest("职位最多 %d 字", maxOrgTitle)
+	// Removing a last report may dissolve a workspace. Commit that deletion only
+	// if the destination accepts the report and the whole edit succeeds.
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		if err := s.ownAgent(tx, c.a, id); err != nil {
+			return err
 		}
-		if _, err := s.db.W.Exec(`UPDATE principals SET org_title=? WHERE id=?`, t, id); err != nil {
-			return nil, err
-		}
-	}
-	if req.Duty != nil {
-		d := strings.TrimSpace(*req.Duty)
-		if utf8.RuneCountInString(d) > maxOrgDuty {
-			return nil, badRequest("职责最多 %d 字", maxOrgDuty)
-		}
-		if _, err := s.db.W.Exec(`UPDATE principals SET org_duty=? WHERE id=?`, d, id); err != nil {
-			return nil, err
-		}
-	}
-	if req.BossID != nil {
-		boss := strings.TrimSpace(*req.BossID)
-		if boss == id {
-			return nil, badRequest("不能做自己的上级")
-		}
-		if boss != "" {
-			if err := s.ownAgent(s.db.R, c.a, boss); err != nil {
-				return nil, badRequest("上级必须是你自己的 agent")
+		if req.Title != nil {
+			t := strings.TrimSpace(*req.Title)
+			if utf8.RuneCountInString(t) > maxOrgTitle {
+				return badRequest("职位最多 %d 字", maxOrgTitle)
 			}
-			// No cycles: the new boss must not be below this agent.
-			for _, x := range s.teamOf(id) {
-				if x == boss {
-					return nil, badRequest("%s 在它下面，不能做它的上级", s.principalName(s.db.R, "", boss))
-				}
+			if _, err := tx.Exec(`UPDATE principals SET org_title=? WHERE id=?`, t, id); err != nil {
+				return err
 			}
 		}
-		if cur := s.bossOf(id); cur != boss {
-			// Leave every old boss (older data may have more than one), then join the new one.
-			olds, err := scanStrings(s.db.R.Query(`SELECT bot_id FROM bot_helpers WHERE helper_id=?`, id))
-			if err != nil {
-				return nil, err
+		if req.Duty != nil {
+			d := strings.TrimSpace(*req.Duty)
+			if utf8.RuneCountInString(d) > maxOrgDuty {
+				return badRequest("职责最多 %d 字", maxOrgDuty)
 			}
-			for _, b := range olds {
-				if b == boss {
-					continue
-				}
-				hs, _ := scanStrings(s.db.R.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=? AND helper_id<>?`, b, id))
-				if err := s.setHelpers(c.a, b, hs); err != nil {
-					return nil, err
-				}
+			if _, err := tx.Exec(`UPDATE principals SET org_duty=? WHERE id=?`, d, id); err != nil {
+				return err
 			}
-			if boss != "" {
-				hs, _ := scanStrings(s.db.R.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=?`, boss))
-				hasIt := false
-				for _, h := range hs {
-					hasIt = hasIt || h == id
+		}
+		bosses, err := s.bossesTx(tx, id)
+		if err != nil {
+			return err
+		}
+		boss := ""
+		if len(bosses) > 0 {
+			boss = bosses[0]
+		}
+		if req.BossID != nil {
+			next := strings.TrimSpace(*req.BossID)
+			if next == id {
+				return badRequest("不能做自己的上级")
+			}
+			if next != "" {
+				if err := s.ownAgent(tx, c.a, next); err != nil {
+					return badRequest("上级必须是你自己的 agent")
 				}
-				if !hasIt {
-					if err := s.setHelpers(c.a, boss, append(hs, id)); err != nil {
-						return nil, err
+				team, err := s.descendantsTx(tx, id)
+				if err != nil {
+					return err
+				}
+				for _, x := range team {
+					if x == next {
+						return badRequest("%s 在它下面，不能做它的上级", s.principalName(tx, "", next))
 					}
 				}
 			}
-		}
-	}
-	// v0.9.3: an agent with a boss is in its boss's organisation; a head picks its own.
-	if b := s.bossOf(id); b != "" {
-		if err := s.setAgentOrg(id, s.orgOf(b)); err != nil {
-			return nil, err
-		}
-	} else if req.OrgID != nil {
-		org := strings.TrimSpace(*req.OrgID)
-		if org != "" {
-			var owner string
-			if s.db.R.QueryRow(`SELECT owner_id FROM orgs WHERE id=?`, org).Scan(&owner) != nil || owner != c.a.ID {
-				return nil, badRequest("没有这个组织")
+			if boss != next || len(bosses) > 1 {
+				for _, b := range bosses {
+					if b == next {
+						continue
+					}
+					hs, err := scanStrings(tx.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=? AND helper_id<>?`, b, id))
+					if err != nil {
+						return err
+					}
+					if err := s.setHelpers(tx, after, c.a, b, hs); err != nil {
+						return err
+					}
+				}
+				if next != "" {
+					hs, err := scanStrings(tx.Query(`SELECT helper_id FROM bot_helpers WHERE bot_id=? AND helper_id<>?`, next, id))
+					if err != nil {
+						return err
+					}
+					if err := s.setHelpers(tx, after, c.a, next, append(hs, id)); err != nil {
+						return err
+					}
+				}
+				boss = next
 			}
 		}
-		if err := s.setAgentOrg(id, org); err != nil {
-			return nil, err
+		var org string
+		if boss != "" {
+			if err := tx.QueryRow(`SELECT COALESCE(org_id,'') FROM principals WHERE id=?`, boss).Scan(&org); err != nil {
+				return err
+			}
+		} else if req.OrgID != nil {
+			org = strings.TrimSpace(*req.OrgID)
+			if org != "" {
+				var owner string
+				if tx.QueryRow(`SELECT owner_id FROM orgs WHERE id=?`, org).Scan(&owner) != nil || owner != c.a.ID {
+					return badRequest("没有这个组织")
+				}
+			}
+		} else {
+			return nil
 		}
+		return s.setAgentOrg(tx, id, org)
+	})
+	if err != nil {
+		return nil, err
 	}
 	a, err := s.agentJSON(id)
 	return obj{"agent": a}, err

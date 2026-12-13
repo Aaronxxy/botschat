@@ -67,6 +67,22 @@ function makeListener(runs, reply = '[claude] hi') {
   return l;
 }
 
+test('a successful run acknowledges the handoff version that was in its prompt', async () => {
+  const l = makeListener({ msgs: 0, details: [], replies: [], runtime: [], modelClis: [] });
+  const call = l.call;
+  let report, shown;
+  l.call = async (method, p, body) => {
+    if (p === '/me') return { lang: 'zh', ownerId: 'u1', handoffNote: '本次交接给 Next', handoffNoteSeq: 7 };
+    if (p === '/runs') report = body;
+    return call(method, p, body);
+  };
+  l.runWithSession = async ({ prompt }) => { shown = prompt; return { ok: true, text: '已交接' }; };
+  await l.runJob({ groupId: 'g_1' });
+  assert.match(shown.full, /本次交接给 Next/);
+  assert.match(shown.lean, /本次交接给 Next/);
+  assert.equal(report.handoffNoteSeq, 7);
+});
+
 test('a run keeps the CLI it pinned, even when the owner switches mid-run (review fix 1)', async () => {
   const runs = { msgs: 0, details: [], replies: [], runtime: [], modelClis: [] };
   const l = makeListener(runs);

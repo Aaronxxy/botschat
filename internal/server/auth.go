@@ -367,11 +367,12 @@ func (s *Server) me(c *ctx) (any, error) {
 
 func (s *Server) agentMe(a *actor) (obj, error) {
 	var platform, ownerName sql.NullString
-	var intro, tier, notes string
+	var intro, tier, notes, handoff string
+	var handoffSeq int64
 	var runMax sql.NullInt64
 	var runModel, runEffort, runAgent sql.NullString
-	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort,p.run_agent FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
-		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort, &runAgent)
+	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort,p.run_agent,p.handoff_note,p.handoff_note_seq FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
+		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort, &runAgent, &handoff, &handoffSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -390,9 +391,8 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	m["memories"], m["helpers"], m["workspaceId"], m["bots"] = ml, s.helpersOf(a.ID), s.workspaceOf(a.ID), s.botsOf(a.ID)
 	m["contextMax"], _, _ = s.contextInfo(a.ID)
 	m["org"] = s.orgFor(a.ID) // v0.9.1
-	// v1.6.2: a one-time note about an org change, cleared by the next POST /runs/start.
-	if note := s.handoffNoteOf(a.ID); note != "" {
-		m["handoffNote"] = note
+	if handoff != "" {
+		m["handoffNote"], m["handoffNoteSeq"] = handoff, handoffSeq
 	}
 	if a.TokenKind == "run" {
 		m["run"] = obj{"groupId": a.RunLabel, "wakeId": a.RunWake}

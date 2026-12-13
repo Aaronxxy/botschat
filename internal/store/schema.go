@@ -564,7 +564,12 @@ ALTER TABLE principals ADD COLUMN run_agent TEXT;
 ALTER TABLE principals ADD COLUMN runtime_clis TEXT;
 `,
 	// 33: v1.6.2 replacing a lead. principals.handoff_note: a one-time note (an org change) that the
-	// listener adds to the agent's next prompt and that POST /runs/start clears, so it is said once.
+	// listener adds to the agent's next prompt until a successful run acknowledges that version.
 	`
 ALTER TABLE principals ADD COLUMN handoff_note TEXT NOT NULL DEFAULT '';
+`,
+	// 34: distinguish successive changes even when the notes are identical.
+	`
+ALTER TABLE principals ADD COLUMN handoff_note_seq INTEGER NOT NULL DEFAULT 0;
+UPDATE principals SET handoff_note_seq=1 WHERE handoff_note<>'';
 `}

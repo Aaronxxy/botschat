@@ -72,6 +72,29 @@ func TestWorkspaceDissolvedWithLastHelper(t *testing.T) {
 	}
 }
 
+func TestWorkspaceSurvivesRejectedOrgMove(t *testing.T) {
+	e := newEnv(t)
+	a := e.human("alice")
+	g := a.group("g")
+	old, full, dev := e.agent(a, "Old", g), e.agent(a, "Full", g), e.agent(a, "Dev", g)
+	path := "/agents/" + dev.id + "/org"
+	a.ok("PUT", path, obj{"bossId": old.id, "title": "Dev"})
+	ws := wsOf(t, a, old.id)
+	old.send(ws, obj{"text": "keep this", "ignoreNew": true})
+	var ids []string
+	for _, name := range []string{"A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10"} {
+		ids = append(ids, e.agent(a, name, g).id)
+	}
+	a.ok("PUT", "/agents/"+full.id+"/helpers", obj{"helperIds": ids})
+	if r := a.do("PUT", path, obj{"bossId": full.id, "title": "New"}); r.status != 400 {
+		t.Fatalf("expected full team to reject move: %d", r.status)
+	}
+	if title, _ := e.s.orgInfo(dev.id); title != "Dev" || e.s.bossOf(dev.id) != old.id || wsOf(t, a, old.id) != ws {
+		t.Fatalf("failed move changed title=%q, boss=%q, workspace=%q", title, e.s.bossOf(dev.id), wsOf(t, a, old.id))
+	}
+	checkGrantPair(t, e, ws, old.id, dev.id)
+}
+
 // v1.6.2 item 1: the startup sweep dissolves workspaces left behind before this version (no helpers)
 // and leaves a workspace that still has one alone; running it twice changes nothing.
 func TestSweepEmptyWorkspaces(t *testing.T) {

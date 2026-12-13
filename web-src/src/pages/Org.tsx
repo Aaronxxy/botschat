@@ -52,10 +52,11 @@ export interface OrgUnit {
 }
 
 /** v1.6.2: hand a lead's position to another agent in one step (POST /org/replace). */
-function ReplaceDialog({ a, all, byId, open, onOpenChange, onDone }: {
+function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
   a: OrgAgent
   all: OrgAgent[]
   byId: Map<string, OrgAgent>
+  excluded: Set<string>
   open: boolean
   onOpenChange: (o: boolean) => void
   onDone: () => void
@@ -65,18 +66,10 @@ function ReplaceDialog({ a, all, byId, open, onOpenChange, onDone }: {
   const [moveSchedules, setMoveSchedules] = useState(true)
   const [fate, setFate] = useState<'leave' | 'report'>('leave')
   const [busy, setBusy] = useState(false)
-  // Leaders that can take the place: anyone but this agent and its reports.
-  const below = useMemo(() => {
-    const out = new Set<string>()
-    const walk = (id: string) => {
-      for (const h of byId.get(id)?.helperIds ?? []) if (!out.has(h)) (out.add(h), walk(h))
-    }
-    walk(a.id)
-    return out
-  }, [a.id, byId])
-  const candidates = all.filter((x) => x.id !== a.id && !below.has(x.id))
+  const candidates = all.filter((x) => !excluded.has(x.id))
+  const valid = candidates.some((x) => x.id === to)
   const run = async () => {
-    if (!to) return
+    if (!valid) return
     setBusy(true)
     try {
       const r = await api<{ joinedGroups?: string[]; reassignedTasks?: number; movedSchedules?: number }>('POST', '/org/replace', {
@@ -86,7 +79,7 @@ function ReplaceDialog({ a, all, byId, open, onOpenChange, onDone }: {
         moveSchedules,
         fromFate: fate,
       })
-      notify(t('{from} 的位置已交给 {to}：接手了 {groups} 个群、{tasks} 个任务、{schedules} 个定时任务', {
+      notify(t('{from} 的位置已交给 {to}：新加入 {groups} 个群，接手 {tasks} 个任务、{schedules} 个定时任务', {
         from: a.name,
         to: byId.get(to)?.name ?? to,
         groups: (r.joinedGroups ?? []).length,
@@ -130,12 +123,12 @@ function ReplaceDialog({ a, all, byId, open, onOpenChange, onDone }: {
           </div>
           {!candidates.length && <p className="text-[12.5px] text-muted-foreground">{t('没有可以接替的 agent：它的手下不能接替它，需要另一个没有上下级关系的 agent。')}</p>}
           <label className="flex items-center gap-1.5">
-            <Switch checked={joinGroups} onCheckedChange={setJoinGroups} aria-label={t('让接替的 agent 加入原来在的群')} />
-            {t('让它加入原来负责人所在的群')}
+            <Switch checked={joinGroups} onCheckedChange={setJoinGroups} />
+            {t('接手普通群的未完成任务（含共同群），并加入尚未加入的群')}
           </label>
           <label className="flex items-center gap-1.5">
-            <Switch checked={moveSchedules} onCheckedChange={setMoveSchedules} aria-label={t('把定时任务转给接替的 agent')} />
-            {t('把原来负责人的定时任务转给它')}
+            <Switch checked={moveSchedules} onCheckedChange={setMoveSchedules} />
+            {joinGroups ? t('转交工作区和普通群的定时任务') : t('仅转交工作区的定时任务，普通群不变')}
           </label>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-muted-foreground">{t('原来的负责人')}</span>
@@ -149,12 +142,12 @@ function ReplaceDialog({ a, all, byId, open, onOpenChange, onDone }: {
               </SelectContent>
             </Select>
           </div>
-          <p className="text-[12.5px] text-muted-foreground">{t('替换后会在工作区和受影响的群里发一条组织变动通知；新负责人和原负责人下一次运行时各会看到一条交接说明。')}</p>
+          <p className="text-[12.5px] text-muted-foreground">{t('双方都有工作区时，任务将合并到接替者的工作区，原工作区和聊天记录会删除。若有无法交接的工作，替换会取消。双方和原直属下属下次运行会收到交接说明。')}</p>
           <div className="flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)}>
               {t('取消')}
             </Button>
-            <Button size="sm" onClick={run} disabled={busy || !to}>
+            <Button size="sm" onClick={run} disabled={busy || !valid}>
               <ArrowLeftRight />
               {t('替换')}
             </Button>
@@ -322,7 +315,7 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
           <Button size="icon-sm" variant="ghost" aria-label={t('编辑 {name} 的上级、职位和职责', { name: a.name })} onClick={() => setEditing((v) => !v)}>
             <Pencil />
           </Button>
-          {a.helperIds.length > 0 && (
+          {(a.helperIds.length > 0 || a.bossId || a.orgId || a.orgTitle || a.orgDuty) && (
             <Button size="icon-sm" variant="ghost" aria-label={t('替换 {name}', { name: a.name })} title={t('把它的位置交给另一个 agent')} onClick={() => setReplacing(true)}>
               <ArrowLeftRight />
             </Button>
@@ -345,6 +338,7 @@ function Node({ a, byId, depth, seen, reload, orgs }: { a: OrgAgent; byId: Map<s
           a={a}
           all={[...byId.values()]}
           byId={byId}
+          excluded={new Set([...next, ...below])}
           open={replacing}
           onOpenChange={setReplacing}
           onDone={reload}

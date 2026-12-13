@@ -176,9 +176,13 @@ func (s *Server) deleteOrg(c *ctx) (any, error) {
 }
 
 // setAgentOrg puts the agent and everyone below it into org ("" = none).
-func (s *Server) setAgentOrg(id, org string) error {
-	for _, x := range s.teamOf(id) {
-		if _, err := s.db.W.Exec(`UPDATE principals SET org_id=? WHERE id=?`, nullStr(org), x); err != nil {
+func (s *Server) setAgentOrg(tx *sql.Tx, id, org string) error {
+	team, err := s.descendantsTx(tx, id)
+	if err != nil {
+		return err
+	}
+	for _, x := range team {
+		if _, err := tx.Exec(`UPDATE principals SET org_id=? WHERE id=?`, nullStr(org), x); err != nil {
 			return err
 		}
 	}
