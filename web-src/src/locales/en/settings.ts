@@ -111,6 +111,8 @@ export const settings: Record<string, string> = {
   // v1.6.2 replacing a lead
   '{from} 的位置已交给 {to}：新加入 {groups} 个群，接手 {tasks} 个任务、{schedules} 个定时任务': '{to} took over from {from}: joined {groups} new groups and took over {tasks} tasks and {schedules} schedules',
   '替换 {name}': 'Replace {name}',
+  '把 {agent} 在原上级工作区的未完成任务交还给 {boss}，任务留在原群': 'Return {agent}’s open tasks in the previous lead’s workspace to {boss}. Tasks stay in that group.',
+  '已交还 {n} 个任务给原上级 {boss}': 'Returned {n} tasks to the previous lead, {boss}',
   '把它的位置整个交给另一个 agent：上级、组织、职位、职责、下属、工作区里的活和没做完的任务都跟着过去。原来的负责人会离开组织（也可以改成成为新负责人的下属）。': 'Hand its whole position to another agent: its boss, organisation, title, duties, reports, the work in its workspace and its unfinished tasks all go with it. The old lead leaves the organisation (or, if you choose, becomes the new lead\'s report).',
   '接替的 agent': 'Replacement agent',
   '选一个 agent': 'Pick an agent',

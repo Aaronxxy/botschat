@@ -65,6 +65,9 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
   const [joinGroups, setJoinGroups] = useState(true)
   const [moveSchedules, setMoveSchedules] = useState(true)
   const [fate, setFate] = useState<'leave' | 'report'>('leave')
+  const [returnTo, setReturnTo] = useState('')
+  const previousId = byId.get(to)?.bossId
+  const previous = previousId && previousId !== a.bossId ? byId.get(previousId) : undefined
   const [busy, setBusy] = useState(false)
   const candidates = all.filter((x) => !excluded.has(x.id))
   const valid = candidates.some((x) => x.id === to)
@@ -72,9 +75,10 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
     if (!valid) return
     setBusy(true)
     try {
-      const r = await api<{ joinedGroups?: string[]; reassignedTasks?: number; movedSchedules?: number }>('POST', '/org/replace', {
+      const r = await api<{ joinedGroups?: string[]; reassignedTasks?: number; movedSchedules?: number; returnedTasks?: number }>('POST', '/org/replace', {
         from: a.id,
         to,
+        returnTasksTo: previous?.id === returnTo ? returnTo : undefined,
         joinGroups,
         moveSchedules,
         fromFate: fate,
@@ -86,6 +90,7 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
         tasks: r.reassignedTasks ?? 0,
         schedules: r.movedSchedules ?? 0,
       }))
+      if (r.returnedTasks && previous) notify(t('已交还 {n} 个任务给原上级 {boss}', { n: r.returnedTasks, boss: previous.name }))
       await loadAgents().catch(() => {})
       onDone()
       onOpenChange(false)
@@ -97,7 +102,7 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t('替换 {name}', { name: a.name })}</DialogTitle>
           <DialogDescription>
@@ -107,7 +112,7 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
         <div className="flex flex-col gap-2.5 text-[13px]">
           <div className="flex items-center gap-2">
             <span className="text-muted-foreground">{t('接替的 agent')}</span>
-            <Select value={to} onValueChange={setTo}>
+            <Select value={to} onValueChange={(id) => { setTo(id); setReturnTo('') }}>
               <SelectTrigger className="h-8 w-56" aria-label={t('接替的 agent')}>
                 <SelectValue placeholder={t('选一个 agent')} />
               </SelectTrigger>
@@ -122,6 +127,12 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
             </Select>
           </div>
           {!candidates.length && <p className="text-[12.5px] text-muted-foreground">{t('没有可以接替的 agent：它的手下不能接替它，需要另一个没有上下级关系的 agent。')}</p>}
+          {previous && (
+            <label className="flex items-center gap-1.5">
+              <Switch checked={returnTo === previous.id} onCheckedChange={(on) => setReturnTo(on ? previous.id : '')} />
+              {t('把 {agent} 在原上级工作区的未完成任务交还给 {boss}，任务留在原群', { agent: byId.get(to)?.name ?? to, boss: previous.name })}
+            </label>
+          )}
           <label className="flex items-center gap-1.5">
             <Switch checked={joinGroups} onCheckedChange={setJoinGroups} />
             {t('接手普通群的未完成任务（含共同群），并加入尚未加入的群')}

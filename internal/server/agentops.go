@@ -169,8 +169,13 @@ func (s *Server) createAlarm(a *actor, r alarmReq) (obj, error) {
 	}
 	id := store.NewID("al_")
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+		if _, err := s.role(tx, a, gid); err != nil {
+			return err
+		}
 		var n int
-		tx.QueryRow(`SELECT COUNT(*) FROM alarms WHERE agent_id=?`, a.ID).Scan(&n)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM alarms WHERE agent_id=?`, a.ID).Scan(&n); err != nil {
+			return err
+		}
 		if n >= maxAlarmsPerAgent {
 			return errf(409, "conflict", "每个 agent 最多同时有 %d 个定时，先取消不需要的", maxAlarmsPerAgent)
 		}
@@ -331,8 +336,13 @@ func (s *Server) postJob(c *ctx) (any, error) {
 	}
 	id, secret := store.NewID("j_"), "js_"+store.RandString(24)
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+		if _, err := s.role(tx, a, gid); err != nil {
+			return err
+		}
 		var n int
-		tx.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running'`, a.ID).Scan(&n)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running'`, a.ID).Scan(&n); err != nil {
+			return err
+		}
 		if n >= maxJobsRunning {
 			return errf(409, "conflict", "每个 agent 最多同时跑 %d 个后台任务", maxJobsRunning)
 		}
@@ -620,15 +630,27 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		}
 	}
 	b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
-	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent})
-	if err != nil {
-		return nil, err
-	}
-	seq := res["message"].(obj)["seq"].(int64)
 	id := store.NewID("d_")
 	optJSON, _ := json.Marshal(opts)
-	if _, err := s.db.W.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent)); err != nil {
+	save := func(tx *sql.Tx, seq int64) error {
+		if n, err := countInt(tx, `SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, to); err != nil {
+			return err
+		} else if n == 0 {
+			return badRequest("要做决定的人不在这个群里")
+		}
+		if taskID != "" {
+			if n, err := countInt(tx, `SELECT COUNT(*) FROM tasks WHERE id=? AND group_id=?`, taskID, gid); err != nil {
+				return err
+			} else if n == 0 {
+				return badRequest("这个群里没有任务 %s", taskID)
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent))
+		return err
+	}
+	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent, saveDecision: save})
+	if err != nil {
 		return nil, err
 	}
 	s.emitDecision(gid, id)

@@ -445,6 +445,8 @@ type sendReq struct {
 	MentionAll bool     `json:"mentionAll"`
 	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
 	noPush bool
+	// Save the decision in the same transaction as its message and membership check.
+	saveDecision func(*sql.Tx, int64) error
 	// meta (v1.5.0, server-side only): stored with the message, e.g. a forwarded chat history;
 	// fwdFiles: attachments of that history the target group may open.
 	meta     obj
@@ -765,6 +767,11 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r), metaJSON); err != nil {
 			return err
+		}
+		if req.saveDecision != nil {
+			if err := req.saveDecision(tx, seq); err != nil {
+				return err
+			}
 		}
 		for _, f := range req.fwdFiles {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO forwarded_files(file_id,group_id,seq) VALUES(?,?,?)`, f, gid, seq); err != nil {

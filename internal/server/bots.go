@@ -336,9 +336,6 @@ func (s *Server) sweepEmptyWorkspaces() {
 			removed, err = s.dissolveIfEmpty(tx, after, w.bot, w.gid)
 			return err
 		})
-		if e, ok := err.(*apiError); ok && e.status == 409 {
-			continue
-		}
 		if err != nil {
 			s.log.Error("解散空工作区失败", "group", w.gid, "bot", w.bot, "err", err)
 			continue

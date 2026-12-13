@@ -74,9 +74,11 @@ func (s *Server) scheduleJSON(q querier, id, lang string) (obj, error) {
 	return o, nil
 }
 
-func (s *Server) checkScheduleGroup(agent, gid string) error {
-	var n int
-	s.db.R.QueryRow(`SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, agent).Scan(&n)
+func checkScheduleGroup(tx *sql.Tx, agent, gid string) error {
+	n, err := countInt(tx, `SELECT COUNT(*) FROM members WHERE group_id=? AND principal_id=?`, gid, agent)
+	if err != nil {
+		return err
+	}
 	if n == 0 {
 		return badRequest("agent 不在这个群里")
 	}
@@ -179,21 +181,27 @@ func (s *Server) postSchedule(c *ctx) (any, error) {
 			return nil, err
 		}
 	}
-	if err := s.checkScheduleGroup(agent, gid); err != nil {
-		return nil, err
-	}
-	var n int
-	s.db.R.QueryRow(`SELECT COUNT(*) FROM agent_schedules WHERE agent_id=?`, agent).Scan(&n)
-	if n >= maxSchedules {
-		return nil, errf(409, "conflict", "每个 agent 最多 %d 个定时任务", maxSchedules)
-	}
 	model, err := checkScheduleModel(r.Model)
 	if err != nil {
 		return nil, err
 	}
 	id := store.NewID("sc_")
-	if _, err := s.db.W.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at,run_model) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model); err != nil {
+	err = s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		if err := checkScheduleGroup(tx, agent, gid); err != nil {
+			return err
+		}
+		n, err := countInt(tx, `SELECT COUNT(*) FROM agent_schedules WHERE agent_id=?`, agent)
+		if err != nil {
+			return err
+		}
+		if n >= maxSchedules {
+			return errf(409, "conflict", "每个 agent 最多 %d 个定时任务", maxSchedules)
+		}
+		_, err = tx.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at,run_model) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+			id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model)
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	o, err := s.scheduleJSON(s.db.R, id, c.lang)
@@ -254,9 +262,6 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 				return nil, err
 			}
 		}
-		if err := s.checkScheduleGroup(agent, gid); err != nil {
-			return nil, err
-		}
 	}
 	enabled := cur["enabled"].(bool)
 	if r.Enabled != nil {
@@ -268,8 +273,25 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 			return nil, err
 		}
 	}
-	if _, err := s.db.W.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=?,run_model=? WHERE id=?`,
-		gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, id); err != nil {
+	err = s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		if r.GroupID != nil {
+			if err := checkScheduleGroup(tx, agent, gid); err != nil {
+				return err
+			}
+		}
+		// A concurrent handoff can change either the agent or the workspace.
+		res, err := tx.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=?,run_model=? WHERE id=? AND agent_id=? AND group_id=?`,
+			gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, id, agent, cur["groupId"])
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err == nil && n == 0 {
+			return errf(404, "not_found", "没有这个定时任务")
+		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	o, err := s.scheduleJSON(s.db.R, id, c.lang)

@@ -879,6 +879,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - v1.2.3：`POST /groups/{id}/messages`（以及 send_message）对 agent 的消息：正文里没有真正的换行、却有字面 `\\n` 时，反引号外的 `\\n`（和 `\\r\\n`）换成换行；人的消息不改。网页 Markdown 的 remark-gfm 用 `singleTilde:false`。listener 提示词和 send 帮助、MCP send_message 的 text 说明加了格式规范。
 - v1.2.2：listener 接着旧会话运行失败、错误里有 `API Error: 400`（或 `invalid_request_error`、400 + `could not be completed` / `bad request`）且不是上下文太长时，换新会话在同一次运行里重跑一次（和上下文满了共用这一次机会），回复开头加说明；5xx、429、网络、超时不换。Claude 的合成错误消息（model `<synthetic>`，文字含 `API Error`）记进失败详情。
 - v1.2.1：listener 合并排队的群：主会话（会话范围 agent）、非受限档、非转交、非 Codex project 档的运行，开始前从队列里取出最多 4 个有新 @ 的群（重试不取），各自拿 run token（maxTier=本次档位）；档位不同的、没有指挥者触发消息的放回去单独跑。它们的未读消息接在提示词后面（每群：成员、消息、要回复的 #序号和 send_message / send 的写法），信任规则同主群。运行结束后查每个群 lastSeq 之后有没有本 agent 的消息：有就记一次 ok 的 run，没有（或运行失败、出错、被终端占用）就按重试单独再跑。
+- v1.6.4：替换、调岗和启动清理统一跳过仍有工作的空团队工作区。离群者本人的待决事项、作业、一次性提醒、接入唤醒目标、未交接的任务或定时任务仍会阻止离群并回滚；409 提示工作区、成员和具体原因。双方工作区合并保护不变。
+  - `POST /api/v1/org/replace` 新增可选 `returnTasksTo`：填写接替者将离开的原上级 ID，只把接替者在该上级工作区的未完成任务交还给该上级。事务内核对归属、上下级关系、在群和启用状态；不跨群，不转移提醒、审批或作业。默认不改派。返回 `returnedTasks`，不计入 `reassignedTasks`。
 - v1.6.2：迁移 33、34 增加 `principals.handoff_note` 和 `handoff_note_seq`。升级前先备份，空工作区清理会删除聊天和已完成的工作。
   - `setHelpers` 和启动清理在写事务中核对归属及有效下属数，没有下属的工作区才解散。未完成任务、待决事项、运行中的后台任务、闹钟、定时任务或接入会阻止删除；启动清理跳过，交接时返回 409 并回滚。
   - `POST /api/v1/org/replace {from,to,joinGroups?,moveSchedules?,fromFate?}`：人类 owner 的两个自有 agent；禁止自身、祖先或后代，合并后至多 10 名下属。`fromFate` 默认 `leave`（离开组织），`report` 转为下属。事务内交接上级、组织、职位、职责、下属、工作区成员与双向授权、未完成任务。原工作区改名接管；双方都有工作区则合并任务、历史事件和定时安排，原群及聊天删除，完成任务清除跨群失效的消息来源。未结任务关联来源消息或已答审批、工作区有团队外成员等无法安全合并时返回 409。

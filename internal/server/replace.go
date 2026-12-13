@@ -21,6 +21,7 @@ type replaceReq struct {
 	JoinGroups    *bool  `json:"joinGroups"`    // default true
 	MoveSchedules *bool  `json:"moveSchedules"` // default true
 	FromFate      string `json:"fromFate"`      // "leave" (default) | "report"
+	ReturnTasksTo string `json:"returnTasksTo"` // optional: the successor's previous boss, never an arbitrary assignee
 }
 
 func boolOr(p *bool, def bool) bool {
@@ -34,6 +35,7 @@ type replaceOut struct {
 	From, To       string
 	joinedGroups   []string
 	reassigned     int
+	returnedTasks  int
 	movedSchedules int
 }
 
@@ -108,6 +110,23 @@ func (s *Server) replaceLead(c *ctx) (any, error) {
 			}
 			if ws == "" {
 				continue
+			}
+			if req.ReturnTasksTo == b {
+				// workspaceID checked ownership. A stale dialog must not assign work to a departed or disabled boss.
+				var bossName string
+				err := tx.QueryRow(`SELECT p.display_name FROM members m JOIN principals p ON p.id=m.principal_id
+					WHERE m.group_id=? AND p.id=? AND p.kind='agent' AND p.disabled=0 AND p.deleted_at IS NULL`, ws, b).Scan(&bossName)
+				if err == sql.ErrNoRows {
+					return errf(409, "conflict", "原上级已停用或不在工作区，不能接收任务，请先手动改派")
+				}
+				if err != nil {
+					return err
+				}
+				n, err := s.handOverTasks(tx, after, ws, to, b, c.a.ID, s.t("%s 调岗，未完成任务交还给原上级 %s", toName, bossName))
+				if err != nil {
+					return err
+				}
+				out.returnedTasks += n
 			}
 			if err := checkDeparture(tx, ws, to); err != nil {
 				return err
@@ -185,9 +204,7 @@ func (s *Server) replaceLead(c *ctx) (any, error) {
 		// --- the workspace: to takes it over (one workspace per bot) ---
 		switch {
 		case plan.fromWS != "" && plan.toWS == "":
-			if _, err := tx.Exec(`UPDATE groups SET work_of=?,name=? WHERE id=?`, to, workspaceName(toName), plan.fromWS); err != nil {
-				return err
-			}
+			// Rename only after checking departures, so errors name the workspace as the owner sees it.
 			plan.toWS = plan.fromWS
 		case plan.fromWS != "" && plan.toWS != "" && plan.fromWS != plan.toWS:
 			// A message number is local to one group. Never orphan a pending assignment.
@@ -233,6 +250,11 @@ func (s *Server) replaceLead(c *ctx) (any, error) {
 				if err := s.removeMember(tx, after, wsID, from, ""); err != nil {
 					return err
 				}
+			}
+		}
+		if wsID != "" && wsID == plan.fromWS {
+			if _, err := tx.Exec(`UPDATE groups SET work_of=?,name=? WHERE id=?`, to, workspaceName(toName), wsID); err != nil {
+				return err
 			}
 		}
 		return s.replaceFinish(tx, after, c, from, to, fromName, toName, fate, moveSchedules, plan, &out, wsID)
@@ -416,7 +438,7 @@ func (o replaceOut) obj() obj {
 	if o.joinedGroups == nil {
 		o.joinedGroups = []string{}
 	}
-	return obj{"from": o.From, "to": o.To, "joinedGroups": o.joinedGroups, "reassignedTasks": o.reassigned, "movedSchedules": o.movedSchedules}
+	return obj{"from": o.From, "to": o.To, "joinedGroups": o.joinedGroups, "reassignedTasks": o.reassigned, "returnedTasks": o.returnedTasks, "movedSchedules": o.movedSchedules}
 }
 
 // replaceFinish does the rest of the replacement once the position and the workspace are settled:
@@ -580,18 +602,39 @@ func (s *Server) transferPositionWork(tx *sql.Tx, after *[]func(), gid, actor, f
 }
 
 // A pending job, decision or alarm belongs to its original group and agent.
-const pendingWorkspace = `EXISTS(SELECT 1 FROM jobs WHERE group_id=?1 AND status='running' AND (?2='' OR agent_id=?2)) OR
-    EXISTS(SELECT 1 FROM decisions WHERE group_id=?1 AND status='open' AND (?2='' OR agent_id=?2)) OR
-    EXISTS(SELECT 1 FROM alarms WHERE group_id=?1 AND (?2='' OR agent_id=?2)) OR
-    EXISTS(SELECT 1 FROM group_hooks WHERE group_id=?1 AND ?2='')`
+const (
+	pendingJob       = `EXISTS(SELECT 1 FROM jobs WHERE group_id=?1 AND status='running' AND (?2='' OR agent_id=?2))`
+	pendingDecision  = `EXISTS(SELECT 1 FROM decisions WHERE group_id=?1 AND status='open' AND (?2='' OR agent_id=?2))`
+	pendingAlarm     = `EXISTS(SELECT 1 FROM alarms WHERE group_id=?1 AND (?2='' OR agent_id=?2))`
+	pendingHook      = `EXISTS(SELECT 1 FROM group_hooks WHERE group_id=?1 AND (?2='' OR wake_agent=?2))`
+	pendingTask      = `EXISTS(SELECT 1 FROM tasks WHERE group_id=?1 AND status<>'done' AND (?2='' OR assignee_id=?2))`
+	pendingSchedule  = `EXISTS(SELECT 1 FROM agent_schedules WHERE group_id=?1 AND (?2='' OR agent_id=?2))`
+	pendingWorkspace = pendingJob + ` OR ` + pendingDecision + ` OR ` + pendingAlarm + ` OR ` + pendingHook
+)
 
+// Leaving a workspace must not strand work bound to this member. Prefer the
+// identity-bound items first: reassigning tasks alone cannot resolve them.
 func checkDeparture(tx *sql.Tx, gid, id string) error {
-	var pending bool
-	if err := tx.QueryRow(`SELECT `+pendingWorkspace+` OR EXISTS(SELECT 1 FROM tasks WHERE group_id=?1 AND status<>'done' AND (?2='' OR assignee_id=?2)) OR EXISTS(SELECT 1 FROM agent_schedules WHERE group_id=?1 AND (?2='' OR agent_id=?2))`, gid, id).Scan(&pending); err != nil {
+	var workspace, agent string
+	var job, decision, alarm, hook, task, schedule bool
+	err := tx.QueryRow(`SELECT g.name,p.display_name,`+pendingJob+`,`+pendingDecision+`,`+pendingAlarm+`,`+pendingHook+`,`+pendingTask+`,`+pendingSchedule+`
+		FROM groups g, principals p WHERE g.id=?1 AND p.id=?2`, gid, id).Scan(&workspace, &agent, &job, &decision, &alarm, &hook, &task, &schedule)
+	if err != nil {
 		return err
 	}
-	if pending {
-		return errf(409, "conflict", "工作区仍有未交接的任务、定时安排或接入，请先处理")
+	switch {
+	case job:
+		return errf(409, "conflict", "「%s」中 %s 的后台作业尚未结束，请等作业结束后重试", workspace, agent)
+	case decision:
+		return errf(409, "conflict", "「%s」中 %s 还有待决定事项，请先答复或取消", workspace, agent)
+	case alarm:
+		return errf(409, "conflict", "「%s」中 %s 还有一次性提醒，请等待触发或让该 agent 取消", workspace, agent)
+	case hook:
+		return errf(409, "conflict", "「%s」的接入仍会唤醒 %s，请先调整接入目标", workspace, agent)
+	case schedule:
+		return errf(409, "conflict", "「%s」中 %s 还有定时任务，请先转交或调整任务所在群", workspace, agent)
+	case task:
+		return errf(409, "conflict", "「%s」中 %s 还有未完成任务，请先改派或完成", workspace, agent)
 	}
 	return nil
 }
@@ -635,7 +678,10 @@ func (s *Server) dissolveIfEmpty(tx *sql.Tx, after *[]func(), bot, ws string) (b
   AND NOT EXISTS(SELECT 1 FROM bot_helpers h JOIN principals p ON p.id=h.helper_id WHERE h.bot_id=g.work_of AND p.deleted_at IS NULL))`, ws, bot).Scan(&empty); err != nil || !empty {
 		return false, err
 	}
-	if err := checkDeparture(tx, ws, ""); err != nil {
+	// Cleanup is optional. Work belonging to the remaining members keeps the
+	// workspace alive, but does not veto the departing member's new position.
+	var pending bool
+	if err := tx.QueryRow(`SELECT `+pendingWorkspace+` OR `+pendingTask+` OR `+pendingSchedule, ws, "").Scan(&pending); err != nil || pending {
 		return false, err
 	}
 	return true, s.dissolve(tx, after, ws)

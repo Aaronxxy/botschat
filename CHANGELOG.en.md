@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.6.4
+
+- **Lead replacement and transfers**: when the last report leaves, other pending work keeps the previous lead’s workspace open without blocking the transfer.
+- **Previous assignments**: when replacing a lead, you can choose to return the successor’s open tasks in their previous lead’s workspace to that lead. Tasks, source messages and history stay in the original group. This is off by default. If a member still cannot leave, the error names the workspace, member and blocker and explains what to do next.
+
 ## v1.6.3
 
 - **Tasks → Workstreams**: use titles like `[Release]`, `[Release / Docs]` and `[Release / Docs / Review]` to bring related tasks from your groups together. Follow progress, milestones, handoffs and rework across rounds, with a step list on mobile. The default view is unchanged.
