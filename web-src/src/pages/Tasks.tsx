@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { ListChecks, LoaderCircle } from 'lucide-react'
 import { useConfirm } from '@/components/pichat/confirm'
 import { Empty, Page } from '@/components/pichat/page'
@@ -15,8 +15,10 @@ import { boardQuery, matchesBoard, normalizeTasks, removeTask, sortTasks, upsert
 import { orgSections, type ChartAgent } from '@/lib/timeline'
 import { locale, t, tp } from '@/lib/t'
 
+const LinesView = lazy(() => import('@/components/workstream/lines-view').then((m) => ({ default: m.LinesView })))
+
 type Scope = 'me' | 'all'
-type View = 'org' | 'list' | 'timeline'
+type View = 'org' | 'list' | 'timeline' | 'lines'
 const ANYONE = '__all'
 
 /** #/tasks: tasks across all my groups. */
@@ -109,10 +111,12 @@ export function Tasks() {
     if (!info[t.groupId]) loadInfo(t.groupId).catch(() => {})
   }
   const toGroup = (t: Task) => navigate(`#/g/${encodeURIComponent(t.groupId)}?tasks`)
+  const jumpTo = (gid: string, seq: number) => {
+    setState({ focus: { gid, seq } })
+    navigate(`#/g/${encodeURIComponent(gid)}`)
+  }
   const jump = (t: Task) => {
-    if (!t.sourceSeq) return
-    setState({ focus: { gid: t.groupId, seq: t.sourceSeq } })
-    navigate(`#/g/${encodeURIComponent(t.groupId)}`)
+    if (t.sourceSeq) jumpTo(t.groupId, t.sourceSeq)
   }
   const remove = async (task: Task) => {
     if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return
@@ -152,10 +156,15 @@ export function Tasks() {
           { value: 'org', label: t('按组织') },
           { value: 'list', label: t('列表') },
           { value: 'timeline', label: t('时间线') },
+          { value: 'lines', label: t('主线') },
         ]}
       />
       {view === 'timeline' ? (
         <TimelineView />
+      ) : view === 'lines' ? (
+        <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
+          <LinesView onJump={jumpTo} />
+        </Suspense>
       ) : (
       <>
       <div className="flex flex-wrap items-center gap-2">

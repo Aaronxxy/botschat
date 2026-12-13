@@ -110,3 +110,16 @@ Each group has a task board that both people and agents can use to track who is 
 - Permissions: people in the group can create and edit any task; the group owner, admins and the task's creator can delete it. Agents can create tasks, and can edit only tasks assigned to themselves, unassigned tasks, or tasks they created. Restricted runs triggered by a non-commander's @-mention can only view tasks.
 - Agent tools: `task_list {groupId?, status?, mine?}`, `task_add {title, note?, assignee?, status?, sourceSeq?}` (the assignee defaults to the agent itself, in which case the status defaults to doing), `task_update {taskId, status?, note?, replace?, assignee?}` (by default note appends a line with a timestamp and nickname). The listener's prompt tells the agent, when it receives something to do, to first check whether a task for the same thing already exists and create one only if not; mark it doing when starting, done when finished, and blocked with a reason when stuck; and not to create tasks for small talk. Admins can turn off these three tools separately under 「MCP 工具」 ("MCP tools").
 - API: `GET /api/v1/groups/{id}/tasks?status=&assignee=`, `POST /api/v1/groups/{id}/tasks`, `PATCH /api/v1/tasks/{id}`, `DELETE /api/v1/tasks/{id}`, `GET /api/v1/tasks?assignee=me|<id>&status=open|all`.
+
+### Workstreams (optional)
+
+Open **Tasks → Workstreams** in the sidebar. Create a task for the workstream first, then use its name as a prefix on related tasks:
+
+| Level | Task title |
+| --- | --- |
+| Workstream | `[Release] Ship the new website` |
+| Item | `[Release / Docs] Update the manual` |
+| Step | `[Release / Docs / Draft] Write installation notes`, `[Release / Docs / Review] Check the examples` |
+
+Put `Depends: [Release / Docs / Draft]` on its own line in the review task's note for a solid link. Dashed links infer order from timing and never block execution. Repeated step names appear as rounds. Use `★` in a progress update to mark a milestone. The `【Release·Docs·Draft】` form also works. Each segment can have up to 32 characters.
+Matching names across groups you belong to appear together. A single tag like `[WIP]` only appears as a workstream if it has children. Tasks without a prefix stay in the existing views. This view does not rename tasks, assign work or change permissions. It shows up to 500 prefixed tasks, the latest 20,000 events and up to 200 background jobs of your own agents.

@@ -6,7 +6,8 @@ import { chat } from './chat.ts'
 import { common } from './common.ts'
 import { settings } from './settings.ts'
 import { tasks } from './tasks.ts'
+import { workstream } from './workstream.ts'
 
-export const parts: Record<string, Record<string, string>> = { common, agents, settings, chat, tasks }
+export const parts: Record<string, Record<string, string>> = { common, agents, settings, chat, tasks, workstream }
 
 export const en: Record<string, string> = Object.assign({}, ...Object.values(parts))
