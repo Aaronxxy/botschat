@@ -14,7 +14,9 @@ package server
 // those groups.
 
 import (
+	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -36,28 +38,130 @@ const (
 	prefixedEventTitleCond = `(substr(COALESCE(t.title,e.title),1,1)='【' OR substr(COALESCE(t.title,e.title),1,1)='[')`
 )
 
-// Do not record extra history for ordinary issue tags such as [P0]. A single square-bracket
-// tag can still name a parent in the view when it has children.
-func titlePrefixed(title string) bool {
-	square := strings.HasPrefix(title, "[")
+// Match parsePrefix in the web view, including its trimming of empty segments.
+func workstreamPrefix(title string) (line string, depth int) {
 	close := "】"
-	if square {
+	if strings.HasPrefix(title, "[") {
 		close = "]"
 	} else if !strings.HasPrefix(title, "【") {
-		return false
+		return "", 0
 	}
 	_, size := utf8.DecodeRuneInString(title)
 	name, _, ok := strings.Cut(title[size:], close)
 	if !ok || strings.ContainsAny(name, "【】[]") {
-		return false
+		return "", 0
 	}
-	parts := strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("·・|｜/／", r) })
-	for _, p := range parts {
-		if n := utf8.RuneCountInString(strings.TrimSpace(p)); n == 0 || n > 32 {
-			return false
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("·・|｜/／", r) }) {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if depth == 3 || utf8.RuneCountInString(part) > 32 {
+			return "", 0
+		}
+		if depth == 0 {
+			line = part
+		}
+		depth++
+	}
+	return line, depth
+}
+
+// A single square tag is a parent only if the caller can see a child. Never use a
+// private group (or another group under a run token) to classify an ordinary tag.
+func workstreamParents(tx *sql.Tx, a *actor) (map[string]bool, error) {
+	query := `SELECT t.title FROM tasks t WHERE t.group_id IN (` + workstreamGroups + `) AND ` + prefixedTitleCond + ` AND t.title GLOB '*[·・|｜/／]*'`
+	args := []any{a.ID}
+	if a.TokenKind == "run" {
+		query += ` AND t.group_id=?`
+		args = append(args, a.RunLabel)
+	}
+	rows, err := tx.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	parents := map[string]bool{}
+	for rows.Next() {
+		var title string
+		if err := rows.Scan(&title); err != nil {
+			return nil, err
+		}
+		if name, depth := workstreamPrefix(title); depth > 1 {
+			parents[name] = true
 		}
 	}
-	return len(parts) > 0 && len(parts) <= 3 && (!square || len(parts) > 1)
+	return parents, rows.Err()
+}
+
+func logWorkstreamProgress(tx *sql.Tx, a *actor, t *taskRow) error {
+	name, depth := workstreamPrefix(t.Title)
+	if depth == 0 {
+		return nil
+	}
+	if depth == 1 && strings.HasPrefix(t.Title, "[") {
+		parents, err := workstreamParents(tx, a)
+		if err != nil || !parents[name] {
+			return err
+		}
+	}
+	return logTaskEvent(tx, t, a.ID, "progress", t.Progress)
+}
+
+// Filter before the cap. Read just IDs and titles until the page fills, not hundreds
+// of unrelated notes, member names and other task details for ordinary issue tags.
+func (s *Server) listWorkstreamTasks(c *ctx, conds []string, args []any) (any, error) {
+	tx, err := s.db.R.BeginTx(c.r.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	gids, err := scanStrings(tx.Query(workstreamGroups, c.a.ID))
+	if err != nil {
+		return nil, err
+	}
+	parents, err := workstreamParents(tx, c.a)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT t.id,t.title FROM tasks t WHERE `+strings.Join(conds, " AND ")+` AND `+prefixedTitleCond+taskOrder, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []any
+	res := obj{"tasks": []obj{}}
+	for rows.Next() {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return nil, err
+		}
+		name, depth := workstreamPrefix(title)
+		if depth == 0 || (depth == 1 && strings.HasPrefix(title, "[") && !parents[name]) {
+			continue
+		}
+		if len(ids) == maxTaskList {
+			res["truncated"] = true
+			break
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if len(ids) > 0 {
+		in := strings.Repeat("?,", len(ids)-1) + "?"
+		ts, err := scanTasks(tx.Query(taskSelect+` WHERE t.id IN (`+in+`)`+taskOrder, ids...))
+		if err != nil {
+			return nil, err
+		}
+		res["tasks"] = s.tasksJSON(tx, c.a.ID, ts)
+	}
+	if err := s.finishWorkstreamRead(tx, c.a.ID, gids); err != nil {
+		return nil, err
+	}
+	return res, nil
 }
 
 // wsEvent is one row of the answer while it is being ordered: the timeline fields (reused, so the
@@ -93,11 +197,37 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 	if !c.a.isHuman() || c.a.TokenKind != "session" {
 		return nil, errForbidden()
 	}
-	gids, err := scanStrings(s.db.R.Query(`SELECT group_id FROM members WHERE principal_id=?`, c.a.ID))
+	return s.readWorkstream(c, s.work.list)
+}
+
+const workstreamGroups = `SELECT group_id FROM members WHERE principal_id=? ORDER BY group_id`
+
+// Release the snapshot before rechecking membership: a query inside the transaction would
+// still see revoked grants, and a second connection can deadlock a saturated reader pool.
+func (s *Server) finishWorkstreamRead(tx *sql.Tx, viewer string, gids []string) error {
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	current, err := scanStrings(s.db.R.Query(workstreamGroups, viewer))
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(gids, current) {
+		return errForbidden()
+	}
+	return nil
+}
+
+func (s *Server) readWorkstream(c *ctx, listWorking func(string) []obj) (any, error) {
+	tx, err := s.db.R.BeginTx(c.r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(gids)
+	defer tx.Rollback()
+	gids, err := scanStrings(tx.Query(workstreamGroups, c.a.ID))
+	if err != nil {
+		return nil, err
+	}
 	evs := []wsEvent{}
 	jobs := []obj{}
 	jobsClipped := false
@@ -119,7 +249,7 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 			limit = 1
 		}
 		// Task events of prefixed tasks, newest first.
-		rows, err := s.db.R.Query(`SELECT e.id,e.task_id,e.group_id,e.at,e.actor_id,e.kind,e.status,e.assignee_id,e.title,e.detail,COALESCE(t.source_seq,0)
+		rows, err := tx.Query(`SELECT e.id,e.task_id,e.group_id,e.at,e.actor_id,e.kind,e.status,e.assignee_id,e.title,e.detail,COALESCE(t.source_seq,0)
 			FROM task_events e LEFT JOIN tasks t ON t.id=e.task_id
 			WHERE e.group_id IN `+in+` AND `+prefixedEventTitleCond+`
 			ORDER BY e.at DESC, e.id DESC LIMIT ?`, args(limit)...)
@@ -148,7 +278,7 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 		// Approvals asked on those tasks: the same asked / answered events the timeline shows. Only
 		// the question and the chosen answer are copied, never the options or the settings a
 		// decision may carry.
-		rows, err = s.db.R.Query(`SELECT d.id,d.group_id,d.seq,d.agent_id,d.question,COALESCE(d.answer,''),COALESCE(d.answered_by,''),COALESCE(d.answer_seq,0),d.created_at,COALESCE(d.answered_at,0),d.task_id
+		rows, err = tx.Query(`SELECT d.id,d.group_id,d.seq,d.agent_id,d.question,COALESCE(d.answer,''),COALESCE(d.answered_by,''),COALESCE(d.answer_seq,0),d.created_at,COALESCE(d.answered_at,0),d.task_id
 			FROM decisions d JOIN tasks t ON t.id=d.task_id AND t.group_id=d.group_id
 			WHERE d.group_id IN `+in+` AND `+prefixedTitleCond+`
 			AND (d.status='answered' OR (d.status='open' AND d.ask_to=?))
@@ -179,7 +309,7 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 		}
 		rows.Close()
 		// As on the agent overview, job labels and queue details are for the owner only.
-		rows, err = s.db.R.Query(`SELECT j.id,j.agent_id,j.group_id,j.label,j.started_at,j.queued,COALESCE(j.wait_note,'')
+		rows, err = tx.Query(`SELECT j.id,j.agent_id,j.group_id,j.label,j.started_at,j.queued,COALESCE(j.wait_note,'')
 			FROM jobs j JOIN principals p ON p.id=j.agent_id
 			WHERE j.group_id IN `+in+` AND j.status='running' AND p.owner_id=?
 			ORDER BY j.queued DESC, j.started_at, j.id LIMIT ?`, args(c.a.ID, maxWorkstreamJobs+1)...)
@@ -208,7 +338,7 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 		rows.Close()
 		for _, g := range gids {
 			// workingList also includes helpers from other workspaces.
-			for _, w := range s.work.list(g) {
+			for _, w := range listWorking(g) {
 				w["groupId"] = g
 				working = append(working, w)
 				if id, _ := w["agentId"].(string); id != "" {
@@ -223,7 +353,9 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 			continue
 		}
 		var name, kind string
-		s.db.R.QueryRow(`SELECT display_name,kind FROM principals WHERE id=?`, id).Scan(&name, &kind)
+		if err := tx.QueryRow(`SELECT display_name,kind FROM principals WHERE id=?`, id).Scan(&name, &kind); err != nil && err != sql.ErrNoRows {
+			return nil, err
+		}
 		people[id] = obj{"id": id, "name": name, "kind": kind}
 	}
 	// Oldest first, with a stable tie-break for rows logged in the same millisecond.
@@ -244,6 +376,9 @@ func (s *Server) getWorkstream(c *ctx) (any, error) {
 	res := obj{"events": out, "people": people, "jobs": jobs, "working": working}
 	if truncated || jobsClipped {
 		res["truncated"] = true
+	}
+	if err := s.finishWorkstreamRead(tx, c.a.ID, gids); err != nil {
+		return nil, err
 	}
 	return res, nil
 }

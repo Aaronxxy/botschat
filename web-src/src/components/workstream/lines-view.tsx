@@ -20,6 +20,7 @@ import {
   parseNoteSections,
   parsePrefix,
   sharedDoing,
+  visibleWorking,
   stalledOf,
   alertOf,
   HEALTH_LABEL,
@@ -226,20 +227,15 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   // Agents at work in a group right now (running, or a background job there): their steps there
   // are not stalled. Keyed as a string so the tree is rebuilt only when the set changes.
   const shared = useMemo(() => sharedDoing(tasks ?? []), [tasks])
-  const busyKey = useMemo(() => {
-    const keys = new Set<string>()
-    const live = Object.keys(liveWorking).length
-      ? Object.entries(liveWorking).flatMap(([g, ids]) => Object.keys(ids)
-          .filter((id) => !liveInfo[g]?.[id]?.viaBotId)
-          .map((id) => `${g}/${id}`))
-      : snapshot.map((w) => `${w.groupId}/${w.agentId}`)
-    // Running there counts for every step of theirs there (stall is about the person moving at
-    // all); which step the run is shown on is decided apart, by stepRun.
-    for (const k of live) keys.add(k)
-    // Background jobs do not count: one that died without reporting back stays "running" on the
-    // server for up to a day, and would hide a step that has really stopped.
-    return [...keys].sort().join('\n')
-  }, [liveWorking, liveInfo, snapshot])
+  const ctx = useMemo<WorkstreamContext>(() => {
+    const names = new Map(groups.map((g) => [g.id, g.name]))
+    const working = visibleWorking(names, liveWorking, liveInfo, snapshot)
+    return { working, jobs: jobs.filter((job) => names.has(job.groupId)), shared, groupName: (gid: string) => names.get(gid) ?? '' }
+  }, [liveWorking, liveInfo, snapshot, jobs, groups, shared])
+  // Background jobs can stay "running" after an unreported failure; they don't suppress stalls.
+  const busyKey = useMemo(() => Object.entries(ctx.working)
+    .flatMap(([gid, agents]) => Object.keys(agents).map((id) => `${gid}/${id}`))
+    .sort().join('\n'), [ctx.working])
   const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
   const perLine = useMemo(() => {
     const m = new Map<string, Task[]>()
@@ -252,24 +248,6 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     }
     return m
   }, [tasks])
-  // Who is running now: the live store (SSE) once it knows any group, else the fetched snapshot.
-  const ctx = useMemo<WorkstreamContext>(() => {
-    const working: Record<string, Record<string, WsWorking>> = {}
-    const snap = new Map(snapshot.map((w) => [`${w.groupId}/${w.agentId}`, w]))
-    if (Object.keys(liveWorking).length) {
-      for (const [gid, ids] of Object.entries(liveWorking))
-        for (const [agentId, startedAt] of Object.entries(ids)) {
-          const info = liveInfo[gid]?.[agentId]
-          if (info?.viaBotId) continue
-          const s = snap.get(`${gid}/${agentId}`)
-          ;(working[gid] ??= {})[agentId] = { agentId, groupId: gid, startedAt, activity: info?.activity ?? s?.activity ?? null }
-        }
-    } else {
-      for (const w of snapshot) (working[w.groupId] ??= {})[w.agentId] = w
-    }
-    const names = new Map(groups.map((g) => [g.id, g.name]))
-    return { working, jobs, shared, groupName: (gid: string) => names.get(gid) ?? '' }
-  }, [liveWorking, liveInfo, snapshot, jobs, groups, shared])
   const pickedLine = ws.lines.find((line) => line.name === picked?.line)
   const pickedItem = pickedLine?.items.find((item) => item.name === picked?.item)
   const openRef = (r: ItemRef) => {
@@ -287,7 +265,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       </div>
     )
   const empty = !ws.lines.length && !ws.unknown.length && !ws.unclassified.length
-  if (empty)
+  if (empty && !truncated)
     return (
       <Empty icon={<GitBranch />} title={t('还没有主线任务')}>
         {t('任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，就会按主线分到这里。')}

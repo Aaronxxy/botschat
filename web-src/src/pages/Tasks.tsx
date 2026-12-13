@@ -28,6 +28,9 @@ export function Tasks() {
   const info = useStore((s) => s.info)
   const lastEvent = useStore((s) => s.lastTaskEvent)
   const tick = useStore((s) => s.taskTick)
+  // A membership change may arrive without a task event. Discard the whole
+  // workstream snapshot (including open details) even if the next fetch fails.
+  const membership = useStore((s) => s.groups.map((g) => g.id).sort().join(','))
   const [scope, setScope] = useState<Scope>('all')
   const [person, setPerson] = useState(ANYONE)
   const [status, setStatus] = useState<'open' | 'all'>('open')
@@ -163,7 +166,7 @@ export function Tasks() {
         <TimelineView />
       ) : view === 'lines' ? (
         <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
-          <LinesView onJump={jumpTo} />
+          <LinesView key={`${meId}:${membership}`} onJump={jumpTo} />
         </Suspense>
       ) : (
       <>

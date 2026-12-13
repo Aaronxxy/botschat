@@ -520,8 +520,8 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			// A new progress line on a title-prefixed task goes on the timeline too, so the
 			// workstreams view has the history without asking every task separately. Plain tasks
 			// behave exactly as before: unchanged or cleared progress logs nothing either way.
-			if p.Progress != nil && *p.Progress != "" && *p.Progress != before.Progress && titlePrefixed(t.Title) {
-				if err := logTaskEvent(tx, t, a.ID, "progress", *p.Progress); err != nil {
+			if p.Progress != nil && *p.Progress != "" && *p.Progress != before.Progress {
+				if err := logWorkstreamProgress(tx, a, t); err != nil {
 					return err
 				}
 			}
@@ -642,17 +642,12 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 	}
 	// The workstreams page asks for the tasks that carry a title prefix only; without the
 	// parameter the list is unchanged.
-	limit := maxTaskList
 	if p := v.Get("prefixed"); p == "1" || p == "true" {
-		conds = append(conds, prefixedTitleCond)
-		limit++ // One extra row tells the workstreams view whether a parent may be missing.
+		return s.listWorkstreamTasks(c, conds, args)
 	}
-	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(limit), args...))
+	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
 	if err != nil {
 		return nil, err
-	}
-	if len(ts) > maxTaskList {
-		return obj{"tasks": s.tasksJSON(s.db.R, c.a.ID, ts[:maxTaskList]), "truncated": true}, nil
 	}
 	return obj{"tasks": s.tasksJSON(s.db.R, c.a.ID, ts)}, nil
 }

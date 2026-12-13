@@ -2,6 +2,8 @@ package server
 
 import (
 	"fmt"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,6 +38,68 @@ func TestTasksPrefixedFilter(t *testing.T) {
 	}
 	if n := len(taskIDs(alice.ok("GET", "/tasks?status=all&prefixed=0", nil))); n != 5 {
 		t.Fatalf("prefixed=0: %d", n)
+	}
+}
+
+func TestWorkstreamSquareParent(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.human("alpha"), e.human("bravo")
+	g, other := a.group("parent"), b.group("child")
+	parent := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "[Release] Ship"}))["id"].(string)
+	b.ok("POST", "/groups/"+other+"/tasks", obj{"title": "[Release / Docs] Write"})
+	a.ok("PATCH", "/tasks/"+parent, obj{"progress": "ordinary tag"})
+	const path = "/tasks?prefixed=1&status=all"
+	if ids := taskIDs(a.ok("GET", path, nil)); len(ids) != 0 {
+		t.Errorf("private child promoted a tag: %v", ids)
+	}
+	a.ok("POST", "/auth/redeem", obj{"code": b.ok("POST", "/groups/"+other+"/invite", nil)["code"]})
+	a.ok("PATCH", "/tasks/"+parent, obj{"progress": "★ Ready"})
+	var got []string
+	for _, x := range a.ok("GET", "/workstream", nil)["events"].([]any) {
+		if ev := x.(map[string]any); ev["taskId"] == parent && ev["kind"] == "progress" {
+			got = append(got, ev["detail"].(string))
+		}
+	}
+	if !slices.Equal(got, []string{"★ Ready"}) {
+		t.Errorf("parent progress with a visible child: %v", got)
+	}
+	if ids := taskIDs(a.ok("GET", path, nil)); len(ids) != 2 || !slices.Contains(ids, parent) {
+		t.Errorf("missing cross-group parent: %v", ids)
+	}
+	if _, err := e.s.db.W.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+		INSERT INTO tasks(id,group_id,title,status,created_by,created_at,updated_by,updated_at)
+		SELECT 't_tag'||i,?,'[WIP] Tag '||i,'doing',?,i,?,i FROM seq`, maxTaskList, g, a.id, a.id); err != nil {
+		t.Fatal(err)
+	}
+	page := a.ok("GET", path, nil)
+	if ids := taskIDs(page); len(ids) != 2 || !slices.Contains(ids, parent) || page["truncated"] != nil {
+		t.Errorf("ordinary tags consumed the page: %d tasks, truncated=%v", len(ids), page["truncated"])
+	}
+}
+
+func TestWorkstreamRevokedDuringRead(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.human("alpha"), e.human("bravo")
+	g, keep := b.group("removed", a), a.group("keep")
+	cc := e.agent(b, "Runner", g)
+	b.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Lost】old"})
+	a.ok("POST", "/groups/"+keep+"/tasks", obj{"title": "【Keep】ok"})
+	c := &ctx{a: &actor{Kind: "human", TokenKind: "session", ID: a.id}, r: httptest.NewRequest("GET", "/workstream", nil)}
+	// Revoke in a separate committed write between the SQL and in-memory reads.
+	revoked := false
+	result, err := e.s.readWorkstream(c, func(gid string) []obj {
+		if gid == g {
+			b.ok("DELETE", "/groups/"+g+"/members/"+a.id, nil)
+			cc.ok("POST", "/runs/beat", obj{"groupId": g, "activity": "after removal"})
+			revoked = true
+		}
+		return e.s.work.list(gid)
+	})
+	if failure, ok := err.(*apiError); !revoked || !ok || failure.status != 403 || result != nil {
+		t.Fatalf("stale aggregate: revoked=%v, err=%v, result=%v", revoked, err, result)
+	}
+	if r := a.do("GET", "/workstream", nil); r.status != 200 || !strings.Contains(r.raw, keep) || strings.Contains(r.raw, g) || strings.Contains(r.raw, cc.id) {
+		t.Fatalf("fresh aggregate: %s", r.raw)
 	}
 }
 

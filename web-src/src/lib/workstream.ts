@@ -238,7 +238,8 @@ export function parseNoteSections(note: string): NoteSections {
   return out
 }
 
-const DEPS_RE = /(?:^|\n)\s*(?:依赖|depends?)\s*[:：]\s*([^\n]*)/gi // i18n-ignore: matched input
+// task_update appends a note as "[YYYY-MM-DD HH:mm nick] text".
+const DEPS_RE = /^[^\S\n]*(?:\[\d{4}-\d\d-\d\d \d\d:\d\d [^\n]+?\] +)?(?:依赖|depends?)[^\S\n]*[:：][^\S\n]*([^\n]*)/gim // i18n-ignore: matched input
 /** One 依赖 item: a bracketed prefix keeps its spaces, a bare one is an id. */
 const DEP_TOKEN = /【[^】\n]*】|\[[^\]\n]*\]|[^,，、\s]+/g
 
@@ -1066,6 +1067,30 @@ export function normalizeWorkstream(raw: Record<string, unknown> | undefined): W
 }
 
 type Working = Record<string, Record<string, WsWorking>>
+
+// Both a late heartbeat and a fetched snapshot can outlive membership. A live group
+// with no runners is authoritative, even if its snapshot still has a runner.
+export function visibleWorking(
+  groups: ReadonlySet<string> | ReadonlyMap<string, string>,
+  live: Record<string, Record<string, number>>,
+  details: Record<string, Record<string, { viaBotId?: string; activity?: string | null }>>,
+  snapshot: WsWorking[],
+): Working {
+  const working: Working = {}
+  const snap = new Map(snapshot.map((w) => [`${w.groupId}/${w.agentId}`, w]))
+  for (const gid of groups.keys()) {
+    for (const [agentId, startedAt] of Object.entries(live[gid] ?? {})) {
+      const info = details[gid]?.[agentId]
+      if (info?.viaBotId) continue
+      const s = snap.get(`${gid}/${agentId}`)
+      ;(working[gid] ??= {})[agentId] = { agentId, groupId: gid, startedAt, activity: info?.activity ?? s?.activity ?? null }
+    }
+  }
+  for (const w of snapshot) {
+    if (groups.has(w.groupId) && !live[w.groupId]) (working[w.groupId] ??= {})[w.agentId] = w
+  }
+  return working
+}
 
 /**
  * "groupId/agentId" of agents with more than one step in progress in a group. What they run there
