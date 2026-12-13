@@ -517,6 +517,14 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if err := logTaskChanges(tx, &before, t, a.ID, p.Review, rejectText); err != nil {
 				return err
 			}
+			// A new progress line on a title-prefixed task goes on the timeline too, so the
+			// workstreams view has the history without asking every task separately. Plain tasks
+			// behave exactly as before: unchanged or cleared progress logs nothing either way.
+			if p.Progress != nil && *p.Progress != "" && *p.Progress != before.Progress {
+				if err := logWorkstreamProgress(tx, a, t); err != nil {
+					return err
+				}
+			}
 			if err := s.emitTask(tx, after, t, false); err != nil {
 				return err
 			}
@@ -598,7 +606,9 @@ func (s *Server) listGroupTasks(c *ctx) (any, error) {
 	return obj{"groupId": gid, "tasks": s.tasksJSON(s.db.R, c.a.ID, ts)}, nil
 }
 
-// GET /tasks?assignee=me|none|<id>&status=open|all|<status>&groupId= : across the caller's groups.
+// GET /tasks?assignee=me|none|<id>&status=open|all|<status>&groupId=&prefixed=1 : across the
+// caller's groups; prefixed=1 keeps only tasks whose title carries the optional
+// 【line·item·step】 / [line · item · step] prefix the workstreams view groups by.
 func (s *Server) listMyTasks(c *ctx) (any, error) {
 	v := c.r.URL.Query()
 	conds := []string{"t.group_id IN (SELECT group_id FROM members WHERE principal_id=?)"}
@@ -629,6 +639,11 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 	}
 	if g := strings.TrimSpace(v.Get("groupId")); g != "" {
 		conds, args = append(conds, "t.group_id=?"), append(args, g)
+	}
+	// The workstreams page asks for the tasks that carry a title prefix only; without the
+	// parameter the list is unchanged.
+	if p := v.Get("prefixed"); p == "1" || p == "true" {
+		return s.listWorkstreamTasks(c, conds, args)
 	}
 	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
 	if err != nil {

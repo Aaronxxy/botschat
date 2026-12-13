@@ -94,6 +94,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 }
 
 export function resetState() {
+  groupsRequest++
   forgetGets()
   setState(initial())
 }
@@ -155,7 +156,12 @@ export function patchMember(gid: string, pid: string, p: Partial<Member>) {
 
 // ---- working ----
 
+function outsideGroups(gid: string) {
+  return state.groupsLoaded && !state.groups.some((g) => g.id === gid)
+}
+
 export function setWorking(gid: string, agentId: string, startedAt: number, info?: Working) {
+  if (outsideGroups(gid)) return
   setState((s) => {
     const g = { ...s.working[gid] }
     const i = { ...s.workingInfo[gid] }
@@ -171,6 +177,7 @@ export function setWorking(gid: string, agentId: string, startedAt: number, info
 }
 
 function replaceWorking(gid: string, list: Working[] | undefined) {
+  if (outsideGroups(gid)) return
   const g: Record<string, number> = {}
   const i: Record<string, Working> = {}
   for (const w of list ?? []) {
@@ -300,18 +307,26 @@ export async function loadUpdateFlag() {
 
 // ---- data ----
 
+let groupsRequest = 0
 export async function loadGroups() {
+  const request = ++groupsRequest
   const { groups } = await api<{ groups: GroupSummary[] }>('GET', '/groups')
+  if (request !== groupsRequest) return
   const list = groups ?? []
   setState((s) => {
-    const working = { ...s.working }
+    // Rebuild both maps together: a removed group must not survive in a different task's activity.
+    const working: State['working'] = {}
+    const workingInfo: State['workingInfo'] = {}
     for (const g of list) {
-      const known = working[g.id] ?? {}
-      const next: Record<string, number> = {}
-      for (const id of g.working ?? []) next[id] = known[id] ?? Date.now()
-      working[g.id] = next
+      working[g.id] = {}
+      workingInfo[g.id] = {}
+      for (const id of g.working ?? []) {
+        working[g.id][id] = s.working[g.id]?.[id] ?? Date.now()
+        const known = s.workingInfo[g.id]?.[id]
+        if (known) workingInfo[g.id][id] = known
+      }
     }
-    return { groups: list, groupsLoaded: true, working }
+    return { groups: list, groupsLoaded: true, working, workingInfo }
   })
 }
 
@@ -563,7 +578,11 @@ export function applyDecisionEvent(e: { groupId?: string; decision?: Decision })
   const meId = getState().me?.id
   setState((s) => {
     const rest = (s.decisions ?? []).filter((x) => x.id !== d.id)
-    return { decisions: d.status === 'open' && d.askTo.id === meId ? [d, ...rest] : rest }
+    return {
+      decisions: d.status === 'open' && d.askTo.id === meId ? [d, ...rest] : rest,
+      taskTick: s.taskTick + 1,
+      lastTaskEvent: null,
+    }
   })
 }
 

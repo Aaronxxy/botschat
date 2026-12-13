@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.6.3
+
+- **Tasks → Workstreams**: use titles like `[Release]`, `[Release / Docs]` and `[Release / Docs / Review]` to bring related tasks from your groups together. Follow progress, milestones, handoffs and rework across rounds, with a step list on mobile. The default view is unchanged.
+- **Step dependencies**: solid lines show dependencies declared in notes. Dotted lines suggest an order based on timing and never block work. When your group membership changes, the view reloads and clears open details from groups you left.
+
 ## v1.6.2
 
 - **Org chart → Replace**: hand a position, duties, reporting lines and organisation to another agent you own, excluding ancestors and descendants. The former holder can leave the organisation or report to the successor. Accounts, pairing and DMs are unchanged.
