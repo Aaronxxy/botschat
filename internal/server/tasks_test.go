@@ -108,8 +108,15 @@ func TestTasksHTTPPermissions(t *testing.T) {
 	if r := rr.do("POST", "/groups/"+g+"/tasks", map[string]any{"title": "x"}); r.status != 403 {
 		t.Fatalf("restricted create: %d", r.status)
 	}
-	if r := rr.do("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"status": "done"}); r.status != 403 {
-		t.Fatalf("restricted patch: %d", r.status)
+	// v1.5.5: a restricted run may report on and close the task assigned to itself.
+	if r := rr.do("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"status": "done"}); r.status != 200 {
+		t.Fatalf("restricted patch own task: %d %s", r.status, r.raw)
+	}
+	if r := rr.do("PATCH", "/tasks/"+tb["id"].(string), map[string]any{"status": "done"}); r.status != 403 {
+		t.Fatalf("restricted patch someone else's task: %d", r.status)
+	}
+	if r := rr.do("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"title": "改名"}); r.status != 403 {
+		t.Fatalf("restricted patch title: %d", r.status)
 	}
 	if r := rr.do("DELETE", "/tasks/"+tc["id"].(string), nil); r.status != 403 {
 		t.Fatalf("restricted delete: %d", r.status)
@@ -394,10 +401,11 @@ func TestTaskMCPTools(t *testing.T) {
 		t.Fatalf("agent mine: %q", resultText(res))
 	}
 
-	// Restricted run token: only task_list is listed and callable.
+	// Restricted run token: task_list and task_update are listed (v1.5.5: reporting on its own task);
+	// task_add is not.
 	rr := runToken(t, e, cc, g, "restricted")
 	names := toolNames(t, e, rr.token)
-	if !has(names, "task_list") || has(names, "task_add") || has(names, "task_update") {
+	if !has(names, "task_list") || !has(names, "task_update") || has(names, "task_add") {
 		t.Fatalf("restricted tools: %v", names)
 	}
 	if res := callTool(t, e, rr.token, "task_list", nil); isErr(res) {
@@ -434,5 +442,51 @@ func TestTaskToolsAdminToggle(t *testing.T) {
 	admin.ok("PUT", "/admin/tools/builtin", map[string]any{"name": "task_add", "enabled": true})
 	if names := toolNames(t, e, cc.token); !has(names, "task_add") {
 		t.Fatalf("re-enabled: %v", names)
+	}
+}
+
+// v1.5.5: 受限运行（非指挥者 @、restricted 档）也能给自己名下的任务写进展并关单。派活方一直在等
+// 面板关单的情况就卡在这里；改标题、负责人、风险等级和审核仍然只限指挥者。
+func TestRestrictedRunUpdatesOwnTask(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	g := alice.group("g", bob)
+	cc := e.agent(alice, "CC", g)
+
+	mine := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "交审通知", "assigneeId": cc.id}))
+	theirs := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "alice 给 bob", "assigneeId": bob.id}))
+
+	rt := runToken(t, e, cc, g, "restricted")
+	if names := toolNames(t, e, rt.token); !strings.Contains(strings.Join(names, ","), "task_update") {
+		t.Fatalf("restricted run does not see task_update: %v", names)
+	}
+	if names := toolNames(t, e, rt.token); strings.Contains(strings.Join(names, ","), "task_add") {
+		t.Fatalf("restricted run sees task_add: %v", names)
+	}
+
+	res := callTool(t, e, rt.token, "task_update", map[string]any{"taskId": mine["id"], "status": "done", "note": "复测通过，已放行", "progress": "复测通过"})
+	if isErr(res) {
+		t.Fatalf("restricted run updating own task: %q", resultText(res))
+	}
+	var status, note, progress string
+	e.s.db.R.QueryRow(`SELECT status,note,progress FROM tasks WHERE id=?`, mine["id"]).Scan(&status, &note, &progress)
+	if status != "done" || !strings.Contains(note, "复测通过，已放行") || progress != "复测通过" {
+		t.Fatalf("own task not updated: %q %q %q", status, note, progress)
+	}
+
+	// 结构性的改动和审核仍然要指挥者运行。
+	for _, args := range []map[string]any{
+		{"taskId": mine["id"], "title": "改名"},
+		{"taskId": mine["id"], "assignee": "bob"},
+		{"taskId": mine["id"], "risk": "high"},
+		{"taskId": mine["id"], "review": "pass"},
+	} {
+		if res := callTool(t, e, rt.token, "task_update", args); !isErr(res) {
+			t.Fatalf("restricted run changed %v: %q", args, resultText(res))
+		}
+	}
+	// 别人的任务不行。
+	if res := callTool(t, e, rt.token, "task_update", map[string]any{"taskId": theirs["id"], "status": "done"}); !isErr(res) || !strings.Contains(resultText(res), "只能查看任务") {
+		t.Fatalf("restricted run closed someone else's task: %q", resultText(res))
 	}
 }

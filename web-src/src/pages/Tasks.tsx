@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ListChecks, LoaderCircle } from 'lucide-react'
 import { useConfirm } from '@/components/pichat/confirm'
 import { Empty, Page } from '@/components/pichat/page'
@@ -6,19 +6,18 @@ import { canDeleteTask } from '@/components/tasks/task-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskRow } from '@/components/tasks/task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
+import { LinesView } from '@/components/workstream/lines-view'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Segmented } from '@/components/pichat/segmented'
 import { errorText, getAndKeep, lastGet } from '@/lib/api'
+import { initialTaskView, TASK_VIEW_KEY, type TaskView } from '@/lib/prefetch'
 import { navigate } from '@/lib/router'
-import { deleteTask, fail, loadInfo, setState, useStore } from '@/lib/store'
+import { deleteTask, fail, getState, loadInfo, setState, useStore } from '@/lib/store'
 import { boardQuery, matchesBoard, normalizeTasks, removeTask, sortTasks, upsertTask, type Task, type TaskPerson } from '@/lib/tasks'
 import { orgSections, type ChartAgent } from '@/lib/timeline'
 import { locale, t, tp } from '@/lib/t'
 
-const LinesView = lazy(() => import('@/components/workstream/lines-view').then((m) => ({ default: m.LinesView })))
-
 type Scope = 'me' | 'all'
-type View = 'org' | 'list' | 'timeline' | 'lines'
 const ANYONE = '__all'
 
 /** #/tasks: tasks across all my groups. */
@@ -39,37 +38,42 @@ export function Tasks() {
   const [people, setPeople] = useState<Map<string, TaskPerson>>(() => new Map())
   const [draft, setDraft] = useState<TaskDraft | null>(null)
   const [reload, setReload] = useState(0)
-  const [view, setView] = useState<View>('org')
+  const [view, setViewState] = useState<TaskView>(initialTaskView)
+  const isBoard = view === 'org' || view === 'list'
   const [chart, setChart] = useState<{ orgs: { id: string; name: string }[]; chart: ChartAgent[] } | null>(null)
   const { ask, dialog } = useConfirm()
 
   useEffect(() => {
+    if (view !== 'org') return
+    const ac = new AbortController()
     type Chart = { orgs?: { id: string; name: string }[]; chart?: ChartAgent[] }
     const kept = lastGet<Chart>('/orgs/chart')
     if (kept) setChart({ orgs: kept.orgs ?? [], chart: kept.chart ?? [] })
-    getAndKeep<Chart>('/orgs/chart').then(
+    getAndKeep<Chart>('/orgs/chart', { signal: ac.signal, share: getState().taskTick }).then(
       (r) => setChart({ orgs: r.orgs ?? [], chart: r.chart ?? [] }),
-      () => setChart({ orgs: [], chart: [] }),
+      () => { if (!ac.signal.aborted) setChart((chart) => chart ?? { orgs: [], chart: [] }) },
     )
-  }, [])
+    return () => ac.abort()
+  }, [view])
 
   const assignee = scope === 'me' ? 'me' : person === ANYONE ? undefined : person
   const filter = useMemo(() => ({ assignee, status }), [assignee, status])
 
   useEffect(() => {
+    if (!isBoard) return
     const ac = new AbortController()
     setErr('')
     const path = `/tasks?${boardQuery(filter)}`
     const kept = lastGet<{ tasks?: unknown[] }>(path)
     if (kept) setTasks(normalizeTasks(kept.tasks))
-    getAndKeep<{ tasks?: unknown[] }>(path, { signal: ac.signal }).then(
+    getAndKeep<{ tasks?: unknown[] }>(path, { signal: ac.signal, share: getState().taskTick }).then(
       (r) => setTasks(normalizeTasks(r.tasks)),
       (e) => {
         if (!ac.signal.aborted) setErr(errorText(e))
       },
     )
     return () => ac.abort()
-  }, [filter, reload])
+  }, [filter, isBoard, reload])
 
   // Live: apply 'task' events that match the filters; a resync (no event) refetches.
   const seenTick = useRef(tick)
@@ -121,6 +125,14 @@ export function Tasks() {
   const jump = (t: Task) => {
     if (t.sourceSeq) jumpTo(t.groupId, t.sourceSeq)
   }
+  const setView = (v: TaskView) => {
+    setViewState(v)
+    try {
+      globalThis.localStorage?.setItem(TASK_VIEW_KEY, v)
+    } catch {
+      /* storage blocked */
+    }
+  }
   const remove = async (task: Task) => {
     if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return
     deleteTask(task).catch(fail)
@@ -154,7 +166,7 @@ export function Tasks() {
       <Segmented
         label={t('显示方式')}
         value={view}
-        onValueChange={(v) => setView(v as View)}
+        onValueChange={(v) => setView(v as TaskView)}
         options={[
           { value: 'org', label: t('按组织') },
           { value: 'list', label: t('列表') },
@@ -165,9 +177,7 @@ export function Tasks() {
       {view === 'timeline' ? (
         <TimelineView />
       ) : view === 'lines' ? (
-        <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
-          <LinesView key={`${meId}:${membership}`} onJump={jumpTo} />
-        </Suspense>
+        <LinesView key={`${meId}:${membership}`} scope={membership ? `${meId}:${membership}` : ''} onJump={jumpTo} />
       ) : (
       <>
       <div className="flex flex-wrap items-center gap-2">

@@ -4,7 +4,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
 import { ItemGraph, ItemProgress, ItemStatus, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
-import { api, errorText } from '@/lib/api'
+import { errorText, getAndKeep, lastGet } from '@/lib/api'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
 import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/tasks'
@@ -181,7 +181,11 @@ function Details({ line, tasks, events, people }: { line: Line; tasks: Task[]; e
  * (health, goal, one-line summary, newest milestone, counts), each opening to its items and detail
  * list; unfinished lines (no 1-segment task) and tasks without a prefix come last, collapsed.
  */
-export function LinesView({ onJump, className }: { onJump: (gid: string, seq: number) => void; className?: string }) {
+// Fork-local: the membership the kept answers were fetched under. Once it is known and has changed
+// (a group left or joined), the kept answers are not shown and the next request goes out.
+let keptScope: string | undefined
+
+export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: string, seq: number) => void; className?: string; scope?: string }) {
   const tick = useSettled(useStore((s) => s.taskTick))
   const [tasks, setTasks] = useState<Task[] | null>(null)
   const [events, setEvents] = useState<TimelineEvent[]>([])
@@ -202,20 +206,33 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   useEffect(() => {
     const ac = new AbortController()
     setErr('')
-    const opts = { signal: ac.signal }
-    Promise.all([
-      api<{ tasks?: unknown[]; truncated?: boolean }>('GET', '/tasks?prefixed=1&status=all', undefined, opts),
-      api('GET', '/workstream', undefined, opts),
-    ]).then(
+    // Fork-local: the task page prefetches these two paths (prefetch.ts); show the kept answers at
+    // once and share an in-flight prefetch of the same task revision instead of asking again.
+    const TASKS = '/tasks?prefixed=1&status=all'
+    const HISTORY = '/workstream'
+    type Board = { tasks?: unknown[]; truncated?: boolean }
+    const show = (board: Board, history: Record<string, unknown>) => {
+      const data = normalizeWorkstream(history)
+      setTasks(normalizeTasks(board.tasks))
+      setEvents(data.events)
+      setPeople(data.people)
+      setJobs(data.jobs)
+      setSnapshot(data.working)
+      setTruncated(Boolean(board.truncated || history.truncated))
+    }
+    // A different user: logout cleared the kept answers, and what is kept now is this user's.
+    const sameUser = keptScope?.split(':')[0] === scope.split(':')[0]
+    const reuse = keptScope === undefined || !scope || !sameUser || keptScope === scope
+    const keptBoard = reuse ? lastGet<Board>(TASKS) : undefined
+    const keptHistory = reuse ? lastGet<Record<string, unknown>>(HISTORY) : undefined
+    if (keptBoard && keptHistory) show(keptBoard, keptHistory)
+    // Without share, getAndKeep always asks the server (no in-flight or recent-answer reuse).
+    const opts = { signal: ac.signal, ...(reuse ? { share: tick } : {}) }
+    Promise.all([getAndKeep<Board>(TASKS, opts), getAndKeep<Record<string, unknown>>(HISTORY, opts)]).then(
       ([board, history]) => {
         if (ac.signal.aborted) return
-        const data = normalizeWorkstream(history)
-        setTasks(normalizeTasks(board.tasks))
-        setEvents(data.events)
-        setPeople(data.people)
-        setJobs(data.jobs)
-        setSnapshot(data.working)
-        setTruncated(Boolean(board.truncated || history.truncated))
+        if (scope) keptScope = scope
+        show(board, history)
       },
       (e) => {
         if (!ac.signal.aborted) setErr(errorText(e))
