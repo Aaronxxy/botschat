@@ -178,17 +178,7 @@ func (s *Server) routes() {
 		w.Write(s.assets.Listener)
 	})
 	if s.assets.Web != nil {
-		files := http.FileServerFS(s.assets.Web)
-		static := http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Vite puts content-hashed bundles under assets/; everything else may change in place.
-			if strings.HasPrefix(r.URL.Path, "assets/") {
-				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-			} else {
-				w.Header().Set("Cache-Control", "no-cache")
-			}
-			files.ServeHTTP(w, r)
-		}))
-		s.mux.Handle("GET /static/", secHeaders(static))
+		s.mux.Handle("GET /static/", secHeaders(staticFiles(s.assets.Web)))
 		// The service worker must be served from / to control the whole app (scope "/").
 		s.mux.Handle("GET /sw.js", secHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			b, err := fs.ReadFile(s.assets.Web, "sw.js")

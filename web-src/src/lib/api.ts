@@ -27,13 +27,15 @@ function nonJsonError(status: number): string | undefined {
   return undefined
 }
 
+export const jsonHeaders = () => ({ Accept: 'application/json', 'X-Pichat-Lang': getLang() })
+
 export async function api<T = Record<string, unknown>>(
   method: Method,
   path: string,
   body?: unknown,
   opts?: { signal?: AbortSignal },
 ): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json', 'X-Pichat-Lang': getLang() }
+  const headers: Record<string, string> = jsonHeaders()
   const init: RequestInit = { method, credentials: 'same-origin', headers, signal: opts?.signal }
   if (body instanceof FormData) init.body = body
   else if (method !== 'GET') {
@@ -60,6 +62,10 @@ export async function api<T = Record<string, unknown>>(
     if (opts?.signal?.aborted) throw e
     text = ''
   }
+  return parseBody<T>(r, path, text)
+}
+
+export function parseBody<T>(r: Response, path: string, text: string): T {
   let data: { error?: { code?: string; message?: string } } & Record<string, unknown> = {}
   let json = false
   try {

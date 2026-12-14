@@ -1,5 +1,12 @@
 import { t } from './t.ts'
 
+/** Fast path only when Markdown, GFM autolinks, mentions and message references cannot apply. */
+export function isPlainParagraph(text: string): boolean {
+  if (!text || /^[\s+\-]|^\d{1,9}[.)]|[\r\n\t\0@#`*~<>\[\]\\&]|:\/\/|www\.|\s$/i.test(text)) return false
+  // A single underscore between letters or digits can't open or close emphasis.
+  return !/(^|[^a-z0-9])_|_($|[^a-z0-9])/i.test(text)
+}
+
 /** One-line plain text for reply quotes and previews. */
 export function plainText(md: string, max = 80): string {
   const s = md

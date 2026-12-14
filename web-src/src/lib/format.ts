@@ -1,11 +1,23 @@
 import { notify } from './store'
 import { locale, t, tk } from './t.ts'
 
+// Chat and sidebar rows share the same clock format. Reuse ICU's formatter across rows.
+let clock: Intl.DateTimeFormat | undefined
+let clockLocale: string | undefined
+function hourMinute(d: Date) {
+  const lang = locale()
+  if (!clock || lang !== clockLocale) {
+    clock = new Intl.DateTimeFormat(lang, { hour: '2-digit', minute: '2-digit', hour12: false })
+    clockLocale = lang
+  }
+  return clock.format(d)
+}
+
 export function fmtTime(ms?: number | null): string {
   if (!ms) return ''
   const d = new Date(ms)
   const now = new Date()
-  const hm = d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+  const hm = hourMinute(d)
   if (d.toDateString() === now.toDateString()) return hm
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
@@ -20,7 +32,7 @@ export function fmtShort(ms?: number | null): string {
   const d = new Date(ms)
   const now = new Date()
   if (d.toDateString() === now.toDateString())
-    return d.toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit', hour12: false })
+    return hourMinute(d)
   const yesterday = new Date(now)
   yesterday.setDate(now.getDate() - 1)
   if (d.toDateString() === yesterday.toDateString()) return t('昨天')

@@ -5,12 +5,11 @@ import { AlertCircle, Check, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText,
 import {
   Message,
   MessageAvatar,
-  MessageBubble,
-  MessageBubbleContent,
   MessageContent,
   MessageFooter,
   MessageHeader,
 } from '@/components/agents/message'
+import { StaticMessageBubble } from '@/components/agents/message-bubble'
 import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
 import { ProfileTrigger, type ProfileSeed } from '@/components/pichat/profile-card'
 import { Button } from '@/components/ui/button'
@@ -80,20 +79,16 @@ export function useRecallable(m: Msg, mine: boolean) {
 
 function Action({ label, onClick, children, danger }: { label: string; onClick: () => void; children: ReactNode; danger?: boolean }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          onClick={onClick}
-          className={cn('text-muted-foreground hover:bg-accent', danger && 'hover:bg-destructive/10 hover:text-destructive')}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn('text-muted-foreground hover:bg-accent', danger && 'hover:bg-destructive/10 hover:text-destructive')}
+    >
+      {children}
+    </Button>
   )
 }
 
@@ -226,18 +221,20 @@ function Provenance({ via, mainSession }: { via: Via; mainSession?: string | nul
   )
 }
 
-function Readers({ readers, className }: { readers: Member[]; className?: string }) {
-  if (!readers.length) return null
+type Receipt = { count: number; names: string }
+
+function Readers({ readers, className }: { readers: Receipt; className?: string }) {
+  if (!readers.count) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>
         <span className={cn('inline-flex cursor-default items-center gap-0.5 text-[11px] text-muted-foreground', className)}>
           <CheckCheck className="size-3" />
-          {tp('{n} 人已读', readers.length)}
+          {tp('{n} 人已读', readers.count)}
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-64">
-        {t('已读：{names}', { names: readers.map((x) => x.nick || x.displayName).join(t('、')) })}
+        {t('已读：{names}', { names: readers.names })}
       </TooltipContent>
     </Tooltip>
   )
@@ -270,16 +267,49 @@ function Collapsible({ long, dark, defaultOpen, children }: { long: boolean; dar
   )
 }
 
-export const MessageItem = memo(function MessageItem({
+// A read event replaces the whole members array. Only pass the data visible in this
+// row to the expensive bubble so unrelated receipts don't rerender the conversation.
+export const MessageItem = memo(function MessageItem({ members, lastInRun, ...props }: MessageItemProps) {
+  const { m, meId } = props
+  const author = members.find((x) => x.id === m.author?.id)
+  const readers =
+    lastInRun && m.seq > 0
+      ? members.filter((x) => x.id !== m.author?.id && x.id !== meId && x.lastReadSeq >= m.seq).map((x) => x.nick || x.displayName)
+      : []
+  const canAnswer = !!m.decision && (m.decision.askTo.id === meId || ['owner', 'admin'].includes(members.find((x) => x.id === meId)?.role ?? ''))
+  return (
+    <MessageRow
+      {...props}
+      platform={author?.platform}
+      ownerName={author?.ownerName}
+      mainSession={author?.mainSession}
+      canAnswer={canAnswer}
+      readerCount={readers.length}
+      readerNames={readers.join(t('、'))}
+    />
+  )
+})
+
+type RowProps = Omit<MessageItemProps, 'members' | 'lastInRun'> & Pick<Member, 'platform' | 'ownerName' | 'mainSession'> & {
+  canAnswer: boolean
+  readerCount: number
+  readerNames: string
+}
+
+const MessageRow = memo(function MessageRow({
   m,
   grouped,
   meId,
-  members,
+  platform,
+  ownerName,
+  mainSession,
+  canAnswer,
+  readerCount,
+  readerNames,
   mentions,
   quoted,
   animate,
   pending,
-  lastInRun,
   newest,
   seqRefs,
   onActions,
@@ -293,7 +323,7 @@ export const MessageItem = memo(function MessageItem({
   onRecall,
   onRetry,
   onDiscard,
-}: MessageItemProps) {
+}: RowProps) {
   const a = m.author
   const mine = a?.id === meId
   const isAgent = a?.kind === 'agent'
@@ -311,15 +341,13 @@ export const MessageItem = memo(function MessageItem({
     )
   }
 
-  const readers =
-    lastInRun && m.seq > 0 ? members.filter((x) => x.id !== a?.id && x.id !== meId && (x.lastReadSeq || 0) >= m.seq) : []
-  const author = members.find((x) => x.id === a?.id)
+  const readers = { count: readerCount, names: readerNames }
   const seed: ProfileSeed | null = a
-    ? { id: a.id, kind: a.kind, name: a.name, platform: a.platform ?? author?.platform, ownerName: a.ownerName || author?.ownerName }
+    ? { id: a.id, kind: a.kind, name: a.name, platform: a.platform ?? platform, ownerName: a.ownerName || ownerName }
     : null
   const avatar = a ? (
     <ProfileTrigger seed={seed!} className="rounded-[9px]">
-      <PrincipalAvatar id={a.id} name={a.name} kind={a.kind} platform={a.platform ?? author?.platform} size="md" />
+      <PrincipalAvatar id={a.id} name={a.name} kind={a.kind} platform={a.platform ?? platform} size="md" />
     </ProfileTrigger>
   ) : null
   const authorName = (fallback: string) =>
@@ -448,8 +476,8 @@ export const MessageItem = memo(function MessageItem({
               <>
                 {authorName('?')}
                 {isAgent && <AgentTag />}
-                {isAgent && (a?.ownerName || author?.ownerName) && (
-                  <span className="text-muted-foreground">{t('owner：{name}', { name: a?.ownerName || author?.ownerName || '' })}</span>
+                {isAgent && (a?.ownerName || ownerName) && (
+                  <span className="text-muted-foreground">{t('owner：{name}', { name: a?.ownerName || ownerName || '' })}</span>
                 )}
                 <span className="text-muted-foreground tabular-nums">{fmtTime(m.createdAt)}</span>
               </>
@@ -458,25 +486,18 @@ export const MessageItem = memo(function MessageItem({
         )}
         {isAgent ? (
           <div className="flex w-full min-w-0 flex-col items-start gap-1">
-            {m.via && !grouped && <Provenance via={m.via} mainSession={author?.mainSession} />}
+            {m.via && !grouped && <Provenance via={m.via} mainSession={mainSession} />}
             {quote}
             {text && (
-              <MessageBubble variant="ghost">
-                <MessageBubbleContent className="max-w-full text-foreground">{text}</MessageBubbleContent>
-              </MessageBubble>
+              <StaticMessageBubble variant="ghost" className="max-w-full text-foreground">{text}</StaticMessageBubble>
             )}
             {files}
             {card}
             {!pending && text && <Rating m={m} />}
-            {m.decision && (
-              <DecisionCard
-                d={m.decision}
-                canAnswer={m.decision.askTo.id === meId || ['owner', 'admin'].includes(members.find((x) => x.id === meId)?.role ?? '')}
-              />
-            )}
-            {(actions || more || readers.length > 0) && (
+            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer} />}
+            {(actions || more || readers.count > 0) && (
               <div className="-mt-0.5 -mb-3 -ml-1.5 flex h-7 items-center gap-2 pointer-coarse:my-0">
-                {readers.length > 0 && <Readers readers={readers} className="pl-1.5" />}
+                {readers.count > 0 && <Readers readers={readers} className="pl-1.5" />}
                 {actions}
                 {more}
               </div>
@@ -486,9 +507,9 @@ export const MessageItem = memo(function MessageItem({
           <div className={cn('relative grid max-w-[82%] min-w-0 gap-1', mine ? 'justify-items-end' : 'justify-items-start', quote && 'min-w-48')}>
             {quote}
             {text && (
-              <MessageBubble variant={mine ? 'solid' : 'outline'}>
-                <MessageBubbleContent className="max-w-full rounded-[12px] px-3.5 py-2 leading-normal">{text}</MessageBubbleContent>
-              </MessageBubble>
+              <StaticMessageBubble variant={mine ? 'solid' : 'outline'} className="max-w-full rounded-[12px] px-3.5 py-2 leading-normal">
+                {text}
+              </StaticMessageBubble>
             )}
             {files}
             {card}
@@ -496,8 +517,7 @@ export const MessageItem = memo(function MessageItem({
             {more}
           </div>
         )}
-        {!isAgent && <Footer pending={pending} readers={readers} onRetry={onRetry} onDiscard={onDiscard} />}
-        {isAgent && pending && <Footer pending={pending} readers={[]} onRetry={onRetry} onDiscard={onDiscard} />}
+        {(!isAgent || pending) && <Footer pending={pending} readers={readers} onRetry={onRetry} onDiscard={onDiscard} />}
       </MessageContent>
     </Message>
   )
@@ -510,11 +530,11 @@ function Footer({
   onDiscard,
 }: {
   pending?: Pending
-  readers: Member[]
+  readers: Receipt
   onRetry: (opKey: string) => void
   onDiscard: (opKey: string) => void
 }) {
-  if (!pending && !readers.length) return null
+  if (!pending && !readers.count) return null
   return (
     <MessageFooter className="min-h-0 gap-1.5 px-0">
       {pending?.status === 'error' ? (

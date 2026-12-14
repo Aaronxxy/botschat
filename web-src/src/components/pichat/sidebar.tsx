@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BarChart3, Network, Bot, ChevronDown, ChevronUp, ClipboardCheck, ChevronsUpDown, ListChecks, LogOut, MessagesSquare, Plus, Search, Settings2, Shield, UserRound } from 'lucide-react'
 import {
   DropdownMenu,
@@ -66,8 +66,9 @@ export function Sidebar({ className }: { className?: string }) {
   const busyAgents = useMemo(() => workingAgentIds({ working }), [working])
   const isWorking = (g: GroupSummary) =>
     g.peer ? g.peer.kind === 'agent' && busyAgents.has(g.peer.id) : Object.keys(working[g.id] ?? {}).length > 0
-  const platformOf = (id: string) => agents?.find((a) => a.id === id)?.platform
-  const onlineOf = (id: string) => agents?.find((a) => a.id === id)?.online
+  const agentsById = useMemo(() => new Map(agents?.map((a) => [a.id, a])), [agents])
+  const platformOf = (id: string) => agentsById.get(id)?.platform
+  const onlineOf = (id: string) => agentsById.get(id)?.online
   const updateAvailable = useStore((s) => s.updateAvailable)
   const search = useRef<HTMLInputElement>(null)
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
@@ -353,7 +354,10 @@ function ListSection({
       {open && (
         <nav className="flex flex-col gap-px animate-fade-in">
           {items.map((g) => (
-            <ConversationRow key={g.id} g={g} active={g.id === current} working={isWorking(g)} platformOf={platformOf} onlineOf={onlineOf} />
+            <ConversationRow key={g.id} g={g} active={g.id === current} working={isWorking(g)}
+              platform={g.peer && (g.peer.platform ?? platformOf(g.peer.id))}
+              online={g.peer?.kind === 'agent' && onlineOf(g.peer.id)}
+            />
           ))}
         </nav>
       )}
@@ -361,18 +365,18 @@ function ListSection({
   )
 }
 
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
   g,
   active,
   working,
-  platformOf,
-  onlineOf,
+  platform,
+  online,
 }: {
   g: GroupSummary
   active: boolean
   working: boolean
-  platformOf: (id: string) => string | null | undefined
-  onlineOf: (id: string) => boolean | undefined
+  platform?: string | null
+  online?: boolean
 }) {
   const name = g.name || (g.kind === 'dm' ? t('私聊') : t('未命名群'))
   const last = g.lastMessage
@@ -393,10 +397,7 @@ function ConversationRow({
       )}
     >
       {peer ? (
-        <PrincipalAvatar id={peer.id} name={peer.displayName || name} kind={peer.kind} platform={peer.platform ?? platformOf(peer.id)}
-          working={working}
-          online={peer.kind === 'agent' && onlineOf(peer.id)}
-        />
+        <PrincipalAvatar id={peer.id} name={peer.displayName || name} kind={peer.kind} platform={platform} working={working} online={online} />
       ) : (
         <PrincipalAvatar id={g.id} name={name} kind="human" className="[&>span:first-child]:rounded-[9px]" working={working} />
       )}
@@ -419,7 +420,7 @@ function ConversationRow({
       </span>
     </a>
   )
-}
+})
 
 function NewGroupDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
   const agents = useStore((s) => s.agents)

@@ -193,6 +193,33 @@ function bubbleSurfaceClass(
   );
 }
 
+// Chat animates the entire incoming row. Its bubble doesn't need separate Motion
+// observers for the wrapper, surface and text of every historical message.
+export function StaticMessageBubble({
+  variant,
+  className,
+  children,
+}: {
+  variant: MessageBubbleVariant;
+  className?: string;
+  children: ReactNode;
+}) {
+  const align = useContext(MessageSideContext) ?? "start";
+  return (
+    <div
+      data-slot="message-bubble"
+      data-align={align}
+      data-variant={variant}
+      className={cn("group/bubble flex w-full flex-col", align === "end" ? "items-end" : "items-start")}
+    >
+      <div data-slot="message-bubble-content" className={cn(bubbleContentClass(variant, false), className)}>
+        {variant !== "ghost" && <span aria-hidden="true" className={bubbleSurfaceClass(variant, align)} />}
+        <div className="relative">{children}</div>
+      </div>
+    </div>
+  );
+}
+
 export function MessageBubbleContent({
   render,
   className,

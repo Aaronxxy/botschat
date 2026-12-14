@@ -8,10 +8,9 @@ import {
   getState,
   loadInfo,
   markRead,
-  mergeMsgs,
-  patchChat,
   patchMember,
-  patchMessage,
+  receiveMessage,
+  receiveRecall,
   refreshGroupsSoon,
   setState,
   setWorking,
@@ -39,7 +38,7 @@ export function connectEvents() {
     // The static demo has no event stream; scripted replies arrive through this hook.
     import('./demo').then(({ onDemoMessage }) =>
       onDemoMessage((m) => {
-        if (getState().chats[m.groupId]?.loaded) patchChat(m.groupId, (c) => ({ msgs: mergeMsgs(c.msgs, [m]) }))
+        receiveMessage(m)
         refreshGroupsSoon()
       }),
     )
@@ -54,13 +53,13 @@ export function connectEvents() {
     everHello = true
   })
   on<Message>('message', (m) => {
-    if (getState().chats[m.groupId]?.loaded) patchChat(m.groupId, (c) => ({ msgs: mergeMsgs(c.msgs, [m]) }))
+    receiveMessage(m)
     markRead(m.groupId)
     refreshGroupsSoon()
     maybeNotify(m).catch(() => {})
   })
   on<{ groupId: string; seq: number }>('recall', ({ groupId, seq }) => {
-    patchMessage(groupId, seq, { recalled: true, text: '', files: [] })
+    receiveRecall(groupId, seq)
     refreshGroupsSoon()
   })
   on<{ groupId: string; memberId: string; seq: number }>('read', ({ groupId, memberId, seq }) => {

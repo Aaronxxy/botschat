@@ -148,7 +148,10 @@ export function Chat({ gid }: { gid: string }) {
         rows.push({ id: m.id, name: memberName(m), platform: m.platform, startedAt: 0, attached: true, terminalOffline: !!m.terminalOffline })
     return rows
   }, [working, workingInfo, info?.members, info?.kind, lastSeq, chat?.msgs])
-  const mentions = useMemo(() => mentionTargets(info?.members ?? [], meId), [info?.members, meId])
+  // Read receipts and agent heartbeats replace the member list, but don't change how
+  // mentions render. Keep the Markdown props stable until a nick or its kind changes.
+  const targets = useMemo(() => JSON.stringify(mentionTargets(info?.members ?? [], meId)), [info?.members, meId])
+  const mentions = useMemo(() => JSON.parse(targets) as ReturnType<typeof mentionTargets>, [targets])
 
   // ---- send ----
 

@@ -7,7 +7,7 @@ import type { FileRef, Group, Member, Message, SendResult } from '@/lib/types'
 
 export const RECALL_MS = 2 * 60 * 1000
 /** Messages longer than this start folded (message-item) and end a run of grouped messages. */
-export const isLongText = (t: string) => t.split('\n').length > 15 || t.length > 900
+export const isLongText = (t: string) => t.length > 900 || t.split('\n', 16).length > 15
 export const GROUP_GAP_MS = 5 * 60 * 1000
 export const MAX_FILES = 8
 export const MAX_FILE_SIZE = 10 * 1024 * 1024

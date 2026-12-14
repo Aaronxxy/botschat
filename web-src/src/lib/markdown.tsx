@@ -3,6 +3,7 @@ import Markdown, { type Components, type Options, defaultUrlTransform } from 're
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import type { SeqPart } from './seq-refs'
+import { isPlainParagraph } from './plain-text'
 import { ZoomableImage } from '@/components/chat/image-viewer'
 import { t } from './t.ts'
 import { cn } from './utils'
@@ -28,6 +29,8 @@ interface MdNode {
 
 const SKIP = new Set(['code', 'inlineCode', 'link', 'linkReference', 'html', 'mention', 'seqref'])
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const mentionPlugins = new WeakMap<MentionTarget[], ReturnType<typeof mentionPlugin>>()
 
 function mentionPlugin(targets: MentionTarget[]) {
   const byNick = new Map(targets.map((t) => [t.nick.toLowerCase(), t]))
@@ -196,9 +199,19 @@ export interface MarkdownTextProps {
 
 /** Safe markdown: no rehype-raw, so raw HTML is escaped; external images become links. */
 export const MarkdownText = memo(function MarkdownText({ text, mentions = [], seqRefs, className }: MarkdownTextProps) {
+  if (isPlainParagraph(text)) return <div className={cn('md', className)}><p>{text}</p></div>
   // v1.2.3: only ~~double~~ strikes through; a single ~ is a range ("0.38~0.42B") and stays as written.
-  const plugins: NonNullable<Options['remarkPlugins']> = [[remarkGfm, { singleTilde: false }], remarkBreaks, mentionPlugin(mentions)]
-  if (seqRefs) plugins.push(seqRefPlugin(seqRefs.split))
+  const plugins: NonNullable<Options['remarkPlugins']> = [[remarkGfm, { singleTilde: false }], remarkBreaks]
+  // Entities can turn into @ or # before our plugins run.
+  if (mentions.length && /[@&]/.test(text)) {
+    let plugin = mentionPlugins.get(mentions)
+    if (!plugin) {
+      plugin = mentionPlugin(mentions)
+      mentionPlugins.set(mentions, plugin)
+    }
+    plugins.push(plugin)
+  }
+  if (seqRefs && /[#&]/.test(text)) plugins.push(seqRefPlugin(seqRefs.split))
   return (
     <div className={cn('md', className)}>
       <Markdown

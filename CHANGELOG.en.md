@@ -3,6 +3,12 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.6.5
+
+- **Faster page loads and chat switching**: the browser checks for an existing session while downloading the app, then loads the current conversation first. The built-in server sends gzip-compressed JavaScript and CSS to browsers that support it.
+- **Smoother read receipts in long conversations**: changes to reader counts reuse unchanged message content instead of rendering long posts and tables again.
+- **Messages and sign-ins during startup**: opening a chat now includes messages and recalls that arrive while it loads. Read receipts only cover loaded messages. If another tab signs in during the initial session check, the page rechecks the session.
+
 ## v1.6.4
 
 - **Lead replacement and transfers**: when the last report leaves, other pending work keeps the previous lead’s workspace open without blocking the transfer.

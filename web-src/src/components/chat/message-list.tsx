@@ -110,6 +110,7 @@ function Rows({
 
   const keyOf = useCallback((seq: number) => keys.get(seq) ?? `m${seq}`, [keys])
   const rows = useMemo(() => buildRows(msgs, chat.firstUnread, keyOf), [msgs, chat.firstUnread, keyOf])
+  const newest = rows.findLastIndex((row) => row.type === 'msg')
   const bySeq = useMemo(() => new Map(msgs.map((m) => [m.seq, m])), [msgs])
   const [sheet, setSheet] = useState<{ m: Message; canRecall: boolean } | null>(null)
   const onActions = useCallback((m: Message, canRecall: boolean) => setSheet({ m, canRecall }), [])
@@ -244,7 +245,7 @@ function Rows({
             quoted={m.replyTo ? (bySeq.get(m.replyTo) ?? chat.quotes[m.replyTo]) : undefined}
             animate={m.seq > (baseline.current ?? 0) && !keys.has(m.seq)}
             lastInRun={!(rows[i + 1]?.type === 'msg' && (rows[i + 1] as { grouped: boolean }).grouped)}
-            newest={!rows.slice(i + 1).some((x) => x.type === 'msg')}
+            newest={i === newest}
             seqRefs={seqRefs}
             onActions={onActions}
             onReply={onReply}

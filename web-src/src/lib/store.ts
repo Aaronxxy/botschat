@@ -95,6 +95,7 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 
 export function resetState() {
   groupsRequest++
+  chatLoads.clear()
   forgetGets()
   setState(initial())
 }
@@ -374,16 +375,19 @@ const LATEST = Number.MAX_SAFE_INTEGER
 
 // The group and its messages are fetched together: over a slow link each request is a round trip
 // the page waits for, so opening a chat costs one round trip instead of two.
-async function loadChat(id: string) {
+async function loadChat(id: string, pending: PendingChat) {
   const [g, r] = await Promise.all([loadInfo(id), api<Page>('GET', `/groups/${id}/messages?before=${LATEST}&limit=${PAGE}`)])
+  if (chatLoads.get(id) !== pending) return
   const meId = state.me?.id
   const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
   patchChat(id, (c) => {
-    const msgs = mergeMsgs(c.msgs, r.messages)
+    const msgs = mergeMsgs(c.msgs, [...r.messages, ...pending.messages]).map(m =>
+      pending.recalls.has(m.seq) ? { ...m, recalled: true, text: '', files: [] } : m,
+    )
     return {
       msgs,
       hasMore: (r.messages?.length ?? 0) >= PAGE && (msgs[0]?.seq ?? 0) > 1,
-      firstUnread: myRead < g.lastSeq ? (msgs.find((x) => x.seq > myRead && x.author?.id !== meId)?.seq ?? null) : null,
+      firstUnread: msgs.find((x) => x.seq > myRead && x.author?.id !== meId)?.seq ?? null,
       loaded: true,
     }
   })
@@ -391,15 +395,29 @@ async function loadChat(id: string) {
 
 // A chat loaded ahead of time (recent chats after login, sidebar hover) opens from the
 // store; opening one that is still loading waits for that same request.
-const chatLoads = new Map<string, Promise<void>>()
+type PendingChat = { messages: Message[]; recalls: Set<number> }
+const chatLoads = new Map<string, PendingChat & { promise: Promise<void> }>()
 export function prefetchChat(id: string): Promise<void> {
   if (chatOf(id).loaded) return Promise.resolve()
-  let p = chatLoads.get(id)
-  if (!p) {
-    p = loadChat(id).finally(() => chatLoads.delete(id))
-    chatLoads.set(id, p)
-  }
-  return p
+  const current = chatLoads.get(id)
+  if (current) return current.promise
+  const pending: PendingChat = { messages: [], recalls: new Set() }
+  const promise = loadChat(id, pending).finally(() => {
+    if (chatLoads.get(id) === pending) chatLoads.delete(id)
+  })
+  chatLoads.set(id, Object.assign(pending, { promise }))
+  return promise
+}
+
+// SSE may beat the initial snapshot. Keep events only for chats actually loading.
+export function receiveMessage(m: Message) {
+  if (state.chats[m.groupId]?.loaded) patchChat(m.groupId, c => ({ msgs: mergeMsgs(c.msgs, [m]) }))
+  else chatLoads.get(m.groupId)?.messages.push(m)
+}
+
+export function receiveRecall(id: string, seq: number) {
+  chatLoads.get(id)?.recalls.add(seq)
+  patchMessage(id, seq, { recalled: true, text: '', files: [] })
 }
 
 export async function openChat(id: string) {
@@ -463,11 +481,14 @@ export function loadQuote(gid: string, seq: number) {
 const readTimers: Record<string, ReturnType<typeof setTimeout>> = {}
 export function markRead(id: string) {
   if (document.visibilityState !== 'visible' || routeGid() !== id || state.route.name !== 'chat') return
+  const chat = state.chats[id]
+  const seq = chat?.msgs.at(-1)?.seq
+  if (!chat?.loaded || !seq) return
   clearTimeout(readTimers[id])
   readTimers[id] = setTimeout(async () => {
     try {
-      await api('POST', `/groups/${id}/read`, {})
-      setState((s) => ({ groups: s.groups.map((g) => (g.id === id ? { ...g, unread: 0, mentionsMe: 0 } : g)) }))
+      await api('POST', `/groups/${id}/read`, { seq })
+      setState((s) => ({ groups: s.groups.map((g) => (g.id === id && g.lastSeq <= seq ? { ...g, unread: 0, mentionsMe: 0 } : g)) }))
     } catch {
       /* ignore */
     }
@@ -490,6 +511,7 @@ export function softSync() {
 }
 
 export function fullSync() {
+  chatLoads.clear()
   setState((s) => ({ chats: {}, info: {}, tasks: {}, taskTick: s.taskTick + 1, lastTaskEvent: null }))
   refreshGroupsSoon()
   const r = state.route

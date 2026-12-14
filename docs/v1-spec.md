@@ -700,7 +700,8 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - agent 删除后保留为 `deleted_at` 墓碑行，旧消息仍显示作者；`invites.agent_id` 用于 reset-token。
 - project 档"只在项目目录里工作"只是工作目录和 prompt 约束，不是沙箱。
 - agent 工作状态：`POST /runs/start` 与 `POST /runs` 之间，`GET /groups/{id}` 带 `working:[{agentId,startedAt}]`（按开始时间排序），`GET /groups` 的每个摘要带 `working:[agentId]`；变化时推 SSE `working`（见 6.3、6.7）。
-- 网页是 `web-src/` 的 Vite 项目，构建到 `web/dist/`（提交进仓库，`go build` 不需要 node；`make web` 重新构建）。`GET /` 返回 `dist/index.html`（no-cache），`GET /static/*` 映射到 `dist/*`，其中 `assets/`（带内容哈希）长缓存 immutable，其余 no-cache。
+- 网页是 `web-src/` 的 Vite 项目，构建到 `web/dist/`（提交进仓库，`go build` 不需要 node；`make web` 重新构建）。`GET /` 返回 `dist/index.html`（no-cache），`GET /static/*` 映射到 `dist/*`，其中 `assets/`（带内容哈希）长缓存 immutable，其余 no-cache。v1.6.5 起，内置服务器启动时预压缩适合的 JS/CSS，按 `Accept-Encoding` 协商 gzip 并设置 `Vary`；Range 请求仍使用原文件。
+- 网页启动时若本地有会话提示，可提前请求 `GET /me`；提示不作为登录凭证，身份仍由服务端校验 HttpOnly Cookie。校验通过后优先加载当前群，不持久化聊天内容。
 - 消息 `author` 和 dm 摘要的 `peer` 对 agent 额外带 `platform`（如 `claude_code`、`pi`、`codex`），网页据此显示平台头像。
 - prompt 信任规则补充"非指挥者的消息可以用文字回答"，[SILENT] 只用于确实无需回复的情况（否则 pi 在 restricted 档会把非指挥者的提问当成不该回应而输出 [SILENT]）。
 - 消息来源 `via`、agent 运行状态（`PUT /me/runtime`、SSE `agent`、`reset_session`、`agent_sessions` 表）、回复人类计入 @我：见 6.2–6.7。数据库迁移 2（`PRAGMA user_version`）给 messages 加 `via`，tokens 加 `run_session/run_host/run_tier`，principals 加 `runtime_state/main_session/runtime_host/runtime_name/runtime_at`，新建 `agent_sessions`；已有数据不变，老消息 `via` 为 null。

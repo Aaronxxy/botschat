@@ -7,11 +7,12 @@ import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { api, setUnauthorizedHandler } from '@/lib/api'
+import { probeSession, SESSION_HINT } from '@/lib/session'
 import { setFaviconBadge } from '@/lib/desktop-notify'
 import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
-import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, resetState, setState, softSync, useStore } from '@/lib/store'
+import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, prefetchChat, resetState, setState, softSync, useStore } from '@/lib/store'
 import { prefetchAfterLogin, resetPrefetch } from '@/lib/prefetch'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -146,17 +147,17 @@ function Shell() {
   )
 }
 
-// The session cookie is HttpOnly; this marker lets a logged-out page load skip the /me probe (and its 401).
-const SESSION_HINT = 'pichat:session'
-
 function login(me: Me) {
-  localStorage.setItem(SESSION_HINT, '1')
   setState({ me })
   applyLang()
+  connectEvents()
+  // Start the current conversation before noncritical requests take the connection
+  // slots. openChat joins the same in-flight load when Chat mounts.
+  const route = parseRoute()
+  if (route.name === 'chat' && /^g_[\w-]+$/.test(route.gid)) prefetchChat(route.gid).catch(() => {})
   loadGroups().then(prefetchAfterLogin, fail)
   loadDecisions()
   resyncPush()
-  connectEvents()
   loadServerVersion().catch(() => {})
   loadUpdateFlag()
   preloadPages()
@@ -172,6 +173,8 @@ export default function App() {
 
   useEffect(() => {
     const onLogin = async (e: Event) => {
+      // Only an explicit login changes the marker. Writing '1' again would not notify other tabs.
+      localStorage.setItem(SESSION_HINT, `${Date.now()}-${Math.random()}`)
       let user = (e as CustomEvent<Me>).detail
       try {
         user = await api<Me>('GET', '/me')
@@ -210,21 +213,22 @@ export default function App() {
 
     // The static demo is always "logged in" as its made-up user.
     if (__PICHAT_DEMO__) localStorage.setItem(SESSION_HINT, '1')
-    const probe = localStorage.getItem(SESSION_HINT)
-      ? api<Me & { kind: string }>('GET', '/me').then((m) => {
-          if (m.kind === 'human') login(m)
-        })
-      : Promise.resolve()
+    let active = true
+    const probe = probeSession().then((m) => {
+      if (active && m?.kind === 'human') login(m)
+    })
     // Before login: the instance default language, unless this device already picked one.
     if (!localStorage.getItem(SESSION_HINT)) loadServerVersion().catch(() => {})
     probe
       .catch(() => {})
       .finally(() => {
+        if (!active) return
         setBoot(false)
         syncRoute()
       })
 
     return () => {
+      active = false
       window.removeEventListener('hashchange', syncRoute)
       window.removeEventListener('pichat:login', onLogin)
       window.removeEventListener('pichat:logout', onLogout)

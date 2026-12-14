@@ -12,12 +12,28 @@ const demo = process.env.VITE_DEMO === '1'
 export default defineConfig({
   base: demo ? './' : '/static/',
   define: { __PICHAT_DEMO__: JSON.stringify(demo) },
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    !demo && {
+      name: 'early-session',
+      apply: 'build',
+      // Execute the same module App imports, not a second copy of its state.
+      transformIndexHtml(_, { bundle }) {
+        for (const chunk of Object.values(bundle ?? {})) {
+          if (chunk.type === 'chunk' && chunk.isEntry && chunk.name === 'session') {
+            return [{ tag: 'script', attrs: { type: 'module', async: true, src: `/static/${chunk.fileName}` }, injectTo: 'head' }]
+          }
+        }
+      },
+    },
+  ],
   resolve: {
     alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
   build: {
     outDir: demo ? '../dist-demo' : '../web/dist',
+    rolldownOptions: demo ? {} : { input: { index: 'index.html', session: 'src/lib/session.ts' } },
     emptyOutDir: true,
     chunkSizeWarningLimit: 800,
   },
