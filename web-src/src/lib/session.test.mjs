@@ -87,3 +87,17 @@ test('an early 401 reaches the installed handler once, not before it exists', as
   assert.equal(expired, 1)
   assert.equal(requests.length, 1)
 })
+
+test('a valid HttpOnly cookie recovers a session without a hint', async t => {
+  const { requests, session } = await start(t, null)
+  assert.equal((await session.probeSession()).kind, 'human')
+  assert.equal(requests.length, 1)
+})
+
+test('a guest with no hint stays logged out without an expiry alert', async t => {
+  const { session } = await start(t, null, 401)
+  let expired = 0
+  api.setUnauthorizedHandler(() => expired++)
+  assert.equal(await session.probeSession(), null)
+  assert.equal(expired, 0)
+})

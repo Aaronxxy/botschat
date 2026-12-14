@@ -424,7 +424,7 @@ const MessageRow = memo(function MessageRow({
   ) : null
   const quote = m.replyTo ? <Quote seq={m.replyTo} quoted={quoted} onJump={onJump} fill={!isAgent} /> : null
   const files = m.files?.length ? <Files files={m.files} align={mine ? 'end' : 'start'} /> : null
-  const card = m.meta?.type === 'forward' ? <ForwardCard from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
+  const card = m.meta?.type === 'forward' ? <ForwardCard gid={m.groupId} seq={m.seq} from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
 
   return (
     <Message

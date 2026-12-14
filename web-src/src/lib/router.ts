@@ -1,3 +1,4 @@
+import { tabStore } from './storage.ts'
 import { getState, setState, type Route } from './store'
 
 export const PUBLIC_ROUTES = new Set<Route['name']>(['login', 'redeem'])
@@ -58,11 +59,11 @@ export function navigate(hash: string) {
 
 const AFTER_LOGIN = 'afterLogin'
 
-export const rememberAfterLogin = (hash = location.hash) => sessionStorage.setItem(AFTER_LOGIN, hash)
+export const rememberAfterLogin = (hash = location.hash) => tabStore.setItem(AFTER_LOGIN, hash)
 
 export function takeAfterLogin(): string {
-  const next = sessionStorage.getItem(AFTER_LOGIN)
-  sessionStorage.removeItem(AFTER_LOGIN)
+  const next = tabStore.getItem(AFTER_LOGIN)
+  tabStore.removeItem(AFTER_LOGIN)
   return next && !next.startsWith('#/login') ? next : '#/'
 }
 

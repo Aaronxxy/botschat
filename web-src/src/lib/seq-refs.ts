@@ -39,8 +39,13 @@ export function seqRefSplitter(
     .map((g) => ({ id: g.id, name: g.name.trim() }))
     // Longest first so "开发组2" wins over "开发组".
     .sort((a, b) => b.name.length - a.name.length)
-  const byName = new Map<string, string>()
-  for (const g of listed) if (!byName.has(g.name)) byName.set(g.name, g.id)
+  const byName = new Map<string, string | null>()
+  for (const g of listed) {
+    // Keep ambiguous names in the matcher so their suffix can't become a
+    // current-group link. Recent activity must never change the destination.
+    const prev = byName.get(g.name)
+    byName.set(g.name, prev === undefined || prev === g.id ? g.id : null)
+  }
   const names = [...byName.keys()].map(escapeRe)
 
   // Each alternative captures (name, seq) or just (seq); remember where its groups start.
@@ -52,11 +57,15 @@ export function seqRefSplitter(
     if (hasName) named.push(next)
     next += hasName ? 2 : 1
   }
+  const quoted = new Set<number>()
   if (names.length) {
     const n = names.join('|')
-    // 「群名」#12
+    // The English listener prompt uses straight quotes. Also accept smart quotes.
     // i18n-ignore
-    add(`「(${n})」\\s?#(${NUM})`, true)
+    for (const [open, close] of [['「', '」'], ['"', '"'], ['“', '”']]) {
+      quoted.add(next)
+      add(`${open}(${n})${close}\\s?#(${NUM})`, true)
+    }
     // 群名 群 #12, and 开发群 #12 when the name itself ends with 群.
     // i18n-ignore
     add(`(${n})[ \\t]?群[ \\t]?#(${NUM})`, true)
@@ -89,11 +98,11 @@ export function seqRefSplitter(
       if (at !== undefined) {
         const name = m[at]
         const seq = Number(m[at + 1])
-        const bracket = at === named[0]
         const gid = byName.get(name)
-        if (!bracket && BAD_BEFORE_NAME.test(before)) {
-          // "xA 群 #1" is not group "A": retry one character later.
-          re.lastIndex = start + 1
+        if (!quoted.has(at) && BAD_BEFORE_NAME.test(before)) {
+          // Skip a whole code point. A Unicode regex started on the trailing
+          // surrogate of an emoji would match the same name forever.
+          re.lastIndex = start + (text.codePointAt(start)! > 0xffff ? 2 : 1)
           continue
         }
         if (gid && !badAfter && inRange(gid, seq)) ref = { text: m[0], seq, gid }
@@ -105,8 +114,9 @@ export function seqRefSplitter(
       } else {
         const seq = Number(m[bare])
         // "「别的群」#12" or "别的群 #12" (a group I'm not in) must not turn into a ref to this group.
-        const head = text.slice(Math.max(0, start - 6), start)
-        const otherGroup = /[」”][ \t]?$/u.test(head) || (/群[ \t]?$/u.test(head) && !/(本|此|该|这个|我们|咱们)群[ \t]?$/u.test(head))
+        // Up to 64 code points (two UTF-16 units each), two quotes and a space.
+        const head = text.slice(Math.max(0, start - 131), start)
+        const otherGroup = /(?:[」”]|"[^"\n]+")[ \t]?$/u.test(head) || (/群[ \t]?$/u.test(head) && !/(本|此|该|这个|我们|咱们)群[ \t]?$/u.test(head))
         if (!BAD_BEFORE.test(before) && !otherGroup && !badAfter && inRange(currentGid, seq))
           ref = { text: m[0], seq, gid: currentGid }
         if (!ref) {

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
-import { api, ApiError, errorText, forgetGets } from './api'
+import { api, ApiError, errorText, forgetGets, resetApiSession } from './api.ts'
 import type { Agent, AgentState, Group, GroupSummary, Me, Member, Message, RuntimeDirs, Working, Decision } from './types'
-import { langPicked, normLang, setLang, t, type Lang } from './t'
-import { normalizeTask, normalizeTasks, removeTask, upsertTask, type Task } from './tasks'
+import { langPicked, normLang, setLang, t, type Lang } from './t.ts'
+import { normalizeTask, normalizeTasks, removeTask, upsertTask, type Task } from './tasks.ts'
 
 export type Route =
   | { name: 'home' }
@@ -27,6 +27,8 @@ export interface ChatState {
   firstUnread: number | null
   /** Replied-to messages outside the loaded window, fetched on demand; null while loading. */
   quotes: Record<number, Message | null>
+  /** Recalls received since opening, including ones that beat an in-flight history request. */
+  recalls?: ReadonlySet<number>
 }
 
 export interface State {
@@ -95,8 +97,13 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 
 export function resetState() {
   groupsRequest++
+  clearTimeout(groupsTimer)
+  for (const timer of readTimers.values()) clearTimeout(timer)
+  readTimers.clear()
   chatLoads.clear()
-  forgetGets()
+  catchUps.clear()
+  groupVersions.clear()
+  resetApiSession()
   setState(initial())
 }
 
@@ -134,10 +141,23 @@ export function patchChat(id: string, f: (c: ChatState) => Partial<ChatState>) {
   })
 }
 
-export function mergeMsgs(list: Message[], add: Message[] | undefined): Message[] {
+function recalled(m: Message): Message {
+  return { ...m, recalled: true, text: '', files: [], meta: null, mentions: [], mentionAll: false, replyWakes: [] }
+}
+
+function mergeMsgs({ msgs: list, recalls }: ChatState, add: Message[] | undefined): Message[] {
   if (!add?.length) return list
+  // Live appends and consecutive catch-up pages need neither a map nor
+  // a sort of the entire conversation. Initial SSE buffers can overlap.
+  if (add[0].seq > (list.at(-1)?.seq ?? 0) && add.every((x, i) => !i || x.seq > add[i - 1].seq)) {
+    return list.concat(add.map(x => x.recalled || recalls?.has(x.seq) ? recalled(x) : x))
+  }
   const m = new Map(list.map((x) => [x.seq, x]))
-  for (const x of add) m.set(x.seq, { ...m.get(x.seq), ...x })
+  for (const x of add) {
+    const prev = m.get(x.seq)
+    if (prev?.recalled) continue
+    m.set(x.seq, x.recalled || recalls?.has(x.seq) ? recalled(x) : { ...prev, ...x })
+  }
   return [...m.values()].sort((a, b) => a.seq - b.seq)
 }
 
@@ -309,11 +329,44 @@ export async function loadUpdateFlag() {
 // ---- data ----
 
 let groupsRequest = 0
+const groupVersions = new Map<string, number>()
+
+// Former members receive only a 'groups' event. The individual group's events
+// (including the one reporting the removal) go to its remaining members.
+function forgetGroup(id: string) {
+  groupVersions.set(id, (groupVersions.get(id) ?? 0) + 1)
+  chatLoads.delete(id)
+  catchUps.delete(id)
+  clearTimeout(readTimers.get(id))
+  readTimers.delete(id)
+  forgetGets()
+  const without = <T>(map: Record<string, T>) => {
+    const copy = { ...map }
+    delete copy[id]
+    return copy
+  }
+  setState(s => ({
+    groups: s.groups.filter(g => g.id !== id),
+    chats: without(s.chats), info: without(s.info), tasks: without(s.tasks),
+    working: without(s.working), workingInfo: without(s.workingInfo),
+    decisions: s.decisions?.filter(d => d.groupId !== id) ?? null,
+    focus: s.focus?.gid === id ? null : s.focus,
+    taskPanel: s.taskPanel === id ? null : s.taskPanel,
+    taskTick: s.taskTick + 1, lastTaskEvent: null,
+  }))
+  if (routeGid() === id) {
+    notify(t('你已不在这个群里'))
+    location.hash = '#/'
+  }
+}
+
 export async function loadGroups() {
   const request = ++groupsRequest
   const { groups } = await api<{ groups: GroupSummary[] }>('GET', '/groups')
   if (request !== groupsRequest) return
   const list = groups ?? []
+  const current = new Set(list.map(g => g.id))
+  for (const g of state.groups) if (!current.has(g.id)) forgetGroup(g.id)
   setState((s) => {
     // Rebuild both maps together: a removed group must not survive in a different task's activity.
     const working: State['working'] = {}
@@ -338,24 +391,16 @@ export function refreshGroupsSoon() {
 }
 
 export async function loadInfo(id: string): Promise<Group> {
+  const version = groupVersions.get(id)
   try {
     const { group } = await api<{ group: Group }>('GET', `/groups/${id}`)
+    if (version !== groupVersions.get(id)) throw new DOMException('Group changed', 'AbortError')
     setState((s) => ({ info: { ...s.info, [id]: group } }))
     replaceWorking(id, group.working)
     return group
   } catch (e) {
-    if (e instanceof ApiError && (e.status === 403 || e.status === 404)) {
-      setState((s) => {
-        const info = { ...s.info }
-        const chats = { ...s.chats }
-        delete info[id]
-        delete chats[id]
-        return { info, chats }
-      })
-      if (routeGid() === id) {
-        notify(t('你已不在这个群里'))
-        location.hash = '#/'
-      }
+    if (version === groupVersions.get(id) && e instanceof ApiError && (e.status === 403 || e.status === 404)) {
+      forgetGroup(id)
     }
     throw e
   }
@@ -381,9 +426,7 @@ async function loadChat(id: string, pending: PendingChat) {
   const meId = state.me?.id
   const myRead = g.members.find((x) => x.id === meId)?.lastReadSeq ?? 0
   patchChat(id, (c) => {
-    const msgs = mergeMsgs(c.msgs, [...r.messages, ...pending.messages]).map(m =>
-      pending.recalls.has(m.seq) ? { ...m, recalled: true, text: '', files: [] } : m,
-    )
+    const msgs = mergeMsgs(c, [...r.messages, ...pending.messages])
     return {
       msgs,
       hasMore: (r.messages?.length ?? 0) >= PAGE && (msgs[0]?.seq ?? 0) > 1,
@@ -395,13 +438,13 @@ async function loadChat(id: string, pending: PendingChat) {
 
 // A chat loaded ahead of time (recent chats after login, sidebar hover) opens from the
 // store; opening one that is still loading waits for that same request.
-type PendingChat = { messages: Message[]; recalls: Set<number> }
+type PendingChat = { messages: Message[] }
 const chatLoads = new Map<string, PendingChat & { promise: Promise<void> }>()
 export function prefetchChat(id: string): Promise<void> {
   if (chatOf(id).loaded) return Promise.resolve()
   const current = chatLoads.get(id)
   if (current) return current.promise
-  const pending: PendingChat = { messages: [], recalls: new Set() }
+  const pending: PendingChat = { messages: [] }
   const promise = loadChat(id, pending).finally(() => {
     if (chatLoads.get(id) === pending) chatLoads.delete(id)
   })
@@ -411,13 +454,17 @@ export function prefetchChat(id: string): Promise<void> {
 
 // SSE may beat the initial snapshot. Keep events only for chats actually loading.
 export function receiveMessage(m: Message) {
-  if (state.chats[m.groupId]?.loaded) patchChat(m.groupId, c => ({ msgs: mergeMsgs(c.msgs, [m]) }))
+  if (state.chats[m.groupId]?.loaded) patchChat(m.groupId, c => ({ msgs: mergeMsgs(c, [m]) }))
   else chatLoads.get(m.groupId)?.messages.push(m)
 }
 
 export function receiveRecall(id: string, seq: number) {
-  chatLoads.get(id)?.recalls.add(seq)
-  patchMessage(id, seq, { recalled: true, text: '', files: [] })
+  if (!state.chats[id] && !chatLoads.has(id)) return
+  patchChat(id, c => ({
+    recalls: new Set(c.recalls).add(seq),
+    msgs: c.msgs.map(m => m.seq === seq ? recalled(m) : m),
+    quotes: c.quotes[seq] ? { ...c.quotes, [seq]: recalled(c.quotes[seq]) } : c.quotes,
+  }))
 }
 
 export async function openChat(id: string) {
@@ -435,13 +482,44 @@ export async function openChat(id: string) {
   markRead(id)
 }
 
-export async function catchUp(id: string) {
-  if (!state.chats[id]?.loaded) return
-  for (let i = 0; i < 20; i++) {
-    const after = chatOf(id).msgs.at(-1)?.seq ?? 0
+// Live events can arrive before the missing pages on reconnect. The server keeps
+// a row even for recalled messages, so a gap always means we still need a page.
+function loadedThrough({ msgs, hasMore }: ChatState) {
+  // An initially empty chat can receive #2 before the first catch-up request.
+  if (!msgs.length || (!hasMore && msgs[0].seq > 1)) return 0
+  const last = msgs[msgs.length - 1].seq
+  if (last - msgs[0].seq + 1 === msgs.length) return last
+  for (let i = 1; i < msgs.length; i++) {
+    if (msgs[i].seq !== msgs[i - 1].seq + 1) return msgs[i - 1].seq
+  }
+  return last
+}
+
+const catchUps = new Map<string, Promise<void>>()
+
+export function catchUp(id: string): Promise<void> {
+  if (!state.chats[id]?.loaded) return Promise.resolve()
+  const current = catchUps.get(id)
+  if (current) return current
+  const pending: Promise<void> = fetchMissing(id, () => catchUps.get(id) === pending).finally(() => {
+    if (catchUps.get(id) === pending) catchUps.delete(id)
+  })
+  catchUps.set(id, pending)
+  return pending
+}
+
+async function fetchMissing(id: string, current: () => boolean) {
+  // Bound work to the first response's high-water mark. SSE handles newer
+  // messages. Never stop at a fixed page count or spin on a stale response.
+  let target: number | undefined
+  for (;;) {
+    const after = loadedThrough(chatOf(id))
     const r = await api<Page>('GET', `/groups/${id}/messages?after=${after}&limit=${PAGE}`)
-    patchChat(id, (c) => ({ msgs: mergeMsgs(c.msgs, r.messages) }))
-    if ((r.messages?.length ?? 0) < PAGE) break
+    if (!current() || !state.chats[id]?.loaded) return
+    target ??= r.lastSeq
+    patchChat(id, (c) => ({ msgs: mergeMsgs(c, r.messages) }))
+    const through = loadedThrough(chatOf(id))
+    if (through <= after || (target !== undefined ? through >= target : r.messages.length < PAGE)) return
   }
 }
 
@@ -456,12 +534,13 @@ export async function loadOlder(id: string) {
   patchChat(id, () => ({ loading: true }))
   try {
     const r = await api<Page>('GET', `/groups/${id}/messages?before=${before}&limit=${PAGE}`)
+    if (!state.chats[id]?.loading) return
     patchChat(id, (c) => {
-      const msgs = mergeMsgs(c.msgs, r.messages)
+      const msgs = mergeMsgs(c, r.messages)
       return { msgs, hasMore: (r.messages?.length ?? 0) >= PAGE && (msgs[0]?.seq ?? 0) > 1 }
     })
   } finally {
-    patchChat(id, () => ({ loading: false }))
+    if (state.chats[id]?.loading) patchChat(id, () => ({ loading: false }))
   }
 }
 
@@ -473,26 +552,35 @@ export function loadQuote(gid: string, seq: number) {
   api<Page>('GET', `/groups/${gid}/messages?after=${seq - 1}&limit=1`)
     .then((r) => {
       const m = r.messages?.find((x) => x.seq === seq)
-      if (m) patchChat(gid, (c) => ({ quotes: { ...c.quotes, [seq]: m } }))
+      if (m && state.chats[gid]?.quotes[seq] === null) {
+        patchChat(gid, (c) => ({ quotes: { ...c.quotes, [seq]: c.recalls?.has(seq) ? recalled(m) : m } }))
+      }
     })
-    .catch(() => {})
+    .catch(() => {
+      if (state.chats[gid]?.quotes[seq] !== null) return
+      const quotes = { ...state.chats[gid].quotes }
+      delete quotes[seq]
+      patchChat(gid, () => ({ quotes }))
+    })
 }
 
-const readTimers: Record<string, ReturnType<typeof setTimeout>> = {}
+const readTimers = new Map<string, ReturnType<typeof setTimeout>>()
 export function markRead(id: string) {
   if (document.visibilityState !== 'visible' || routeGid() !== id || state.route.name !== 'chat') return
   const chat = state.chats[id]
-  const seq = chat?.msgs.at(-1)?.seq
-  if (!chat?.loaded || !seq) return
-  clearTimeout(readTimers[id])
-  readTimers[id] = setTimeout(async () => {
+  if (!chat?.loaded) return
+  const seq = loadedThrough(chat)
+  if (!seq) return
+  clearTimeout(readTimers.get(id))
+  readTimers.set(id, setTimeout(async () => {
+    readTimers.delete(id)
     try {
       await api('POST', `/groups/${id}/read`, { seq })
       setState((s) => ({ groups: s.groups.map((g) => (g.id === id && g.lastSeq <= seq ? { ...g, unread: 0, mentionsMe: 0 } : g)) }))
     } catch {
       /* ignore */
     }
-  }, 400)
+  }, 400))
 }
 
 export function softSync() {
@@ -512,6 +600,7 @@ export function softSync() {
 
 export function fullSync() {
   chatLoads.clear()
+  catchUps.clear()
   setState((s) => ({ chats: {}, info: {}, tasks: {}, taskTick: s.taskTick + 1, lastTaskEvent: null }))
   refreshGroupsSoon()
   const r = state.route
@@ -525,7 +614,9 @@ export function fullSync() {
 
 /** GET /groups/{id}/tasks (all statuses) into the store. */
 export async function loadTasks(gid: string): Promise<Task[]> {
+  const version = groupVersions.get(gid)
   const r = await api<{ tasks?: unknown[] }>('GET', `/groups/${encodeURIComponent(gid)}/tasks`)
+  if (version !== groupVersions.get(gid)) return []
   const list = normalizeTasks(r.tasks)
   setState((s) => ({ tasks: { ...s.tasks, [gid]: list } }))
   return list
@@ -546,7 +637,7 @@ export function applyTaskEvent(e: { groupId?: string; task?: unknown; taskId?: s
   const t = normalizeTask(e.task)
   const gid = e.groupId || t?.groupId || ''
   const id = t?.id || e.taskId || e.id || ''
-  if (!gid || !id) return
+  if (!gid || !id || outsideGroups(gid)) return
   const deleted = !!e.deleted || !t || (e.task as { deleted?: boolean } | undefined)?.deleted === true
   if (deleted) dropTask(gid, id)
   else applyTask({ ...t!, groupId: gid })
@@ -586,7 +677,7 @@ export async function deleteTask(t: Pick<Task, 'id' | 'groupId'>) {
 export async function loadDecisions() {
   try {
     const r = await api<{ decisions?: Decision[] }>('GET', '/decisions')
-    setState({ decisions: r.decisions ?? [] })
+    setState({ decisions: (r.decisions ?? []).filter(d => !outsideGroups(d.groupId)) })
   } catch {
     // older server: no decisions
   }
@@ -595,7 +686,7 @@ export async function loadDecisions() {
 /** SSE 'decision' {groupId, decision}: update the message that asks it and my open list. */
 export function applyDecisionEvent(e: { groupId?: string; decision?: Decision }) {
   const d = e.decision
-  if (!d?.id || !e.groupId) return
+  if (!d?.id || !e.groupId || outsideGroups(e.groupId)) return
   patchMessage(e.groupId, d.seq, { decision: d })
   const meId = getState().me?.id
   setState((s) => {

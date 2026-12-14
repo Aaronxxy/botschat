@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +26,13 @@ type DB struct {
 	FTS bool
 }
 
+func fileURI(path string) string {
+	// SQLite interprets ?, # and percent escapes in file: URIs, including in directory names.
+	return "file:" + (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+}
+
 func dsn(path string) string {
-	return "file:" + path + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
+	return fileURI(path) + "?_txlock=immediate&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)"
 }
 
 // Open opens <dataDir>/pichat.db, creating the directory layout and running migrations.
@@ -90,44 +96,124 @@ func migrate(db *sql.DB) error {
 	return nil
 }
 
+func resolvedPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
 // Backup writes a consistent copy of the database, the instance secret (secret.key, needed to
 // decrypt the tool secrets stored in the database) and all attachment blobs into dst.
-func Backup(dataDir, dst string) error {
-	if err := os.MkdirAll(dst, 0o700); err != nil {
-		return err
-	}
-	out := filepath.Join(dst, "pichat.db")
-	if _, err := os.Stat(out); err == nil {
-		return fmt.Errorf("%s already exists", out)
-	}
-	db, err := sql.Open("sqlite", dsn(filepath.Join(dataDir, "pichat.db")))
+func Backup(dataDir, dst string) (err error) {
+	// Never create a blank source database when --data points at the wrong directory.
+	db, err := sql.Open("sqlite", dsn(filepath.Join(dataDir, "pichat.db"))+"&mode=rw")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
+	if _, err := db.Exec("SELECT 1 FROM files LIMIT 0"); err != nil {
+		return err
+	}
+	// Backups underneath dataDir are supported. Avoid walking into our own output.
+	src, err := resolvedPath(filepath.Join(dataDir, "files"))
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return err
+	}
+	dst, err = resolvedPath(dst)
+	if err != nil {
+		return err
+	}
+	if rel, err := filepath.Rel(src, dst); err != nil || filepath.IsLocal(rel) {
+		return fmt.Errorf("backup directory must be outside %s", src)
+	}
+	out := filepath.Join(dst, "pichat.db")
+	f, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	// VACUUM INTO accepts an empty file. Reserve the name exclusively and allow a retry
+	// if copying the key or an attachment fails after the snapshot has been written.
+	defer func() {
+		if err != nil {
+			os.Remove(out)
+		}
+	}()
+	if err := f.Close(); err != nil {
+		return err
+	}
 	if _, err := db.ExecContext(context.Background(), "VACUUM INTO ?", out); err != nil {
 		return err
 	}
 	if _, err := os.Stat(filepath.Join(dataDir, SecretFile)); err == nil {
-		if err := copyFile(filepath.Join(dataDir, SecretFile), filepath.Join(dst, SecretFile)); err != nil {
+		if err := copyFile(filepath.Join(dataDir, SecretFile), filepath.Join(dst, SecretFile), ""); err != nil {
 			return err
 		}
+	} else if !os.IsNotExist(err) {
+		return err
 	}
-	src := filepath.Join(dataDir, "files")
-	return filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
+	if err := os.MkdirAll(filepath.Join(dst, "files"), 0o700); err != nil {
+		return err
+	}
+	// The live server may garbage-collect a blob between VACUUM and the file walk.
+	// Check against the frozen snapshot while copying, including on retries.
+	pending, err := snapshotBlobs(out)
+	if err != nil {
+		return err
+	}
+	err = filepath.Walk(src, func(p string, fi os.FileInfo, err error) error {
 		if err != nil || fi.IsDir() || strings.HasPrefix(fi.Name(), ".") {
 			return err
 		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, "files", rel)
-		if st, err := os.Stat(target); err == nil && st.Size() == fi.Size() {
-			return nil
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
 		}
-		return copyFile(p, target)
+		if err := copyFile(p, filepath.Join(dst, "files", rel), pending[rel]); err != nil {
+			return err
+		}
+		delete(pending, rel)
+		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for rel := range pending {
+		return fmt.Errorf("missing attachment: %s", rel)
+	}
+	return nil
 }
 
-func copyFile(src, dst string) error {
+func snapshotBlobs(path string) (map[string]string, error) {
+	db, err := sql.Open("sqlite", fileURI(path)+"?mode=ro&immutable=1")
+	if err != nil {
+		return nil, err
+	}
+	defer db.Close()
+	rows, err := db.Query("SELECT DISTINCT sha256 FROM files")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	blobs := make(map[string]string)
+	for rows.Next() {
+		var sum string
+		if err := rows.Scan(&sum); err != nil {
+			return nil, err
+		}
+		if len(sum) != sha256.Size*2 {
+			return nil, fmt.Errorf("invalid attachment sha256: %q", sum)
+		}
+		blobs[filepath.Join(sum[:2], sum)] = sum
+	}
+	return blobs, rows.Err()
+}
+
+func copyFile(src, dst, sum string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}
@@ -136,15 +222,24 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	// Publish only complete copies, even on a retry into an existing directory.
+	out, err := os.CreateTemp(filepath.Dir(dst), ".backup-*")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
+	defer os.Remove(out.Name())
+	h := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(out, h), in); err != nil {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	if sum != "" && fmt.Sprintf("%x", h.Sum(nil)) != sum {
+		return fmt.Errorf("attachment checksum mismatch: %s", src)
+	}
+	return os.Rename(out.Name(), dst)
 }
 
 var b32 = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)

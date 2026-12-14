@@ -149,7 +149,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const k = a.slice(2), v = argv[i + 1];
       const val = v === undefined || v.startsWith('--') ? true : (i++, v);
-      if (k === 'mention') (opt.mention ||= []).push(val); else opt[k] = val;
+      if (k === 'mention' || k === 'image-root') (opt[k] ||= []).push(val); else opt[k] = val;
     } else pos.push(a);
   }
   return { pos, opt };
@@ -159,7 +159,7 @@ function die(msg, code = 1) { console.error(msg); process.exit(code); }
 
 function agentDir(name) {
   if (!name || name === true) die('缺少 --name <名字>');
-  if (!/^[A-Za-z0-9_.-]{1,40}$/.test(name)) die('--name 只能用英文字母、数字和 _ . -（显示名可以用 pair --display 设置中文）');
+  if (name === '.' || name === '..' || !/^[A-Za-z0-9_.-]{1,40}$/.test(name)) die('--name 只能用英文字母、数字和 _ . -，不能是 . 或 ..（显示名可以用 pair --display 设置中文）');
   return path.join(ROOT, name);
 }
 
@@ -232,6 +232,11 @@ async function api(server, token, method, p, body, extraHeaders) {
     const e = new Error(`${method} ${p} -> ${r.status} ${data?.error?.code || ''} ${data?.error?.message || String(text).slice(0, 200)}`.trim());
     e.status = r.status; e.data = data;
     throw e;
+  }
+  // An intermediary can return a 200 HTML page. Keep queued messages until
+  // the server acknowledges the post, so a retry can use the same opKey.
+  if (method === 'POST' && /\/groups\/[^/]+\/messages$/.test(p) && !data?.message?.seq) {
+    throw new Error('发送消息未收到有效确认');
   }
   return data;
 }
@@ -336,15 +341,28 @@ async function cmdApi({ pos, opt }) {
 // v0.9.8: a Markdown report's pictures (![x](assets/nav.svg)) are files next to it; upload them
 // too and point the links at the uploads, so the report shows its charts on the web page.
 const MD_IMG = /(!\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g;
-async function mdWithUploadedImages(file, upload) {
-  const text = fs.readFileSync(file, 'utf8');
+async function mdWithUploadedImages(file, upload, text = fs.readFileSync(file, 'utf8'), imageRoots = []) {
+  const roots = [path.dirname(file), ...imageRoots].map(root => {
+    if (typeof root !== 'string' || !root.trim() || !fs.statSync(root).isDirectory()) throw new Error('图片目录无效');
+    return fs.realpathSync(root);
+  });
   const done = new Map();
   let out = '', last = 0;
   for (const m of text.matchAll(MD_IMG)) {
     const src = m[2];
     if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('/') || src.startsWith('#')) continue;
-    const abs = path.resolve(path.dirname(file), decodeURIComponent(src));
-    const st = fs.statSync(abs, { throwIfNoEntry: false });
+    let abs, st;
+    try {
+      const decoded = decodeURIComponent(src);
+      if (path.isAbsolute(decoded) || !/\.(png|jpe?g|gif|webp|svg)$/i.test(decoded)) continue;
+      // Check the actual target, including symlinks and encoded path components.
+      abs = fs.realpathSync(path.resolve(path.dirname(file), decoded));
+      if (!roots.some(root => {
+        const rel = path.relative(root, abs);
+        return rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+      })) continue;
+      st = fs.statSync(abs, { throwIfNoEntry: false });
+    } catch { continue; } // A malformed or unreadable image must not break the whole report.
     if (!st?.isFile() || st.size > 10 << 20 || !/\.(png|jpe?g|gif|webp|svg)$/i.test(abs)) continue;
     if (!done.has(abs)) {
       try { done.set(abs, await upload(abs)); } catch { done.set(abs, ''); }
@@ -357,13 +375,13 @@ async function mdWithUploadedImages(file, upload) {
   return done.size ? out + text.slice(last) : null;
 }
 
-async function uploadFile(server, token, file, extraHeaders) {
+async function uploadFile(server, token, file, extraHeaders, imageRoots) {
   const st = fs.statSync(file);
   if (!st.isFile()) throw new Error('不是文件');
   if (st.size > 10 << 20) throw new Error('文件超过 10 MB');
   let content = fs.readFileSync(file);
   if (/\.(md|markdown)$/i.test(file)) {
-    const md = await mdWithUploadedImages(file, (img) => uploadFile(server, token, img, extraHeaders));
+    const md = await mdWithUploadedImages(file, (img) => uploadFile(server, token, img, extraHeaders), content.toString('utf8'), imageRoots);
     if (md !== null) content = Buffer.from(md, 'utf8');
   }
   const fd = new FormData();
@@ -372,16 +390,19 @@ async function uploadFile(server, token, file, extraHeaders) {
   const r = await fetch(server.replace(/\/+$/, '') + '/api/v1/files', { method: 'POST', headers, body: fd, signal: AbortSignal.timeout(60e3) });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data?.error?.message || `HTTP ${r.status}`);
-  return data.file?.id || data.id;
+  const id = data?.file?.id || data?.id;
+  if (!id) throw new Error('上传文件未收到文件 ID');
+  return id;
 }
 
 async function cmdSend({ pos, opt }) {
   const [, groupId, text] = pos;
-  if (!groupId || text === undefined) die('用法: send <groupId> "text" [--reply N] [--mention X]... [--attach 本地文件,...] [--file f_..] [--ignore-new]');
+  if (!groupId || text === undefined) die('用法: send <groupId> "text" [--reply N] [--mention X]... [--attach 本地文件,...] [--image-root 图片目录]... [--file f_..] [--ignore-new]');
   // Review round 2 item G: the compaction handoff note is an internal note, never a group message
   // (a mid-run `send` gets the same check as a final answer). --raw is the deliberate override.
   if (!opt.raw && isHandoffNote(text)) die('这段是以 <analysis> 或 <summary> 开头的内部交接笔记，不是给群里的消息，没有发送；要真的发出去请在正文前加一句，或用 --raw。');
-  const { server, token, headers } = apiCreds(opt);
+  const creds = apiCreds(opt);
+  const { server, token, headers } = creds;
   const body = { text: String(text) };
   if (!opt.raw) {
     // Same @-normalization as background replies; best effort.
@@ -397,12 +418,11 @@ async function cmdSend({ pos, opt }) {
   // on this machine that the web page can't open.
   if (opt.attach) {
     for (const f of String(opt.attach).split(',').map((x) => x.trim()).filter(Boolean)) {
-      try { (body.files ||= []).push(await uploadFile(server, token, f, headers)); }
+      try { (body.files ||= []).push(await uploadFile(server, token, f, headers, opt['image-root'])); }
       catch (e) { die(`上传 ${f} 失败：${e.message}`); }
     }
   }
   if (opt['ignore-new']) body.ignoreNew = true;
-  const creds = apiCreds(opt);
   await printCall(async () => {
     const res = await api(server, token, 'POST', `/groups/${encodeURIComponent(groupId)}/messages`, body, headers);
     // --keep: a progress note, the work goes on (v0.8.3); the timer keeps running.
@@ -3916,7 +3936,9 @@ function fmtForward(meta, nonce, lang = 'zh') {
     const who = !a ? tr(lang, '[系统]', '[system]') : a.kind === 'agent' ? `${cleanName(a.name, nonce)} (agent)` : cleanName(a.name, nonce);
     // The block's own markers can't be faked from inside it (a "【转发结束】" in a forwarded message).
     let body = String(it.text || '').replaceAll(nonce, '').replace(/【\s*转发|\[\s*(?:forwarded|end of forwarded)/gi, (x) => x.replace(/[【\[]/, '('));
-    for (const f of it.files || []) body += ` [${tr(lang, '附件: ', 'attachment: ')}${cleanName(f.name, nonce)} (${f.mime}, ${fmtSize(f.size)}) id=${f.id}]`;
+    for (const f of it.files || []) body += f.unavailable
+      ? ` [${cleanName(f.name, nonce)} · ${tr(lang, '原附件已失效', 'original attachment unavailable')}]`
+      : ` [${tr(lang, '附件: ', 'attachment: ')}${cleanName(f.name, nonce)} (${f.mime}, ${fmtSize(f.size)}) id=${f.id}]`;
     out += `\n| ${who} ${fmtTime(it.createdAt)}: ${body.split(/\r?\n|\r|\u2028|\u2029/).join('\n|   ')}`;
   }
   return out + '\n' + tr(lang, '【转发结束】', '[End of forwarded history]');
@@ -4111,13 +4133,13 @@ function askerIds(aimedFresh, me, trigger) {
 }
 
 // Leading "（回复 #12）" prefixes the model copies from the transcript format.
-const stripReplyPrefix = (s) => String(s || '').trim().replace(/^(?:[（(]\s*(?:回复|reply\s+to)\s*#\d+\s*[）)]\s*)+/i, '').trim();
+const stripReplyPrefix = (s) => String(s || '').trim().replace(/^(?:(?:（ *(?:回复|reply to) *#\d+ *）|\( *(?:回复|reply to) *#\d+ *\))\s*)+/i, '').trim();
 
 // [SILENT] / [silent] / [静默] / 【静默】 at the start, or exactly SILENT: the model chose not to reply.
 // The server rejects agent messages matching the same rule (code 'silent').
 function isSilentReply(text) {
   const t = stripReplyPrefix(text);
-  return /^(?:\[\s*silent\s*\]|\[\s*静默\s*\]|【\s*静默\s*】)/i.test(t) || /^silent$/i.test(t);
+  return t === 'SILENT' || ['[SILENT]', '[silent]', '[静默]', '【静默】'].some(marker => t.startsWith(marker));
 }
 
 // v1.6.0 (review round 2 item G): a session that compacted itself sometimes hands back the summary
@@ -4338,7 +4360,7 @@ const HELP = `pichat listener
   bind --name <名字> <groupId> <目录>  群绑定项目目录（目录写 - 解除）
   config --name <名字> [--dir d] [--max-tier restricted|project|full] [--agent claude|pi|codex|agy] [--model m] [--session-scope agent|group] [--auto-update on|off] [--user-mcp on|off]
   api <METHOD> <path> [json]         用 $PICHAT_TOKEN 或 --name 的 token 调 API
-  send <groupId> "text" [--reply N] [--mention X] [--raw] [--attach f] [--keep]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称；--keep 终端模式下是中途汇报，不结束"正在处理"）
+  send <groupId> "text" [--reply N] [--mention X] [--raw] [--attach f] [--image-root dir] [--keep]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称；--keep 终端模式下是中途汇报，不结束"正在处理"）
                                      text 按 Markdown 显示：换行用真正的换行或 $'a\\nb'，不要在双引号里写 \\n；删除线只认 ~~ ~~，单个 ~ 原样显示
   attach --name <名字>               在终端里接管 agent 的主会话（listener 暂停并排队新消息）
   read <groupId> [--limit N]         读未读消息（标为已读），--limit 看最近 N 条

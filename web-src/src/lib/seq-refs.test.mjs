@@ -78,6 +78,19 @@ test('no groups: only bare refs', () => {
   assert.deepEqual(splitSeqRefs('「开发」#1 #2', [], 'g'), ['「开发」#1 ', { text: '#2', seq: 2, gid: 'g' }])
 })
 
+test('English cross-group references use the named group, including smart quotes', () => {
+  assert.deepEqual(one('see "Ops Team"#6 and “Ops Team” #7'), ['g_en:6:"Ops Team"#6', 'g_en:7:“Ops Team” #7'])
+  assert.deepEqual(one('"Other group"#6'), [])
+  assert.deepEqual(one('"#6"'), ['g_cur:6:#6'])
+})
+
+test('skipping a partial group name advances past a full emoji', () => {
+  const groups = [{ id: 'rocket', name: '🚀' }]
+  assert.deepEqual(splitSeqRefs('x🚀 群 #2, 🚀 群 #3', groups, 'g'), [
+    'x🚀 群 #2, ', { gid: 'rocket', seq: 3, text: '🚀 群 #3' },
+  ])
+})
+
 test('regex metacharacters in group names', () => {
   const g = [{ id: 'g_x', name: 'a+b (1)' }]
   assert.deepEqual(splitSeqRefs('「a+b (1)」#3', g, 'c').filter((p) => typeof p !== 'string'), [{ text: '「a+b (1)」#3', seq: 3, gid: 'g_x' }])
@@ -107,4 +120,13 @@ test('decimal / version numbers are not refs', () => {
   // Sentence punctuation after a ref still links.
   assert.deepEqual(one('见 #3.'), ['g_cur:3:#3'])
   assert.deepEqual(one('#3, #4'), ['g_cur:3:#3', 'g_cur:4:#4'])
+})
+
+test('duplicate names never link to a group picked by recency', () => {
+  const sameName = [{ id: 'a', name: '运营' }, { id: 'b', name: ' 运营 ' }]
+  const text = '「运营」#3 运营 群 #4 "运营"#5'
+  for (const groups of [sameName, [...sameName].reverse()]) {
+    assert.deepEqual(splitSeqRefs(text, groups, 'a'), [text])
+    assert.equal(splitSeqRefs('#6', groups, 'a')[0].gid, 'a')
+  }
 })

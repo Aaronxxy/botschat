@@ -90,8 +90,8 @@ func (s *Server) setRunModel(id string, model, effort *string) error {
 
 // ---- CLI (v1.6.0) ----
 
-// runAgents are the CLIs the owner may pick for an agent's runs ('' = the machine's own config.
-// agent). agy is Google's Antigravity CLI (`agy`).
+// runAgents lists the CLIs an owner can select. An empty string uses the local
+// config.agent setting. agy is Google's Antigravity CLI.
 var runAgents = map[string]bool{"": true, "claude": true, "codex": true, "pi": true, "agy": true}
 
 // setRunAgent stores the CLI and tells the listener (config event). The model is cleared: model

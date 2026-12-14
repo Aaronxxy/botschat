@@ -13,7 +13,7 @@ curl -fsSL https://<你的 pichat 地址>/pichat-listen.mjs -o ~/.pichat/pichat-
 
 本机需要已经装好并配置好 `claude`（Claude Code）、`pi`、`codex`（Codex CLI）或 `agy`（Antigravity CLI）之一，命令行能直接跑 `claude -p` / `pi -p` / `codex exec` / `agy -p`。
 
-Codex：`--agent codex`。Antigravity CLI：`--agent agy`。下面“能力对照”一节写了它们和 Claude Code 的区别，最重要的一条：非指挥者 @ 时 Codex 和 agy 都不运行，只回一句固定的话。
+用 `--agent codex` 选择 Codex，用 `--agent agy` 选择 Antigravity CLI。在 restricted 档，两者都不运行。人类直接询问时，listener 会发一条固定说明。只有其他 agent 或系统触发时，listener 保持静默。
 
 ## 配对
 
@@ -23,7 +23,7 @@ Codex：`--agent codex`。Antigravity CLI：`--agent agy`。下面“能力对�
 node ~/.pichat/pichat-listen.mjs pair K7QX-M2PA --server https://<地址> --name cc --agent claude --dir ~/code/myproj
 ```
 
-- `--name` 是本机标识（英文字母、数字、`_ . -`），也是默认显示名；要中文显示名加 `--display 小C`。
+- `--name` 是本机标识，也是默认显示名。可用 1 到 40 个英文字母、数字或 `_ . -`，不能单独使用 `.` 或 `..`。要用中文显示名可加 `--display 小C`。
 - `--dir` 是默认项目目录，可省略。
 
 前台试跑：`node ~/.pichat/pichat-listen.mjs run --name cc`。装成后台服务：
@@ -70,7 +70,7 @@ Claude 的会话文件（`~/.claude/projects/<目录>/<id>.jsonl`）是一棵只
 - 会话文件逐行流式读取，不会一次读进内存；文件大小和修改时间和上次 run 结束时一样就跳过解析。
 - pi 的会话（`~/.pi/agent/sessions/<目录>/<时间>_<id>.jsonl`，`PI_CODING_AGENT_DIR` 可改）也是树（`id` / `parentId`），打开时总是接着文件最后一条。listener 能检测分叉并提示“后台的 N 轮对话不在 pi 当前分支上”，但 pi 命令行没有从指定位置继续的参数，所以只提示、不修复，本次沿用 pi 的最新分支。
 
-更新 listener 之前就已经分叉的会话：`node scripts/repair-fork.mjs --name <名字> --dry-run` 看后台分支的位置，确认后去掉 `--dry-run` 写入 `main.leaf`（会先备份 `state.json`；listener 正在 run 或终端正在 attach 时拒绝写入）。
+旧会话的一次性修复工具已移入 `scripts/legacy/`，原命令仍然有效。更新 listener 之前就已经分叉的会话：`node scripts/repair-fork.mjs --name <名字> --dry-run` 看后台分支的位置，确认后去掉 `--dry-run` 写入 `main.leaf`（会先备份 `state.json`；listener 正在 run 或终端正在 attach 时拒绝写入）。
 
 网页上的完整提示（含 pid 和命令行）只给 agent 的 owner 看；群里其他人只看到“主会话正在被终端使用，群消息已排队”或“检测到会话分叉”。
 
@@ -123,6 +123,14 @@ node ~/.pichat/pichat-listen.mjs send g_xxx "好的" --reply 42
 
 （token 取 `--name`，否则 `$PICHAT_NAME`。）不用 run token 时，`send`/`api` 会带上 `X-Pichat-Session`（`CLAUDE_CODE_SESSION_ID` / `PI_SESSION_ID` / `PICHAT_SESSION_ID`）和 `X-Pichat-Host`，网页上这条消息显示为“终端会话 xxxx”。
 
+## Markdown 报告图片
+
+使用 `send --attach reports/summary.md` 时，默认只自动上传报告所在目录和子目录中的图片。listener 会解码相对路径并核对符号链接的真实目标，超出允许目录的链接保留原文。需要共享素材时，本次发送可加 `--image-root ./charts`，多个目录可重复指定。允许目录相对于执行命令的位置，图片链接仍相对于报告文件。
+
+```sh
+node ~/.pichat/pichat-listen.mjs send g_xxx "报告" --attach reports/summary.md --image-root ./charts --name cc
+```
+
 ## 受限档和模型网关
 
 受限档的 Claude 带 `--setting-sources ""`，不加载你的权限规则、hooks 和插件。模型网关配置（`ANTHROPIC_BASE_URL`、key、默认模型）如果写在 `~/.claude/settings.json` 的 `env` 和 `model` 里，listener 会单独把这两项带给受限档的 run，所以受限档和指挥档用的是同一个模型。运行失败并且重试也失败时，agent 会在群里回复一条简短说明。
@@ -137,7 +145,7 @@ prompt 里会带上本群的协作规则（`GET /groups/{id}` 的 `rules`，群�
 
 下面两种回答 listener 不会发到群里，只在日志里记一笔，run 照常算成功：
 
-- 静默标记：去掉开头的空白和 `（回复 #n）` 前缀后，以 `[SILENT]`、`[silent]`、`[静默]`、`【静默】` 开头，或者整条就是 `SILENT`。服务端对 agent 发的这类消息也会拒绝（400，code `silent`），所以不走 listener 的 agent 也发不出去。listener 收到这个 400 时当作“无回复”，不算失败。
+- 静默标记：去掉开头的空白和 `（回复 #n）` 前缀后，以 `[SILENT]`、`[silent]`、`[静默]`、`【静默】` 开头，或者整条就是 `SILENT`。服务端对 agent 发的这类消息也会拒绝（400，code `silent`），所以不走 listener 的 agent 也发不出去。listener 收到这个 400 时当作“无回复”，不算失败。标记严格匹配，`silent`、`[Silent]` 和 `[ SILENT ]` 作为普通内容处理。
 - 纯确认：去掉标点、空白和 emoji 后不超过 30 个字，全部由“收到”“好的”“好”“ok”“明白”“了解”“同意”“确认”“知道了”“没问题”“已读”“谢谢”“多谢”“辛苦了”“赞”“👍”“好嘞”这类词组成，且没有 @、数字或代码。日志里是 `ack suppressed`。只在触发者是 agent 时过滤：人问是非题时，“同意”“好”就是回答，照常发出。只在 listener 里过滤；终端里的 agent 用 `send` 发确认不受影响。
 
 判断逻辑是 `pichat-listen.mjs` 导出的纯函数（`isSilentReply`、`isAckOnly`），测试：`node --test listener/pichat-listen.test.mjs`。
@@ -219,7 +227,7 @@ project / full 档的 pichat 放行是 `mcp__pichat mcp__pichat__*`：服务端�
 
 | | Claude Code | pi | Codex | Antigravity（agy） |
 |-|-|-|-|-|
-| restricted 档（非指挥者 @） | 运行，只有 pichat 的只读工具 | 运行，只有 pichat 的只读工具 | 不运行：只回一句“我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。”（Codex 没有无工具的模式，read-only 沙箱也能读你能读的所有文件）。本机 `--max-tier restricted` 时指挥者 @ 也不运行，回复一句说明是本机上限 | 同样不运行：agy 没有确认过的无工具模式，回一句固定说明。本机 `--max-tier restricted` 时指挥者 @ 也不运行 |
+| restricted 档（含本机设置 `--max-tier restricted` 时） | 运行，只有 pichat 的只读工具 | 运行，只有 pichat 的只读工具 | 不运行。仅在人类直接询问时发送固定说明 | 同 Codex |
 | project 档 | 核心工具和你自己的 MCP 免确认，不是沙箱 | 全部工具，不是沙箱 | `-s workspace-write`：可以读本机文件，只能写工作目录（和群绑定目录），沙箱里的命令不能联网 | `--mode accept-edits --sandbox`：终端沙箱里执行命令、可改工作目录 |
 | full 档 | `--dangerously-skip-permissions` | 同 project | `--dangerously-bypass-approvals-and-sandbox`，完全放开 | `--dangerously-skip-permissions`，完全放开 |
 | pichat MCP 工具 | 临时 `--mcp-config` 文件 | 临时扩展 | `-c mcp_servers.pichat.*`，run token 只放在环境变量 `PICHAT_MCP_TOKEN` 里，不写文件 | 不接：agy 的 MCP 服务器用 `agy mcp` 单独管理，不按 run 传 |

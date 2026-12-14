@@ -1,3 +1,4 @@
+import { tabStore } from '@/lib/storage'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Square, X } from 'lucide-react'
 import { PromptInput } from '@/components/agents/prompt-input'
@@ -53,13 +54,13 @@ interface ComposerProps {
 type Candidate = { id: string; nick: string; all?: boolean; member?: Member }
 type Pop = { q: string; start: number }
 
-const draftKey = (gid: string) => 'draft:' + gid
+const draftKey = (meId: string, gid: string) => 'draft:' + meId + ':' + gid
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
   { gid, info, meId, reply, onClearReply, onSend, onShowMembers, workingIds },
   ref,
 ) {
-  const [text, setText] = useState(() => sessionStorage.getItem(draftKey(gid)) || '')
+  const [text, setText] = useState(() => tabStore.getItem(draftKey(meId, gid)) || '')
   const [items, setItems] = useState<AttachmentUploadItem[]>([])
   const uploaded = useRef(new Map<string, FileRef>())
   const aborts = useRef(new Map<string, AbortController>())
@@ -94,8 +95,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [pop])
 
   useEffect(() => {
-    sessionStorage.setItem(draftKey(gid), text)
-  }, [gid, text])
+    tabStore.setItem(draftKey(meId, gid), text)
+  }, [gid, meId, text])
 
   const itemsRef = useRef(items)
   itemsRef.current = items

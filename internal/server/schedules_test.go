@@ -64,8 +64,16 @@ func TestSchedules(t *testing.T) {
 	}
 	// Disable, switch to an interval, run now, delete.
 	alice.ok("PATCH", "/schedules/"+sc["id"].(string), map[string]any{"enabled": false, "everyMin": 60})
+	// The poller may have selected this ID just before the owner disabled it.
+	e.s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=?`, now()-1000, sc["id"])
+	if err := e.s.fireSchedule(sc["id"].(string), true); err != nil {
+		t.Fatal(err)
+	}
+	if alice.ok("GET", "/groups/"+gid, nil)["group"].(map[string]any)["lastSeq"] != n {
+		t.Fatal("disabled schedule still fired")
+	}
 	alice.ok("POST", "/schedules/"+sc["id"].(string)+"/run", nil)
-	if !strings.Contains(lastMessage(t, alice, gid)["text"].(string), "整理记忆") {
+	if lm := lastMessage(t, alice, gid); lm["seq"] == n || !strings.Contains(lm["text"].(string), "整理记忆") {
 		t.Fatal("run now didn't post")
 	}
 	alice.ok("DELETE", "/schedules/"+sc["id"].(string), nil)
@@ -99,6 +107,17 @@ func TestDefaultTidySchedule(t *testing.T) {
 	e.s.fireSchedules()
 	if alice.ok("GET", "/groups/"+dm, nil)["group"].(map[string]any)["lastSeq"] != before {
 		t.Fatal("idle tidy still fired")
+	}
+	// A restricted CLI skips an agent trigger without starting a session.
+	a1.ok("POST", "/runs", map[string]any{"groupId": dm, "ok": true, "detail": "agent 触发，未回复", "contextTokens": 100})
+	e.s.db.W.Exec(`UPDATE agent_schedules SET next_at=?,created_at=? WHERE id=?`, now()-1000, now()-2000, sc["id"])
+	e.s.fireSchedules()
+	if alice.ok("GET", "/groups/"+dm, nil)["group"].(map[string]any)["lastSeq"] != before {
+		t.Fatal("silent trigger woke the memory tidy")
+	}
+	quality := e.s.contextQuality(a1.id, 1)
+	if e.s.checkup(a1.id, 0)["silentRuns"] != 1 || len(quality) != 1 || quality[0]["silent"] != int64(1) {
+		t.Fatalf("silent trigger missing from run statistics: %v", quality)
 	}
 	// After a real run it fires.
 	a1.ok("POST", "/runs", map[string]any{"groupId": dm, "ok": true, "detail": "claude project 9s 已回复"})

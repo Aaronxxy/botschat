@@ -13,7 +13,6 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN rm -rf web/dist
 COPY --from=web /out/dist web/dist
 RUN go build -trimpath -ldflags '-s -w' -o /out/pichat ./cmd/pichat
 
@@ -26,6 +25,6 @@ USER pichat
 ENV PICHAT_LISTEN=0.0.0.0:8080 PICHAT_DATA=/data GOMEMLIMIT=64MiB
 VOLUME /data
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD wget -qO- http://localhost:8080/healthz || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s CMD wget -Y off -qO- http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["pichat"]
 CMD ["serve"]

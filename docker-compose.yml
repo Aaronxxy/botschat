@@ -8,12 +8,19 @@ services:
       context: .
       args:
         GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmjs.org}
     image: pichat:latest
     restart: unless-stopped
     environment:
       PICHAT_PUBLIC_URL: ${PICHAT_PUBLIC_URL:-http://localhost:8080}
       TZ: ${TZ:-Asia/Shanghai}
+      PICHAT_TRUSTED_PROXIES: ${PICHAT_TRUSTED_PROXIES:-}
+      PICHAT_WEBHOOK_ALLOW: ${PICHAT_WEBHOOK_ALLOW:-}
+      PICHAT_MCP_ALLOW_PRIVATE: ${PICHAT_MCP_ALLOW_PRIVATE:-}
+      PICHAT_MCP_ALLOW_HTTP: ${PICHAT_MCP_ALLOW_HTTP:-}
       PICHAT_UPDATE: ${PICHAT_UPDATE:-on}
+      PICHAT_UPDATE_REPO: ${PICHAT_UPDATE_REPO:-}
+      PICHAT_UPDATE_API: ${PICHAT_UPDATE_API:-}
       PICHAT_UPDATE_MIRROR: ${PICHAT_UPDATE_MIRROR:-}
       PICHAT_SEARCH_PROVIDER: ${PICHAT_SEARCH_PROVIDER:-duckduckgo}
       PICHAT_SEARCH_KEY: ${PICHAT_SEARCH_KEY:-}
@@ -29,7 +36,8 @@ services:
     hostname: ${TS_HOSTNAME:-pichat}
     restart: unless-stopped
     environment:
-      TS_AUTHKEY: ${TS_AUTHKEY:?set TS_AUTHKEY}
+      # Compose expands variables even when the tailscale profile is disabled.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/serve.json
       TS_USERSPACE: "true"

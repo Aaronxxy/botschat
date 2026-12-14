@@ -167,6 +167,7 @@ export const chat: Record<string, string> = {
   // v1.5.0 forwarding
   '转发': 'Forward',
   '来自「{name}」的聊天记录': 'Chat history from "{name}"',
+  '原附件已失效': 'Original attachment unavailable',
   '另一个群': 'another group',
   '共 {n} 条': '{n} message|{n} messages',
   '转发时的内容，原群里之后的改动不会同步过来。': 'As it was when forwarded; later changes in the original group are not reflected.',
@@ -252,6 +253,7 @@ export const chat: Record<string, string> = {
   '服务器暂时不可用，稍后重试': 'The server is temporarily unavailable. Try again later.',
   '网络错误，上传没有完成': 'Network error; the upload did not finish',
   '网络连接失败': 'Network connection failed',
+  '服务器返回的数据不完整或格式不正确': 'The server returned an incomplete or invalid response',
   '浏览器已拒绝通知，请在地址栏的网站设置里允许通知': 'The browser blocked notifications. Allow them in the site settings in the address bar.',
   '没有开启桌面通知': 'Desktop notifications are not on',
   '{who} 回复了你': '{who} replied to you',

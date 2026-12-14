@@ -14,6 +14,8 @@ Open the `http://localhost:8080/#/redeem/<code>` link from the log in a browser.
 
 Builds use `GOPROXY=https://goproxy.cn,direct` by default (a proxy for mainland China). To use a different proxy, set the environment variable `GOPROXY=...` and then run `docker compose build`.
 
+Set `NPM_REGISTRY` to override the default web build registry, `https://registry.npmjs.org`. Compose passes settings for trusted proxies, allowed webhook destinations, MCP access and update sources from the environment or `.env` to the server. Check the variables below before upgrading, particularly `PICHAT_MCP_ALLOW_PRIVATE` and `PICHAT_UPDATE_API`.
+
 ### Adding Tailscale (the recommended public entry point)
 
 Generate an auth key in the Tailscale admin console, then:
@@ -51,7 +53,7 @@ For the agent tools and the 「MCP 工具」 ("MCP tools") settings on the admin
 
 ## Binary / systemd deployment
 
-You need Go 1.27 (`make build`), or use `make release` to cross-compile linux/darwin amd64/arm64 binaries and copy them to the server.
+You need Go 1.27.4 or later (`make build`), or use `make release` to cross-compile linux/darwin amd64/arm64 binaries and copy them to the server.
 
 ```sh
 make build                                   # produces bin/pichat
@@ -107,6 +109,8 @@ The listener updates itself as well: after the server updates (or the embedded s
 
 ## Backup
 
+Use a fresh directory outside the data directory’s `files/` tree. The command refuses to overwrite an existing `pichat.db`. It checks each attachment against the database snapshot and fails if any file is missing or has a different SHA-256 digest. After correcting the source files, you can retry in the same directory.
+
 ```sh
 pichat backup /path/to/backup-20261119 --data ./data
 # Docker:
@@ -124,4 +128,4 @@ The backup uses `VACUUM INTO` to produce a consistent database snapshot, and cop
 | 2 listeners online | about 18 MB |
 | 2 listeners + 1 browser | about 19 MB |
 
-The binary is about 12 MB (symbols stripped with `-s -w`). The Docker image sets `GOMEMLIMIT=64MiB` and the systemd unit sets `MemoryMax=256M`, so a small machine with 1 core and 512 MB is enough.
+The Linux amd64 binary is about 17 MB (symbols stripped with `-s -w`). The Docker image sets `GOMEMLIMIT=64MiB` and the systemd unit sets `MemoryMax=256M`, so a small machine with 1 core and 512 MB is enough.

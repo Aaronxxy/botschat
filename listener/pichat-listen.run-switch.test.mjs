@@ -9,6 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pcswitch-'));
+test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 const bin = path.join(tmp, 'bin');
 fs.mkdirSync(bin, { recursive: true });
 const log = path.join(tmp, 'argv.log');
@@ -98,7 +99,8 @@ test('a run keeps the CLI it pinned, even when the owner switches mid-run (revie
   assert.equal(runs.msgs, 1);
   const argv1 = fs.readFileSync(log, 'utf8').trim().split('\n');
   assert.ok(argv1.length === 1 && argv1[0].includes('claude'), argv1.join('\n'));
-  assert.match(runs.details[0], /^claude full /);
+  // The Claude CLI cannot run at the full tier as root (e.g. in a build container).
+  assert.match(runs.details[0], process.getuid?.() === 0 ? /^claude project / : /^claude full /);
   assert.deepEqual(runs.modelClis, ['claude'], 'the dropdown was listed for the run\'s CLI');
   const st = JSON.parse(fs.readFileSync(path.join(l.dir, 'state.json'), 'utf8'));
   assert.equal(st.main.agent, 'claude');
@@ -111,7 +113,7 @@ test('a run keeps the CLI it pinned, even when the owner switches mid-run (revie
   assert.ok(argv2[1].includes('codex'), argv2[1]);
   assert.ok(!argv2[1].includes(`--resume ${sid1}`), 'it must not resume the claude session');
   assert.match(runs.details[1], /^codex full /);
-  assert.deepEqual(runs.modelClis, ['claude', 'claude', 'codex'].slice(-2), 'run 2 listed codex models');
+  assert.deepEqual(runs.modelClis, ['claude', 'codex'], 'run 2 listed codex models');
   const st2 = JSON.parse(fs.readFileSync(path.join(l.dir, 'state.json'), 'utf8'));
   assert.equal(st2.main.agent, 'codex');
   assert.notEqual(st2.main.id, sid1);

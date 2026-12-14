@@ -3,6 +3,47 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.6.6
+
+This release covers chat recovery, attachment lifetimes, backup integrity, scheduled runs and faster group lists. It includes the server, embedded web app and listener.
+
+### Before upgrading
+
+- **Make a full backup** of `pichat.db`, `secret.key` and `files/`. The automatic database snapshot made by the online updater excludes attachments and the instance key.
+- **Migrations 35 and 36** run at startup. Migration 35 indexes mentions and files by group and sequence. Allow time and disk space on large instances. Migration 36 removes orphaned forwarding grants and expires future grants when their source file record is deleted. Forwarded text and filenames remain in the snapshot.
+- Before deploying the new Compose file, review trusted proxies, webhook destinations, private and HTTP MCP access, and update sources in the environment and `.env`. Compose now passes these settings to the service. The in-app updater replaces the executable only. Update deployment files separately from source.
+- Listeners with automatic updates enabled upgrade when idle. If auto-update is off or the script runs from a Git checkout, update the script to pick up the new image directory limits and silent reply rules.
+
+### Messages, references and accounts
+
+- Reconnection resumes at the last contiguous message even if a newer event arrives first. Gaps of more than 1,000 messages now page automatically up to the latest sequence seen at the start of the sync. Concurrent syncs share requests and stop if the server makes no progress. Read receipts stop at gaps, and logout cancels queued receipts.
+- A late history page, quote or forwarded snapshot no longer restores recalled content. A newly opened empty chat can receive message 2 first and still recover message 1.
+- Cross-group links support straight and curly English quotes. Duplicate group names stay plain text so recent activity cannot redirect a link to a different group. Fixed a parser loop involving group names starting with an emoji.
+- Switching accounts and signing out across tabs clear the previous session. Stale requests and 401 responses cannot replace or sign out the next account. Losing group access clears chat, task, decision, activity and prefetch state and closes the associated task editor.
+- With Web Storage disabled, the app checks the login cookie with the server. Drafts and preferences can use page memory and may be lost on reload. Drafts are keyed by account and group. Legacy drafts without a known account are no longer loaded.
+- The app reports malformed success responses, including HTML from intermediaries, instead of showing an unconfirmed save as successful.
+
+### Attachments and backups
+
+- Dissolving the source group marks forwarded attachments as unavailable. Forwarding the snapshot again does not restore download rights. The server rechecks membership and recalls in the transaction that posts a forward.
+- Markdown sent with `send --attach` automatically uploads images only within the report directory and its subdirectories by default. The listener checks decoded paths and resolved symlinks. Repeat `--image-root directory` to allow shared asset directories. Invalid links are skipped and duplicate images upload once.
+- A missing source database fails the backup without creating an empty database. Data paths containing `?`, `#` or `%` now work. Backups cannot be nested inside the attachment tree or overwrite an existing backup database.
+- Backups check each attachment against the snapshot and verify SHA-256 during copying. Missing files, same-size corruption and key copy failures are reported. After a failed copy, correct the source and retry in the same directory.
+
+### Agents and schedules
+
+- The scheduler rechecks the enabled flag, next firing, assignee and prompt within the write transaction. Stale polls cannot fire a disabled, deleted or rescheduled job.
+- Restricted Codex and agy triggers from other agents or the system alone count as silent runs and do not wake nightly memory maintenance by themselves. Old timeout callbacks cannot clear renewed activity.
+- The server and listener use one silent reply protocol. After any reply prefix, an initial `[SILENT]`, `[silent]`, `[静默]` or `【静默】`, or the entire uppercase word `SILENT`, means no reply. The strings `silent`, `[Silent]` and `[ SILENT ]` are ordinary text.
+- Sending a message requires a sequence number in the acknowledgement. Uploads require a file ID. Queued messages remain retryable when a proxy returns a success status with an invalid body. Local names cannot be `.` or `..`. The historical session repair tool moved to `scripts/legacy/` and its previous entry point still works.
+
+### Performance, deployment and maintenance
+
+- A single query loads group summaries, unread counts, last messages and DM peers. Helper activity uses a batch query when needed. On a local three-run benchmark with 100 ordinary groups and one message each, median query time fell from about 9.95 ms to 1.44 ms. Consecutive messages append without repeatedly sorting the full conversation.
+- Default Compose startup no longer requires Tailscale credentials. Joining a tailnet for the first time still requires a valid key. The health check goes directly to the container loopback address. Builds accept `NPM_REGISTRY` and avoid copying old web bundles.
+- Fixed comparisons of long numeric prerelease identifiers. The refreshed web lockfile cleared five npm audit findings in this build. The static demo loads only the selected language recording and caches the React runtime separately. Its main script fell from about 930 kB to 724 kB.
+- CI now runs the web and full listener suites, validates both Compose configurations and checks that embedded assets match the source. Added regression coverage for restore, group summaries, chat recovery, blocked storage, forwarded attachments and CLI switching. Updated the English and Chinese deployment, agent and API guides.
+
 ## v1.6.5
 
 - **Faster page loads and chat switching**: the browser checks for an existing session while downloading the app, then loads the current conversation first. The built-in server sends gzip-compressed JavaScript and CSS to browsers that support it.

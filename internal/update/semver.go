@@ -1,6 +1,7 @@
 package update
 
 import (
+	"cmp"
 	"regexp"
 	"strconv"
 	"strings"
@@ -52,32 +53,30 @@ func comparePre(a, b string) int {
 	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
 	for i := 0; i < len(pa) && i < len(pb); i++ {
 		x, y := pa[i], pb[i]
-		nx, ex := strconv.Atoi(x)
-		ny, ey := strconv.Atoi(y)
+		if x == y {
+			continue
+		}
+		// SemVer numeric identifiers have no machine-word limit. Compare
+		// significant digits so even a long decimal suffix stays numeric.
+		nx, ny := numericIdentifier(x), numericIdentifier(y)
 		switch {
-		case ex == nil && ey == nil:
-			if nx != ny {
-				if nx < ny {
-					return -1
-				}
-				return 1
+		case nx && ny:
+			x, y = strings.TrimLeft(x, "0"), strings.TrimLeft(y, "0")
+			if len(x) != len(y) {
+				return cmp.Compare(len(x), len(y))
 			}
-		case ex == nil:
+		case nx:
 			return -1
-		case ey == nil:
-			return 1
-		case x != y:
-			if x < y {
-				return -1
-			}
+		case ny:
 			return 1
 		}
+		if x != y {
+			return strings.Compare(x, y)
+		}
 	}
-	switch {
-	case len(pa) < len(pb):
-		return -1
-	case len(pa) > len(pb):
-		return 1
-	}
-	return 0
+	return cmp.Compare(len(pa), len(pb))
+}
+
+func numericIdentifier(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }

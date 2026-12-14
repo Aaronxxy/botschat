@@ -129,3 +129,32 @@ func TestForwardTool(t *testing.T) {
 		t.Fatalf("card in g2: %v", last)
 	}
 }
+
+func TestForwardExpiresWithSourceFile(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	src, dst, third := alice.group("src"), alice.group("dst", bob), bob.group("third")
+	fid := uploadAs(t, alice, "notes.txt", []byte("snapshot attachment"))
+	m := alice.send(src, obj{"text": "keep this text", "files": []string{fid}})["message"].(obj)
+	card := alice.ok("POST", "/forward", obj{"fromGroupId": src, "toGroupId": dst, "seqs": []any{m["seq"]}})["message"].(obj)
+	assertCard := func(msg obj, expired bool) {
+		t.Helper()
+		item := msg["meta"].(obj)["items"].([]any)[0].(obj)
+		file := item["files"].([]any)[0].(obj)
+		if item["text"] != "keep this text" || file["name"] != "notes.txt" || (file["unavailable"] == true) != expired {
+			t.Fatalf("bad snapshot: %v", item)
+		}
+	}
+	assertCard(card, false)
+	alice.ok("DELETE", "/groups/"+src, nil)
+	assertCard(lastMessage(t, bob, dst), true)
+	if r := bob.do("GET", "/files/"+fid, nil); r.status != 404 {
+		t.Fatalf("expired download: %d", r.status)
+	}
+	again := bob.ok("POST", "/forward", obj{"fromGroupId": dst, "toGroupId": third, "seqs": []any{card["seq"]}})["message"].(obj)
+	assertCard(again, true)
+	var n int
+	if err := e.s.db.R.QueryRow("SELECT count(*) FROM forwarded_files WHERE file_id=?", fid).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("expired grants=%d err=%v", n, err)
+	}
+}

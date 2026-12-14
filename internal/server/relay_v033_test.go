@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -323,10 +325,13 @@ func TestSilentRejected(t *testing.T) {
 }
 
 func TestIsSilentText(t *testing.T) {
-	cases := map[string]bool{
-		"[SILENT]": true, "\n[SILENT]\n": true, "[silent]": true, "[静默] 因为": true, "【静默】": true, "SILENT": true,
-		"(回复 #7) [SILENT]": true, "（ 回复 #7 ）[SILENT]": true, "（回复 #1）（回复 #2）SILENT": true,
-		"": false, "silent": false, "SILENT.": false, "[Silent]": false, "好的 [SILENT]": false, "（回复 #）[SILENT]": false, "（回复 #1）": false,
+	raw, err := os.ReadFile("../../listener/testdata/silent-replies.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases map[string]bool
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
 	}
 	for in, want := range cases {
 		if got := isSilentText(in); got != want {

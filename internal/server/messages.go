@@ -243,6 +243,9 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 		}
 	}
 	frows.Close()
+	if err := markExpiredForwards(q, gid, out); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -451,6 +454,7 @@ type sendReq struct {
 	// fwdFiles: attachments of that history the target group may open.
 	meta     obj
 	fwdFiles []string
+	fwdSeqs  []int64
 }
 
 type gm struct {
@@ -625,6 +629,11 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return nil
 			}
 		}
+		if len(req.fwdSeqs) != 0 {
+			if err := s.checkForward(tx, a, req); err != nil {
+				return err
+			}
+		}
 		var lastRead, lastSeq int64
 		tx.QueryRow(`SELECT m.last_read_seq,g.last_seq,g.kind FROM members m JOIN groups g ON g.id=m.group_id WHERE m.group_id=? AND m.principal_id=?`, gid, a.ID).Scan(&lastRead, &lastSeq, &gkind)
 		var replyHop int64 = -1
@@ -774,7 +783,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			}
 		}
 		for _, f := range req.fwdFiles {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO forwarded_files(file_id,group_id,seq) VALUES(?,?,?)`, f, gid, seq); err != nil {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO forwarded_files(file_id,group_id,seq) SELECT id,?,? FROM files WHERE id=?`, gid, seq, f); err != nil {
 				return err
 			}
 		}

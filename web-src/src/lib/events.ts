@@ -46,7 +46,9 @@ export function connectEvents() {
   }
   const src = new EventSource('/api/v1/events')
   es = src
-  const on = <T>(type: string, f: (d: T) => void) => src.addEventListener(type, (e) => f(parse<T>(e)))
+  const on = <T>(type: string, f: (d: T) => void) => src.addEventListener(type, (e) => {
+    if (es === src) f(parse<T>(e))
+  })
 
   on('hello', () => {
     if (everHello) softSync()
@@ -87,15 +89,15 @@ export function connectEvents() {
   on('restarting', () => setState({ restarting: true }))
 
   src.onerror = () => {
-    if (src.readyState !== EventSource.CLOSED) return
+    if (es !== src || src.readyState !== EventSource.CLOSED) return
     clearTimeout(retryTimer)
     // EventSource hides the status; /me routes a 401 to the login handler.
     retryTimer = setTimeout(() => {
-      if (!getState().me) return
+      if (es !== src || !getState().me) return
       api('GET', '/me').then(
-        () => connectEvents(),
+        () => { if (es === src) connectEvents() },
         (e) => {
-          if (!(e instanceof ApiError) || e.status !== 401) connectEvents()
+          if (es === src && (!(e instanceof ApiError) || e.status !== 401)) connectEvents()
         },
       )
     }, 5000)

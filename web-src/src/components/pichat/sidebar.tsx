@@ -1,3 +1,4 @@
+import { localStore } from '@/lib/storage'
 import { memo, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { BarChart3, Network, Bot, ChevronDown, ChevronUp, ClipboardCheck, ChevronsUpDown, ListChecks, LogOut, MessagesSquare, Plus, Search, Settings2, Shield, UserRound } from 'lucide-react'
 import {
@@ -41,8 +42,8 @@ export function Sidebar({ className }: { className?: string }) {
   const me = useStore((s) => s.me)
   const decisionCount = useStore((s) => s.decisions?.length ?? 0)
   // The page links fold into one row of icons by default, leaving room for the chat list (v0.5.1).
-  const [navOpen, setNavOpen] = useState(() => localStorage.getItem(NAV_OPEN) === '1')
-  useEffect(() => localStorage.setItem(NAV_OPEN, navOpen ? '1' : '0'), [navOpen])
+  const [navOpen, setNavOpen] = useState(() => localStore.getItem(NAV_OPEN) === '1')
+  useEffect(() => localStore.setItem(NAV_OPEN, navOpen ? '1' : '0'), [navOpen])
   const groups = useStore((s) => s.groups)
   const loaded = useStore((s) => s.groupsLoaded)
   const route = useStore((s) => s.route)

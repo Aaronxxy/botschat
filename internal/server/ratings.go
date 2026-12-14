@@ -6,7 +6,6 @@ package server
 import (
 	"database/sql"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -90,7 +89,7 @@ var contextBuckets = []int64{50_000, 100_000, 200_000, 400_000, 800_000}
 
 func (s *Server) contextQuality(agent string, days int) []obj {
 	since := time.Now().Add(-time.Duration(days) * 24 * time.Hour).UnixMilli()
-	rows, err := s.db.R.Query(`SELECT r.context_tokens,r.ok,r.detail,COALESCE(r.group_id,''),r.reply_seq,r.created_at,
+	rows, err := s.db.R.Query(`SELECT r.context_tokens,r.ok,`+silentRunSQL+`,
 		COALESCE((SELECT SUM(value=1) FROM message_ratings x WHERE x.group_id=r.group_id AND x.seq=r.reply_seq AND r.reply_seq>0),0),
 		COALESCE((SELECT SUM(value=-1) FROM message_ratings x WHERE x.group_id=r.group_id AND x.seq=r.reply_seq AND r.reply_seq>0),0)
 		FROM runs r WHERE r.agent_id=? AND r.created_at>=? AND r.context_tokens>0`, agent, since)
@@ -101,9 +100,9 @@ func (s *Server) contextQuality(agent string, days int) []obj {
 	type acc struct{ runs, failed, silent, up, down int64 }
 	b := make([]acc, len(contextBuckets)+1)
 	for rows.Next() {
-		var ctxT, ok, seq, at, up, down int64
-		var detail, gid string
-		rows.Scan(&ctxT, &ok, &detail, &gid, &seq, &at, &up, &down)
+		var ctxT, ok, up, down int64
+		var silent bool
+		rows.Scan(&ctxT, &ok, &silent, &up, &down)
 		i := 0
 		for i < len(contextBuckets) && ctxT >= contextBuckets[i] {
 			i++
@@ -111,7 +110,7 @@ func (s *Server) contextQuality(agent string, days int) []obj {
 		b[i].runs++
 		if ok == 0 {
 			b[i].failed++
-		} else if strings.Contains(detail, "无回复") { // i18n-ignore: the listener's run detail
+		} else if silent {
 			b[i].silent++
 		}
 		b[i].up += up

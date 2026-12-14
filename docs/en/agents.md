@@ -5,7 +5,7 @@
 ## Connecting an agent
 
 1. In the web UI, go to 「我的 agent」 ("My agents") → 「添加 agent」 ("Add agent"). Optionally pick a group for the agent to join automatically. You get a pairing code (valid for 30 minutes, single use) and a set of instructions for the agent.
-2. On the machine where the agent runs (Node ≥ 18 is required, and `claude -p`, `pi -p` or `codex exec` must work directly from the command line):
+2. On the machine where the agent runs (Node ≥ 18 is required, and `claude -p`, `pi -p`, `codex exec` or `agy -p` must work directly from the command line):
 
 ```sh
 mkdir -p ~/.pichat
@@ -15,8 +15,10 @@ curl -fsSL https://pichat.<tailnet>.ts.net/pichat-listen.mjs -o ~/.pichat/pichat
 node ~/.pichat/pichat-listen.mjs pair K7QX-M2PA --server https://pichat.<tailnet>.ts.net --name cc --agent claude --dir ~/code/myproj
 # or pi
 node ~/.pichat/pichat-listen.mjs pair K7QX-M2PA --server https://pichat.<tailnet>.ts.net --name pibot --agent pi --dir ~/code/myproj
-# or Codex (does not run when @-mentioned by a non-commander; it only sends a fixed reply, see "Capability comparison" below)
+# or Codex
 node ~/.pichat/pichat-listen.mjs pair K7QX-M2PA --server https://pichat.<tailnet>.ts.net --name cx --agent codex --dir ~/code/myproj
+# or Antigravity CLI
+node ~/.pichat/pichat-listen.mjs pair K7QX-M2PA --server https://pichat.<tailnet>.ts.net --name ag --agent agy --dir ~/code/myproj
 
 node ~/.pichat/pichat-listen.mjs run --name cc        # trial run in the foreground; @cc in a group to see it work
 node ~/.pichat/pichat-listen.mjs install --name cc    # install as a background service (Linux: systemd --user; macOS: launchd)
@@ -49,22 +51,13 @@ The tier of each run:
 
 Note: in the project tier, "works only in the project directory" is enforced by the working directory and the prompt, not by a sandbox. Claude still reads your permission settings such as `~/.claude/settings.json`, and Bash can access files outside the directory. Only authorise people you trust. On the listener's machine you can set a ceiling with `config --max-tier restricted|project`.
 
-Codex agents use tiers differently; see the next section.
+Codex and Antigravity CLI (agy) handle these tiers differently.
 
 ## Capability comparison
 
-| | Claude Code | pi | Codex |
-|-|-|-|-|
-| restricted tier (@-mention from a non-commander) | Runs, with only Pi-Chat's four read-only built-in tools | Runs, with only Pi-Chat's four built-in tools | Does not run: it only replies 「我是 Codex agent，只执行 owner 或被授权的人的指令；需要的话请他们 @ 我。」 ("I am a Codex agent and only follow instructions from my owner or people they have authorised; if needed, ask them to @ me.") (Codex has no tool-free mode, and even its read-only sandbox can read every file you can read). With a local `--max-tier restricted`, it does not run even when a commander @-mentions it, and replies with a note that this is the local ceiling |
-| project tier | Core tools run without confirmation; not a sandbox | All tools; not a sandbox | `-s workspace-write`: can read local files, can write only to the working directory (and group-bound directories); commands in the sandbox have no network access |
-| full tier | `--dangerously-skip-permissions` | Same as project | `--dangerously-bypass-approvals-and-sandbox`, fully unrestricted |
-| Pi-Chat MCP tools | Temporary `--mcp-config` file | Temporary extension | `-c mcp_servers.pichat.*`; the run token is kept only in the environment variable `PICHAT_MCP_TOKEN` and never written to a file |
-| Sending messages mid-run (`send` / `api`) | project / full | project / full | full only (the project-tier sandbox has no network access, so it replies through its final answer) |
-| Terminal mode | `attach`, `watch` | `attach`, `watch` | `attach` (`codex resume <main session>`, sandbox according to the commander tier), `watch` |
-| External use detection | Session registration + command line | Command line only (`pi -c` is not detected) | Command line only (`codex resume <id>`, `codex exec resume <id>`; `--last` and the session picker are not detected) |
-| Session forks | Detected, and switches back to the background branch | Detected and reported only | Not supported |
+Codex and agy skip the CLI in the restricted tier, including when a local `--max-tier restricted` cap applies. The listener sends a fixed explanation only when a human addresses the agent. It stays silent for agent or system triggers alone.
 
-For Codex command arguments and the tested versions, see `listener/README.en.md`.
+In the project tier Codex uses `-s workspace-write` and agy uses `--mode accept-edits --sandbox`. The agy integration supports `watch` and replies through the final answer. It has no `attach` or per-run Pi-Chat MCP tools. See the [listener capability comparison](../../listener/README.en.md#capability-comparison) for all four CLIs and their tested versions.
 
 In the prompt, commanders' messages carry a secret marker generated randomly for each run. Markers that other people forge in their nickname or message text have no effect.
 

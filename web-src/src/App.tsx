@@ -1,3 +1,4 @@
+import { localStore } from '@/lib/storage'
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Bot, MessageCirclePlus, MessagesSquare, Plus } from 'lucide-react'
 import { Sidebar } from '@/components/pichat/sidebar'
@@ -148,6 +149,10 @@ function Shell() {
 }
 
 function login(me: Me) {
+  if (getState().me && getState().me?.id !== me.id) {
+    resetState()
+    resetPrefetch()
+  }
   setState({ me })
   applyLang()
   connectEvents()
@@ -173,34 +178,59 @@ export default function App() {
 
   useEffect(() => {
     const onLogin = async (e: Event) => {
-      // Only an explicit login changes the marker. Writing '1' again would not notify other tabs.
-      localStorage.setItem(SESSION_HINT, `${Date.now()}-${Math.random()}`)
       let user = (e as CustomEvent<Me>).detail
+      // Joining a group while signed in also emits this event. Only a login needs a new marker.
+      if (getState().me?.id !== user.id || !localStore.getItem(SESSION_HINT)) {
+        localStore.setItem(SESSION_HINT, `${Date.now()}-${Math.random()}`)
+      }
+      const marker = localStore.getItem(SESSION_HINT)
       try {
         user = await api<Me>('GET', '/me')
       } catch {
         /* use login payload */
       }
+      if (!active || !marker || marker !== localStore.getItem(SESSION_HINT)) return
       login(user)
       if (parseRoute().name === 'login') location.hash = takeAfterLogin()
       else syncRoute()
     }
-    const onLogout = () => {
-      localStorage.removeItem(SESSION_HINT)
+    const clearAccount = () => {
       closeEvents()
       resetState()
       resetPrefetch()
+    }
+    const onLogout = () => {
+      localStore.removeItem(SESSION_HINT)
+      clearAccount()
       location.hash = '#/login'
     }
+    const onStorage = (e: StorageEvent) => {
+      if (__PICHAT_DEMO__ || !getState().me || (e.key !== SESSION_HINT && e.key !== null)) return
+      // The cookie is shared. Drop the old account's stream and component state
+      // before making requests under another tab's credentials.
+      clearAccount()
+      location.reload()
+    }
     setUnauthorizedHandler(() => {
-      localStorage.removeItem(SESSION_HINT)
+      localStore.removeItem(SESSION_HINT)
       if (getState().me) {
         notify(t('登录已过期，请重新登录'))
         onLogout()
       }
     })
-    const onVisible = () => {
-      if (document.visibilityState !== 'visible' || !getState().me) return
+    const onVisible = async () => {
+      const id = getState().me?.id
+      if (document.visibilityState !== 'visible' || !id) return
+      // Without storage events another tab may have switched the shared cookie.
+      if (!__PICHAT_DEMO__ && (localStore.blocked || !localStore.getItem(SESSION_HINT))) {
+        const current = await api<Me>('GET', '/me').catch(() => null)
+        if (!active || !current || getState().me?.id !== id) return
+        if (current.id !== id) {
+          clearAccount()
+          location.reload()
+          return
+        }
+      }
       if (!eventsAlive()) connectEvents()
       softSync()
     }
@@ -208,17 +238,18 @@ export default function App() {
     window.addEventListener('hashchange', syncRoute)
     window.addEventListener('pichat:login', onLogin)
     window.addEventListener('pichat:logout', onLogout)
+    window.addEventListener('storage', onStorage)
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('online', onVisible)
 
     // The static demo is always "logged in" as its made-up user.
-    if (__PICHAT_DEMO__) localStorage.setItem(SESSION_HINT, '1')
+    if (__PICHAT_DEMO__) localStore.setItem(SESSION_HINT, '1')
     let active = true
     const probe = probeSession().then((m) => {
       if (active && m?.kind === 'human') login(m)
     })
     // Before login: the instance default language, unless this device already picked one.
-    if (!localStorage.getItem(SESSION_HINT)) loadServerVersion().catch(() => {})
+    if (!localStore.getItem(SESSION_HINT)) loadServerVersion().catch(() => {})
     probe
       .catch(() => {})
       .finally(() => {
@@ -232,6 +263,7 @@ export default function App() {
       window.removeEventListener('hashchange', syncRoute)
       window.removeEventListener('pichat:login', onLogin)
       window.removeEventListener('pichat:logout', onLogout)
+      window.removeEventListener('storage', onStorage)
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('online', onVisible)
     }

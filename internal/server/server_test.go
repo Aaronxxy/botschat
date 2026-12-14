@@ -572,6 +572,8 @@ func openSSE(t *testing.T, c *client, lastID string) (*bufio.Reader, func()) {
 
 func TestSSEHelloWakeReplaced(t *testing.T) {
 	e := newEnv(t)
+	// Keep the window open until both HTTP requests have finished, even under -race.
+	e.s.WakeDelay = time.Minute
 	alice := e.human("alice")
 	gid := alice.group("g")
 	cc := e.agent(alice, "CC", gid)
@@ -582,11 +584,20 @@ func TestSSEHelloWakeReplaced(t *testing.T) {
 	}
 	// Two mentions within the coalescing window -> one wake.
 	alice.send(gid, map[string]any{"text": "@CC one"})
-	alice.send(gid, map[string]any{"text": "@CC two"})
+	second := alice.send(gid, map[string]any{"text": "@CC two"})["message"].(map[string]any)["seq"]
+	e.s.wk.mu.Lock()
+	pending := e.s.wk.pending[cc.id+"|"+gid]
+	if pending != nil {
+		pending.timer.Reset(0)
+	}
+	e.s.wk.mu.Unlock()
+	if pending == nil {
+		t.Fatal("missing wake for the two mentions")
+	}
 	typ, data := readEvent(t, br)
 	var w map[string]any
 	json.Unmarshal([]byte(data), &w)
-	if typ != "wake" || w["groupId"] != gid || w["commander"] != true || w["seq"].(float64) < 3 {
+	if typ != "wake" || w["groupId"] != gid || w["commander"] != true || w["seq"] != second {
 		t.Fatalf("wake: %s %s", typ, data)
 	}
 	var n int

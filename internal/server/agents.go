@@ -654,3 +654,8 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	}
 	return obj{}, err
 }
+
+// Both listener details represent a completed run with no message, including
+// restricted Codex/agy triggers which never launch the CLI.
+// i18n-ignore: listener protocol
+const silentRunSQL = `(detail LIKE '%无回复%' OR detail='agent 触发，未回复')`

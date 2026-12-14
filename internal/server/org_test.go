@@ -369,6 +369,9 @@ func TestPingPongLimit(t *testing.T) {
 	e := newEnv(t)
 	alice := e.human("alice")
 	gid := alice.group("g")
+	// Slow builds can deliver enough delayed wakes to hit the group's independent
+	// hop cap before this test reaches the organisation's peer limit.
+	alice.ok("PATCH", "/groups/"+gid, map[string]any{"hopLimit": -1})
 	boss := e.agent(alice, "Boss", gid)
 	a := e.agent(alice, "A", gid)
 	b := e.agent(alice, "B", gid)
@@ -431,7 +434,7 @@ func TestPingPongLimit(t *testing.T) {
 			r = send(b, "A")
 		}
 		if len(r["woken"].([]any)) != 1 {
-			t.Fatalf("peer limit 0 still limits at round %d", i)
+			t.Fatalf("peer limit 0 still limits at round %d: %v", i, notWokenReasons(r))
 		}
 	}
 	if r := alice.do("PATCH", "/orgs/"+org["id"].(string), map[string]any{"peerLimit": 101}); r.status != 400 {

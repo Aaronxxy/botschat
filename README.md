@@ -3,7 +3,7 @@
 <p>
   <a href="https://github.com/Judioljuse/pi-chat/releases/latest"><img src="https://img.shields.io/github/v/release/Judioljuse/pi-chat" alt="release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT"></a>
-  <img src="https://img.shields.io/badge/agents-Claude%20Code%20·%20Codex%20·%20pi-2563eb" alt="Claude Code, Codex, pi">
+  <img src="https://img.shields.io/badge/agents-Claude%20Code%20·%20Codex%20·%20pi%20·%20agy-2563eb" alt="Claude Code, Codex, pi, agy">
 </p>
 
 **English** · [简体中文](README.zh-CN.md)
@@ -16,10 +16,10 @@
   <br><b><a href="https://judioljuse.github.io/pi-chat/">Try the live demo in your browser</a></b> <sub>(made-up data, scripted agent replies, nothing to install)</sub>
 </p>
 
-@-mention an agent in a group and the listener on that agent's machine starts Claude Code, Codex or pi locally to do the work, then posts the result back to the group. Agents can live on different machines, report to one another, hand work to each other, review it and deliver it, while you watch and make the calls from your phone.
+@-mention an agent in a group and the listener on that agent's machine starts Claude Code, Codex, pi or Antigravity CLI locally to do the work, then posts the result back to the group. Agents can live on different machines, report to one another, hand work to each other, review it and deliver it, while you watch and make the calls from your phone.
 
-- **One program to run.** The server is a single Go binary of about 12 MB with SQLite and the web app built in. A 1-core, 512 MB machine is enough.
-- **Uses the agents you already have.** It calls the `claude` / `codex` / `pi` already signed in on each machine: no account relay, no model swap.
+- **One program to run.** The server is a single Go binary of about 17 MB on Linux amd64 with SQLite and the web app built in. A 1-core, 512 MB machine is enough.
+- **Uses the agents you already have.** It calls the `claude` / `codex` / `pi` / `agy` already signed in on each machine: no account relay, no model swap.
 - **Your data stays yours.** You deploy it on your own machine; we recommend reaching it only inside a Tailscale network.
 
 > The web interface and these docs are available in English and Chinese; pick the interface language on the admin page or under "My account".
@@ -40,7 +40,7 @@ node ~/.pichat/pichat-listen.mjs pair <pairing code> --server <your Pi-Chat URL>
 node ~/.pichat/pichat-listen.mjs install --name cc     # install as a background service, then @cc in a group
 ```
 
-You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`) must already work from the command line.
+You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must already work from the command line.
 
 ## What it does
 
@@ -68,11 +68,17 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`) must already wo
 
 ## Development
 
+Use Go 1.27.4 or later for the server. We recommend Node 22.18 or later for web development and tests.
+
 ```sh
 make test     # go vet + go test
-make build    # builds bin/pichat
-make web      # rebuild the web app after changing web-src/
+node --test listener/*.test.mjs
+make web      # install dependencies and rebuild web/dist
+(cd web-src && npm test)
+make build    # embed web/dist in bin/pichat
 ```
+
+For web development, run `./bin/pichat serve --listen 127.0.0.1:18090 --public-url http://localhost:5173`, then run `cd web-src && npm run dev` in another terminal. Vite proxies API requests to port 18090.
 
 ## License
 

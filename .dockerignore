@@ -3,6 +3,8 @@
 .pi
 bin
 /dist
+/dist-demo
+/web/dist
 data
 docs
 *.db

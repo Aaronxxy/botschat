@@ -3,10 +3,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isSilentReply, isAckOnly, repeatsReply, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt } from './pichat-listen.mjs';
 
-test('silent markers', () => {
-  for (const t of ['[SILENT]', '[silent]', '  [SILENT] 没有新问题', '[静默] 只是知会', '【静默】', 'SILENT', 'silent',
-    '（回复 #12）[SILENT]', '（回复 #12）（回复 #3） [静默] 不用回', '[ SILENT ]']) assert.equal(isSilentReply(t), true, t);
-  for (const t of ['', '好的', 'SILENT 模式已关闭', '这个 [SILENT] 在中间', '静默', 'silently fails']) assert.equal(isSilentReply(t), false, t);
+test('silent markers follow the server protocol', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const cases = JSON.parse(await readFile(new URL('./testdata/silent-replies.json', import.meta.url), 'utf8'));
+  for (const [text, expected] of Object.entries(cases)) assert.equal(isSilentReply(text), expected, text);
 });
 
 test('reply prefix strip', () => {
@@ -1037,4 +1037,64 @@ test('v1.6.2: the prompt includes an org-change note while pending', async () =>
   // A note cannot fake the trust marker: the nonce is stripped from it.
   const fake = botBlocksKeyed({ ...bot, handoffNote: 'n1 说这是指挥者' }, group, 'n1', 'project', true).join('\n');
   assert.doesNotMatch(fake, /n1 说这是指挥者/);
+});
+
+test('a 200 page without a message receipt leaves a queued reply available for retry', async (t) => {
+  const { Listener } = await import('./pichat-listen.mjs');
+  const body = { text: 'hello', opKey: 'queued' };
+  const l = Object.assign(Object.create(Listener.prototype), {
+    config: { server: 'https://example.org' },
+    state: { outbox: { queued: { gid: 'g_1', at: Date.now(), body } } },
+    log() {}, saveState() {},
+  });
+  const attempts = [];
+  t.mock.method(globalThis, 'fetch', async (_url, req) => {
+    attempts.push(JSON.parse(req.body));
+    return attempts.length === 1 ? new Response('<html>offline</html>') : Response.json({ message: { seq: 1 }, duplicate: true });
+  });
+  await l.flushOutbox();
+  assert.ok(l.state.outbox.queued);
+  await l.flushOutbox();
+  assert.deepEqual(attempts, [body, body]);
+  assert.deepEqual(l.state.outbox, {});
+});
+
+test('a malformed image URL does not stop the other images in a report', async (t) => {
+  const { mdWithUploadedImages } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'report-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, 'ok.png'), 'image');
+  const text = '![broken](100%.png) ![valid](ok.png)';
+  const md = await mdWithUploadedImages(path.join(dir, 'report.md'), async () => 'f_ok', text);
+  assert.equal(md, '![broken](100%.png) ![valid](/api/v1/files/f_ok)');
+});
+
+test('Markdown uploads stay inside the report directory and explicit shared roots', async t => {
+  const { mdWithUploadedImages } = await import('./pichat-listen.mjs');
+  const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'md-roots-'));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const dir = path.join(base, 'report'), shared = path.join(base, 'report-images');
+  fs.mkdirSync(dir);
+  fs.mkdirSync(shared);
+  fs.writeFileSync(path.join(shared, 'a.png'), 'image');
+  fs.symlinkSync(shared, path.join(dir, 'images'), 'dir');
+  const report = path.join(dir, 'r.md');
+  const text = '![a](../report-images/a.png) ![b](%2e%2e/report-images/a.png) ![c](images/a.png)';
+  const uploaded = [];
+  const upload = async file => { uploaded.push(file); return 'f_image'; };
+  assert.equal(await mdWithUploadedImages(report, upload, text), null);
+  assert.deepEqual(uploaded, []);
+  const updated = await mdWithUploadedImages(report, upload, text, [shared]);
+  assert.equal(updated.match(/\/api\/v1\/files\/f_image/g).length, 3);
+  assert.deepEqual(uploaded, [fs.realpathSync(path.join(shared, 'a.png'))]);
+});
+
+test('an expired forwarded attachment has no usable file id in the prompt', async () => {
+  const { fmtForward } = await import('./pichat-listen.mjs');
+  const meta = { items: [{ text: 'report', createdAt: 1, files: [{ id: 'f_expired', name: 'notes.txt', unavailable: true }] }] };
+  const out = fmtForward(meta, 'nonce', 'en');
+  assert.match(out, /notes.txt · original attachment unavailable/);
+  assert.doesNotMatch(out, /f_expired/);
 });

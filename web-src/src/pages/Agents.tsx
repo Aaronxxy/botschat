@@ -1,3 +1,4 @@
+import { localStore } from '@/lib/storage'
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Check, Copy, Ellipsis, FolderGit2, KeyRound, Monitor, Pencil, Plus, RefreshCw, RotateCcw, Search, Trash2, X } from 'lucide-react'
 import TaskRows, { type TaskRow } from '@/components/beautiful/task-rows'
@@ -162,7 +163,7 @@ function AgentGroups({ agents }: { agents: Agent[] }) {
 const OPEN_KEY = 'pichat.agentGroups.open'
 const readOpen = (): string[] => {
   try {
-    const v = JSON.parse(localStorage.getItem(OPEN_KEY) || '[]')
+    const v = JSON.parse(localStore.getItem(OPEN_KEY) || '[]')
     return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
   } catch {
     return []
@@ -182,7 +183,7 @@ function MachineSection({
   const setOpen = (o: boolean) => {
     setOpenState(o)
     const rest = readOpen().filter((k) => k !== m.key)
-    localStorage.setItem(OPEN_KEY, JSON.stringify(o ? [...rest, m.key].slice(-100) : rest))
+    localStore.setItem(OPEN_KEY, JSON.stringify(o ? [...rest, m.key].slice(-100) : rest))
   }
   const [editing, setEditing] = useState(false)
   const flat = m.projects.length === 1 && !m.projects[0].key

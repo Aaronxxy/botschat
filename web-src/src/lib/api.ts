@@ -14,6 +14,7 @@ export class ApiError extends Error {
 }
 
 let onUnauthorized = () => {}
+let sessionGeneration = 0
 export const setUnauthorizedHandler = (f: () => void) => {
   onUnauthorized = f
 }
@@ -35,6 +36,7 @@ export async function api<T = Record<string, unknown>>(
   body?: unknown,
   opts?: { signal?: AbortSignal },
 ): Promise<T> {
+  const generation = sessionGeneration
   const headers: Record<string, string> = jsonHeaders()
   const init: RequestInit = { method, credentials: 'same-origin', headers, signal: opts?.signal }
   if (body instanceof FormData) init.body = body
@@ -46,8 +48,12 @@ export async function api<T = Record<string, unknown>>(
   try {
     if (__PICHAT_DEMO__) {
       // v1.5.0 static demo: no server, answers come from the recorded made-up data.
-      const { demoApi } = await import('./demo.ts')
-      const d = demoApi(method, path, body, getLang())
+      const lang = getLang()
+      const [{ demoApi }, recording] = await Promise.all([
+        import('./demo.ts'),
+        lang === 'en' ? import('../demo/en.json') : import('../demo/zh.json'),
+      ])
+      const d = demoApi(method, path, body, lang, recording.default)
       r = new Response(JSON.stringify(d.body), { status: d.status, headers: { 'Content-Type': 'application/json' } })
     } else r = await fetch('/api/v1' + path, init)
   } catch (e) {
@@ -62,6 +68,8 @@ export async function api<T = Record<string, unknown>>(
     if (opts?.signal?.aborted) throw e
     text = ''
   }
+  // A previous account's response must not update the store or handle a stale 401.
+  if (generation !== sessionGeneration) throw new DOMException('Session changed', 'AbortError')
   return parseBody<T>(r, path, text)
 }
 
@@ -76,8 +84,11 @@ export function parseBody<T>(r: Response, path: string, text: string): T {
   }
   if (!r.ok) {
     if (r.status === 401 && !path.startsWith('/auth/')) onUnauthorized()
-    const err = data.error ?? (!json ? { code: 'http', message: nonJsonError(r.status) } : undefined)
+    const err = data?.error ?? (!json ? { code: 'http', message: nonJsonError(r.status) } : undefined)
     throw new ApiError(r.status, err)
+  }
+  if (r.status !== 204 && r.status !== 205 && (!json || !data || typeof data !== 'object')) {
+    throw new ApiError(r.status, { code: 'invalid_response', message: t('服务器返回的数据不完整或格式不正确') })
   }
   return data as T
 }
@@ -91,7 +102,7 @@ export function errorText(e: unknown): string {
 
 // Last answer to each page GET, so a page opened again shows it at once and refreshes in the
 // background (over a slow link every wait is a full round trip). Cleared on logout.
-const lastGets = new Map<string, unknown>()
+let lastGets = new Map<string, unknown>()
 
 /** The last answer kept by getAndKeep for this path, if any. */
 export function lastGet<T>(path: string): T | undefined {
@@ -100,11 +111,18 @@ export function lastGet<T>(path: string): T | undefined {
 
 /** GET path and keep the answer for lastGet. */
 export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal }): Promise<T> {
+  const cache = lastGets
   const r = await api<T>('GET', path, undefined, opts)
-  lastGets.set(path, r)
+  cache.set(path, r)
   return r
 }
 
+// Replace the map so a pending prefetch cannot repopulate it after a membership change.
 export function forgetGets() {
-  lastGets.clear()
+  lastGets = new Map()
+}
+
+export function resetApiSession() {
+  sessionGeneration++
+  forgetGets()
 }

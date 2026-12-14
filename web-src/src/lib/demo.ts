@@ -1,8 +1,6 @@
 // v1.5.0 static demo (GitHub Pages). Built with VITE_DEMO=1, the web app talks to no server: api()
 // answers from src/demo/<lang>.json, made-up data recorded from a demo instance (people, agents and
 // messages are invented; agent replies are scripted below). Changes live in memory and are gone on reload.
-import zh from '../demo/zh.json'
-import en from '../demo/en.json'
 import type { Decision, Message } from './types'
 
 type Rec = { status: number; body: Record<string, unknown> }
@@ -11,10 +9,10 @@ type Data = { seed: { group: string; agents: Record<string, { id: string; name: 
 let data: Data | null = null
 let lang: 'zh' | 'en' = 'zh'
 
-function load(l: 'zh' | 'en') {
+function load(l: 'zh' | 'en', recording: unknown) {
   if (data && lang === l) return data
   lang = l
-  data = structuredClone((l === 'en' ? en : zh) as unknown as Data)
+  data = structuredClone(recording as Data)
   markOnline(data)
   return data
 }
@@ -89,8 +87,8 @@ function page(list: Message[], q: URLSearchParams) {
 }
 
 /** Answers one API call of the web app. Unknown reads come back empty; writes the demo can't do say so. */
-export function demoApi(method: string, path: string, body: unknown, l: 'zh' | 'en'): Rec {
-  const d = load(l)
+export function demoApi(method: string, path: string, body: unknown, l: 'zh' | 'en', recording: unknown): Rec {
+  const d = load(l, recording)
   const u = new URL(path, 'http://demo')
   const p = u.pathname
   const b = (body ?? {}) as Record<string, unknown>

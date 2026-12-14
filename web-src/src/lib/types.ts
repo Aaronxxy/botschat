@@ -105,6 +105,8 @@ export interface FileRef {
   name: string
   mime: string
   size: number
+  /** The source file of this forwarded attachment no longer exists. */
+  unavailable?: boolean
 }
 
 /** Where an agent-authored message came from. */

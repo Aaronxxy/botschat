@@ -362,78 +362,68 @@ func (s *Server) groupChanged(tx *sql.Tx, after *[]func(), gid string) {
 }
 
 func (s *Server) listGroups(c *ctx) (any, error) {
-	rows, err := s.db.R.Query(`SELECT g.id,g.kind,g.name,g.topic,g.last_seq,m.last_read_seq,g.created_at,
-		(SELECT COUNT(*) FROM messages x WHERE x.group_id=g.id AND x.seq>m.last_read_seq AND (x.author_id IS NULL OR x.author_id<>?)),
-		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=? AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.reason IN ('mention','dm','reply'))
-		FROM members m JOIN groups g ON g.id=m.group_id WHERE m.principal_id=?`, c.a.ID, c.a.ID, c.a.ID)
+	// Read the summary, last message and DM peer in one snapshot. Querying those
+	// separately for each group made every refresh cost several trips per group.
+	rows, err := s.db.R.Query(`SELECT g.id,g.kind,g.name,g.topic,g.last_seq,g.work_of,
+		(SELECT COUNT(*) FROM messages x WHERE x.group_id=g.id AND x.seq>m.last_read_seq AND (x.author_id IS NULL OR x.author_id<>m.principal_id)),
+		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=m.principal_id AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.reason IN ('mention','dm','reply')),
+		l.body,l.created_at,l.recalled_at,COALESCE(am.nick,author.display_name),
+		peer.id,peer.display_name,peer.kind,peer.platform
+		FROM members m JOIN groups g ON g.id=m.group_id
+		LEFT JOIN messages l ON l.group_id=g.id AND l.seq=g.last_seq
+		LEFT JOIN members am ON am.group_id=g.id AND am.principal_id=l.author_id
+		LEFT JOIN principals author ON author.id=l.author_id
+		LEFT JOIN principals peer ON g.kind='dm' AND peer.id=(
+			SELECT principal_id FROM members WHERE group_id=g.id AND principal_id<>m.principal_id LIMIT 1)
+		WHERE m.principal_id=? ORDER BY COALESCE(l.created_at,g.created_at) DESC`, c.a.ID)
 	if err != nil {
 		return nil, err
 	}
-	type row struct {
-		sum      obj
-		id, kind string
-		lastSeq  int64
-		sortKey  int64
-	}
-	var list []row
+	defer rows.Close()
+	out := []obj{}
 	for rows.Next() {
 		var id, kind, name, topic string
-		var lastSeq, lastRead, created, unread, ment int64
-		if err := rows.Scan(&id, &kind, &name, &topic, &lastSeq, &lastRead, &created, &unread, &ment); err != nil {
-			rows.Close()
+		var lastSeq, unread, ment int64
+		var workOf, body, author, pid, dn, peerKind, platform sql.NullString
+		var at, recalled sql.NullInt64
+		if err := rows.Scan(&id, &kind, &name, &topic, &lastSeq, &workOf, &unread, &ment,
+			&body, &at, &recalled, &author, &pid, &dn, &peerKind, &platform); err != nil {
 			return nil, err
 		}
 		if !c.a.canGroup(id) {
 			continue
 		}
-		list = append(list, row{sum: obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq,
-			"unread": unread, "mentionsMe": ment, "lastMessage": nil}, id: id, kind: kind, lastSeq: lastSeq, sortKey: created})
-	}
-	rows.Close()
-	out := make([]obj, 0, len(list))
-	for i := range list {
-		r := &list[i]
-		// Asked after the cursor is closed: these query the read pool, and doing that while the
-		// cursor is open deadlocks the pool when several clients load the list at once.
-		r.sum["workOf"] = nullable(s.workspaceBot(s.db.R, r.id))
-		r.sum["working"] = s.workingIDs(r.id)
-		if r.lastSeq > 0 {
-			var author, kind sql.NullString
-			var body string
-			var at int64
-			var recalled sql.NullInt64
-			err := s.db.R.QueryRow(`SELECT m.author_id,m.kind,m.body,m.created_at,m.recalled_at FROM messages m WHERE m.group_id=? AND m.seq=?`, r.id, r.lastSeq).
-				Scan(&author, &kind, &body, &at, &recalled)
-			if err == nil {
-				name := c.t("系统")
-				if author.Valid {
-					name = s.principalName(s.db.R, r.id, author.String)
-				}
-				text := body
-				if recalled.Valid {
-					text = c.t("[已撤回]")
-				} else if text == "" {
-					text = c.t("[附件]")
-				}
-				r.sum["lastMessage"] = obj{"seq": r.lastSeq, "authorName": name, "text": truncRunes(text, 80), "createdAt": at}
-				r.sortKey = at
+		sum := obj{"id": id, "kind": kind, "name": name, "topic": topic, "lastSeq": lastSeq, "workOf": nullable(workOf.String),
+			"unread": unread, "mentionsMe": ment, "lastMessage": nil, "working": s.work.ids(id)}
+		if at.Valid {
+			who := author.String
+			if !author.Valid {
+				who = c.t("系统")
 			}
-		}
-		if r.kind == "dm" {
-			var pid, dn, kind, platform string
-			if err := s.db.R.QueryRow(`SELECT p.id,p.display_name,p.kind,COALESCE(p.platform,'') FROM members m JOIN principals p ON p.id=m.principal_id WHERE m.group_id=? AND m.principal_id<>? LIMIT 1`, r.id, c.a.ID).Scan(&pid, &dn, &kind, &platform); err == nil {
-				r.sum["name"] = dn
-				peer := obj{"id": pid, "displayName": dn, "kind": kind}
-				if platform != "" {
-					peer["platform"] = platform
-				}
-				r.sum["peer"] = peer
+			text := body.String
+			if recalled.Valid {
+				text = c.t("[已撤回]")
+			} else if text == "" {
+				text = c.t("[附件]")
 			}
+			sum["lastMessage"] = obj{"seq": lastSeq, "authorName": who, "text": truncRunes(text, 80), "createdAt": at.Int64}
 		}
+		if pid.Valid {
+			sum["name"] = dn.String
+			peer := obj{"id": pid.String, "displayName": dn.String, "kind": peerKind.String}
+			if platform.String != "" {
+				peer["platform"] = platform.String
+			}
+			sum["peer"] = peer
+		}
+		out = append(out, sum)
 	}
-	sort.SliceStable(list, func(i, j int) bool { return list[i].sortKey > list[j].sortKey })
-	for _, r := range list {
-		out = append(out, r.sum)
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// The cursor has been exhausted before we ask the read pool for another connection.
+	if err := s.addWorkingHelpers(c.a.ID, out); err != nil {
+		return nil, err
 	}
 	return obj{"groups": out}, nil
 }

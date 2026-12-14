@@ -468,8 +468,7 @@ func (s *Server) applyChanges(cs []settingChange) error {
 // checkup: today's numbers for one agent, and the warnings they suggest.
 func (s *Server) checkup(id string, dayStart int64) obj {
 	var runs, silent int
-	// i18n-ignore: matches the listener's run detail
-	s.db.R.QueryRow(`SELECT COUNT(*),COALESCE(SUM(detail LIKE '%无回复%'),0) FROM runs WHERE agent_id=? AND created_at>=?`, id, dayStart).Scan(&runs, &silent)
+	s.db.R.QueryRow(`SELECT COUNT(*),COALESCE(SUM(`+silentRunSQL+`),0) FROM runs WHERE agent_id=? AND created_at>=?`, id, dayStart).Scan(&runs, &silent)
 	var delegated, done, open, rejected, blocked int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks WHERE created_by=? AND assignee_id IS NOT NULL AND assignee_id<>? AND created_at>=?`, id, id, dayStart).Scan(&delegated)
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks WHERE assignee_id=? AND done_at>=?`, id, dayStart).Scan(&done)

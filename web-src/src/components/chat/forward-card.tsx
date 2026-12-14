@@ -1,16 +1,31 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { MessagesSquare } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { fileUrl } from '@/lib/api'
+import { api, fileUrl } from '@/lib/api'
 import { fmtSize, fmtTime } from '@/lib/format'
 import { plainText } from '@/lib/plain-text'
 import { t, tp } from '@/lib/t'
-import type { ForwardItem } from '@/lib/types'
+import type { ForwardItem, Message } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 /** v1.5.0: a forwarded chat history inside a message. Shows the source group and the first lines; opens the whole history. */
-export function ForwardCard({ from, items, dark }: { from: string; items: ForwardItem[]; dark?: boolean }) {
+export function ForwardCard({ gid, seq, from, items, dark }: { gid: string; seq: number; from: string; items: ForwardItem[]; dark?: boolean }) {
   const [open, setOpen] = useState(false)
+  const [expired, setExpired] = useState<Set<string>>()
+  // The source group can disappear long after this chat was loaded. Refresh
+  // just this card on open, never one request per attachment.
+  useEffect(() => {
+    if (!open || !items.some(item => item.files?.some(f => !f.unavailable))) return
+    const controller = new AbortController()
+    api<{ messages: Message[] }>('GET', `/groups/${gid}/messages?after=${seq - 1}&limit=1`, undefined, { signal: controller.signal })
+      .then(({ messages }) => {
+        const card = messages.find(m => m.seq === seq)
+        if (controller.signal.aborted || !card?.meta?.items) return
+        setExpired(new Set(card.meta.items.flatMap(it => it.files?.filter(f => f.unavailable).map(f => f.id) ?? [])))
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [open, gid, seq, items])
   const title = t('来自「{name}」的聊天记录', { name: from || t('另一个群') })
   return (
     <>
@@ -47,7 +62,9 @@ export function ForwardCard({ from, items, dark }: { from: string; items: Forwar
                   {it.author?.kind === 'agent' ? ' · agent' : ''} · <span className="tabular-nums">{fmtTime(it.createdAt)}</span>
                 </span>
                 {it.text && <p className="text-[14px] break-words whitespace-pre-wrap">{it.text}</p>}
-                {it.files?.map((f) => (
+                {it.files?.map((f) => f.unavailable || expired?.has(f.id) ? (
+                  <span key={f.id} className="text-[13px] text-muted-foreground">{f.name} · {t('原附件已失效')}</span>
+                ) : (
                   <a key={f.id} href={fileUrl(f.id)} download={f.name} className="text-[13px] text-brand hover:underline">
                     {f.name} · {fmtSize(f.size)}
                   </a>

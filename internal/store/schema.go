@@ -572,4 +572,17 @@ ALTER TABLE principals ADD COLUMN handoff_note TEXT NOT NULL DEFAULT '';
 	`
 ALTER TABLE principals ADD COLUMN handoff_note_seq INTEGER NOT NULL DEFAULT 0;
 UPDATE principals SET handoff_note_seq=1 WHERE handoff_note<>'';
+`,
+	// 35: a page of messages looks up mentions and attachments by group and seq.
+	// The mentions primary key starts with target_id, which these reads do not know.
+	`
+CREATE INDEX ix_mentions_group_seq ON mentions(group_id, seq);
+CREATE INDEX ix_files_group_seq ON files(group_id, seq);
+`,
+	// 36: a forward preserves the text, but its attachment grant expires with the source file.
+	`
+DELETE FROM forwarded_files WHERE NOT EXISTS (SELECT 1 FROM files WHERE id=forwarded_files.file_id);
+CREATE TRIGGER expire_forwarded_files AFTER DELETE ON files BEGIN
+  DELETE FROM forwarded_files WHERE file_id=OLD.id;
+END;
 `}

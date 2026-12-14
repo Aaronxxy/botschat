@@ -113,14 +113,93 @@ func (s *Server) forward(a *actor, r *http.Request, req forwardReq) (obj, error)
 	if b, _ := json.Marshal(meta); len(b) > maxForwardBytes {
 		return nil, badRequest("转发的内容太长（超过 256 KB），少选几条")
 	}
-	return s.postMessage(a, r, to, sendReq{Text: req.Text, OpKey: req.OpKey, IgnoreNew: true, meta: meta, fwdFiles: files})
+	return s.postMessage(a, r, to, sendReq{Text: req.Text, OpKey: req.OpKey, IgnoreNew: true, meta: meta, fwdFiles: files, fwdSeqs: seqs})
+}
+
+// Recheck the snapshot's source in the write transaction. Membership or a
+// message may have been revoked while the forward was being assembled.
+func (s *Server) checkForward(q querier, a *actor, req sendReq) error {
+	from := req.meta["fromGroupId"].(string)
+	if _, err := s.role(q, a, from); err != nil {
+		return err
+	}
+	var count int
+	if err := q.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND recalled_at IS NULL
+		AND seq IN (SELECT value FROM json_each(?))`, from, mustJSON(req.fwdSeqs)).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(req.fwdSeqs) {
+		return badRequest("有的消息不存在")
+	}
+	return nil
+}
+
+// Keep the historical filename in the snapshot. Only advertise downloads for
+// grants that still exist on this particular card. Ordinary pages do no extra I/O.
+func markExpiredForwards(q querier, gid string, messages []obj) error {
+	type ref struct {
+		seq int64
+		id  string
+	}
+	var seqs []int64
+	var refs map[ref][]obj
+	for _, m := range messages {
+		meta, _ := m["meta"].(obj)
+		if meta["type"] != "forward" {
+			continue
+		}
+		seq := m["seq"].(int64)
+		seqs = append(seqs, seq)
+		items, _ := meta["items"].([]any)
+		for _, value := range items {
+			item, _ := value.(obj)
+			files, _ := item["files"].([]any)
+			for _, value := range files {
+				file, _ := value.(obj)
+				id, _ := file["id"].(string)
+				if id == "" {
+					continue
+				}
+				if refs == nil {
+					refs = make(map[ref][]obj)
+				}
+				key := ref{seq, id}
+				refs[key] = append(refs[key], file)
+			}
+		}
+	}
+	if len(refs) == 0 {
+		return nil
+	}
+	rows, err := q.Query(`SELECT seq,file_id FROM forwarded_files WHERE group_id=?
+		AND seq IN (SELECT value FROM json_each(?))`, gid, mustJSON(seqs))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key ref
+		if err := rows.Scan(&key.seq, &key.id); err != nil {
+			return err
+		}
+		delete(refs, key)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, files := range refs {
+		for _, file := range files {
+			file["unavailable"] = true
+		}
+	}
+	return nil
 }
 
 func itemFiles(it map[string]any) []string {
 	var out []string
 	fs, _ := it["files"].([]any)
 	for _, f := range fs {
-		if fm, ok := f.(map[string]any); ok {
+		if fm, ok := f.(map[string]any); ok && fm["unavailable"] != true {
 			if id, ok := fm["id"].(string); ok {
 				out = append(out, id)
 			}

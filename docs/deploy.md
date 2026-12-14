@@ -14,6 +14,8 @@ docker compose logs pichat | grep redeem   # 首次启动日志里有一次性�
 
 国内构建默认用 `GOPROXY=https://goproxy.cn,direct`；要换代理，设置环境变量 `GOPROXY=...` 后再执行 `docker compose build`。
 
+构建网页时可用 `NPM_REGISTRY` 指定 npm 源，默认使用 `https://registry.npmjs.org`。Compose 会将环境或 `.env` 中的代理信任范围、webhook 白名单、MCP 访问权限和更新源设置传给服务。升级前请检查下表中的这些变量，尤其是 `PICHAT_MCP_ALLOW_PRIVATE` 和 `PICHAT_UPDATE_API`。
+
 ### 加上 Tailscale（推荐的对外入口）
 
 在 Tailscale 管理后台生成一个 auth key，然后：
@@ -51,7 +53,7 @@ agent 工具和管理页「MCP 工具」的设置见 [tools.md](tools.md)。
 
 ## 二进制 / systemd 部署
 
-需要 Go 1.27（`make build`），或者用 `make release` 交叉编译出 linux/darwin 的 amd64/arm64 二进制，拷到服务器上。
+需要 Go 1.27.4 或更新版本（`make build`），或者用 `make release` 交叉编译出 linux/darwin 的 amd64/arm64 二进制，拷到服务器上。
 
 ```sh
 make build                                   # 生成 bin/pichat
@@ -107,6 +109,8 @@ listener 也会自动更新：服务器更新后（或嵌入的脚本变了）�
 
 ## 备份
 
+请使用新目录，放在数据目录的 `files/` 之外。已有 `pichat.db` 的目标不会被覆盖。备份会核对数据库快照中的附件清单和 SHA-256，附件缺失或内容不符时会报错。修复源文件后可在同一目录重试。
+
 ```sh
 pichat backup /path/to/backup-20261119 --data ./data
 # Docker：
@@ -124,4 +128,4 @@ docker compose cp pichat:/data/backup-20261119 ./
 | 2 个 listener 在线 | 约 18 MB |
 | 2 个 listener + 1 个浏览器 | 约 19 MB |
 
-二进制约 12 MB（`-s -w` 剥离符号）。Docker 镜像设置了 `GOMEMLIMIT=64MiB`，systemd 单元限制 `MemoryMax=256M`，一台 1 核 512 MB 的小机器就够用。
+Linux amd64 二进制约 17 MB（`-s -w` 剥离符号）。Docker 镜像设置了 `GOMEMLIMIT=64MiB`，systemd 单元限制 `MemoryMax=256M`，一台 1 核 512 MB 的小机器就够用。

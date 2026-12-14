@@ -1,6 +1,7 @@
 package server
 
 import (
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -84,6 +85,11 @@ func (w *working) beat(gid, agent string, startedAt int64, activity string, onEx
 		g[agent] = e
 	} else {
 		e.timer.Stop()
+		// Stop cannot cancel a callback already waiting for the lock. Give the
+		// renewed heartbeat its own identity for finishEntry's pointer check.
+		renewed := *e
+		e = &renewed
+		g[agent] = e
 	}
 	if activity != "" && activity != e.activity {
 		e.activity, e.activityAt = activity, time.Now().UnixMilli()
@@ -226,13 +232,46 @@ func (s *Server) workingList(gid string) []obj {
 	return out
 }
 
-func (s *Server) workingIDs(gid string) []string {
-	l := s.workingList(gid)
-	out := make([]string, len(l))
-	for i, x := range l {
-		out[i] = x["agentId"].(string)
+// addWorkingHelpers mirrors workingList for the whole sidebar. Summaries need
+// only IDs, so there is no need to load each helper's name and activity.
+func (s *Server) addWorkingHelpers(pid string, groups []obj) error {
+	s.work.mu.Lock()
+	idle := len(s.work.m) == 0
+	s.work.mu.Unlock()
+	if idle || len(groups) == 0 {
+		return nil
 	}
-	return out
+	byID := make(map[string]obj, len(groups))
+	for _, g := range groups {
+		if g["workOf"] == nil {
+			byID[g["id"].(string)] = g
+		}
+	}
+	rows, err := s.db.R.Query(`SELECT m.group_id,w.id,w.work_of FROM members m
+		JOIN members bot ON bot.group_id=m.group_id
+		JOIN groups w ON w.work_of=bot.principal_id WHERE m.principal_id=?`, pid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var gid, ws, bot string
+		if err := rows.Scan(&gid, &ws, &bot); err != nil {
+			return err
+		}
+		g := byID[gid]
+		if g == nil {
+			continue
+		}
+		ids := g["working"].([]string)
+		for _, id := range s.work.ids(ws) {
+			if id != bot && !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
+		}
+		g["working"] = ids
+	}
+	return rows.Err()
 }
 
 // POST /runs/beat {groupId, activity?, startedAt?}: the agent is still working (v0.8.3).

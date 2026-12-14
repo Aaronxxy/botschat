@@ -30,11 +30,13 @@ export function Tasks() {
   const tick = useStore((s) => s.taskTick)
   // A membership change may arrive without a task event. Discard the whole
   // workstream snapshot (including open details) even if the next fetch fails.
-  const membership = useStore((s) => s.groups.map((g) => g.id).sort().join(','))
+  const membership = useStore((s) => s.groupsLoaded ? s.groups.map((g) => g.id).sort().join(',') : null)
+  const groupIds = useMemo(() => membership === null ? null : new Set(membership.split(',')), [membership])
   const [scope, setScope] = useState<Scope>('all')
   const [person, setPerson] = useState(ANYONE)
   const [status, setStatus] = useState<'open' | 'all'>('open')
-  const [tasks, setTasks] = useState<Task[] | null>(null)
+  const [received, setTasks] = useState<Task[] | null>(null)
+  const tasks = useMemo(() => groupIds && received ? received.filter(t => groupIds.has(t.groupId)) : received, [groupIds, received])
   const [err, setErr] = useState('')
   const [people, setPeople] = useState<Map<string, TaskPerson>>(() => new Map())
   const [draft, setDraft] = useState<TaskDraft | null>(null)
@@ -130,6 +132,9 @@ export function Tasks() {
     setDraft({ mode: 'edit', task: t })
   }
   const draftGid = draft?.mode === 'edit' ? draft.task.groupId : draft?.gid
+  useEffect(() => {
+    if (draftGid && groupIds && !groupIds.has(draftGid)) setDraft(null)
+  }, [draftGid, groupIds])
   const row = (t: Task) => {
     const g = info[t.groupId]
     return (

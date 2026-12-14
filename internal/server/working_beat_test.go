@@ -5,6 +5,21 @@ import (
 	"time"
 )
 
+func TestBeatSupersedesExpiringTimer(t *testing.T) {
+	w := newWorking()
+	defer w.stop()
+	w.beat("g", "a", 1, "first", func() {})
+	old := w.m["g"]["a"]
+	w.beat("g", "a", 2, "", func() {})
+	// A timer callback already waiting on the mutex can still run after Stop.
+	if w.finishEntry("g", "a", old) {
+		t.Fatal("the old timer removed a renewed heartbeat")
+	}
+	if e, ok := w.get("g", "a"); !ok || e.startedAt != 1 || e.activity != "first" {
+		t.Fatalf("lost heartbeat state: %+v", e)
+	}
+}
+
 func TestRunBeats(t *testing.T) {
 	e := newEnv(t)
 	alice := e.human("alice")

@@ -33,7 +33,12 @@ export default defineConfig({
   },
   build: {
     outDir: demo ? '../dist-demo' : '../web/dist',
-    rolldownOptions: demo ? {} : { input: { index: 'index.html', session: 'src/lib/session.ts' } },
+    // Keep the stable React runtime cacheable across static demo releases.
+    rolldownOptions: demo ? {
+      output: { codeSplitting: { groups: [
+        { name: 'react-runtime', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
+      ] } },
+    } : { input: { index: 'index.html', session: 'src/lib/session.ts' } },
     emptyOutDir: true,
     chunkSizeWarningLimit: 800,
   },

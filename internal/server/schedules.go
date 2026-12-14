@@ -333,57 +333,64 @@ func (s *Server) fireSchedules() {
 }
 
 func (s *Server) fireSchedule(id string, advance bool) error {
-	var agent, gid, name, prompt, model string
-	var at sql.NullString
-	var every, lastAt, created sql.NullInt64
-	var skipIdle int
-	if err := s.db.R.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at,run_model FROM agent_schedules WHERE id=?`, id).
-		Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created, &model); err != nil {
-		return err
-	}
-	// skip_idle (the default memory tidy): nothing happened since the last firing, so nothing to
-	// tidy; just move on to the next time without waking the agent (no tokens spent).
-	if advance && skipIdle != 0 {
-		since := created.Int64
-		if lastAt.Valid {
-			since = lastAt.Int64
-		}
-		var ran int
-		// i18n-ignore: matches the listener's run detail
-		s.db.R.QueryRow(`SELECT COUNT(*) FROM runs WHERE agent_id=? AND created_at>? AND detail NOT LIKE '%无回复%'`, agent, since).Scan(&ran)
-		if ran == 0 {
-			_, err := s.db.W.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=? AND next_at<=?`, s.nextFire(at.String, int(every.Int64), time.Now()), id, now())
-			return err
-		}
-	}
+	var agent, gid string
 	var seq int64
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		// The poller's list is only a hint. Read the current assignee, prompt and
+		// due time under the same write lock as the message and next firing.
+		var name, prompt, model string
+		var at sql.NullString
+		var every, lastAt sql.NullInt64
+		var created, next int64
+		var skipIdle, enabled int
+		err := tx.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at,run_model,enabled,next_at
+			FROM agent_schedules WHERE id=?`, id).
+			Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created, &model, &enabled, &next)
+		if advance && err == sql.ErrNoRows {
+			return nil // deleted after the poll
+		}
+		if err != nil {
+			return notFoundIf(err)
+		}
+		t := time.Now()
 		if advance {
-			res, err := tx.Exec(`UPDATE agent_schedules SET next_at=?,last_at=? WHERE id=? AND next_at<=?`, s.nextFire(at.String, int(every.Int64), time.Now()), now(), id, now())
-			if err != nil {
+			if enabled == 0 || next > t.UnixMilli() {
+				return nil
+			}
+			due := s.nextFire(at.String, int(every.Int64), t)
+			if skipIdle != 0 {
+				since := created
+				if lastAt.Valid {
+					since = lastAt.Int64
+				}
+				var ran bool
+				if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM runs WHERE agent_id=? AND created_at>? AND NOT `+silentRunSQL+`)`, agent, since).Scan(&ran); err != nil {
+					return err
+				}
+				if !ran {
+					_, err := tx.Exec(`UPDATE agent_schedules SET next_at=? WHERE id=?`, due, id)
+					return err
+				}
+			}
+			if _, err := tx.Exec(`UPDATE agent_schedules SET next_at=?,last_at=? WHERE id=?`, due, t.UnixMilli(), id); err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return errNotFound() // fired already
-			}
-		} else if _, err := tx.Exec(`UPDATE agent_schedules SET last_at=? WHERE id=?`, now(), id); err != nil {
+		} else if _, err := tx.Exec(`UPDATE agent_schedules SET last_at=? WHERE id=?`, t.UnixMilli(), id); err != nil {
 			return err
 		}
 		var in int
-		tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN principals p ON p.id=m.principal_id WHERE m.group_id=? AND m.principal_id=? AND p.deleted_at IS NULL AND p.disabled=0`, gid, agent).Scan(&in)
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM members m JOIN principals p ON p.id=m.principal_id WHERE m.group_id=? AND m.principal_id=? AND p.deleted_at IS NULL AND p.disabled=0`, gid, agent).Scan(&in); err != nil {
+			return err
+		}
 		if in == 0 {
 			return nil
 		}
 		text := s.t("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
-		var err error
 		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
 		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": isTidyName(name), "runModel": model}, agent)
 		return err
 	})
 	if err != nil {
-		if err == errNotFound() || strings.Contains(err.Error(), "not_found") {
-			return nil
-		}
 		return err
 	}
 	if seq > 0 {

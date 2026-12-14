@@ -195,7 +195,32 @@ async function startup(me) {
     ui.resolve()
     await ready(a, 0)
     const shown = await a.locator('aside button span.truncate.font-medium').innerText()
+    // A sign-out in the other tab must also clear an already rendered conversation.
+    await login.evaluate(async () => {
+      const r = await fetch('/api/v1/auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      if (!r.ok) throw new Error(`logout failed (${r.status})`)
+      window.dispatchEvent(new Event('pichat:logout'))
+    })
+    await a.locator('#login-name').waitFor()
     await ctx.close()
+
+    // Simulate a browser with working cookies but no Web Storage, including
+    // access to the Storage objects themselves. The composer must still work.
+    const restricted = await browser.newContext()
+    await restricted.addCookies([{ url: base, name, value, httpOnly: true }])
+    const tab = await restricted.newPage()
+    await tab.addInitScript(() => {
+      for (const key of ['localStorage', 'sessionStorage']) {
+        Object.defineProperty(window, key, { get() { throw new DOMException('Blocked', 'SecurityError') } })
+      }
+    })
+    await tab.goto(base + '/#/g/g_perf0')
+    await ready(tab, 0)
+    await tab.locator('main textarea').first().fill('a draft')
+    await tab.reload()
+    await ready(tab, 0)
+    assert.equal(await tab.locator('aside button span.truncate.font-medium').innerText(), 'Web Tester')
+    await restricted.close()
 
     const chat = await browser.newContext()
     await chat.addCookies([{ url: base, name, value, httpOnly: true }])
@@ -229,7 +254,7 @@ async function startup(me) {
     await ack
     const count = await page.locator('main [data-seq="101"]').count()
     assert.deepEqual({ shown, before, count, after: read() }, { shown: 'Reader', before: 100, count: 1, after: 101 })
-    console.log('PASS: login switch, live message and read position during startup')
+    console.log('PASS: login switch, cross-tab logout, blocked storage, live message and read position during startup')
   } finally {
     db.close()
   }

@@ -20,10 +20,17 @@ jobs:
         run: go vet ./...
       - name: go test
         run: go test ./...
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: listener syntax
         run: node --check listener/pichat-listen.mjs
       - name: listener tests
-        run: node --test listener/pichat-listen.test.mjs listener/pichat-listen.codex.test.mjs
+        run: node --test listener/*.test.mjs
+      - name: validate Compose with and without Tailscale
+        run: |
+          docker compose config --quiet
+          TS_AUTHKEY=test docker compose --profile tailscale config --quiet
 
   web:
     runs-on: ubuntu-latest
@@ -32,9 +39,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: build web
+      - name: test and build web
         working-directory: web-src
         # The lockfile records npmmirror; --replace-registry-host=always fetches from the default registry instead.
         run: |
           npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm test
           npm run build
+          git diff --exit-code -- ../web/dist
+          test -z "$(git ls-files --others --exclude-standard -- ../web/dist)"

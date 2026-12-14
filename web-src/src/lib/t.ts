@@ -1,6 +1,7 @@
 // v1.4.0 interface language. Text is written in Chinese in the code and wrapped in t(): the
 // Chinese string is the key, and the English versions live in src/locales/en/*.ts. The app
 // remounts when the language changes (see main.tsx), so plain t() calls in render stay current.
+import { localStore } from './storage.ts'
 import { en } from '../locales/en/index.ts'
 
 export type Lang = 'zh' | 'en'
@@ -11,12 +12,8 @@ let current: Lang = initialLang()
 const subs = new Set<() => void>()
 
 function initialLang(): Lang {
-  try {
-    const v = globalThis.localStorage?.getItem(STORE_KEY)
-    if (v === 'zh' || v === 'en') return v
-  } catch {
-    /* storage blocked */
-  }
+  const v = localStore.getItem(STORE_KEY)
+  if (v === 'zh' || v === 'en') return v
   return 'zh'
 }
 
@@ -29,20 +26,12 @@ export const getLang = () => current
 
 /** Whether this device has a remembered language (set on the login page or by a past session). */
 export function langPicked() {
-  try {
-    return !!globalThis.localStorage?.getItem(STORE_KEY)
-  } catch {
-    return false
-  }
+  return !!localStore.getItem(STORE_KEY)
 }
 
 /** Switches the interface language; remembered on this device for the next page load. */
 export function setLang(l: Lang) {
-  try {
-    globalThis.localStorage?.setItem(STORE_KEY, l)
-  } catch {
-    /* storage blocked */
-  }
+  localStore.setItem(STORE_KEY, l)
   if (l === current) return
   current = l
   document.documentElement.lang = l === 'en' ? 'en' : 'zh-CN'

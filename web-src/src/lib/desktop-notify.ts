@@ -1,3 +1,4 @@
+import { localStore } from './storage.ts'
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
 import { plainText } from './markdown'
@@ -36,8 +37,8 @@ function snapshot(): NotifyStatus {
   const supported = notifySupported()
   const secure = notifySecure()
   const permission: NotifyStatus['permission'] = supported ? Notification.permission : 'unsupported'
-  const enabled = supported && permission === 'granted' && localStorage.getItem(PREF) !== 'off'
-  const dismissed = localStorage.getItem(DISMISSED) === '1'
+  const enabled = supported && permission === 'granted' && localStore.getItem(PREF) !== 'off'
+  const dismissed = localStore.getItem(DISMISSED) === '1'
   const next: NotifyStatus = { supported, secure, permission, enabled, dismissed }
   const prev = cached
   if (prev && (Object.keys(next) as (keyof NotifyStatus)[]).every((k) => prev[k] === next[k])) return prev
@@ -63,19 +64,19 @@ export async function enableDesktopNotify(): Promise<boolean> {
     emit()
     return false
   }
-  localStorage.setItem(PREF, 'on')
-  localStorage.setItem(DISMISSED, '1')
+  localStore.setItem(PREF, 'on')
+  localStore.setItem(DISMISSED, '1')
   emit()
   return true
 }
 
 export function disableDesktopNotify() {
-  localStorage.setItem(PREF, 'off')
+  localStore.setItem(PREF, 'off')
   emit()
 }
 
 export function dismissNotifyBanner() {
-  localStorage.setItem(DISMISSED, '1')
+  localStore.setItem(DISMISSED, '1')
   emit()
 }
 

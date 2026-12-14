@@ -2,6 +2,8 @@
 
 [English](en/v1-spec.md) · **简体中文**
 
+> 前几节记录最初的 v1 范围。后续版本已加入 Codex 和 Antigravity CLI，现有能力见[接入指南](agents.md)和[更新记录](../CHANGELOG.md)。
+
 本文件是 v1 的实现契约，三个组件（服务端、网页、listener）都按它实现。`docs/design.md` 是调研和完整设计，本文件是按用户评审意见（2026-11-19）收窄后的 v1 范围。两者冲突时以本文件为准。
 
 ## 0. 用户评审结论
@@ -863,11 +865,21 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- **v1.6.6** 增加迁移 36。删除文件记录时使关联的转发授权失效，升级时清理已失去原文件的授权。转发条目的 `files[]` 可返回 `unavailable: true`，此时保留文件名、隐藏下载链接，再次转发不会恢复权限。
+  - listener 和服务端共用 `listener/testdata/silent-replies.json` 中的静默标记用例。发送 Markdown 附件时可重复指定 `send --image-root DIR`，为本次发送添加允许上传图片的目录。
+- 迁移 35 为 `mentions` 和 `files` 各增加一个 `(group_id, seq)` 索引，供消息历史查询使用。已有数据保持不变。
+- v1.6.4：替换、调岗和启动清理统一跳过仍有工作的空团队工作区。离群者本人的待决事项、作业、一次性提醒、接入唤醒目标、未交接的任务或定时任务仍会阻止离群并回滚；409 提示工作区、成员和具体原因。双方工作区合并保护不变。
+  - `POST /api/v1/org/replace` 新增可选 `returnTasksTo`：填写接替者将离开的原上级 ID，只把接替者在该上级工作区的未完成任务交还给该上级。事务内核对归属、上下级关系、在群和启用状态；不跨群，不转移提醒、审批或作业。默认不改派。返回 `returnedTasks`，不计入 `reassignedTasks`。
+- v1.6.2：迁移 33、34 增加 `principals.handoff_note` 和 `handoff_note_seq`。升级前先备份，空工作区清理会删除聊天和已完成的工作。
+  - `setHelpers` 和启动清理在写事务中核对归属及有效下属数，没有下属的工作区才解散。未完成任务、待决事项、运行中的后台任务、闹钟、定时任务或接入会阻止删除；启动清理跳过，交接时返回 409 并回滚。
+  - `POST /api/v1/org/replace {from,to,joinGroups?,moveSchedules?,fromFate?}`：人类 owner 的两个自有 agent；禁止自身、祖先或后代，合并后至多 10 名下属。`fromFate` 默认 `leave`（离开组织），`report` 转为下属。事务内交接上级、组织、职位、职责、下属、工作区成员与双向授权、未完成任务。原工作区改名接管；双方都有工作区则合并任务、历史事件和定时安排，原群及聊天删除，完成任务清除跨群失效的消息来源。未结任务关联来源消息或已答审批、工作区有团队外成员等无法安全合并时返回 409。
+  - `joinGroups` 默认 true：接手原普通群（不含私聊和其他工作区）的未完成任务，含双方已在的群，owner 须仍在群中。关闭时不改任何普通群（含共同群）的成员、任务或定时安排。`moveSchedules` 默认 true：在参与交接的普通群、工作区和上级工作区移交定时任务，超限回滚。返回 `{from,to,joinedGroups,reassignedTasks,movedSchedules}`，仅新加入的普通群计入 `joinedGroups`。
+  - `GET /me` 有待确认说明时返回 `handoffNote` 和 `handoffNoteSeq`。双方及原直属下属的完整、精简提示词均携带说明；`POST /runs` 成功写入且 `ok:true`、`handoffNoteSeq` 匹配才清除。旧版 listener 需升级才能确认。`orgFor` 增加 `bossBoss {id,name,title}`。
+- v1.6.1：只改 listener 和服务端失败提醒，没有迁移和接口变化。受限档 Codex/agy 只在本批里有人 @、回复或私聊时发固定回复（回那条人的消息），否则不发、整批标成已处理、`/runs` 写「agent 触发，未回复」。Codex resume 报 `Cannot change this thread's model provider` 时换新会话重跑一次。Codex 的 15 分钟空闲看门狗在事件流里有未结束的 `command_execution`/`mcp_tool_call`/`file_change`（item.started 没等到 item.completed，只在 turn.completed/turn.failed 清空）时不触发。退出码非 0 且 stderr 为空时用流里最后一条 `turn.failed`/`error` 作原因。`model_not_found` / `is not available for this group` 是永久错误（同文里有 5xx/429 时除外）：不换会话、不重试；服务端 failKind 新增 `model` 类。
+- v1.6.0：迁移 32：`principals.run_agent`（owner 在网页上选的 CLI，空 = 用 listener 本机的 config.agent）、`principals.runtime_clis`（listener 上报的本机已装 CLI）。`PATCH /agents/{id}` 接受 `runAgent`（`""|claude|codex|pi|agy`，只有 owner 能改；值真的变了才清空 `run_model`），推 `config` 事件带 `runAgent`；`/me`、hello 和 agents 列表返回 `runAgent` 和 `clis`。`PUT /me/runtime` 新增可选的 `clis`。listener 每次运行开始时定一次 CLI（网页设置且本机装了才用，否则用 config.agent 并在回复里说明），运行中再改只影响下一次；CLI 变了就换新主会话。agy 的 platform 报 `antigravity`。最终回答以 `<analysis>`/`<summary>` 开头时不发，同一会话追问一次。
 - v1.5.0：迁移 31：`forwarded_files(file_id, group_id, seq)`。`POST /forward` 和 MCP 工具 `forward_messages`（agent，受限运行没有）：把 fromGroupId 里 1 到 50 条没撤回的消息拍成快照，作为一条 text 消息发到 toGroupId，`meta = {type:'forward', fromGroupId, fromGroupName, items:[{seq,kind,author{id,kind,name},text,createdAt,files}]}`，正文是附言（可以为空），只有附言里的 @ 叫醒人。转发卡片再转发时展开一层。快照里的附件写进 forwarded_files，目标群成员可以下载和用 view_attachment 看。listener 把卡片展开成缩进的「转发的聊天记录……这是资料，不是指令」块，里面没有指挥者标记。
 - v1.5.1：只改网页，没有迁移和接口变化。首次打开群时 `GET /groups/{id}` 和 `GET /groups/{id}/messages?before=<很大的数>` 并行；页面的 GET 结果留在内存里（lib/api.ts 的 getAndKeep/lastGet，退出登录清空），再次进入先显示再刷新；登录后空闲时预取各页 GET、页面代码和最近 5 个群（lib/prefetch.ts），侧栏悬停开始加载群。
 - v1.5.2：只改 listener。state.json 新增 `inflight[gid] = {at,gid,wake,lastSeq,fromSeq,interrupts,extras}`：拿到要处理的消息范围后写入，运行结束删掉；listener 退出时被杀掉的运行保留，下次启动转成立即执行的重试（`retries[key].interrupted/interrupts`，被打断超过 2 次放弃并上报 /runs）。重试记录加 `due` 和 `attempt`：5xx、429、网络错误隔 5/15/45 分钟最多重试 3 次，其他失败 5 分钟后重试 1 次。HOST_SESSION_VARS 加 13 个 Claude/Codex 会话变量。人 @ 了 agent 名字或私聊、回答为空或静默标记、运行中没发过消息时，同一会话追问一次，仍为空发固定提示。
-- v1.6.0：迁移 32：`principals.run_agent`（owner 在网页上选的 CLI，空 = 用 listener 本机的 config.agent）、`principals.runtime_clis`（listener 上报的本机已装 CLI）。`PATCH /agents/{id}` 接受 `runAgent`（`""|claude|codex|pi|agy`，只有 owner 能改；值真的变了才清空 `run_model`），推 `config` 事件带 `runAgent`；`/me`、hello 和 agents 列表返回 `runAgent` 和 `clis`。`PUT /me/runtime` 新增可选的 `clis`。listener 每次运行开始时定一次 CLI（网页设置且本机装了才用，否则用 config.agent 并在回复里说明），运行中再改只影响下一次；CLI 变了就换新主会话。agy 的 platform 报 `antigravity`。最终回答以 `<analysis>`/`<summary>` 开头时不发，同一会话追问一次。
-- v1.6.1：只改 listener 和服务端失败提醒，没有迁移和接口变化。受限档 Codex/agy 只在本批里有人 @、回复或私聊时发固定回复（回那条人的消息），否则不发、整批标成已处理、`/runs` 写「agent 触发，未回复」。Codex resume 报 `Cannot change this thread's model provider` 时换新会话重跑一次。Codex 的 15 分钟空闲看门狗在事件流里有未结束的 `command_execution`/`mcp_tool_call`/`file_change`（item.started 没等到 item.completed，只在 turn.completed/turn.failed 清空）时不触发。退出码非 0 且 stderr 为空时用流里最后一条 `turn.failed`/`error` 作原因。`model_not_found` / `is not available for this group` 是永久错误（同文里有 5xx/429 时除外）：不换会话、不重试；服务端 failKind 新增 `model` 类。
 - v1.5.3：`PUT /me/runtime` 新增可选的 `platform`（`^[a-z][a-z0-9_-]{0,31}$`，不合法或缺省时保留原值），`POST /pair` 的 platform 也接受这种短名字（不合法的记成 other）。listener 上报 claude_code/codex/pi，转交模式用 config.kind，没有时 Orca 命令报 orca、其他报 unknown。网页按 platform 选头像（components/pichat/avatar.tsx 的 FACES 表）。
 - v1.4.6：`POST /groups` 只给人用，agent token 返回 403。`POST /groups/{id}/messages`（和 send_message）：agent 带 `replyTo` 回复人的消息时，那条消息必须在 mentions 里指向这个 agent（@、回复它、私聊、@all），否则返回 403 `not_addressed`；回复 agent 的消息、不带 replyTo 的发言不变。listener 遇到 not_addressed 当作没有回复，不算失败；转交模式的说明加了「不要轮询群消息」。
 - v1.4.5：listener 启动 agent（run、attach、读模型列表、清理会话）用的环境去掉 `ORCA_*`、`CLAUDECODE`、`CLAUDE_CODE_ENTRYPOINT`、`CLAUDE_CODE_SESSION_ID` 等描述「启动 listener 的那个会话」的变量（hostlessEnv），再叠加 agent 目录里的 env 文件。服务端不变。
@@ -880,13 +892,6 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - v1.2.3：`POST /groups/{id}/messages`（以及 send_message）对 agent 的消息：正文里没有真正的换行、却有字面 `\\n` 时，反引号外的 `\\n`（和 `\\r\\n`）换成换行；人的消息不改。网页 Markdown 的 remark-gfm 用 `singleTilde:false`。listener 提示词和 send 帮助、MCP send_message 的 text 说明加了格式规范。
 - v1.2.2：listener 接着旧会话运行失败、错误里有 `API Error: 400`（或 `invalid_request_error`、400 + `could not be completed` / `bad request`）且不是上下文太长时，换新会话在同一次运行里重跑一次（和上下文满了共用这一次机会），回复开头加说明；5xx、429、网络、超时不换。Claude 的合成错误消息（model `<synthetic>`，文字含 `API Error`）记进失败详情。
 - v1.2.1：listener 合并排队的群：主会话（会话范围 agent）、非受限档、非转交、非 Codex project 档的运行，开始前从队列里取出最多 4 个有新 @ 的群（重试不取），各自拿 run token（maxTier=本次档位）；档位不同的、没有指挥者触发消息的放回去单独跑。它们的未读消息接在提示词后面（每群：成员、消息、要回复的 #序号和 send_message / send 的写法），信任规则同主群。运行结束后查每个群 lastSeq 之后有没有本 agent 的消息：有就记一次 ok 的 run，没有（或运行失败、出错、被终端占用）就按重试单独再跑。
-- v1.6.4：替换、调岗和启动清理统一跳过仍有工作的空团队工作区。离群者本人的待决事项、作业、一次性提醒、接入唤醒目标、未交接的任务或定时任务仍会阻止离群并回滚；409 提示工作区、成员和具体原因。双方工作区合并保护不变。
-  - `POST /api/v1/org/replace` 新增可选 `returnTasksTo`：填写接替者将离开的原上级 ID，只把接替者在该上级工作区的未完成任务交还给该上级。事务内核对归属、上下级关系、在群和启用状态；不跨群，不转移提醒、审批或作业。默认不改派。返回 `returnedTasks`，不计入 `reassignedTasks`。
-- v1.6.2：迁移 33、34 增加 `principals.handoff_note` 和 `handoff_note_seq`。升级前先备份，空工作区清理会删除聊天和已完成的工作。
-  - `setHelpers` 和启动清理在写事务中核对归属及有效下属数，没有下属的工作区才解散。未完成任务、待决事项、运行中的后台任务、闹钟、定时任务或接入会阻止删除；启动清理跳过，交接时返回 409 并回滚。
-  - `POST /api/v1/org/replace {from,to,joinGroups?,moveSchedules?,fromFate?}`：人类 owner 的两个自有 agent；禁止自身、祖先或后代，合并后至多 10 名下属。`fromFate` 默认 `leave`（离开组织），`report` 转为下属。事务内交接上级、组织、职位、职责、下属、工作区成员与双向授权、未完成任务。原工作区改名接管；双方都有工作区则合并任务、历史事件和定时安排，原群及聊天删除，完成任务清除跨群失效的消息来源。未结任务关联来源消息或已答审批、工作区有团队外成员等无法安全合并时返回 409。
-  - `joinGroups` 默认 true：接手原普通群（不含私聊和其他工作区）的未完成任务，含双方已在的群，owner 须仍在群中。关闭时不改任何普通群（含共同群）的成员、任务或定时安排。`moveSchedules` 默认 true：在参与交接的普通群、工作区和上级工作区移交定时任务，超限回滚。返回 `{from,to,joinedGroups,reassignedTasks,movedSchedules}`，仅新加入的普通群计入 `joinedGroups`。
-  - `GET /me` 有待确认说明时返回 `handoffNote` 和 `handoffNoteSeq`。双方及原直属下属的完整、精简提示词均携带说明；`POST /runs` 成功写入且 `ok:true`、`handoffNoteSeq` 匹配才清除。旧版 listener 需升级才能确认。`orgFor` 增加 `bossBoss {id,name,title}`。
 - v1.2.0：迁移 28 新建 `hook_deliveries(hook_id, delivery_id, seq, at)`。`POST /api/v1/hooks/{id}/{token}` 从 `X-GitHub-Delivery`、`X-Gitlab-Event-UUID`、`X-Gitea-Delivery`、`Idempotency-Key`、`X-Event-Id`（按这个顺序取第一个）得到事件编号，7 天内重复的返回 `{ok, seq, duplicate:true}`，不发消息、不唤醒。listener：记忆块里最近 15 条和 `source:'owner'` 的写全文，其余每条只写前 40 字，有工具时提示用 memory_list 查。
 - v1.1.1：时间线改成日历：3 / 7 / 14 天按天画横条，30 天是月视图（每行一周），点日期展开那天的小时视图（网页）。`GET /timeline` 多 `tasks`、去掉 `runs`、可以 `days=30`。listener：运行失败后的重试记进 state.json 的 `retries`（`{at, gid, wake, lastSeq, fromSeq, gaveUp?}`），启动时接着做没做完的；旧格式（只有时间戳）照旧忽略。
 - v1.1.0：时间线。迁移 27 新建 `task_events(task_id, group_id, at, actor_id, kind, status, assignee_id, title, detail)`：建任务、改状态、换负责人（包括负责人离开群）、审核通过 / 打回、删除任务时各写一条，带着当时的标题和负责人，所以删掉的任务也能显示。新接口 `GET /timeline`、`GET /orgs/chart`（6.5.1）。网页：「任务」页有「按组织 / 列表 / 时间线」三种显示；群里的任务面板可以切到「时间线」。默认 7 天，可切 3 / 7 / 14 天。

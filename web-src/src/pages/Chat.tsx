@@ -25,7 +25,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, errorText } from '@/lib/api'
 import { randId } from '@/lib/format'
-import { agentStateOf, fail, getState, loadTasks, markRead, mergeMsgs, openChat, patchChat, patchMessage, setState, useStore } from '@/lib/store'
+import { agentStateOf, fail, getState, loadTasks, markRead, openChat, receiveMessage, receiveRecall, setState, useStore } from '@/lib/store'
 import { taskTitleFrom } from '@/lib/tasks'
 import { t, tp } from '@/lib/t'
 import type { Message, SendResult } from '@/lib/types'
@@ -168,7 +168,7 @@ export function Chat({ gid }: { gid: string }) {
           ignoreNew: true,
         })
         setKeys((k) => new Map(k).set(r.message.seq, `p:${p.opKey}`))
-        patchChat(gid, (c) => ({ msgs: mergeMsgs(c.msgs, [r.message]) }))
+        receiveMessage(r.message)
         setPending((ps) => ps.filter((x) => x.opKey !== p.opKey))
         const g = getState().info[gid]
         if (g) reportWake(r, g)
@@ -241,7 +241,7 @@ export function Chat({ gid }: { gid: string }) {
     if (!m) return
     try {
       await api('DELETE', `/groups/${gid}/messages/${m.seq}`)
-      patchMessage(gid, m.seq, { recalled: true, text: '', files: [] })
+      receiveRecall(gid, m.seq)
       if (reply?.seq === m.seq) setReply(null)
     } catch (e) {
       fail(e instanceof ApiError && e.code === 'recall_expired' ? new Error(t('超过 2 分钟，不能撤回了')) : e)
