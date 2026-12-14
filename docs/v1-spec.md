@@ -865,6 +865,10 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 - 限流：每 10 分钟最多一次（时间记在 state.json 的 `selfUpdate`）；重启后 sha256 仍不同（替换的不是实际运行的文件）就不再循环，记日志并报 notice。
 - 网页「我的 agent」运行状态里显示「listener：最新」/「旧版本（等待空闲后自动更新）」/「旧版本（自动更新已关闭：node ~/.pichat/pichat-listen.mjs config --name <n> --auto-update on）」。
 
+- **v1.7.0** 增加迁移 37。任务新增 `blockedBy`、`blockCount` 和由关联定时计算的 `nextCheckAt`（Unix 毫秒，无定时为 0）。`PATCH /tasks/{id}` 与 `task_update` 接受 `blockedBy`。有阻塞原因时任务须为 blocked，传空字符串清除。
+  - `POST /alarms` 与 `wake_me` 接受可选 `taskId`。每个 agent 对每个任务只保留一次关联检查。定时消息的 meta 带 `taskId` 和 `taskStatus`。派工跟进、权限、限额与取消条件见[任务跟进说明](agent-followup.md)。
+  - `GET /groups/{id}` 对 agent 返回 `builtinTools`。非受限调用还可获得 `serverTime`、`canCommand` 和启用任务列表时的 `runTasks`。listener 可上报 `listener.os`、`listener.maxTier`。
+  - 决定可带 `taskId` 和 `taskApproval`。专用审批使用 pending、approved、declined、comment。要求审批的高风险任务只有有效 owner 明确点选通过才允许 agent 关闭，旧版 answered 不视为批准。
 - **v1.6.6** 增加迁移 36。删除文件记录时使关联的转发授权失效，升级时清理已失去原文件的授权。转发条目的 `files[]` 可返回 `unavailable: true`，此时保留文件名、隐藏下载链接，再次转发不会恢复权限。
   - listener 和服务端共用 `listener/testdata/silent-replies.json` 中的静默标记用例。发送 Markdown 附件时可重复指定 `send --image-root DIR`，为本次发送添加允许上传图片的目录。
 - 迁移 35 为 `mentions` 和 `files` 各增加一个 `(group_id, seq)` 索引，供消息历史查询使用。已有数据保持不变。

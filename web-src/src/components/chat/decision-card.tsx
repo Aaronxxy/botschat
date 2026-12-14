@@ -51,6 +51,7 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
   const meId = useStore((s) => s.me?.id)
   const myAgent = useStore((s) => (s.agents ?? []).some((a) => a.id === d.agent?.id))
   const open = d.status === 'open'
+  const mayAnswer = canAnswer && (!d.taskApproval || d.askTo.id === meId)
   const canDrop = open && (d.askTo.id === meId || myAgent)
   const drop = async () => {
     if (busy !== null) return
@@ -100,19 +101,24 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
           </Button>
         )}
       </div>
+      {d.taskApproval === 'pending' && open && (
+        <p className="text-xs text-muted-foreground">{t('仅限 owner 点选批准，补充说明不单独生效。')}</p>
+      )}
       {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
           // The server appends the note after a full stop in the instance language ('。' or '. ').
-          // i18n-ignore
-          const chosen = d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。') || d.answer.startsWith(o + '. '))
+          const chosen = d.taskApproval
+            ? (i === 0 && d.taskApproval === 'approved') || (i === 1 && d.taskApproval === 'declined')
+            // i18n-ignore: punctuation added by older servers
+            : d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。') || d.answer.startsWith(o + '. '))
           return (
             <Button
               key={i}
               type="button"
               variant={chosen ? 'default' : 'outline'}
               size="sm"
-              disabled={!open || !canAnswer || busy !== null}
+              disabled={!open || !mayAnswer || busy !== null}
               onClick={() => pick(i)}
               className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
             >
@@ -122,12 +128,12 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
           )
         })}
       </div>
-      {open && canAnswer && (
+      {open && mayAnswer && (
         <form
           className="flex gap-1.5"
           onSubmit={(e) => {
             e.preventDefault()
-            pick(null)
+            if (!d.taskApproval) pick(null)
           }}
         >
           <Input
@@ -137,9 +143,9 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
             className="h-8 text-[13px]"
             maxLength={1000}
           />
-          <Button type="submit" size="sm" variant="ghost" disabled={!note.trim() || busy !== null}>
+          {!d.taskApproval && <Button type="submit" size="sm" variant="ghost" disabled={!note.trim() || busy !== null}>
             {busy === 'text' ? <LoaderCircle className="animate-spin" /> : t('回复')}
-          </Button>
+          </Button>}
         </form>
       )}
       {d.status === 'answered' && d.answer && (

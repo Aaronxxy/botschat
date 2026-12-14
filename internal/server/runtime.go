@@ -273,6 +273,8 @@ func (s *Server) dirsJSON(d *runtimeDirs) any {
 
 // listenerReport is the listener script version a listener reports (sha256 prefix, server version it came from).
 type listenerReport struct {
+	OS         string `json:"os,omitempty"`
+	MaxTier    string `json:"maxTier,omitempty"`
 	Sha256     string `json:"sha256"`
 	Version    string `json:"version"`
 	AutoUpdate bool   `json:"autoUpdate"`
@@ -304,7 +306,16 @@ func (l *listenerReport) clean() *listenerReport {
 	if fwd != "orca" && fwd != "other" {
 		fwd = ""
 	}
-	return &listenerReport{Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip, Forward: fwd, Provider: cleanLabel(l.Provider, 32)}
+	platform, tier := l.OS, l.MaxTier
+	switch platform {
+	case "linux", "darwin", "win32", "freebsd":
+	default:
+		platform = ""
+	}
+	if tierRank(tier) < 0 || fwd != "" {
+		tier = ""
+	}
+	return &listenerReport{OS: platform, MaxTier: tier, Sha256: sha, Version: ver, AutoUpdate: l.AutoUpdate, Skip: skip, Forward: fwd, Provider: cleanLabel(l.Provider, 32)}
 }
 
 func (s *Server) loadRuntime(id string) runtimeInfo {

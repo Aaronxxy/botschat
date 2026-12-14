@@ -119,12 +119,16 @@ type taskRow struct {
 	Rounds                                 int    // times a reviewer sent it back
 	Progress                               string // v1.3.0: what the assignee is doing now
 	ProgressAt                             int64
+	BlockedBy                              string
+	BlockCount                             int
+	NextCheckAt                            int64
 }
 
 const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status,
 	COALESCE(t.assignee_id,''),COALESCE(ma.nick,pa.display_name,''),COALESCE(pa.kind,''),t.source_seq,
 	t.created_by,COALESCE(mc.nick,pc.display_name,''),t.updated_by,COALESCE(mu.nick,pu.display_name,''),
-	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds,t.progress,t.progress_at
+	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds,t.progress,t.progress_at,t.blocked_by,t.block_count,
+	COALESCE((SELECT MIN(a.fire_at) FROM alarms a WHERE a.task_id=t.id),0)
 	FROM tasks t JOIN groups g ON g.id=t.group_id
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
@@ -143,7 +147,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var t taskRow
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -177,7 +181,7 @@ func (t *taskRow) json() obj {
 	return obj{"id": t.ID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
-		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt}
+		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt, "blockedBy": t.BlockedBy, "blockCount": t.BlockCount, "nextCheckAt": t.NextCheckAt}
 }
 
 // tasksJSON renders tasks for viewer: a dm's groupName is the other member's display name.
@@ -296,7 +300,7 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if _, err := s.role(tx, a, gid); err != nil {
 			return err
 		}
-		var assignee any
+		var assignee string
 		if in.Assignee != nil {
 			id, err := s.resolveAssignee(tx, a, gid, *in.Assignee)
 			if err != nil {
@@ -320,9 +324,12 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if status == "done" {
 			done = t
 		}
+		if a.isAgent() && status == "done" && in.Risk == "high" && s.highNeedsOwner(tx, assignee, a.ID) {
+			return highApprovalRequired()
+		}
 		id := store.NewID("t_")
 		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, assignee, src, a.ID, t, a.ID, t, done, in.Risk); err != nil {
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk); err != nil {
 			return err
 		}
 		row, err := s.loadTask(tx, id)
@@ -351,7 +358,8 @@ type taskPatch struct {
 	// Review (v0.9.5): "pass" closes the task, "reject" sends it back (the 3rd time stops it).
 	Review string
 	// Progress (v1.3.0): replaces the task's one-line "doing now"; "" clears it.
-	Progress *string
+	Progress  *string
+	BlockedBy *string
 }
 
 const maxReviewRounds = 3
@@ -359,6 +367,36 @@ const maxReviewRounds = 3
 // canEditTask: humans edit any task of their group; agents only their own, unassigned, or created by them.
 func canEditTask(a *actor, t *taskRow) bool {
 	return a.isHuman() || t.AssigneeID == "" || t.AssigneeID == a.ID || t.CreatedBy == a.ID
+}
+
+func highApprovalRequired() error {
+	return errf(409, "conflict", "这是高风险任务，按组织设置要 owner 批准。请用 ask_decision 带上 taskId，只有 owner 明确点选批准后才能标 done")
+}
+
+// A generic answer, manager override or earlier approval superseded by
+// another decision is insufficient. Scope changes invalidate the link in SQL.
+func taskApproved(q querier, taskID, assignee, owner string) bool {
+	var ok bool
+	err := q.QueryRow(`SELECT task_approval='approved' AND status='answered' AND answered_by=ask_to
+		AND ask_to=COALESCE((SELECT owner_id FROM principals WHERE id=?),?)
+		FROM decisions WHERE task_id=? AND task_approval IS NOT NULL AND status<>'canceled'
+		ORDER BY seq DESC LIMIT 1`, assignee, owner, taskID).Scan(&ok)
+	return err == nil && ok
+}
+
+// The scope trigger may cancel a pending approval. Refresh open decision
+// cards after commit so a stale approval button does not remain actionable.
+func (s *Server) watchApprovalChange(tx *sql.Tx, after *[]func(), task *taskRow) error {
+	var id string
+	err := tx.QueryRow(`SELECT id FROM decisions WHERE task_id=? AND status='open' AND task_approval='pending'`, task.ID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	*after = append(*after, func() { s.emitDecision(task.GroupID, id) })
+	return nil
 }
 
 func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
@@ -432,20 +470,6 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 				stopped = t
 			}
 		}
-		// High-risk work an agent closes needs the owner's answer first, when its organisation says so.
-		if p.Status != nil && *p.Status == "done" && t.Status != "done" && a.isAgent() {
-			risk := t.Risk
-			if p.Risk != nil {
-				risk = *p.Risk
-			}
-			if risk == "high" && s.highNeedsOwner(t.AssigneeID, a.ID) {
-				var ok int
-				tx.QueryRow(`SELECT COUNT(*) FROM decisions WHERE task_id=? AND status='answered'`, id).Scan(&ok)
-				if ok == 0 {
-					return errf(409, "conflict", "这是高风险任务，按组织设置要 owner 批准：先用 ask_decision（带上 taskId）请 owner 批准，owner 回复后再标 done")
-				}
-			}
-		}
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
@@ -454,7 +478,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if !canEditTask(a, t) && !reviewer {
 			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务（上级可以审核直接下属的任务）")
 		}
-		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil) {
+		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil) {
 			return errf(403, "forbidden", "审核下属的任务时只能给结论和备注")
 		}
 		sets, args := []string{}, []any{}
@@ -483,19 +507,53 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if p.Risk != nil {
 			sets, args = append(sets, "risk=?"), append(args, *p.Risk)
 		}
-		if p.Progress != nil {
+		if p.Progress != nil && *p.Progress != t.Progress {
 			sets, args = append(sets, "progress=?", "progress_at=?"), append(args, *p.Progress, now())
 		}
+		if p.BlockedBy != nil {
+			cause := cleanProgress(*p.BlockedBy)
+			status := t.Status
+			if p.Status != nil {
+				status = *p.Status
+			}
+			if cause != "" && status != "blocked" {
+				return badRequest("记录 blockedBy 时请将状态设为 blocked")
+			}
+			count := 0
+			if cause != "" {
+				count = 1
+				if strings.EqualFold(cause, t.BlockedBy) {
+					count += t.BlockCount
+				}
+			}
+			sets, args = append(sets, "blocked_by=?", "block_count=?"), append(args, cause, count)
+		}
+		nextAssignee := t.AssigneeID
 		if p.SetAssignee {
-			var v any
+			nextAssignee = ""
 			if p.Assignee != nil {
 				id, err := s.resolveAssignee(tx, a, t.GroupID, *p.Assignee)
 				if err != nil {
 					return err
 				}
-				v = id
+				nextAssignee = id
 			}
-			sets, args = append(sets, "assignee_id=?"), append(args, v)
+			sets, args = append(sets, "assignee_id=?"), append(args, nullStr(nextAssignee))
+		}
+		if a.isAgent() {
+			risk := t.Risk
+			if p.Risk != nil {
+				risk = *p.Risk
+			}
+			if t.Risk == "high" && risk != "high" && s.highNeedsOwner(tx, t.AssigneeID, a.ID) {
+				return errf(403, "forbidden", "需要 owner 批准的高风险任务只能由人降低风险等级")
+			}
+			closing := p.Status != nil && *p.Status == "done" && t.Status != "done"
+			if risk == "high" && (closing || (t.Status == "done" && t.Risk != risk && (p.Status == nil || *p.Status == "done"))) && s.highNeedsOwner(tx, nextAssignee, a.ID) {
+				if risk != t.Risk || nextAssignee != t.AssigneeID || (p.Title != nil && title != t.Title) || !taskApproved(tx, t.ID, nextAssignee, a.OwnerID) {
+					return highApprovalRequired()
+				}
+			}
 		}
 		if p.Status != nil && *p.Status != t.Status {
 			sets, args = append(sets, "status=?"), append(args, *p.Status)
@@ -506,6 +564,11 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			}
 		}
 		if len(sets) > 0 {
+			if t.Risk == "high" && (p.Title != nil || p.Risk != nil || p.SetAssignee || (p.Status != nil && *p.Status == "done")) {
+				if err := s.watchApprovalChange(tx, after, t); err != nil {
+					return err
+				}
+			}
 			sets, args = append(sets, "updated_by=?", "updated_at=?"), append(args, a.ID, now(), id)
 			if _, err := tx.Exec(`UPDATE tasks SET `+strings.Join(sets, ",")+` WHERE id=?`, args...); err != nil {
 				return err
@@ -706,6 +769,9 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	if p.Risk, err = str("risk"); err != nil {
 		return nil, err
 	}
+	if p.BlockedBy, err = str("blockedBy"); err != nil {
+		return nil, err
+	}
 	if pr, err := str("progress"); err != nil {
 		return nil, err
 	} else if pr != nil {
@@ -753,6 +819,11 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		}
 		if t.CreatedBy != c.a.ID && !(c.a.isHuman() && isManager(role)) {
 			return errf(403, "forbidden", "只有群主、管理员和建任务的人能删除任务")
+		}
+		if t.Risk == "high" {
+			if err := s.watchApprovalChange(tx, after, t); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
 			return err
@@ -832,6 +903,42 @@ func (s *Server) openTaskCount(q querier, gid string) int64 {
 	return n
 }
 
+// A bounded, fresh view for the listener. Only the caller's own checks and
+// tasks in this group, never private notes or the text of a decision.
+func (s *Server) runTasks(agent, gid string) ([]obj, error) {
+	rows, err := s.db.R.Query(`SELECT t.id,substr(t.title,1,72),t.status,COALESCE(t.assignee_id,''),
+		t.risk,substr(t.progress,1,96),t.progress_at,substr(t.blocked_by,1,64),t.block_count,
+		COALESCE(a.fire_at,0),substr(COALESCE(a.note,''),1,80),COALESCE(t.source_seq,0),
+		COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
+		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
+		FROM tasks t LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
+		WHERE t.group_id=?2 AND t.status<>'done' AND (t.created_by=?1 OR t.assignee_id=?1)
+		ORDER BY t.status='blocked' DESC,t.updated_at DESC,t.id LIMIT 6`, agent, gid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []obj{}
+	for rows.Next() {
+		var id, title, status, assignee, risk, progress, cause, action, decision string
+		var progressAt, fire, source int64
+		var count int
+		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &decision); err != nil {
+			return nil, err
+		}
+		t := obj{"id": id, "title": title, "status": status, "assigneeId": assignee, "sourceSeq": source, "risk": risk,
+			"progress": progress, "progressAt": progressAt, "decision": decision}
+		if status == "blocked" {
+			t["blockedBy"], t["blockCount"] = cause, count
+		}
+		if fire > 0 {
+			t["nextCheckAt"], t["nextAction"] = time.UnixMilli(fire).In(s.loc).Format(time.RFC3339), action
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // ---- MCP tools ----
 
 // taskGroup: the group a task tool works in. Run tokens default to their group.
@@ -882,6 +989,19 @@ func fmtTaskLine(lang string, b *strings.Builder, t obj) {
 		b.WriteString(i18n.T(lang, "｜已打回 %d 轮", n))
 	}
 	b.WriteString(i18n.T(lang, "｜更新 %s", time.UnixMilli(t["updatedAt"].(int64)).Format("01-02 15:04")))
+	if cause, _ := t["blockedBy"].(string); cause != "" && t["status"] == "blocked" {
+		n, _ := t["blockCount"].(int)
+		b.WriteString(i18n.T(lang, "｜阻塞 %s（%d 次）", cause, n))
+		if n >= 2 {
+			b.WriteString(i18n.T(lang, "。同一阻塞再次出现，换方法、取证来源或执行者。"))
+		}
+	}
+	if check, _ := t["nextCheckAt"].(int64); check > 0 {
+		b.WriteString(i18n.T(lang, "｜下次检查 %s", time.UnixMilli(check).Format(time.RFC3339)))
+	}
+	if pr, _ := t["progress"].(string); pr != "" {
+		b.WriteString(i18n.T(lang, "｜进展 %s", pr))
+	}
 	if n, _ := t["note"].(string); n != "" {
 		b.WriteString(i18n.T(lang, "\n    备注：%s", strings.ReplaceAll(n, "\n", "\n    ")))
 	}
@@ -986,7 +1106,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{}
+	p := taskPatch{BlockedBy: args.BlockedBy}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}
@@ -1014,7 +1134,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		pr := cleanProgress(*args.Progress)
 		p.Progress = &pr
 	}
-	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil {
+	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil {
 		return toolErr(s.ta(a, "没有要改的内容：给 status、note、assignee、risk、review 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.

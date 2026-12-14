@@ -7,104 +7,46 @@ func init() {
 	i18n.Add(map[string]string{
 		// shared skill self-check
 		"交付前自查": "Self-check before handing in",
-		"写代码、改配置、出报告时边做边查；交付或提交前跑测试、实际运行、改了页面要截图对比，并对照验收清单逐条打勾附证据。交付任何改动前用。": "Check as you go while writing code, changing config or writing reports; before handing in or committing, run the tests, actually run it, take before/after screenshots if you changed a page, and tick off the acceptance checklist item by item with evidence. Use before handing in any change.",
+		"改代码、配置或报告时使用。按验收目标与风险选择验证，交付时说明结果、证据和限制。": "Use for code, configuration and reports. Match checks to acceptance criteria and risk, then report results, evidence and limitations.",
 		`# 交付前自查
 
-审核要提前到开发过程中。别人验收前，你自己先把能发现的问题发现掉。
+先明确要改变的行为和验收条件。优先解决真实问题，选满足要求的简单方案。新增抽象、依赖、开关或兼容层前，确认具体需求和维护成本。
 
-## 边做边查
-- 每改完一块就跑和它相关的测试，不要攒到最后。
-- 改了数据处理或计算的，挑几条数据手算核对结果。
-- 发现一类错误时，把同类的地方一起查一遍、一起改掉。
+## 按影响验证
+- 修复缺陷先复现，修改后验证原例和相关边界。数据计算抽样独立核算，页面改变核对相关交互和布局。
+- 局部改动先跑相关检查。共享逻辑、跨模块或发布改动扩大回归范围。遵守项目要求的全部检查。
+- 资金、生产、数据完整性和权限变更严格核实授权、失败路径和回滚。清理数据前核实备份和恢复能力。高风险交付安排独立复查。
+- 缺少证据就查原始结果或换低成本验证，无法验证时说明缺什么、影响和替代证据。
 
-## 交付前
-1. 跑全量测试（项目有的检查都跑：单测、类型检查、lint）。
-2. 实际运行一遍改到的功能，不只看测试。
-3. 改了页面或报表的：截图，和改之前的截图放在一起对比，确认只变了该变的地方。
-4. 对照任务的验收清单逐条打勾，每条附证据：命令和输出、截图、指标、提交号。
-5. 写清楚影响范围：改了哪些文件、哪些功能会受影响、怎么回滚。
+回复派活消息，简述结果位置、通过的检查、遗留风险和下一步。不要把尝试过或仅已启动的工作报成完成。`: `# Self-check before handing in
 
-## 交付格式
-回复派活的那条消息：
-- 改了什么（一两句）
-- 自检结果（逐条对照验收清单）
-- 结果在哪（文件、提交号、报告位置）
-- 已知问题或没做的部分（没有就写「无」）
+Define the expected behaviour and acceptance criteria. Solve real problems with the simplest adequate approach. Justify abstractions, dependencies, switches and compatibility layers with concrete needs and maintenance cost.
 
-没做自检的不要交付。高风险任务交付前，再按「独立复查」找一个没参与开发的 subagent 看一遍。`: `# Self-check before handing in
+## Match verification to impact
+- Reproduce defects and verify the original case and related boundaries. Check calculations independently on a sample. Exercise relevant UI interactions and layout.
+- Start with relevant checks for a local change. Expand regression testing for shared logic, cross-module work or releases. Run all checks required by the project.
+- For money, production, data integrity or access changes verify authority, failure paths and rollback. Verify backups and recovery before cleanup. Arrange independent review for high risk.
+- Seek primary results or a cheaper test when evidence is missing. Identify remaining gaps, impact and alternative evidence.
 
-Move review into development. Before anyone else checks your work, find the problems you can find yourself.
-
-## Check as you go
-- After each piece you change, run the tests related to it; don't save them all for the end.
-- If you changed data processing or calculations, pick a few records and check the results by hand.
-- When you find one kind of error, check every similar place and fix them all together.
-
-## Before handing in
-1. Run the full test suite (every check the project has: unit tests, type checks, lint).
-2. Actually run the features you changed, not just the tests.
-3. If you changed a page or report: take a screenshot and compare it side by side with one from before the change, to confirm only what should change did.
-4. Tick off the task's acceptance checklist item by item, with evidence for each: command and output, screenshot, metric, commit id.
-5. State the scope of impact clearly: which files changed, which features are affected, how to roll back.
-
-## Hand-in format
-Reply to the message that assigned the work:
-- What changed (a sentence or two)
-- Self-check results (item by item against the acceptance checklist)
-- Where the results are (files, commit id, report location)
-- Known problems or parts not done (write "None" if there are none)
-
-Don't hand in without a self-check. For a high-risk task, before handing in, also follow "Independent check" and have a subagent that took no part in the development look it over.`,
+Reply to the assignment with results, location, checks, remaining risk and next step. Never claim completion based on an attempt or start alone.`,
 		// shared skill review
 		"审核规则": "Review rules",
-		"审核别人交付的代码、方案或报告时用：第 2 轮起只看新改的，不重复报已指出的问题，同类问题一次报完，按风险决定审核深度，3 轮不过就停。": "Use when reviewing code, plans or reports someone else handed in: from round 2 on look only at what changed, don't repeat issues already raised, report all issues of one kind at once, set review depth by risk, stop after 3 failed rounds.",
+		"验收代码、方案或报告时使用。按风险核对约定标准，集中给出可验证的缺陷，最多打回三轮。": "Review code, plans or reports against agreed criteria. Consolidate verifiable findings, with at most three rounds of rejection.",
 		`# 审核规则
 
-审核是为了发现真正会出错的问题，不是为了挑刺。来回次数多，发现的问题不会更多。
+先核对目标、验收条件、变更范围和自查结果。低风险核对相关检查，中风险验证关键路径和边界，高风险逐项验证授权、数据完整性、生产影响和回滚。
 
-## 按风险决定审核深度
-- 低风险（文案、样式、文档、小脚本）：自动检查通过就算通过，不逐行看。
-- 中风险（普通功能）：看自检结果，抽查关键改动和边界情况。
-- 高风险（交易、实盘、数据、权限、全局机制）：逐项核对，确认有回滚办法。
+- 第一轮集中列出阻塞交付的缺陷。每项说明触发条件、证据、实际影响和修复通过标准。证据不足先自己核实，能用最小实验确认就做。
+- 偏好、推测和额外需求列为建议。后续只验证修复和受影响的回归；发现新的重大风险仍须指出。
+- 用 task_update 给结论。review=pass 标完成；review=reject 在 note 写未通过项和验证方法。第三次打回自动暂停，由主管换方案、改派或处理缺口，不得重复同一轮。
+- 审核不能代替必要的 owner 批准。`: `# Review rules
 
-## 先看改动清单，再按需读代码
-- 先用「git diff --stat」（或交付里列的文件清单）看改了哪些文件、各改了多少行。
-- 只打开和风险有关的文件细看；文档、格式化、生成的文件扫一眼清单就够，不逐行读。
-- 第 2 轮起只看上一轮之后的改动：「git diff <上一轮的提交>..HEAD --stat」，再读其中相关的部分。
+Check the goal, acceptance criteria, scope and self-check. Verify relevant checks for low risk, key paths and boundaries for medium risk, and authority, integrity, production impact and rollback for high risk.
 
-## 每一轮
-- 第 1 轮：按上面的办法看一遍，把发现的问题一次列全。
-- 第 2 轮起：只看这次新改的部分，确认上轮的问题改好了，不重新审整份。
-- 已经指出过的问题不要再报。
-- 发现某一类错误时，一次指出所有同类的地方，并要求一起改掉。
-- 只报会出错的问题：bug、漏掉的需求、风险、数据错误。风格偏好、换个写法也行的，不算不通过，最多作为建议附在后面。
-
-## 结论
-- 用 task_update 给结论：review=pass 通过；review=reject 打回，note 里只列没通过的条目，每条写清楚怎么算通过。
-- 同一任务第 3 次打回会被自动停下。到这一步不要再来回：换方案、拆小，或者交给上级决定。`: `# Review rules
-
-Review is for finding problems that will really go wrong, not for nitpicking. More rounds back and forth don't find more problems.
-
-## Set review depth by risk
-- Low risk (copy, styling, docs, small scripts): passing the automatic checks counts as a pass; don't read line by line.
-- Medium risk (ordinary features): look at the self-check results, spot-check the key changes and edge cases.
-- High risk (trading, live trading, data, permissions, global mechanisms): check item by item, and confirm there is a way to roll back.
-
-## Look at the list of changes first, then read code as needed
-- First use "git diff --stat" (or the file list in the hand-in) to see which files changed and how many lines each.
-- Open only the files that matter for the risk; for docs, formatting and generated files a glance at the list is enough, don't read them line by line.
-- From round 2 on, look only at changes since the previous round: "git diff <previous round's commit>..HEAD --stat", then read the relevant parts.
-
-## Each round
-- Round 1: go through it as above and list every problem found at once.
-- From round 2 on: look only at what was newly changed, confirm last round's problems are fixed, don't re-review the whole thing.
-- Don't report problems that were already raised.
-- When you find one kind of error, point out every place with the same kind at once, and ask for them to be fixed together.
-- Report only problems that will go wrong: bugs, missed requirements, risks, data errors. Style preferences and "it could also be written another way" don't count as a fail; at most add them at the end as suggestions.
-
-## Verdict
-- Give the verdict with task_update: review=pass to pass; review=reject to send it back, listing in note only the items that failed, each with what counts as passing.
-- The 3rd rejection of the same task stops it automatically. At that point don't go back and forth again: change the approach, split it smaller, or hand it to the boss to decide.`,
+- Consolidate blocking defects in the first round. Give the trigger, evidence, concrete impact and pass criteria. Resolve uncertainty directly with a small test when possible.
+- Keep preferences, speculation and extra requirements advisory. Later rounds focus on fixes and related regressions. Always flag newly discovered material risks.
+- Use task_update with review=pass to close, or review=reject with failed items and verification in note. After three rejections the task pauses automatically. The lead should change approach, reassign or resolve the gap.
+- Review cannot substitute for required owner approval.`,
 		// shared skill independent-check
 		"独立复查": "Independent check",
 		"高风险改动（交易、实盘、数据、权限、全局机制）交付前用：开一个没参与开发的 subagent，只看这次改动，独立找问题。": "Use before handing in a high-risk change (trading, live trading, data, permissions, global mechanisms): start a subagent that took no part in the development, have it look only at this change and find problems independently.",
@@ -114,7 +56,7 @@ Review is for finding problems that will really go wrong, not for nitpicking. Mo
 
 ## 什么时候用
 - 任务风险是高（交易、实盘、资金、删数据、权限、全局机制）。
-- 或者你自己拿不准。
+- 或者项目明确要求独立复查。
 
 ## 怎么做
 1. 开一个新的 subagent（不要用开发时的会话，它会带着你的思路）。能选模型时用便宜的模型。
@@ -127,7 +69,7 @@ It's hard to see the problems in what you wrote yourself. Before handing in a hi
 
 ## When to use it
 - The task's risk is high (trading, live trading, funds, deleting data, permissions, global mechanisms).
-- Or you aren't sure yourself.
+- Or the project requires an independent review.
 
 ## How
 1. Start a new subagent (don't use the development session, it carries your line of thinking). If you can choose the model, use a cheap one.

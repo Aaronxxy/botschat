@@ -30,6 +30,9 @@ export interface Task {
   /** v1.3.0: what the assignee is doing now (one line, replaced on each update); '' when unset. */
   progress: string
   progressAt: number
+  blockedBy?: string
+  blockCount?: number
+  nextCheckAt?: number
 }
 
 /** Translation keys: show with t(). */
@@ -85,6 +88,9 @@ export function normalizeTask(raw: unknown): Task | null {
     reviewRounds: num(r.reviewRounds),
     progress: str(r.progress),
     progressAt: num(r.progressAt),
+    blockedBy: str(r.blockedBy),
+    blockCount: num(r.blockCount),
+    nextCheckAt: num(r.nextCheckAt),
   }
 }
 

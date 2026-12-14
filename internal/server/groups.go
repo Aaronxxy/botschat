@@ -495,6 +495,31 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 		return nil, err
 	}
 	g, err := s.groupJSON(s.db.R, c.a, gid)
+	if err == nil && c.a.isAgent() {
+		enabled := []string{}
+		for _, name := range builtinTools {
+			if s.builtinFor(c.a, name) {
+				enabled = append(enabled, name)
+			}
+		}
+		g["builtinTools"] = enabled
+	}
+	if err == nil && c.a.isAgent() && !taskReadOnly(c.a) {
+		// The reverse of commanders: who may actually act on my instructions here?
+		grant := strings.NewReplacer("?2", "m.principal_id", "?3", "?2").Replace(canCommandSQL)
+		if ids, err := scanStrings(s.db.R.Query(`SELECT m.principal_id FROM members m JOIN principals p ON p.id=m.principal_id
+			WHERE m.group_id=?2 AND p.kind='agent' AND p.disabled=0 AND p.deleted_at IS NULL AND `+grant+` ORDER BY m.principal_id`, c.a.ID, gid)); err == nil {
+			g["canCommand"] = append([]string{}, ids...)
+		}
+		g["serverTime"] = time.Now().In(s.loc).Format(time.RFC3339)
+		if s.builtinFor(c.a, "task_list") {
+			if tasks, err := s.runTasks(c.a.ID, gid); err == nil {
+				g["runTasks"] = tasks
+			} else {
+				s.log.Warn("run tasks", "err", err)
+			}
+		}
+	}
 	return obj{"group": g}, err
 }
 

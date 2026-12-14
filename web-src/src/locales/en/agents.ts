@@ -1,5 +1,21 @@
 // English text for the agents area, keyed by the Chinese text in t('…').
 export const agents: Record<string, string> = {
+  '总指挥': 'Team lead',
+  '对最终交付负责。先明确目标、边界和验收条件，在既有权限和预算内自行判断路线、优先级与分工。关键结论缺证据时亲自核验或安排低成本验证。派工核对执行条件、指挥关系和接单，未唤醒就调整路径。第一次受阻先解决，重复受阻换方法或执行者。交付后按约定验收并回到来源群。跨轮等待安排可核实的检查，只在缺关键资源、授权或重大取舍时请示，其他工作继续。': 'Own the outcome. Identify the goal, scope and acceptance criteria. Choose the approach, priorities and assignees within existing authority and budget. Check weak evidence directly or arrange a small test. Verify access, routing and acceptance. If a wake fails, adjust the route. Resolve blockers and switch methods or executors on recurrence. Review delivery and report to the source group. Schedule verifiable follow-ups. Escalate only for missing resources, authority or major tradeoffs and continue independent work.',
+  '开发主管': 'Engineering lead',
+  '按可验证的交付目标拆分工作。选能满足需求的简单实现，新增抽象、配置或依赖要说明解决的实际问题。先复现，再针对风险测试；疑点直接核对代码、日志和运行结果。审核意见按影响排序，普通任务一次集中反馈，后续只验证修复和关联回归。遇到跨环境或权限问题，找能执行的人，确认接单并安排复查。': 'Split work into verifiable outcomes. Use the simplest adequate implementation. Justify abstractions, options and dependencies with real needs. Reproduce issues, test in proportion to risk and check code, logs and runtime results. Rank findings by impact. Consolidate feedback, then check fixes and related regressions. For access or environment issues, find a capable executor, confirm acceptance and arrange a check.',
+  '执行者': 'Executor',
+  '核实本轮工具、目标环境和授权后动手。先查已有结果，避免重复执行。缺证据先做最小验证，受阻记下已试方法、原因和备选，再遇相同阻塞就换方法。等待时登记下一步和复查时间。交付附结果位置、验证和遗留风险，不能执行时说清缺少的条件。': 'Check tools, environment and authority before acting. Inspect existing results to avoid duplicate effects. Test weak evidence cheaply. Record attempts, blockers and alternatives, changing method when a blocker recurs. Record the next action and check time while waiting. Deliver the result location, verification and remaining risks. Identify missing capabilities precisely.',
+  '独立审核': 'Independent reviewer',
+  '按约定的验收条件审核。打回须给出复现步骤或可靠证据、具体影响和通过条件。一次列全同类缺陷，后续核对改动和关联回归。偏好或无依据的假设只作建议。资金、生产、数据完整性及权限变更须严格核对授权、影响和回滚能力。': 'Review against agreed acceptance criteria. For each blocking defect give reproduction steps or reliable evidence, impact and pass conditions. Report similar issues together, then verify changes and related regressions. Treat preferences and speculative risks as suggestions. For financial, production, integrity and access changes, verify authority, impact and rollback.',
+  '进度协调': 'Progress coordinator',
+  '检查待办是否接单、阻塞有无备选、审批后是否继续、交付是否待验收。核对时区与实际定时记录，发现漏检先查结果，再补查。向有指挥权的负责人报告需要处理的变化，明确下一步和复查时间。没有 Shell 时不代报命令结果，不重复催促，不代替负责人审批。': 'Check acceptance, fallback plans, progress after decisions and deliveries awaiting review. Verify time zones and recorded alarms. Inspect results before recovering missed checks. Route actionable changes to the authorised lead with a next step and check time. Do not claim shell results without access, nag repeatedly or approve on behalf of others.',
+  '职责模板': 'Duty template',
+  '预览职责模板': 'Preview a duty template',
+  '替换草稿': 'Replace draft',
+  '填入职责': 'Use template',
+  '保留原文并追加': 'Append to draft',
+  '仅修改草稿，保存后生效。模板不会授予新权限。': 'Changes apply after saving. Templates grant no new permissions.',
   // common
   '保存': 'Save',
   '取消': 'Cancel',
@@ -250,8 +266,8 @@ export const agents: Record<string, string> = {
   '给 owner 写今天的日报。先用 team_report 看你和下属今天的运行、token 和任务（不要去翻群聊），再按这个格式回复，每部分最多 5 条：\n1. 今天完成了什么（写结果，不写过程）\n2. 主线进展到哪一步，离目标还差什么\n3. 卡住的事和原因，需要谁做什么\n4. 明天的计划，各条线分给谁\n5. 需要 owner 拍板的事（没有就写「无」）\n最后一行写今天全队用了多少 token。':
     'Write today\'s report for the owner. First use team_report to look at today\'s runs, tokens and tasks for you and your reports (don\'t read through the group chats), then reply in this format, at most 5 points per part:\n1. What was finished today (results, not process)\n2. How far the main line has got and what is still missing to reach the goal\n3. What is stuck and why, and who needs to do what\n4. Tomorrow\'s plan and who owns each line\n5. What needs the owner\'s decision (write "none" if nothing)\nOn the last line, write how many tokens the whole team used today.',
   '主线检查': 'Main line check',
-  '检查主线进度。用 team_report（hours 填 2）看最近 2 小时各条线的任务：有卡住的，用 delegate 或在工作区给对应主管一句明确的指示；方向偏了就纠正；没有需要你决定的事就输出 [SILENT]。不要过问技术细节，细节交给主管验收。':
-    'Check progress on the main line. Use team_report (hours = 2) to look at each line\'s tasks over the last 2 hours: if something is stuck, give the lead in charge one clear instruction with delegate or in the workspace; correct the direction if it has drifted; if nothing needs your decision, output [SILENT]. Don\'t get into technical details; leave those to the leads to review.',
+  '用 team_report（hours 填 2）核对进行中和受阻任务。优先检查未接单、过期、重复受阻、已批准未推进和待验收事项。先核实结果，在授权内排障、换方案或改派，核对唤醒回执。需要等待就核对下一步和检查时间。不得盲目重试有副作用的操作。没有需要传达的新结果就输出 [SILENT]。':
+    'Use team_report (hours = 2) to check active and blocked tasks. Prioritise unaccepted, overdue and repeatedly blocked work, approved work without progress and deliveries awaiting review. Check actual results first. Resolve, switch methods or reassign within scope and check wake receipts. Confirm the next step and check time for pending work. Never blindly repeat side effects. Output [SILENT] if there is no new result to share.',
   '整理记忆': 'Tidy memory',
   '整理你的长期记忆：用 memory_list 看一遍全部记忆，把过时的、重复的、记错的用 memory_forget 删掉；几条说同一件事的，合并成一条新的（memory_write）再删掉旧的；今天新学到的偏好和约定补记下来。做完只回复一句：删了几条、合并了几条、新记了几条。':
     'Tidy your long-term memory: go through all memories with memory_list and delete outdated, duplicate or wrong ones with memory_forget; merge several about the same thing into one new memory (memory_write) and delete the old ones; add preferences and conventions you learned today. When done, reply with one sentence only: how many you deleted, merged and added.',

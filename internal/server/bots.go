@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -409,7 +410,7 @@ func (s *Server) toolMemoryForget(a *actor, args toolArgs) obj {
 }
 
 // delegate: the bot posts the task to a helper in its workspace (with an @, which wakes the
-// helper as a commander) and records it as a todo task assigned to the helper.
+// helper when allowed) and records it as a todo task assigned to the helper.
 func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
 		return toolErrFrom(s.actorLang(a), err)
@@ -452,6 +453,9 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 			origin += fmt.Sprintf("#%d", args.SourceSeq)
 		}
 	}
+	if !validRisk(strings.TrimSpace(args.Risk)) {
+		return toolErr(s.ta(a, "risk 只能是 low、medium 或 high"))
+	}
 	riskLine := ""
 	if k := map[string]string{
 		"low":    i18n.K("\n风险：低。自查通过（测试和自动检查都过）就直接交付，不用等验收。"),
@@ -477,18 +481,49 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if origin != "" {
 		note += s.ta(a, "；来源：%s", origin)
 	}
-	tasks := ""
-	// The bot's run token is scoped to the origin group; tasks in the workspace are created as the bot itself.
-	if t, err := s.createTask(&actor{ID: a.ID, Kind: "agent", OwnerID: a.OwnerID, DisplayName: a.DisplayName, TokenKind: "agent"}, ws,
-		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk)}); err == nil {
-		tasks = s.ta(a, "，任务 %v", t["id"])
+	// A posted message cannot safely be retried just because the task or alarm failed.
+	t, taskErr := s.createTask(&actor{ID: a.ID, Kind: "agent", OwnerID: a.OwnerID, DisplayName: a.DisplayName, TokenKind: "agent"}, ws,
+		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk)})
+	queued := slices.Contains(res["woken"].([]string), hid)
+	result := s.ta(a, "已发到 %s，#%d", ws, seq)
+	if queued && s.canCommand(s.db.R, a.ID, hid, ws) {
+		result = s.ta(a, "已派给 @%s（工作区 %s #%d），尚未确认接单。", nick, ws, seq)
 	}
-	back := origin
-	if back == "" {
-		back = s.ta(a, "原来的群")
+	result += s.wakeReceipt(a, ws, res)
+	if taskErr != nil {
+		return toolText(result + s.ta(a, " 未能建卡，请查重补卡并安排跟进，不要重发消息。"))
 	}
-	return toolText(s.ta(a, "已派给 @%s（工作区 %s #%d%s）。它交付后你会在工作区被叫醒；验收后用 send_message 把结论发回%s。现在不用等它，可以结束本次运行。",
-		nick, ws, seq, tasks, back))
+	taskID := t["id"].(string)
+	result += s.ta(a, "，任务 %v", taskID)
+	if opsCommander(a) && s.builtinFor(a, "wake_me") {
+		// One check beyond the helper's batching window. Never poll indefinitely.
+		delay := 30 + int(s.wakePolicy(hid).batch/time.Minute)
+		al, err := s.setAlarm(a, ws, alarmReq{TaskID: taskID, InMinutes: flexInt(delay)}, hid)
+		if err == nil {
+			return toolText(result + s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)))
+		}
+	}
+	return toolText(result + s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"))
+}
+
+// Only server-generated ids and reason codes go into the diagnostic. A queued
+// wake is neither a confirmed delivery nor proof the recipient may execute.
+func (s *Server) wakeReceipt(a *actor, gid string, res obj) string {
+	var b strings.Builder
+	if hint, ok := res["mentionHint"].(string); ok {
+		b.WriteString(" " + hint)
+	}
+	for _, x := range res["notWoken"].([]obj) {
+		b.WriteString(s.ta(a, " 未唤醒 %s（%s）。核对路由、限制或改派，不要重复发送。", x["id"], x["reason"]))
+	}
+	for _, id := range res["woken"].([]string) {
+		if !s.canCommand(s.db.R, a.ID, id, gid) {
+			b.WriteString(s.ta(a, " %s 仅排队收到信息，你在本群无权指挥它执行。", id))
+		} else {
+			b.WriteString(s.ta(a, " 已排队唤醒 %s，待确认接单。", id))
+		}
+	}
+	return b.String()
 }
 
 // send_message: post to a group the agent is in (a bot reporting back from its workspace, or any
@@ -515,7 +550,7 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 		}
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(s.ta(a, "已发到 %s，#%d", gid, res["message"].(obj)["seq"]))
+	return toolText(s.ta(a, "已发到 %s，#%d", gid, res["message"].(obj)["seq"]) + s.wakeReceipt(a, gid, res))
 }
 
 // ---- models the listener reports (v0.7.0 dropdown) ----

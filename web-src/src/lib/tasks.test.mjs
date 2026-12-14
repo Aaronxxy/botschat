@@ -75,3 +75,11 @@ test('board query and live filter', () => {
   assert.equal(matchesBoard(t('a', 'todo', 'u2'), { assignee: 'u2' }, 'me'), true)
   assert.equal(matchesBoard(t('a', 'todo', null), {}, 'me'), true)
 })
+
+test('task card keeps the next check and repeated blocker, including a cleared alarm', () => {
+  const task = t('t_follow', 'blocked', 'worker', 1, { blockedBy: 'disk', blockCount: 2, nextCheckAt: 9000 })
+  assert.equal(task.blockedBy, 'disk')
+  assert.equal(task.blockCount, 2)
+  assert.equal(task.nextCheckAt, 9000)
+  assert.equal(normalizeTask({ ...task, nextCheckAt: 0 }).nextCheckAt, 0)
+})

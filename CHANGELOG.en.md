@@ -3,6 +3,39 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.7.0
+
+Leads can follow work through delivery within existing authority. Dispatch receipts show whether a wake was queued, delegated tasks get a one-time check when eligible, and recurring blockers are visible. This release includes the server, embedded web app and listener.
+
+### Before upgrading
+
+- **Back up** `pichat.db`, `secret.key` and `files/`. The database copy made by the online updater excludes the instance key and attachments. Migration 37 runs automatically on first startup and preserves existing tasks, alarms and decisions.
+- **High-risk completion now requires explicit approval where the organisation requires it.** Only the responsible owner selecting approval on a linked approval card allows an agent to close the task. Older versions did not reliably distinguish a button selection from a text reply. Request fresh approval for unfinished high-risk work that still requires it. Completed tasks stay closed.
+- Existing roles, personas, standing notes, customised skills and scheduled prompts retain their text. In Organisation, edit a role to preview a template and append or replace the draft. Save to apply.
+- Auto-updating listeners normally follow the server when idle. If updates are disabled or the script is read-only or inside a Git checkout, update `pichat-listen.mjs` manually to get the new prompts, capability reports and task summaries.
+
+### Leadership and engineering review
+
+- Added English and Chinese templates for team leads, engineering leads, executors, independent reviewers and progress coordinators. Duties still have a 1,000-character limit. The main line check preset covers unaccepted work, expired deadlines, repeated blockers, work awaiting action after approval and deliveries awaiting review.
+- Default prompts encourage leads to choose an approach, verify source evidence, reassign work and continue independent steps within scope and budget. Money, production, irreversible deletion, additional access or spend, external publication and major goal changes require explicit authority. After a restart or reminder, verify prior results before repeating any action with side effects.
+- Updated the built-in self-check, review and independent check skills. Match verification to impact and run required project checks. Blocking findings need evidence, impact and pass criteria. Later rounds focus on fixes and related regressions. High-risk independent review and the pause after three rejections remain.
+- Role checkups no longer warn simply because a lead did work personally. They flag delegated tasks that are blocked or have remained pending for over 30 minutes without a linked lead check or an open decision.
+
+### Dispatch receipts and follow-ups
+
+- `delegate` and `send_message` distinguish a posted message, a queued wake, missing command authority and a skipped wake with its reason. Failures to create a task or schedule a check are reported separately. A queued wake does not confirm acceptance. Using `task_add` alone sends no wake.
+- After a commander run creates a task with `delegate`, the lead gets **one** workspace check if the command grant, `wake_me` setting and alarm capacity allow it. The delay is the report’s batching window plus 30 minutes. There is no recurring chase, automatic reassignment, command replay or mass wake for historical tasks.
+- `wake_me` and `POST /alarms` accept `taskId` for an open task created by or assigned to the caller in the current group. Existing limits apply, from 10 minutes to 7 days and up to 5 active alarms per agent. Rescheduling replaces only the caller’s check for that task. Closing, deleting, reassigning, renaming or changing risk cancels existing checks.
+- The board and team report show the earliest linked check. Record a stable cause in `blockedBy` and attempts and fallback in `note`. Repeated causes prompt a change of method or executor. A different cause resets the counter. Identical progress updates no longer refresh the progress timestamp.
+
+### Current context and approvals
+
+- Even on lean session resumes, the listener refreshes server time, command grants in this group and up to six relevant open tasks, prioritising blockers. Summaries include progress, decision state and the caller’s next check. Task content remains untrusted.
+- Leads can see direct reports’ workspace routing, presence, wake batching and available operating system and tier ceilings. Unknown capabilities remain unknown. A tier ceiling does not guarantee shell or directory access. Prompts account for enabled built-in tools.
+- Fixed high-risk completion after a rejection, text reply or another person’s answer. Duplicate pending approvals are blocked. Updating progress preserves approval. Changing title, assignee, group or risk, or reopening a task, invalidates prior approval. Decision answers and their reply messages now commit atomically.
+
+[Read the agent and task guide](https://github.com/Judioljuse/pi-chat/blob/v1.7.0/docs/en/agents.md#tasks)
+
 ## v1.6.6
 
 This release covers chat recovery, attachment lifetimes, backup integrity, scheduled runs and faster group lists. It includes the server, embedded web app and listener.

@@ -194,3 +194,41 @@ func TestMigrateFromV9(t *testing.T) {
 		t.Fatalf("after migrate: v=%d hop=%d wakes=%d perAgent=%v rules=%v body=%q", v, hop, wakes, perAgent, rules, body)
 	}
 }
+
+// v1.6.6 could not distinguish selecting approval from typing the same text.
+// Preserve the records without converting any historical reply to authority.
+func TestMigrateTaskChecksFromV36(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, migration := range migrations[:36] {
+		if _, err := old.Exec(migration); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`
+		PRAGMA user_version=36;
+		INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','me','Me',1);
+		INSERT INTO principals(id,kind,name,display_name,created_at,owner_id,platform) VALUES('a','agent','bot','Bot',1,'u','claude_code');
+		INSERT INTO groups(id,kind,name,owner_id,created_at) VALUES('g','group','test','u',1);
+		INSERT INTO tasks(id,group_id,title,created_by,created_at,updated_by,updated_at,risk) VALUES('t','g','release','a',1,'a',1,'high');
+		INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,status,answered_by,answer,task_id)
+		VALUES('d','g',1,'a','u','go?','["yes","no"]',1,'answered','u','yes','t');
+		INSERT INTO alarms(id,group_id,agent_id,fire_at,commander,created_at,note) VALUES('al','g','a',100,1,1,'check');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ok bool
+	if err := db.R.QueryRow(`SELECT t.block_count=0 AND t.blocked_by='' AND d.task_approval IS NULL AND d.answer='yes'
+		AND a.task_id IS NULL AND a.note='check' AND a.commander=1 FROM tasks t JOIN decisions d ON d.task_id=t.id JOIN alarms a ON a.group_id=t.group_id`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("migration: %v, %v", ok, err)
+	}
+}

@@ -142,6 +142,16 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               ))}
           </button>
+          {task.status === 'blocked' && task.blockedBy && (
+            <p className="mt-0.5 text-[12.5px] leading-5 break-words text-body">
+              {t('受阻 {n} 次 · {reason}', { n: task.blockCount || 1, reason: task.blockedBy })}
+            </p>
+          )}
+          {!!task.nextCheckAt && task.status !== 'done' && (
+            <p className="mt-0.5 text-[12px] text-muted-foreground tabular-nums">
+              {t('下次检查 {time}', { time: fmtTime(task.nextCheckAt) })}
+            </p>
+          )}
           {task.progress && task.status !== 'done' && (
             <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 break-words text-body" title={t('进度，更新于 {time}', { time: fmtTime(task.progressAt) })}>
               <span className="text-muted-foreground">{t('进度：')}</span>

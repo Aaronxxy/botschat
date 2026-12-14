@@ -117,6 +117,7 @@ func runMaxOf(v sql.NullInt64) int {
 
 type alarmReq struct {
 	GroupID   string  `json:"groupId"`
+	TaskID    string  `json:"taskId"`
 	InMinutes flexInt `json:"inMinutes"`
 	At        string  `json:"at"` // "15:04" (today or tomorrow, server time zone) or RFC 3339
 	Note      string  `json:"note"`
@@ -152,7 +153,16 @@ func (s *Server) createAlarm(a *actor, r alarmReq) (obj, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.setAlarm(a, gid, r, "")
+}
+
+// The only cross-group check is a delegate receipt in the caller's own
+// workspace. It never wakes the helper or carries user-supplied instructions.
+func (s *Server) setAlarm(a *actor, gid string, r alarmReq, helper string) (obj, error) {
 	nowT := time.Now().In(s.loc)
+	if r.InMinutes < 0 || r.InMinutes > flexInt(maxAlarmAhead/time.Minute) || (r.InMinutes > 0 && r.At != "") {
+		return nil, badRequest("inMinutes 和 at 只填一个，最远 7 天")
+	}
 	at, err := parseAlarmTime(r, nowT)
 	if err != nil {
 		return nil, err
@@ -168,9 +178,28 @@ func (s *Server) createAlarm(a *actor, r alarmReq) (obj, error) {
 		return nil, badRequest("备注最多 %d 字", maxAlarmNote)
 	}
 	id := store.NewID("al_")
+	taskID := strings.TrimSpace(r.TaskID)
 	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+		if helper != "" {
+			if !opsCommander(a) || taskID == "" || s.workspaceBot(tx, gid) != a.ID {
+				return errNotFound()
+			}
+		}
 		if _, err := s.role(tx, a, gid); err != nil {
 			return err
+		}
+		if taskID != "" {
+			t, err := s.loadTask(tx, taskID)
+			if err != nil || t.GroupID != gid || t.Status == "done" || (t.CreatedBy != a.ID && t.AssigneeID != a.ID) {
+				return badRequest("只能跟进本群中自己创建或负责的未完成任务")
+			}
+			if helper != "" && (t.CreatedBy != a.ID || t.AssigneeID != helper || !s.canCommand(tx, a.ID, t.AssigneeID, gid)) {
+				return errNotFound()
+			}
+			// A replacement gets a fresh id so a concurrent tick cannot fire the old note.
+			if _, err := tx.Exec(`DELETE FROM alarms WHERE task_id=? AND agent_id=?`, taskID, a.ID); err != nil {
+				return err
+			}
 		}
 		var n int
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM alarms WHERE agent_id=?`, a.ID).Scan(&n); err != nil {
@@ -179,31 +208,36 @@ func (s *Server) createAlarm(a *actor, r alarmReq) (obj, error) {
 		if n >= maxAlarmsPerAgent {
 			return errf(409, "conflict", "每个 agent 最多同时有 %d 个定时，先取消不需要的", maxAlarmsPerAgent)
 		}
-		_, err := tx.Exec(`INSERT INTO alarms(id,agent_id,group_id,fire_at,note,commander,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, a.ID, gid, at.UnixMilli(), note, b2i(opsCommander(a)), now())
-		return err
+		_, err := tx.Exec(`INSERT INTO alarms(id,agent_id,group_id,fire_at,note,commander,created_at,task_id) VALUES(?,?,?,?,?,?,?,?)`,
+			id, a.ID, gid, at.UnixMilli(), note, b2i(opsCommander(a)), now(), nullStr(taskID))
+		if err != nil {
+			return err
+		}
+		return s.emitTaskCheck(tx, after, taskID)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return obj{"id": id, "groupId": gid, "fireAt": at.UnixMilli(), "note": note}, nil
+	return obj{"id": id, "groupId": gid, "fireAt": at.UnixMilli(), "note": note, "taskId": taskID}, nil
 }
 
 func (s *Server) listAlarms(a *actor) ([]obj, error) {
-	rows, err := s.db.R.Query(`SELECT a.id,a.group_id,g.name,a.fire_at,a.note FROM alarms a JOIN groups g ON g.id=a.group_id WHERE a.agent_id=? ORDER BY a.fire_at`, a.ID)
+	rows, err := s.db.R.Query(`SELECT a.id,a.group_id,g.name,a.fire_at,a.note,COALESCE(a.task_id,'') FROM alarms a JOIN groups g ON g.id=a.group_id WHERE a.agent_id=? ORDER BY a.fire_at`, a.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
-		var id, gid, gname, note string
+		var id, gid, gname, note, taskID string
 		var at int64
-		rows.Scan(&id, &gid, &gname, &at, &note)
+		if err := rows.Scan(&id, &gid, &gname, &at, &note, &taskID); err != nil {
+			return nil, err
+		}
 		if !a.canGroup(gid) {
 			continue
 		}
-		out = append(out, obj{"id": id, "groupId": gid, "groupName": gname, "fireAt": at, "note": note})
+		out = append(out, obj{"id": id, "groupId": gid, "groupName": gname, "fireAt": at, "note": note, "taskId": taskID})
 	}
 	return out, rows.Err()
 }
@@ -212,12 +246,26 @@ func (s *Server) deleteAlarm(a *actor, id string) error {
 	if err := opsAllowed(a); err != nil {
 		return err
 	}
-	var gid string
-	if err := s.db.R.QueryRow(`SELECT group_id FROM alarms WHERE id=? AND agent_id=?`, id, a.ID).Scan(&gid); err != nil || !a.canGroup(gid) {
-		return errf(404, "not_found", "没有这个定时")
+	return s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var gid, taskID string
+		err := tx.QueryRow(`DELETE FROM alarms WHERE id=? AND agent_id=? RETURNING group_id,COALESCE(task_id,'')`, id, a.ID).Scan(&gid, &taskID)
+		if err != nil || !a.canGroup(gid) {
+			return errf(404, "not_found", "没有这个定时")
+		}
+		return s.emitTaskCheck(tx, after, taskID)
+	})
+}
+
+// Changing a check updates the board without changing the task's activity time.
+func (s *Server) emitTaskCheck(tx *sql.Tx, after *[]func(), id string) error {
+	if id == "" {
+		return nil
 	}
-	_, err := s.db.W.Exec(`DELETE FROM alarms WHERE id=? AND agent_id=?`, id, a.ID)
-	return err
+	t, err := s.loadTask(tx, id)
+	if err != nil {
+		return err
+	}
+	return s.emitTask(tx, after, t, false)
 }
 
 func (s *Server) postAlarm(c *ctx) (any, error) {
@@ -247,7 +295,7 @@ func (s *Server) delAlarm(c *ctx) (any, error) {
 // fireAlarms posts and wakes every due alarm. Each alarm is deleted in the same transaction as
 // its message, so a crash never fires one twice.
 func (s *Server) fireAlarms() {
-	rows, err := s.db.R.Query(`SELECT a.id,a.agent_id,a.group_id,a.note,a.commander,a.fire_at FROM alarms a
+	rows, err := s.db.R.Query(`SELECT a.id,a.agent_id,a.group_id,a.note,a.commander,a.fire_at,COALESCE(a.task_id,'') FROM alarms a
 		JOIN principals p ON p.id=a.agent_id JOIN members m ON m.group_id=a.group_id AND m.principal_id=a.agent_id
 		WHERE a.fire_at<=? AND p.deleted_at IS NULL ORDER BY a.fire_at LIMIT 100`, now())
 	if err != nil {
@@ -255,15 +303,18 @@ func (s *Server) fireAlarms() {
 		return
 	}
 	type due struct {
-		id, agent, gid, note string
-		cmd                  bool
-		at                   int64
+		id, agent, gid, note, taskID string
+		cmd                          bool
+		at                           int64
 	}
 	var list []due
 	for rows.Next() {
 		var d due
 		var cmd int
-		rows.Scan(&d.id, &d.agent, &d.gid, &d.note, &cmd, &d.at)
+		if err := rows.Scan(&d.id, &d.agent, &d.gid, &d.note, &cmd, &d.at, &d.taskID); err != nil {
+			s.log.Error("alarm scan", "err", err)
+			continue
+		}
 		d.cmd = cmd != 0
 		list = append(list, d)
 	}
@@ -286,7 +337,27 @@ func (s *Server) fireAlarms() {
 			if d.note != "" {
 				text += s.t("\n备注：%s", d.note)
 			}
-			seq, err = s.systemMessageFor(tx, after, d.gid, text, obj{"type": "alarm", "alarmId": d.id, "agentId": d.agent, "note": d.note, "commander": d.cmd}, d.agent)
+			meta := obj{"type": "alarm", "alarmId": d.id, "agentId": d.agent, "note": d.note, "commander": d.cmd}
+			if d.taskID != "" {
+				if err := s.emitTaskCheck(tx, after, d.taskID); err != nil {
+					return err
+				}
+				// Never interpolate editable task text into a commander wake.
+				var status string
+				err = tx.QueryRow(`SELECT t.status FROM tasks t JOIN members m ON m.group_id=t.group_id
+					JOIN principals p ON p.id=m.principal_id WHERE t.id=? AND t.group_id=? AND t.status<>'done'
+					AND m.principal_id=? AND p.disabled=0 AND p.deleted_at IS NULL AND p.id IN (t.created_by,t.assignee_id)`,
+					d.taskID, d.gid, d.agent).Scan(&status)
+				if errors.Is(err, sql.ErrNoRows) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				meta["taskId"], meta["taskStatus"] = d.taskID, status
+				text += s.t("\n跟进 %s（%s）。先核对接单、进展或交付，勿重复执行有副作用的操作。", d.taskID, status)
+			}
+			seq, err = s.systemMessageFor(tx, after, d.gid, text, meta, d.agent)
 			return err
 		})
 		if err != nil {
@@ -295,7 +366,9 @@ func (s *Server) fireAlarms() {
 			}
 			continue
 		}
-		s.wk.schedule(d.agent, d.gid, "mention", seq, 0, d.cmd)
+		if seq != 0 {
+			s.wk.schedule(d.agent, d.gid, "mention", seq, 0, d.cmd)
+		}
 	}
 }
 
@@ -597,11 +670,24 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		}
 	}
 	taskID := strings.TrimSpace(r.TaskID)
+	var approvalTask *taskRow
 	if taskID != "" {
-		var n int
-		s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks WHERE id=? AND group_id=?`, taskID, gid).Scan(&n)
-		if n == 0 {
+		t, err := s.loadTask(s.db.R, taskID)
+		if err != nil || t.GroupID != gid {
 			return nil, badRequest("这个群里没有任务 %s", taskID)
+		}
+		if t.Risk == "high" && s.highNeedsOwner(s.db.R, t.AssigneeID, a.ID) {
+			if changesJSON != "" || to != a.OwnerID || t.Status == "done" || (!canEditTask(a, t) && s.bossOf(t.AssigneeID) != a.ID) {
+				return nil, badRequest("高风险任务请单独交给负责人的 owner 审批")
+			}
+			if t.AssigneeKind == "agent" {
+				if err := s.ownAgent(s.db.R, &actor{ID: a.OwnerID, Kind: "human"}, t.AssigneeID); err != nil {
+					return nil, badRequest("高风险任务请单独交给负责人的 owner 审批")
+				}
+			}
+			approvalTask = t
+			opts = []string{s.t("批准此任务"), s.t("不批准")}
+			q = s.t("高风险任务 %s「%s」申请批准。%s", t.ID, t.Title, q)
 		}
 	}
 	var open int
@@ -629,7 +715,11 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			b.WriteString(s.t("\n- %s：%s", s.principalName(s.db.R, gid, c.AgentID), strings.Join(c.fieldsIn(s.instanceLang()), s.t("、"))))
 		}
 	}
-	b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
+	if approvalTask != nil {
+		b.WriteString(s.t("\n只有 owner 在审批卡点选批准才会通过，文字说明不算批准。"))
+	} else {
+		b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
+	}
 	id := store.NewID("d_")
 	optJSON, _ := json.Marshal(opts)
 	save := func(tx *sql.Tx, seq int64) error {
@@ -645,8 +735,23 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 				return badRequest("这个群里没有任务 %s", taskID)
 			}
 		}
-		_, err := tx.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent))
+		var approval any
+		if approvalTask != nil {
+			t, err := s.loadTask(tx, taskID)
+			if err != nil || t.GroupID != gid || t.Risk != "high" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
+				return errf(409, "conflict", "任务范围已变，请先核对任务")
+			}
+			n, err := countInt(tx, `SELECT COUNT(*) FROM decisions WHERE task_id=? AND task_approval='pending' AND status='open'`, taskID)
+			if err != nil {
+				return err
+			}
+			if n != 0 {
+				return errf(409, "conflict", "此任务已有待处理的审批，不要重复申请")
+			}
+			approval = "pending"
+		}
+		_, err := tx.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent,task_approval) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent), approval)
 		return err
 	}
 	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent, saveDecision: save})
@@ -670,7 +775,7 @@ func (s *Server) postDecision(c *ctx) (any, error) {
 }
 
 const decisionSelect = `SELECT d.id,d.group_id,g.name,g.kind,d.seq,d.agent_id,COALESCE(ma.nick,pa.display_name,''),d.ask_to,COALESCE(mt.nick,pt.display_name,''),
-	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,'')
+	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,''),COALESCE(d.task_id,''),COALESCE(d.task_approval,'')
 	FROM decisions d JOIN groups g ON g.id=d.group_id
 	LEFT JOIN principals pa ON pa.id=d.agent_id LEFT JOIN members ma ON ma.group_id=d.group_id AND ma.principal_id=d.agent_id
 	LEFT JOIN principals pt ON pt.id=d.ask_to LEFT JOIN members mt ON mt.group_id=d.group_id AND mt.principal_id=d.ask_to`
@@ -682,10 +787,10 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
-		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes string
+		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes, taskID, approval string
 		var seq, created int64
 		var aseq, answered sql.NullInt64
-		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes); err != nil {
+		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes, &taskID, &approval); err != nil {
 			return nil, err
 		}
 		var ol []string
@@ -696,6 +801,12 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 		d := obj{"id": id, "groupId": gid, "groupName": gname, "seq": seq, "agent": obj{"id": agent, "name": agentName},
 			"askTo": obj{"id": to, "name": toName}, "question": q, "options": ol, "status": st, "answer": nil, "answeredBy": nil,
 			"answerSeq": nil, "createdAt": created, "answeredAt": nil, "changes": nil}
+		if taskID != "" {
+			d["taskId"] = taskID
+		}
+		if approval != "" {
+			d["taskApproval"] = approval
+		}
 		if changes != "" {
 			var cs []settingChange
 			if json.Unmarshal([]byte(changes), &cs) == nil {
@@ -800,7 +911,7 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if d["askTo"].(obj)["id"] != c.a.ID && !isManager(role) {
+	if d["askTo"].(obj)["id"] != c.a.ID && (d["taskApproval"] != nil || !isManager(role)) {
 		return nil, errf(403, "forbidden", "这个决定是问 %s 的", d["askTo"].(obj)["name"])
 	}
 	if d["status"] != "open" {
@@ -827,26 +938,42 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 				return nil, errf(403, "forbidden", "只有这些 agent 的 owner 能批准改它们的设置")
 			}
 		}
-		if err := s.applyChanges(cs); err != nil {
-			return nil, err
-		}
 		ans += s.t("（已改好 %d 个 agent 的设置）", len(cs))
 	}
-	res, err := s.db.W.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=? WHERE id=? AND status='open'`, ans, c.a.ID, now(), id)
-	if err != nil {
-		return nil, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil, errf(409, "conflict", "这个决定已经回复过了")
+	// Record the answer and its message atomically, before the agent can be woken.
+	save := func(tx *sql.Tx, reply int64) error {
+		if cs, ok := d["changes"].([]settingChange); ok && len(cs) > 0 && approve {
+			if err := applyChanges(tx, cs); err != nil {
+				return err
+			}
+		}
+		var approval any
+		if d["taskApproval"] == "pending" {
+			switch {
+			case approve:
+				approval = "approved"
+			case r.Option != nil:
+				approval = "declined"
+			default:
+				approval = "comment"
+			}
+		}
+		res, err := tx.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=?,answer_seq=?,task_approval=?
+			WHERE id=? AND status='open' AND task_approval IS ?`, ans, c.a.ID, now(), reply, approval, id, d["taskApproval"])
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return errf(409, "conflict", "这个决定已经回复过了")
+		}
+		return nil
 	}
 	seq := d["seq"].(int64)
 	agent := d["agent"].(obj)
-	msg, err := s.postMessage(c.a, c.r, gid, sendReq{Text: s.t("@%s 决定：%s", agent["name"], ans), ReplyTo: &seq, Mentions: []string{agent["id"].(string)}})
+	msg, err := s.postMessage(c.a, c.r, gid, sendReq{Text: s.t("@%s 决定：%s", agent["name"], ans), ReplyTo: &seq, Mentions: []string{agent["id"].(string)}, saveDecision: save})
 	if err != nil {
-		s.db.W.Exec(`UPDATE decisions SET status='open',answer=NULL,answered_by=NULL,answered_at=NULL WHERE id=?`, id)
 		return nil, err
 	}
-	s.db.W.Exec(`UPDATE decisions SET answer_seq=? WHERE id=?`, msg["message"].(obj)["seq"], id)
 	s.emitDecision(gid, id)
 	out, _ := s.decisionJSON(s.db.R, id)
 	return obj{"decision": out, "message": msg["message"]}, nil
@@ -899,10 +1026,13 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 		b.WriteString(s.ta(a, "你的定时："))
 		for _, x := range l {
 			b.WriteString(s.ta(a, "\n%s %s 「%s」 %s", x["id"], time.UnixMilli(x["fireAt"].(int64)).In(s.loc).Format("01-02 15:04"), x["groupName"], x["note"]))
+			if x["taskId"] != "" {
+				fmt.Fprintf(&b, " [%s]", x["taskId"])
+			}
 		}
 		return toolText(b.String())
 	}
-	al, err := s.createAlarm(a, alarmReq{GroupID: args.GroupID, InMinutes: args.InMinutes, At: args.At, Note: args.Note})
+	al, err := s.createAlarm(a, alarmReq{GroupID: args.GroupID, TaskID: args.TaskID, InMinutes: args.InMinutes, At: args.At, Note: args.Note})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

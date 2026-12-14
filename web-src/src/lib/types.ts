@@ -153,6 +153,8 @@ export interface Message {
 }
 
 export interface Decision {
+  taskId?: string
+  taskApproval?: 'pending' | 'approved' | 'declined' | 'comment'
   id: string
   groupId: string
   groupName: string

@@ -78,8 +78,8 @@ export const settings: Record<string, string> = {
   '已关闭汇报关系限制': 'Reporting-line limit off',
   '{name} 的汇报关系限制': 'Reporting-line limit for {name}',
   '按汇报关系限制 @': 'Limit @-mentions to reporting lines',
-  '开着时，agent 要先用 ask_decision 请你批准，你回复后才能把高风险任务标成完成':
-    'When on, an agent must ask for your approval with ask_decision, and can mark a high-risk task done only after you reply',
+  '开启后，只有你在对应审批卡上点选批准，agent 才能把高风险任务标成完成':
+    'When enabled, an agent can close a high-risk task only after you choose approval on its decision card',
   '高风险任务要你批准': 'High-risk tasks need your approval',
   '高风险任务不用你批准': 'High-risk tasks no longer need your approval',
   '{name} 的高风险任务要我批准': 'High-risk tasks in {name} need my approval',

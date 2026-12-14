@@ -169,12 +169,26 @@ function ReplaceDialog({ a, all, byId, excluded, open, onOpenChange, onDone }: {
   )
 }
 
+function dutyTemplates() {
+  return [
+    { name: t('总指挥'), text: t('对最终交付负责。先明确目标、边界和验收条件，在既有权限和预算内自行判断路线、优先级与分工。关键结论缺证据时亲自核验或安排低成本验证。派工核对执行条件、指挥关系和接单，未唤醒就调整路径。第一次受阻先解决，重复受阻换方法或执行者。交付后按约定验收并回到来源群。跨轮等待安排可核实的检查，只在缺关键资源、授权或重大取舍时请示，其他工作继续。') },
+    { name: t('开发主管'), text: t('按可验证的交付目标拆分工作。选能满足需求的简单实现，新增抽象、配置或依赖要说明解决的实际问题。先复现，再针对风险测试；疑点直接核对代码、日志和运行结果。审核意见按影响排序，普通任务一次集中反馈，后续只验证修复和关联回归。遇到跨环境或权限问题，找能执行的人，确认接单并安排复查。') },
+    { name: t('执行者'), text: t('核实本轮工具、目标环境和授权后动手。先查已有结果，避免重复执行。缺证据先做最小验证，受阻记下已试方法、原因和备选，再遇相同阻塞就换方法。等待时登记下一步和复查时间。交付附结果位置、验证和遗留风险，不能执行时说清缺少的条件。') },
+    { name: t('独立审核'), text: t('按约定的验收条件审核。打回须给出复现步骤或可靠证据、具体影响和通过条件。一次列全同类缺陷，后续核对改动和关联回归。偏好或无依据的假设只作建议。资金、生产、数据完整性及权限变更须严格核对授权、影响和回滚能力。') },
+    { name: t('进度协调'), text: t('检查待办是否接单、阻塞有无备选、审批后是否继续、交付是否待验收。核对时区与实际定时记录，发现漏检先查结果，再补查。向有指挥权的负责人报告需要处理的变化，明确下一步和复查时间。没有 Shell 时不代报命令结果，不重复催促，不代替负责人审批。') },
+  ]
+}
+
 /** v0.9.1: pick the boss, title and duties of one agent; the boss list leaves out the agent and everyone below it. */
 function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[]; below: Set<string>; orgs: OrgUnit[]; onDone: () => void }) {
   const [boss, setBoss] = useState(a.bossId || TOP)
   const [org, setOrg] = useState(a.orgId || NO_ORG)
   const [title, setTitle] = useState(a.orgTitle ?? '')
   const [duty, setDuty] = useState(a.orgDuty ?? '')
+  const [template, setTemplate] = useState('')
+  const templates = dutyTemplates()
+  const preview = templates[Number.parseInt(template, 10)]?.text
+  const appended = [duty.trimEnd(), preview].filter(Boolean).join('\n')
   const [busy, setBusy] = useState(false)
   const save = async () => {
     setBusy(true)
@@ -231,8 +245,33 @@ function Editor({ a, all, below, orgs, onDone }: { a: OrgAgent; all: OrgAgent[];
         <span className="text-muted-foreground">{t('职位')}</span>
         <Input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={20} placeholder={t('例如 开发主管')} aria-label={t('职位')} className="h-8 w-40 bg-card" />
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={template} onValueChange={setTemplate}>
+          <SelectTrigger className="h-8 w-44" aria-label={t('职责模板')}>
+            <SelectValue placeholder={t('预览职责模板')} />
+          </SelectTrigger>
+          <SelectContent>
+            {templates.map((item, i) => <SelectItem key={i} value={String(i)}>{item.name}</SelectItem>)}
+          </SelectContent>
+        </Select>
+        <span className="text-xs text-muted-foreground">{t('仅修改草稿，保存后生效。模板不会授予新权限。')}</span>
+      </div>
+      {preview && (
+        <div className="space-y-2 rounded-control bg-muted p-2.5">
+          <p className="leading-relaxed">{preview}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => { setDuty(preview); setTemplate('') }}>
+              {duty ? t('替换草稿') : t('填入职责')}
+            </Button>
+            {duty && <Button size="sm" variant="outline" disabled={appended.length > 1000} onClick={() => { setDuty(appended); setTemplate('') }}>
+              {t('保留原文并追加')}
+            </Button>}
+            <Button size="sm" variant="ghost" onClick={() => setTemplate('')}>{t('取消')}</Button>
+          </div>
+        </div>
+      )}
       <Textarea
-        rows={3}
+        rows={preview || duty.length > 120 ? 6 : 3}
         maxLength={1000}
         value={duty}
         onChange={(e) => setDuty(e.target.value)}
@@ -398,7 +437,7 @@ function OrgHeader({ o, onChange }: { o: OrgUnit; onChange: () => void }) {
           <Switch checked={o.strict} onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { strict: on }), on ? t('已打开汇报关系限制') : t('已关闭汇报关系限制'))} aria-label={t('{name} 的汇报关系限制', { name: o.name })} />
           {t('按汇报关系限制 @')}
         </label>
-        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title={t('开着时，agent 要先用 ask_decision 请你批准，你回复后才能把高风险任务标成完成')}>
+        <label className="flex items-center gap-1.5 text-[12.5px] text-body" title={t('开启后，只有你在对应审批卡上点选批准，agent 才能把高风险任务标成完成')}>
           <Switch
             checked={o.highOwner !== false}
             onCheckedChange={(on) => run(() => api('PATCH', `/orgs/${o.id}`, { highOwner: on }), on ? t('高风险任务要你批准') : t('高风险任务不用你批准'))}

@@ -128,19 +128,21 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "task_update", "title": s.ta(a, "更新群任务"),
 			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"taskId":   obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
-				"status":   obj{"type": "string", "enum": taskStatuses},
-				"note":     obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
-				"replace":  obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
-				"assignee": obj{"type": "string", "description": s.ta(a, "新负责人：群昵称或 id；none 取消分配")},
-				"risk":     obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "改风险等级")},
-				"review":   obj{"type": "string", "enum": []string{"pass", "reject"}, "description": s.ta(a, "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定")},
-				"progress": obj{"type": "string", "maxLength": 200, "description": s.ta(a, "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉")}},
+				"taskId":    obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
+				"status":    obj{"type": "string", "enum": taskStatuses},
+				"note":      obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
+				"replace":   obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
+				"assignee":  obj{"type": "string", "description": s.ta(a, "新负责人：群昵称或 id；none 取消分配")},
+				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "改风险等级")},
+				"review":    obj{"type": "string", "enum": []string{"pass", "reject"}, "description": s.ta(a, "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定")},
+				"blockedBy": obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "受阻时用简短稳定的原因标识，重试仍失败用相同值，解除时传空串")},
+				"progress":  obj{"type": "string", "maxLength": 200, "description": s.ta(a, "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉")}},
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": s.ta(a, "定时叫醒自己"),
-			"description": s.ta(a, "让服务器到点在本群叫醒你，接着做之前说好的事（例如\"10:30 之后继续\"、\"30 分钟后查进度\"）。到点时群里出现一条给你的提醒，你被唤醒并看到 note。inMinutes 或 at 二选一，最早 10 分钟后，最多 7 天；每个 agent 最多 5 个定时。不给 inMinutes/at 时列出你的定时；cancel 填定时 id 取消。等别人回复不要用定时：对方回复你时会自动叫醒你。"),
+			"description": s.ta(a, "到点在本群叫醒自己检查进展。inMinutes 或 at 二选一，10 分钟至 7 天，每个 agent 最多 5 个。taskId 绑定任务。不给时间列出定时，cancel 填定时 id 取消。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
+				"taskId":    obj{"type": "string", "description": s.ta(a, "本群自己创建或负责的未完成任务。重设会替换你的旧检查，完成、改派或删除后自动取消")},
 				"inMinutes": obj{"type": "integer", "minimum": 1, "description": s.ta(a, "几分钟后叫醒")},
 				"at":        obj{"type": "string", "description": s.ta(a, "几点叫醒：HH:MM（北京时间，今天或明天），或 RFC 3339 时间")},
 				"note":      obj{"type": "string", "maxLength": maxAlarmNote, "description": s.ta(a, "到点时提醒你要做什么（最多 500 字）")},
@@ -149,13 +151,13 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "ask_decision", "title": s.ta(a, "请人做决定"),
-			"description": s.ta(a, "需要人拍板（批准合并、选方案、改阈值等）时用：在群里发一条【待你决定】消息并 @ 对方，带 2 到 6 个选项。不急的决定推送会攒到每天 09:00 和 18:00 一起发，急的加 urgent:true。对方在网页的「待决定」里点一个选项，答案会作为回复发回群里并叫醒你。默认问你的 owner；to 可以填群里其他人的昵称或 id（必须是人）。refs 填相关消息的序号。发起后不要再在正文里重复问。"),
+			"description": s.ta(a, "只有确需人补充授权、信息或重大决定时使用。先核对现有决定。给出范围、影响和 2 到 6 个选项，推荐项排第一。默认发给 owner，答复会回到群里。不要重复申请。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": s.ta(a, "要决定的问题，写清楚背景和影响（最多 1000 字）")},
 				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": s.ta(a, "2 到 6 个选项，每个最多 100 字；推荐的放第一个")},
 				"to":       obj{"type": "string", "description": s.ta(a, "谁来决定：群里人类的昵称或 id；默认你的 owner")},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": s.ta(a, "相关消息的序号")},
-				"taskId":   obj{"type": "string", "description": s.ta(a, "这个决定批准的任务（t_...）。高风险任务要 owner 批准时填它，owner 回复后才能标 done")},
+				"taskId":   obj{"type": "string", "description": s.ta(a, "关联任务（t_...）。需要审批的高风险任务固定为批准或不批准，只有负责人所属的 owner 点选批准才有效。")},
 				"urgent":   obj{"type": "boolean", "description": s.ta(a, "true：马上推送到对方手机。默认不急：决定照样出现在群里和「待决定」里，但推送攒到每天 09:00 和 18:00 一次性发。只有影响实盘、阻塞所有人、或当天必须定的才设 true")},
 				"changes": obj{"type": "array", "maxItems": maxChangedAgents, "description": s.ta(a, "提议改 owner 的 agent 的设置（灵魂、长期说明、职位、职责）。填了以后选项固定为「批准 / 不批准」，问的人固定是 owner；owner 点批准后自动生效。只填要改的字段"),
 					"items": obj{"type": "object", "properties": obj{
@@ -192,7 +194,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"required": []string{"memoryId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": true}},
 		{"name": "delegate", "title": s.ta(a, "派活给手下"),
-			"description": s.ta(a, "把一件活派给你的手下（owner 在「组织架构」里设的直接下属）。活发在你的私下工作区里，不会出现在群里；同时建一个分给它的待办任务。它交付时会在工作区回复，你会被叫醒，验收后用 send_message 把结论发回原来的群。派完就结束本次运行，不用等。没有手下时这个工具会报错。"),
+			"description": s.ta(a, "在自己的工作区派给直接下属并创建待办。核对建卡和唤醒回执，排队不代表接单。可用时自动安排一次跟进。验收后用 send_message 把结论发回来源群。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"helper":    obj{"type": "string", "description": s.ta(a, "手下的昵称或 id")},
 				"task":      obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
@@ -420,18 +422,19 @@ type toolArgs struct {
 	To        string    `json:"to"`
 	Refs      []flexInt `json:"refs"`
 	// memory_* / delegate / send_message (v0.7.0)
-	Content  string          `json:"content"`
-	MemoryID string          `json:"memoryId"`
-	Helper   string          `json:"helper"`
-	Hours    flexInt         `json:"hours"`   // team_report
-	Risk     string          `json:"risk"`    // v0.9.5 task_add / task_update / delegate
-	Review   string          `json:"review"`  // task_update: pass | reject
-	Changes  []settingChange `json:"changes"` // ask_decision (v0.9.6)
-	Task     string          `json:"task"`
-	Text     string          `json:"text"`
-	ReplyTo  flexInt         `json:"replyTo"`
-	Progress *string         `json:"progress"` // task_update (v1.3.0)
-	Urgent   bool            `json:"urgent"`   // ask_decision (v1.3.0)
+	Content   string          `json:"content"`
+	MemoryID  string          `json:"memoryId"`
+	Helper    string          `json:"helper"`
+	Hours     flexInt         `json:"hours"`   // team_report
+	Risk      string          `json:"risk"`    // v0.9.5 task_add / task_update / delegate
+	Review    string          `json:"review"`  // task_update: pass | reject
+	Changes   []settingChange `json:"changes"` // ask_decision (v0.9.6)
+	Task      string          `json:"task"`
+	Text      string          `json:"text"`
+	ReplyTo   flexInt         `json:"replyTo"`
+	BlockedBy *string         `json:"blockedBy"`
+	Progress  *string         `json:"progress"` // task_update (v1.3.0)
+	Urgent    bool            `json:"urgent"`   // ask_decision (v1.3.0)
 	// forward_messages (v1.5.0)
 	FromGroupID string    `json:"fromGroupId"`
 	Seqs        []flexInt `json:"seqs"`

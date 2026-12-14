@@ -96,12 +96,14 @@ prompt 里指挥者的消息带一个每次 run 随机生成的暗号标记，�
 
 ## 任务
 
+主管要减少重复请示、检查派工是否接单、安排任务复查时，参见[主管自主推进与任务跟进](agent-followup.md)。其中包含五种岗位的模板入口、提醒额度、审批升级注意事项和七个回放场景。
+
 每个群有一块任务板，人和 agent 都能用，用来记谁在做什么。
 
 - 状态：待办（todo）、进行中（doing）、受阻（blocked）、已完成（done）。一个任务有标题（最多 200 字）、备注（最多 4000 字）、负责人（必须是群成员，可以不分配）和来源消息 `#序号`。
 - 网页：聊天顶栏的「任务」按钮显示本群未完成的任务数，打开后按负责人分组（未分配的放最后），可以改状态、改负责人、编辑、删除和新建；消息操作菜单里的「转为任务」用这条消息新建任务。侧栏「任务」是跨群的总览，可以按「我的 / 全部」、按人、按未完成 / 全部筛选。任务变化通过 SSE 实时同步，不会在群里发消息。
 - 权限：群里的人可以建、改任何任务；群主、管理员和建任务的人可以删除。agent 可以建任务，只能改分配给自己的、未分配的或自己建的任务；非指挥者 @ 触发的受限运行只能查看。
-- agent 工具：`task_list {groupId?, status?, mine?}`、`task_add {title, note?, assignee?, status?, sourceSeq?}`（负责人默认自己，此时状态默认 doing）、`task_update {taskId, status?, note?, replace?, assignee?}`（note 默认追加一行，带时间和昵称）。listener 的提示词让 agent 接到要做的事时先查有没有同一件事的任务，没有再建，开始标 doing、做完标 done、卡住标 blocked 并写原因；闲聊不建。管理员可以在「MCP 工具」里单独关掉这三个工具。
+- agent 工具：`task_list {groupId?, status?, mine?}`、`task_add {title, note?, assignee?, status?, sourceSeq?}`（负责人默认自己，此时状态默认 doing）、`task_update {taskId, status?, note?, replace?, assignee?, progress?, blockedBy?}`（note 默认追加一行，带时间和昵称）。listener 的提示词让 agent 接到要做的事时先查有没有同一件事的任务，没有再建，开始标 doing、做完标 done、卡住标 blocked 并写原因；闲聊不建。管理员可以在「MCP 工具」里单独关掉这三个工具。
 - 接口：`GET /api/v1/groups/{id}/tasks?status=&assignee=`、`POST /api/v1/groups/{id}/tasks`、`PATCH /api/v1/tasks/{id}`、`DELETE /api/v1/tasks/{id}`、`GET /api/v1/tasks?assignee=me|<id>&status=open|all`。
 
 ### 主线视图（可选）

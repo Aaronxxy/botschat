@@ -7,6 +7,7 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -189,6 +190,16 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 			line := i18n.T(lang, "- [%s] %s（%s）", label, t.Title, t.GroupName)
 			if t.Status == "blocked" && t.Note != "" {
 				line += i18n.T(lang, "：") + truncRunes(strings.ReplaceAll(t.Note, "\n", " "), 120)
+			}
+			line += " " + t.ID
+			if t.Progress != "" && t.Status != "done" {
+				line += i18n.T(lang, "｜进展 %s", truncRunes(t.Progress, 80))
+			}
+			if t.Status == "blocked" && t.BlockedBy != "" {
+				line += i18n.T(lang, "｜阻塞 %s（%d 次）", truncRunes(t.BlockedBy, 60), t.BlockCount)
+			}
+			if t.NextCheckAt > 0 {
+				line += i18n.T(lang, "｜下次检查 %s", time.UnixMilli(t.NextCheckAt).In(s.loc).Format(time.RFC3339))
 			}
 			b.WriteString(line + "\n")
 		}
@@ -388,9 +399,52 @@ func (s *Server) orgFor(id string) obj {
 		o["boss"] = bo
 	}
 	reps := []obj{}
+	ws := s.workspaceOf(id)
 	for _, h := range s.helpersOf(id) {
-		reps = append(reps, person(h["id"].(string)))
+		hid := h["id"].(string)
+		report := person(hid)
+		report["route"] = s.helperRoute(id, hid, ws)
+		reps = append(reps, report)
 	}
 	o["reports"] = reps
 	return o
+}
+
+// Show only direct reports' current routing facts. A tier is a ceiling,
+// never evidence that a particular tool, host or directory is accessible.
+func (s *Server) helperRoute(boss, helper, ws string) obj {
+	var disabled bool
+	var state, tier, raw string
+	var at int64
+	err := s.db.R.QueryRow(`SELECT h.disabled,COALESCE(h.runtime_state,''),h.commander_tier,
+		COALESCE(h.runtime_listener,''),COALESCE(h.runtime_at,0) FROM principals h
+		JOIN bot_helpers b ON b.helper_id=h.id JOIN principals p ON b.bot_id=p.id AND p.owner_id=h.owner_id
+		JOIN members m ON m.principal_id=h.id WHERE h.id=? AND p.id=? AND m.group_id=? AND h.deleted_at IS NULL`,
+		helper, boss, ws).Scan(&disabled, &state, &tier, &raw, &at)
+	if err != nil {
+		return nil
+	}
+	state = s.effectiveState(helper, state)
+	policy := s.wakePolicy(helper)
+	r := obj{"state": state, "canCommand": s.canCommand(s.db.R, boss, helper, ws), "batchMin": int(policy.batch / time.Minute)}
+	switch {
+	case disabled:
+		r["blocked"] = "disabled"
+	case !policy.allows(boss):
+		r["blocked"] = "wake_from"
+	case s.orgBlocks(boss, helper) != "":
+		r["blocked"] = "org"
+	}
+	var l listenerReport
+	if state != "offline" && state != "attached" && now()-at < (24*time.Hour).Milliseconds() && json.Unmarshal([]byte(raw), &l) == nil {
+		info := l.clean()
+		r["os"] = info.OS
+		if info.MaxTier != "" {
+			if tierRank(info.MaxTier) < tierRank(tier) {
+				tier = info.MaxTier
+			}
+			r["maxTier"] = tier
+		}
+	}
+	return r
 }

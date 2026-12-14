@@ -533,10 +533,10 @@ func TestCheckup(t *testing.T) {
 		return nil
 	}
 	c := find(lead.id)
-	if c["runs"].(float64) != 9 || c["delegated"].(float64) != 0 || len(c["warnings"].([]any)) != 1 || !strings.Contains(c["warnings"].([]any)[0].(string), "一个活没派") {
+	if c["runs"].(float64) != 9 || c["delegated"].(float64) != 0 || len(c["warnings"].([]any)) != 0 {
 		t.Fatalf("lead checkup: %v", c)
 	}
-	// Handing out work clears that warning.
+	// Hands-on work is fine. Flag a stalled assignment without a follow-up.
 	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
 	txt, isErr := botTool(t, e, lead.token, "task_add", map[string]any{"groupId": gid, "title": "写接口", "assignee": "Dev"})
 	if isErr {
@@ -544,6 +544,12 @@ func TestCheckup(t *testing.T) {
 	}
 	if c = find(lead.id); c["delegated"].(float64) != 1 || len(c["warnings"].([]any)) != 0 {
 		t.Fatalf("after delegating: %v", c)
+	}
+	if _, err := e.s.db.W.Exec(`UPDATE tasks SET status='blocked' WHERE created_by=?`, lead.id); err != nil {
+		t.Fatal(err)
+	}
+	if c = find(lead.id); len(c["warnings"].([]any)) != 1 || !strings.Contains(c["warnings"].([]any)[0].(string), "未设任务检查") {
+		t.Fatalf("missing follow-up: %v", c)
 	}
 }
 

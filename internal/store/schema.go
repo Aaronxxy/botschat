@@ -585,4 +585,29 @@ DELETE FROM forwarded_files WHERE NOT EXISTS (SELECT 1 FROM files WHERE id=forwa
 CREATE TRIGGER expire_forwarded_files AFTER DELETE ON files BEGIN
   DELETE FROM forwarded_files WHERE file_id=OLD.id;
 END;
+`,
+	// 37: task checks share the alarm queue and limits. A change of scope retires
+	// old checks and approvals, including changes made outside PATCH /tasks.
+	`
+ALTER TABLE tasks ADD COLUMN blocked_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN block_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alarms ADD COLUMN task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX ix_alarm_task ON alarms(task_id,agent_id) WHERE task_id IS NOT NULL;
+ALTER TABLE decisions ADD COLUMN task_approval TEXT;
+CREATE INDEX ix_decisions_task ON decisions(task_id,seq DESC) WHERE task_id IS NOT NULL;
+CREATE TRIGGER task_scope_changed AFTER UPDATE OF status,assignee_id,group_id,title,risk ON tasks
+WHEN NEW.assignee_id IS NOT OLD.assignee_id OR NEW.group_id<>OLD.group_id OR NEW.title<>OLD.title
+  OR NEW.risk<>OLD.risk OR (NEW.status<>OLD.status AND (NEW.status='done' OR OLD.status='done'))
+BEGIN
+  DELETE FROM alarms WHERE task_id=OLD.id;
+  UPDATE tasks SET blocked_by='',block_count=0 WHERE id=OLD.id AND block_count>0;
+  UPDATE decisions SET task_approval=NULL,status=CASE WHEN status='open' THEN 'canceled' ELSE status END
+    WHERE task_id=OLD.id AND task_approval IS NOT NULL AND (NEW.status<>'done' OR status='open');
+END;
+CREATE TRIGGER task_deleted_approval AFTER DELETE ON tasks BEGIN
+  UPDATE decisions SET status='canceled' WHERE task_id=OLD.id AND task_approval='pending' AND status='open';
+END;
+CREATE TRIGGER member_left_task_checks AFTER DELETE ON members BEGIN
+  DELETE FROM alarms WHERE agent_id=OLD.principal_id AND group_id=OLD.group_id AND task_id IS NOT NULL;
+END;
 `}

@@ -260,20 +260,11 @@ func (s *Server) orgBlockNotice(gid, author, target, why string) {
 // highNeedsOwner: whether a high-risk task of these agents needs the owner's approval to close:
 // on when the organisation of the assignee (or else of the closing agent) has high_owner on.
 // Agents outside any organisation: on.
-func (s *Server) highNeedsOwner(assignee, closer string) bool {
-	org := ""
-	if assignee != "" {
-		org = s.orgOf(assignee)
-	}
-	if org == "" {
-		org = s.orgOf(closer)
-	}
-	if org == "" {
-		return true
-	}
-	var on int
-	s.db.R.QueryRow(`SELECT high_owner FROM orgs WHERE id=?`, org).Scan(&on)
-	return on != 0
+func (s *Server) highNeedsOwner(q querier, assignee, closer string) bool {
+	var on bool
+	err := q.QueryRow(`SELECT high_owner FROM orgs WHERE id=COALESCE(
+		(SELECT org_id FROM principals WHERE id=?),(SELECT org_id FROM principals WHERE id=?))`, assignee, closer).Scan(&on)
+	return err != nil || on
 }
 
 // ---- back-and-forth limit (v0.9.5) ----
@@ -439,28 +430,26 @@ func (s *Server) checkChanges(a *actor, cs []settingChange) (string, error) {
 	return string(b), nil
 }
 
-func (s *Server) applyChanges(cs []settingChange) error {
-	return s.tx(func(tx *sql.Tx, _ *[]func()) error {
-		for _, c := range cs {
-			for _, x := range []struct {
-				v   *string
-				col string
-			}{{c.Soul, "soul"}, {c.OwnerNotes, "owner_notes"}, {c.Title, "org_title"}, {c.Duty, "org_duty"}} {
-				if x.v == nil {
-					continue
-				}
-				if _, err := tx.Exec(`UPDATE principals SET `+x.col+`=? WHERE id=?`, strings.TrimSpace(*x.v), c.AgentID); err != nil {
-					return err
-				}
+func applyChanges(tx *sql.Tx, cs []settingChange) error {
+	for _, c := range cs {
+		for _, x := range []struct {
+			v   *string
+			col string
+		}{{c.Soul, "soul"}, {c.OwnerNotes, "owner_notes"}, {c.Title, "org_title"}, {c.Duty, "org_duty"}} {
+			if x.v == nil {
+				continue
 			}
-			for _, sc := range c.Schedules {
-				if _, err := tx.Exec(`UPDATE agent_schedules SET prompt=? WHERE agent_id=? AND name=?`, strings.TrimSpace(sc.Prompt), c.AgentID, sc.Name); err != nil {
-					return err
-				}
+			if _, err := tx.Exec(`UPDATE principals SET `+x.col+`=? WHERE id=?`, strings.TrimSpace(*x.v), c.AgentID); err != nil {
+				return err
 			}
 		}
-		return nil
-	})
+		for _, sc := range c.Schedules {
+			if _, err := tx.Exec(`UPDATE agent_schedules SET prompt=? WHERE agent_id=? AND name=?`, strings.TrimSpace(sc.Prompt), c.AgentID, sc.Name); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // ---- role check-up (v0.9.6): is each agent doing its job? ----
@@ -478,8 +467,16 @@ func (s *Server) checkup(id string, dayStart int64) obj {
 	reports := len(s.helpersOf(id))
 	warn := []string{}
 	lang := s.langOf(id) // shown to the agent's owner
-	if reports > 0 && runs >= 8 && delegated == 0 {
-		warn = append(warn, i18n.T(lang, "有下属但今天一个活没派，自己跑了很多次：可能在自己干活"))
+	if reports > 0 {
+		// Measure unattended work, not whether the lead did the work personally.
+		var n int
+		err := s.db.R.QueryRow(`SELECT COUNT(*) FROM tasks t WHERE t.created_by=? AND t.assignee_id<>t.created_by
+			AND (t.status='blocked' OR (t.status='todo' AND t.updated_at<?))
+			AND NOT EXISTS (SELECT 1 FROM alarms a WHERE a.task_id=t.id AND a.agent_id=t.created_by)
+			AND NOT EXISTS (SELECT 1 FROM decisions d WHERE d.task_id=t.id AND d.status='open')`, id, time.Now().Add(-30*time.Minute).UnixMilli()).Scan(&n)
+		if err == nil && n > 0 {
+			warn = append(warn, i18n.T(lang, "有 %d 项派工受阻或待办超过 30 分钟，主管未设任务检查", n))
+		}
 	}
 	if reports == 0 && runs >= 5 && done == 0 && open == 0 {
 		warn = append(warn, i18n.T(lang, "今天跑了不少次，但手上没有任务：可能在做职责外的事"))

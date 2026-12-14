@@ -1,5 +1,7 @@
 // English text for the tasks area, keyed by the Chinese text in t('…').
 export const tasks: Record<string, string> = {
+  '受阻 {n} 次 · {reason}': 'Blocked ×{n} · {reason}',
+  '下次检查 {time}': 'Next check {time}',
   // Common
   '保存': 'Save',
   '取消': 'Cancel',
