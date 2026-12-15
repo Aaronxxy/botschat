@@ -33,7 +33,8 @@ import { api, ApiError, getAndKeep, lastGet } from '@/lib/api'
 import { getLang, t, tk, tp } from '@/lib/t'
 import { copy, fmtTime, PLATFORM, PLATFORM_LIMITS } from '@/lib/format'
 import { agentStateOf, terminalModeOf, fail, getState, loadAgents, loadGroups, loadInfo, notify, setState, useStore, workingAgentIds } from '@/lib/store'
-import type { Agent, Grant, Member, ModelRouting } from '@/lib/types'
+import { navigate } from '@/lib/router'
+import type { Agent, Grant, Member, ModelRouting, Message } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 type PairCode = { code: string; instruction: string; expiresAt?: number }
@@ -602,6 +603,7 @@ function AgentCard({ a }: { a: Agent }) {
         <BotSettings a={a} onSaveSoul={(soul) => patch({ soul }, t('已保存，下一次运行生效'))} />
         <Grants a={a} />
         <WakeEditor a={a} />
+        <PendingQuestions key={a.id} agentId={a.id} />
         <Runs a={a} />
       </div>
       </CollapsibleContent>
@@ -1518,6 +1520,43 @@ const tok = (n?: number) => {
   const v = n ?? 0
   if (getLang() === 'en') return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(v)
   return v >= 1e8 ? `${(v / 1e8).toFixed(1)} 亿` : v >= 1e4 ? `${(v / 1e4).toFixed(1)} 万` : String(Math.round(v)) // i18n-ignore: Chinese-only number units
+}
+
+function PendingQuestions({ agentId }: { agentId: string }) {
+  const groups = useStore((s) => s.groups)
+  type Request = NonNullable<Message['requests']>[number] & { groupId: string; seq: number }
+  const [data, setData] = useState<{ requests: Request[]; hasMore: boolean }>()
+  const [busy, setBusy] = useState(false)
+  const load = async () => {
+    setBusy(true)
+    try {
+      setData(await api<NonNullable<typeof data>>('GET', `/agents/${agentId}/requests`))
+    } catch (err) {
+      fail(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Row label={t('我的待答消息')} hint={t('近 7 天你发出的直达消息。快报和进度不计为正式答复。点一条查看原文。')}>
+      <div className="grid min-w-0 gap-2">
+        <Button variant="outline" size="sm" className="justify-self-start" onClick={load} disabled={busy}>{data ? t('刷新') : t('查看待答消息')}</Button>
+        {data && !data.requests.length && <span className="text-xs text-muted-foreground">{t('没有待答消息')}</span>}
+        {!!data?.requests.length && (
+          <div className="max-h-56 divide-y overflow-y-auto rounded-control border px-2">
+            {data.requests.map((r) => (
+              <button type="button" key={r.groupId + ':' + r.seq} className="flex w-full flex-wrap items-center justify-between gap-1 py-2 text-left text-xs hover:text-brand"
+                onClick={() => { setState({ focus: { gid: r.groupId, seq: r.seq } }); navigate(`#/g/${encodeURIComponent(r.groupId)}`) }}>
+                <span className="break-all">{groups.find((g) => g.id === r.groupId)?.name || r.nick} #{r.seq} · {fmtTime(r.createdAt)}</span>
+                <span>{r.updateAt ? t('有进展，待答复') : r.startedAt ? t('处理中，待答复') : r.readAt ? t('已读，待答复') : t('待答复')}</span>
+              </button>
+            ))}
+            {data.hasMore && <p className="py-1 text-xs text-muted-foreground">{t('只显示最近 50 条')}</p>}
+          </div>
+        )}
+      </div>
+    </Row>
+  )
 }
 
 function Runs({ a }: { a: Agent }) {

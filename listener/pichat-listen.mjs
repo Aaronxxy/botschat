@@ -1058,9 +1058,9 @@ function briefSnapshot({ lang, tasks = [], startedAt }, seq, { busy, unavailable
     : T('请求已在待答队列，尚未确认开始执行。', 'Queued for a response. Execution has not yet been confirmed.');
   const lines = [T(`#${seq} 进度快照 · `, `#${seq} Status · `) + status];
   for (const t of tasks.slice(0, 3)) {
-    const state = ({ todo: T('待办', 'to do'), doing: T('进行中', 'in progress'), blocked: T('受阻', 'blocked') })[t.status];
+    const state = ({ todo: T('待办', 'to do'), doing: T('进行中', 'in progress'), blocked: T('受阻', 'blocked'), frozen: T('已冻结', 'frozen'), review: T('待独审', 'awaiting review') })[t.status];
     const plain = (s) => String(s).replace(/[\r\n`*_~<>\[\]()@#]/g, ' ').slice(0, 70);
-    lines.push(`- ${state || t.status} · ${plain(t.assignee || T('未分配', 'unassigned'))} · ${plain(t.title)}`);
+    lines.push(`- ${state || t.status} · ${plain(t.assignee || T('未分配', 'unassigned'))} · ${plain(t.title)}${t.goal ? T('，目标 ', ', goal ') + plain(t.goal) : ''}`);
   }
   if (!tasks.length) lines.push(T('目前没有可引用的进行中任务记录。', 'There are no visible open tasks to report yet.'));
   return lines.join('\n');
@@ -2521,7 +2521,7 @@ class Listener {
       const direct = !!requestSeq || trigger.mentions?.includes(me) || group.kind === 'dm';
       let noResult = false;
       if (requestSeq && trigger.requests?.length && emptyAcknowledgement(text)) text = '';
-      if (r.ok && !text && !r.repeated && !r.handoffNote && !this.config.forward && trigger.author?.kind === 'human' && direct && aimedFresh.includes(trigger)) {
+      if (r.ok && !text && !r.repeated && !r.handoffNote && !this.config.forward && trigger.author?.kind === 'human' && direct && aimedFresh.includes(trigger) && (trigger.requests?.length || !isAckOnly(trigger.text || ''))) {
         let posted = true;
         try {
           if (requestSeq && trigger.requests?.length) {

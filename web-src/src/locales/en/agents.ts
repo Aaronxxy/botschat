@@ -1,5 +1,10 @@
 // English text for the agents area, keyed by the Chinese text in t('…').
 export const agents: Record<string, string> = {
+  '我的待答消息': 'My unanswered requests',
+  '近 7 天你发出的直达消息。快报和进度不计为正式答复。点一条查看原文。': 'Direct requests you sent in the last seven days. Quick updates and progress leave requests open. Select a request to see the original.',
+  '查看待答消息': 'Show unanswered requests',
+  '没有待答消息': 'No unanswered requests',
+  '只显示最近 50 条': 'Showing the latest 50 requests',
   '运行编号': 'Run ID',
   '耗时': 'Timing',
   '鉴权等待 {auth} ms · SSE 重连 {sse} 次 · MCP {calls} 次，失败 {errors} 次，合计 {total} ms，最长 {max} ms': 'Auth wait {auth} ms · {sse} SSE reconnects · {calls} MCP calls, {errors} failed, {total} ms total, {max} ms longest',

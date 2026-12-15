@@ -178,3 +178,27 @@ func TestOwnerCorrectionStopsOldRunAtDecisionPoint(t *testing.T) {
 	fresh.ok("PATCH", url, obj{"status": "doing"})
 	u.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%d", dm, int(stop.(float64))), nil)
 }
+func TestPendingRequestsByOwner(t *testing.T) {
+	e := newEnv(t)
+	u, v := e.human("alice"), e.human("other")
+	g := u.group("test", v)
+	a := e.agent(u, "Lead", g)
+	dm := u.ok("POST", "/chats", obj{"with": a.id})["group"].(obj)["id"].(string)
+	route := "/agents/" + a.id + "/requests"
+	x := u.send(g, obj{"text": "@Lead private request body"})["message"].(obj)["seq"]
+	v.send(g, obj{"text": "@Lead someone else's question"})
+	u.send(dm, obj{"text": "谢谢！"})
+	a.ok("POST", "/runs/start", obj{"groupId": g, "requestSeq": x})
+	a.send(g, obj{"ignoreNew": true, "text": "checking", "replyTo": x, "response": "progress"})
+	if v.do("GET", route, nil).status != 404 || a.do("GET", route, nil).status != 403 {
+		t.Fatal("unauthorised access to pending requests")
+	}
+	list := u.ok("GET", route, nil)["requests"].([]any)
+	if len(list) != 1 || list[0].(obj)["seq"] != x || list[0].(obj)["startedAt"] == nil || strings.Contains(fmt.Sprint(list), "private request body") {
+		t.Fatal(list)
+	}
+	a.send(g, obj{"ignoreNew": true, "text": "done", "replyTo": x})
+	if n := len(u.ok("GET", route, nil)["requests"].([]any)); n != 0 {
+		t.Fatal(n)
+	}
+}

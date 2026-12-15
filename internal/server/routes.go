@@ -82,6 +82,7 @@ func (s *Server) routes() {
 	h("PATCH "+p+"/hooks/{id}", human, s.patchHook)
 	h("DELETE "+p+"/hooks/{id}", human, s.deleteHook)
 	s.mux.HandleFunc("POST "+p+"/hooks/{id}/{token}", s.receiveHook)
+	h("GET "+p+"/agents/{id}/requests", human, s.pendingRequests)
 	h("POST "+p+"/agents/{id}/reset-session", human, s.resetSession)
 	h("POST "+p+"/agents/{id}/dismiss-notice", human, s.dismissNotice)
 	h("GET "+p+"/agent-groups", human, s.getAgentGroups)

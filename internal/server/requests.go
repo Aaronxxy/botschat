@@ -96,7 +96,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 	if a.isHuman() {
 		// Exclude mass broadcasts, decisions and disabled/non-members. A direct
 		// @ in the same post as @all is still an individual request.
-		if req.saveDecision != nil {
+		if req.saveDecision != nil || (len(req.Files) == 0 && courtesy(req.Text)) {
 			return nil
 		}
 		for _, t := range targets {
@@ -201,9 +201,10 @@ func (s *Server) requestBrief(c *ctx) (any, error) {
 		return obj{"pending": false}, nil
 	}
 	private := kind == "dm" && sender == c.a.OwnerID
-	rows, err := s.db.R.Query(`SELECT substr(t.title,1,70),t.status,coalesce(a.display_name,''),t.updated_at FROM tasks t
+	rows, err := s.db.R.Query(`SELECT substr(t.title,1,70),t.status,coalesce(a.display_name,''),t.updated_at,
+ substr(t.goal,1,100),t.freeze_reason<>'',t.delivery_seq>0 AND t.independent_review=1 FROM tasks t
 	 LEFT JOIN principals a ON a.id=t.assignee_id
-	 WHERE (t.assignee_id=?1 OR t.created_by=?1) AND t.status<>'done' AND (t.group_id=?2 OR
+	 WHERE (t.assignee_id=?1 OR t.created_by=?1 OR t.lead_id=?1) AND t.status<>'done' AND (t.group_id=?2 OR
 	  (?3 AND EXISTS(SELECT 1 FROM members WHERE group_id=t.group_id AND principal_id=?1)
 	      AND EXISTS(SELECT 1 FROM members WHERE group_id=t.group_id AND principal_id=?4)))
 	 ORDER BY t.updated_at DESC LIMIT 3`, c.a.ID, gid, private, sender)
@@ -213,12 +214,18 @@ func (s *Server) requestBrief(c *ctx) (any, error) {
 	defer rows.Close()
 	items := []obj{}
 	for rows.Next() {
-		var title, status, name string
+		var title, status, name, goal string
 		var at int64
-		if err := rows.Scan(&title, &status, &name, &at); err != nil {
+		var frozen, pending bool
+		if err := rows.Scan(&title, &status, &name, &at, &goal, &frozen, &pending); err != nil {
 			return nil, err
 		}
-		items = append(items, obj{"title": title, "status": status, "assignee": name, "updatedAt": at})
+		if frozen {
+			status = "frozen"
+		} else if pending {
+			status = "review"
+		}
+		items = append(items, obj{"title": title, "goal": goal, "status": status, "assignee": name, "updatedAt": at})
 	}
 	return obj{"pending": true, "ownerDM": private, "text": text, "startedAt": started, "tasks": items, "lang": s.actorLang(c.a)}, rows.Err()
 }
@@ -257,4 +264,30 @@ func checkDirections(q querier, a *actor) error {
 		return errf(409, "direction_changed", "owner 有更新的直达消息。暂停原计划，保留当前结果，等新一轮核对目标后再派工或验收。")
 	}
 	return nil
+}
+
+// Build the owner list on demand. Include started-but-unanswered work and
+// keep message bodies in the chat, where current membership is rechecked.
+func (s *Server) pendingRequests(c *ctx) (any, error) {
+	id := c.r.PathValue("id")
+	if err := s.ownAgent(s.db.R, c.a, id); err != nil {
+		return nil, err
+	}
+	list, err := requests(s.db.R, `d.agent_id=?1 AND d.created_at>?2
+ AND EXISTS(SELECT 1 FROM members WHERE group_id=d.group_id AND principal_id=?3)
+ AND EXISTS(SELECT 1 FROM messages WHERE group_id=d.group_id AND seq=d.seq AND author_id=?3 AND recalled_at IS NULL)
+ AND NOT EXISTS(SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND r.progress=0)
+ ORDER BY d.created_at DESC,d.group_id,d.seq DESC LIMIT 51`, id, now()-7*24*time.Hour.Milliseconds(), c.a.ID)
+	if err != nil {
+		return nil, err
+	}
+	return obj{"requests": list[:min(len(list), 50)], "hasMore": len(list) > 50}, nil
+}
+
+func courtesy(text string) bool {
+	switch strings.ToLower(strings.Trim(strings.TrimSpace(text), "。！!.,，👍 ")) { // i18n-ignore: punctuation
+	case "谢谢", "多谢", "辛苦了", "收到", "已收到", "thanks", "thank you", "got it": // i18n-ignore: no question
+		return true
+	}
+	return false
 }
