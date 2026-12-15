@@ -970,11 +970,15 @@ function replayHold(r, effects) {
 function mayWrite(tool, input = {}) {
   const name = String(tool || '').toLowerCase();
   if (/^(?:read|glob|grep|webfetch|websearch|web_search|list_files|view_image|ls)$/.test(name)) return false;
+  if (/^(?:mcp__pichat__)?send_message$/.test(name)) {
+    if (typeof input === 'string') { try { input = JSON.parse(input); } catch { return true; } }
+    return input?.response !== 'progress' || !!(input.files?.length || input.mentions?.length || input.mentionAll || /@/.test(input.text || ''));
+  }
   if (/^(bash|shell|command_execution|exec_command|run_command)$/.test(name)) {
     const cmd = String(input?.command ?? input?.CommandLine ?? '').trim().replace(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/, '$2');
     return /[<>\x60$;|&\n]/.test(cmd) || !/^(?:cat|pwd|ls|head|tail|wc|rg|grep|git (?:status|log|diff|show))\b/.test(cmd);
   }
-  return !/^(?:mcp__pichat__)?(?:read_messages|list_groups|list_members|task_list|search_messages|get_message|read_file|list_files|list_tasks|list_alarms|list_jobs)$/.test(name);
+  return !/^(?:mcp__pichat__)?(?:read_messages|list_groups|list_members|task_list|search_messages|get_message|read_file|list_files|list_tasks|list_alarms|list_jobs|team_report|memory_list|view_attachment|web_fetch|web_search)$/.test(name);
 }
 
 // Only typed server events may select a scheduled model. User text can raise
@@ -986,20 +990,20 @@ function modelPlan(trigger, policy = {}, tier = 'restricted') {
   const normal = { mode: 'normal' };
   if (tier === 'restricted' || (!system && !trigger.author?.canCommandYou)) return normal;
   const text = String(trigger.text || '').slice(0, 4000);
-  const complex = trigger.meta?.risk === 'high' || /高风险|上线|发布|放行|部署|交接|解冻|审批|迁移|架构|回滚|复现|独立审核|深入调查|\b(deploy|rollback|migration|release|architecture|approval|investigate|security audit|high risk)\b/i.test(text);
+  const complex = trigger.meta?.risk === 'high' || /高风险|风险[：:]\s*高|risk:\s*high|上线|发版|发布|放行|部署|交接|解冻|审批|迁移|架构|回滚|复现|独立审核|深入调查|\b(deploy|rollback|migration|release|architecture|approval|investigate|security audit|high risk)\b/i.test(text);
   if (complex && (policy.complexModel || policy.complexEffort)) return { mode: 'complex', model: policy.complexModel, effort: policy.complexEffort };
   const routine = system && (trigger.meta?.resetAfter || trigger.meta?.type === 'alarm' ||
-    (trigger.meta?.type === 'schedule' && /巡检|进度|跟进|日报|检查接单|整理记忆|status|check.in|follow.up|progress|memory tidy/i.test(text)));
+    (trigger.meta?.type === 'schedule' && (trigger.meta?.exceptionsOnly || /巡检|进度|跟进|日报|检查接单|整理记忆|status|check.in|follow.up|progress|memory tidy/i.test(text))));
   if (!complex && routine && (policy.routineModel || policy.routineEffort)) return { mode: 'routine', model: policy.routineModel, effort: policy.routineEffort };
   return normal;
 }
 
 function gatewayFailure(s) {
   const msg = String(s || '');
+  if (MODEL_NOT_SERVED.test(msg) || /(?:Pi-?Chat|\/api\/(?:v\d+\/)?(?:events|inbox|run-tokens|groups|runs|model-route)\b|\/mcp\b)/i.test(msg)) return '';
   if (/no available (?:accounts?|credentials?)|account_select_failed|no (?:usable|healthy) accounts?|insufficient_quota|quota (?:has been )?exhausted|无可用账号|没有可用的?账号|可用账户不足/i.test(msg)) return 'exhausted';
-  if (MODEL_NOT_SERVED.test(msg) || /(?:Pi-?Chat|\/api\/(?:events|inbox|run-tokens)|\/mcp\b)/i.test(msg)) return '';
-  if (/\b429\b|rate.?limit exceeded|too many requests/i.test(msg)) return 'overload';
-  return /\b(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout/i.test(msg) ? 'unavailable' : '';
+  if (/(?:^|http(?:\/\d\.?\d?)?\s+|status(?: code)?["' :]+|error[: ]+)429\b|rate.?limit exceeded|too many requests/im.test(msg)) return 'overload';
+  return /(?:^|http(?:\/\d\.?\d?)?\s+|status(?: code)?["' :]+|error[: ]+)(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout/im.test(msg) ? 'unavailable' : '';
 }
 
 // Only the origin digest goes to Pi-Chat. Owner-configured pool names can
@@ -2417,7 +2421,7 @@ class Listener {
       if (r.ok && text && !this.config.forward && !askers.length && !isSilentReply(text)) {
         try {
           const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
-          if ((res.messages || []).some((m) => m.author?.id === me && m.replyTo === trigger.seq && !m.recalled && repeatsReply(text, m.text))) {
+          if ((res.messages || []).some((m) => m.author?.id === me && m.replyTo === trigger.seq && !m.recalled && !['notice', 'progress'].includes(m.meta?.type) && repeatsReply(text, m.text))) {
             this.log(`群 ${gid} 运行中已经发过同样的回复 #${trigger.seq}，最后的回答不再发送：${text.slice(0, 80)}`);
             text = '';
             r.repeated = true;
@@ -2490,12 +2494,20 @@ class Listener {
       // the agent may rightly get silence.
       const direct = !!requestSeq || trigger.mentions?.includes(me) || group.kind === 'dm';
       let noResult = false;
-      if (requestSeq && trigger.requests?.length && isAckOnly(text)) text = '';
+      if (requestSeq && trigger.requests?.length && emptyAcknowledgement(text)) text = '';
       if (r.ok && !text && !r.repeated && !r.handoffNote && !this.config.forward && trigger.author?.kind === 'human' && direct && aimedFresh.includes(trigger)) {
         let posted = true;
         try {
-          const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
-          posted = (res.messages || []).some((m) => m.author?.id === me && !m.recalled && m.replyTo === trigger.seq && m.meta?.type !== 'progress' && !isAckOnly(m.text));
+          if (requestSeq && trigger.requests?.length) {
+            // Resolve explicit coverage even when a combined reply quotes another
+            // request or a busy group has already pushed it out of the window.
+            const res = await this.call('GET', `/groups/${gid}/messages?after=${requestSeq - 1}&limit=1`, undefined, await freshToken(tier));
+            const original = (res.messages || []).find((m) => m.seq === requestSeq);
+            posted = !original || original.recalled || !!original.requests?.find((x) => x.agentId === me)?.answerSeq;
+          } else {
+            const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
+            posted = (res.messages || []).some((m) => m.author?.id === me && !m.recalled && m.replyTo === trigger.seq && !['progress', 'notice'].includes(m.meta?.type) && !isAckOnly(m.text));
+          }
         } catch (e) { this.log(`检查群 ${gid} 运行中的回复失败：`, e.message); }
         if (!posted) {
           const nick = cleanName(trigger.author?.nick || trigger.author?.name || '', promptArgs.nonce);
@@ -2515,7 +2527,7 @@ class Listener {
             // Stopping while asking: the next process runs the whole job again.
             if (this.stopping) { keepInflight = true; this.log(`listener 正在退出，群 ${gid} 这次运行留到重启后重跑`); return; }
             if (deferred) this.log(`群 ${gid} 主会话被终端占用，不追问了`);
-            else text = again && !isSilentReply(again) ? again : '';
+            else text = again && !isSilentReply(again) && !isHandoffNote(again) && !emptyAcknowledgement(again) ? again : '';
           }
           noResult = !text;
           if (!text) text = tr(lang, '（我这次运行结束了，但没有写出回复；需要我做什么，请再 @ 我说一下。）', '(My run finished but I didn\'t write a reply; if you need something from me, @ me again and say what.)');
@@ -2537,7 +2549,7 @@ class Listener {
           try { const res = await this.call('POST', `/groups/${gid}/messages`, body, await freshToken(tier)); sent = true; replySeq = res?.message?.seq || 0; break; }
           catch (e) { lastErr = e; if (e.status && e.status < 500 && e.status !== 429) break; }
         }
-        if (sent) detail += ' 已回复';
+        if (sent) detail += noResult ? ' 已提示，仍待答复' : ' 已回复';
         else if (lastErr?.data?.error?.code === 'silent') { this.log(`群 ${gid} 服务端判定为静默标记，不发送`); detail += ' 无回复'; }
         // v1.4.6: the trigger was a person's message that didn't @ this agent (picked as a fallback):
         // the server refuses the reply, and that's no failure.
@@ -3583,7 +3595,7 @@ function outputParser(agent, markWrite) {
         }
         if (markWrite && (o.type === 'item.started' || o.type === 'item.completed') && o.item &&
             (o.item.type === 'file_change' || (o.item.type === 'command_execution' && mayWrite(o.item.type, o.item)) ||
-             (o.item.type === 'mcp_tool_call' && mayWrite(o.item.tool, o.item.arguments)))) markWrite();
+             (o.item.type === 'mcp_tool_call' && ((o.item.server && o.item.server !== 'pichat') || mayWrite(o.item.tool, o.item.arguments))))) markWrite();
         if (o.type === 'thread.started' && typeof o.thread_id === 'string') threadId = o.thread_id;
         else if (o.type === 'item.completed' && o.item?.type === 'agent_message' && typeof o.item.text === 'string') { text = o.item.text; hasMsg = true; }
         else if (o.type === 'item.completed' && o.item?.type === 'error') warns.push(String(o.item.message || ''));
@@ -4663,6 +4675,11 @@ const ACK_STRIP = /[\s\p{P}\p{S}\p{Extended_Pictographic}\u200d\ufe0f]/gu;
 // A pure acknowledgement ("收到。" "好的👍" "OK, 谢谢!"): nothing but ack words, punctuation and emoji,
 // at most 30 characters once those are stripped, no @mention, digits or code. The whole text must be
 // ack words, so "好的，原因是锁超时" is a real reply and is posted.
+function emptyAcknowledgement(text) {
+  // A short answer to a person's yes/no question can still be meaningful.
+  return isAckOnly(text) && !/^(?:同意|确认|没问题|sure)[。.!！]?$/i.test(text.trim());
+}
+
 function isAckOnly(text) {
   const t = stripReplyPrefix(text);
   if (!t || /[@\d`]/.test(t)) return false;

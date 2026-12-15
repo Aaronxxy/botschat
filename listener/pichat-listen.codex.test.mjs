@@ -603,3 +603,52 @@ test('a different model or provider alias on the same gateway is not an independ
   l.setRouting({fallbackModel:'alt::b'});
   assert.equal((await l.selectRoute({mode:'normal'},'codex',env)).model,'alt::b');
 });
+test('only upstream service errors trip the model circuit, including versioned API paths', () => {
+  for (const msg of ['GET /api/v1/events -> 503', 'POST /mcp 503 no available accounts', 'line 503: invalid field', 'read 429 records', 'task #503', 'tool returned 503 rows']) {
+    assert.equal(m.gatewayFailure(msg), '', msg);
+  }
+  for (const msg of ['server returned HTTP 503','unexpected status 503','http/2 502', 'Bad Gateway', 'status code: 504']) {
+    assert.equal(m.gatewayFailure(msg), 'unavailable', msg);
+  }
+  assert.equal(m.gatewayFailure('Reconnecting... 503 no available accounts'), 'exhausted');
+  assert.equal(m.modelPlan({kind:'text',text:'风险：高。先说方案',author:{canCommandYou:true}}, {complexEffort:'high'},'project').effort,'high');
+});
+
+test('progress is safe to resume, dispatch, external calls and unknown arguments require verification', () => {
+  let writes=0;
+  const p=outputParser('codex',()=>writes++);
+  const call=(server,tool,args)=>p.line(JSON.stringify({type:'item.started',item:{id: Math.random(),type:'mcp_tool_call',server,tool,arguments:args}}));
+  call('pichat','send_message',{text:'reading',response:'progress'});
+  call('pichat','send_message',JSON.stringify({text:'testing',response:'progress'}));
+  call('pichat','team_report',{exceptionsOnly:true});
+  assert.equal(writes,0);
+  call('pichat','send_message',{response:'progress',text:'@dev do it'});
+  call('pichat','send_message',{text:'results'});
+  call('external','task_list',{});
+  call('pichat','send_message','{');
+  assert.equal(writes,4);
+});
+
+test('explicit coverage prevents a nudge, progress and acknowledgements do not settle a request', async () => {
+  for (const answered of [true,false]) {
+    const l=makeListener({kind:'human',canCommandYou:true});
+    const orig=l.call;
+    let turns=0,checks=0;
+    const request={agentId:'a_me',seq:1};
+    l.call=async(method,url,body)=>{
+      if(method==='GET'&&url.startsWith('/groups/g_1/messages?after=0&limit=1')) {
+        checks++;
+        return {messages:[{seq:1,requests:[{...request,firstSeq:2,...(answered?{answerSeq:3}:{})}]}]};
+      }
+      const r=await orig(method,url,body);
+      if (r.messages?.length) r.messages[0].requests=[request];
+      return r;
+    };
+    l.spawnAgent=async()=>({ok:true,text:++turns===1?'[SILENT]':'收到。'});
+    await l.runJob({groupId:l.gid});
+    assert.equal(checks,1);
+    assert.equal(turns,answered?1:2);
+    if(answered)assert.equal(l.runs.sent.length,0);
+    else assert.equal(l.runs.sent[0]?.response,'notice');
+  }
+});
