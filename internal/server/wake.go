@@ -18,12 +18,12 @@ import (
 )
 
 type pendingWake struct {
-	agentID, groupID string
-	reason           string
-	seq, hop         int64
-	commander        bool
-	due              time.Time
-	timer            *time.Timer
+	agentID, groupID     string
+	reason               string
+	seq, hop, commandSeq int64
+	commander            bool
+	due                  time.Time
+	timer                *time.Timer
 }
 
 // waker coalesces wakes per (agent, group) and delivers them.
@@ -144,6 +144,9 @@ func (w *waker) scheduleIn(agentID, gid, reason string, seq, hop int64, commande
 	if p := w.pending[key]; p != nil {
 		p.hop = max(p.hop, hop)
 		p.seq = max(p.seq, seq)
+		if commander {
+			p.commandSeq = seq
+		}
 		p.commander = p.commander || commander
 		if reason == "mention" || p.reason == "" {
 			p.reason = reason
@@ -155,6 +158,9 @@ func (w *waker) scheduleIn(agentID, gid, reason string, seq, hop int64, commande
 		return
 	}
 	p := &pendingWake{agentID: agentID, groupID: gid, reason: reason, seq: seq, hop: hop, commander: commander, due: due}
+	if commander {
+		p.commandSeq = seq
+	}
 	w.pending[key] = p
 	p.timer = time.AfterFunc(delay, func() {
 		w.mu.Lock()
@@ -167,8 +173,8 @@ func (w *waker) scheduleIn(agentID, gid, reason string, seq, hop int64, commande
 func (w *waker) fire(p *pendingWake) {
 	s := w.s
 	id := store.NewID("w_")
-	if _, err := s.db.W.Exec(`INSERT INTO wakes(id,agent_id,group_id,cause_hop,commander,created_at) VALUES(?,?,?,?,?,?)`,
-		id, p.agentID, p.groupID, p.hop, b2i(p.commander), now()); err != nil {
+	if _, err := s.db.W.Exec(`INSERT INTO wakes(id,agent_id,group_id,cause_hop,commander,created_at,command_seq) VALUES(?,?,?,?,?,?,?)`,
+		id, p.agentID, p.groupID, p.hop, b2i(p.commander), now(), p.commandSeq); err != nil {
 		s.log.Error("insert wake", "err", err)
 		return
 	}

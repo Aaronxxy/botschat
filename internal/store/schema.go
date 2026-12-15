@@ -665,4 +665,17 @@ CREATE TABLE model_circuits (
  lease_until INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(owner_id,route)
 ) STRICT, WITHOUT ROWID;
+`,
+	// 41: bind queued work and bridge identities to the current appointment.
+	`
+ALTER TABLE wakes ADD COLUMN command_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN authority_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE principals ADD COLUMN successor_id TEXT REFERENCES principals(id);
+ALTER TABLE principals ADD COLUMN bridge_identity TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX ix_bridge ON principals(owner_id,bridge_identity) WHERE bridge_identity<>'' AND deleted_at IS NULL;
+CREATE TRIGGER revoke_handoff AFTER UPDATE OF handoff_note_seq ON principals
+WHEN NEW.handoff_note_seq<>OLD.handoff_note_seq BEGIN
+ DELETE FROM tokens WHERE principal_id=NEW.id AND kind='run';
+ DELETE FROM wakes WHERE agent_id=NEW.id;
+END;
 `}

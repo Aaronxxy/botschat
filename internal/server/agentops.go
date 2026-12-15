@@ -331,12 +331,13 @@ func (s *Server) fireAlarms() {
 	for _, d := range list {
 		var seq int64
 		err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-			res, err := tx.Exec(`DELETE FROM alarms WHERE id=?`, d.id)
+			// A handoff may have downgraded this alarm after the due scan.
+			err := tx.QueryRow(`DELETE FROM alarms WHERE id=? RETURNING commander`, d.id).Scan(&d.cmd)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errNotFound()
+			}
 			if err != nil {
 				return err
-			}
-			if n, _ := res.RowsAffected(); n == 0 {
-				return errNotFound()
 			}
 			nick := s.principalName(tx, d.gid, d.agent)
 			text := s.t("⏰ 定时到了：%s 设的 %s 的定时", nick, time.UnixMilli(d.at).In(s.loc).Format("01-02 15:04"))

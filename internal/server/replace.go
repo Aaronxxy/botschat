@@ -469,6 +469,9 @@ func (s *Server) replaceFinish(tx *sql.Tx, after *[]func(), c *ctx, from, to, fr
 			return errf(409, "conflict", "每个 agent 最多 %d 个定时任务", maxSchedules)
 		}
 	}
+	if err := retireLead(tx, from, to, plan); err != nil {
+		return err
+	}
 	// --- one-time notes for each one's next run ---
 	if _, err := tx.Exec(`UPDATE principals SET handoff_note=?,handoff_note_seq=handoff_note_seq+1 WHERE id=?`, s.handoffNote(fate, fromName, toName, len(plan.fromHelpers)), from); err != nil {
 		return err

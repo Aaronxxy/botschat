@@ -79,6 +79,11 @@ func (s *Server) memberIDs(q querier, gid string) ([]string, error) {
 
 // role returns the caller's role in gid, or a 404/403 if not a member or out of token scope.
 func (s *Server) role(q querier, a *actor, gid string) (string, error) {
+	if _, writing := q.(*sql.Tx); writing && a.isAgent() {
+		if err := currentActor(q, a); err != nil {
+			return "", err
+		}
+	}
 	if !a.canGroup(gid) {
 		return "", errf(403, "forbidden", "这个 token 只能访问它所属的群")
 	}

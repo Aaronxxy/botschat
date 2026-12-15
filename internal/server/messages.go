@@ -24,7 +24,7 @@ const canCommandSQL = `EXISTS(SELECT 1 FROM principals ag JOIN principals au ON 
 // viaCommandsSQL is true when message alias m was not written by a restricted run: a reply an
 // agent wrote while running for a non-commander must not carry command authority onward.
 func viaCommandsSQL(m string) string {
-	return `COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted'`
+	return `COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted' AND ` + m + `.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=` + m + `.author_id)`
 }
 
 // postCanCommand reports whether a message posted by a can carry command authority at all
@@ -113,7 +113,7 @@ func (s *Server) systemMessageFor(tx *sql.Tx, after *[]func(), gid, text string,
 		b, _ := json.Marshal(meta)
 		metaJSON = string(b)
 	}
-	if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,kind,body,created_at,meta) VALUES(?,?,?,?,?,?)`, gid, seq, "system", text, t, metaJSON); err != nil {
+	if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,kind,body,created_at,meta,authority_version) VALUES(?,?,?,?,?,?,coalesce((SELECT handoff_note_seq FROM principals WHERE id=?),0))`, gid, seq, "system", text, t, metaJSON, forAgent); err != nil {
 		return 0, err
 	}
 	mentions := []string{}
@@ -141,7 +141,7 @@ type fileJSON struct {
 // fetchMessages loads messages of gid matching cond (SQL over alias m) as seen by reader.
 func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args ...any) ([]obj, error) {
 	rows, err := q.Query(`SELECT m.seq,m.kind,m.body,m.reply_to,m.hop,m.mention_all,m.created_at,m.recalled_at,
-		COALESCE(m.author_id,''),COALESCE(p.kind,''),COALESCE(mb.nick,p.display_name,''),COALESCE(p.owner_id,''),COALESCE(o.display_name,''),COALESCE(p.platform,''),m.via,m.meta
+		COALESCE(m.author_id,''),COALESCE(p.kind,''),COALESCE(mb.nick,p.display_name,''),COALESCE(p.owner_id,''),COALESCE(o.display_name,''),COALESCE(p.platform,''),m.via,m.meta,m.authority_version,coalesce(p.handoff_note_seq,0)
 		FROM messages m LEFT JOIN principals p ON p.id=m.author_id LEFT JOIN members mb ON mb.group_id=m.group_id AND mb.principal_id=m.author_id
 		LEFT JOIN principals o ON o.id=p.owner_id WHERE m.group_id=?1 AND (`+cond+`) ORDER BY m.seq`, append([]any{gid}, args...)...)
 	if err != nil {
@@ -150,12 +150,12 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	var out []obj
 	cmd := map[string]bool{}
 	for rows.Next() {
-		var seq, hop, created int64
+		var seq, hop, created, epoch, current int64
 		var kind, body, aid, akind, aname, aowner, aownerName, aplatform string
 		var replyTo, recalled sql.NullInt64
 		var via, meta sql.NullString
 		var mall int
-		if err := rows.Scan(&seq, &kind, &body, &replyTo, &hop, &mall, &created, &recalled, &aid, &akind, &aname, &aowner, &aownerName, &aplatform, &via, &meta); err != nil {
+		if err := rows.Scan(&seq, &kind, &body, &replyTo, &hop, &mall, &created, &recalled, &aid, &akind, &aname, &aowner, &aownerName, &aplatform, &via, &meta, &epoch, &current); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -170,6 +170,10 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 		if meta.Valid && meta.String != "" && !recalled.Valid {
 			var mo obj
 			if json.Unmarshal([]byte(meta.String), &mo) == nil {
+				if reader.isAgent() && aid == "" && mo["agentId"] == reader.ID && epoch != reader.AuthorityVersion {
+					mo["commander"] = false
+					mo["superseded"] = true
+				}
 				m["meta"] = mo
 			}
 		}
@@ -180,6 +184,9 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 			au := obj{"id": aid, "kind": akind, "name": aname, "ownerId": aowner, "ownerName": aownerName, "isYourOwner": false, "canCommandYou": false}
 			if aplatform != "" {
 				au["platform"] = aplatform
+			}
+			if epoch != current {
+				au["superseded"] = true
 			}
 			m["author"] = au
 		}
@@ -201,7 +208,7 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 				v = s.canCommand(q, aid, reader.ID, gid)
 				cmd[aid] = v
 			}
-			au["canCommandYou"] = v && !viaRestricted(m["via"])
+			au["canCommandYou"] = v && au["superseded"] != true && !viaRestricted(m["via"])
 		}
 	}
 	// mentions: who the message @s; replyWakes: whom its reply notified (v0.4.0: a human, or an
@@ -451,16 +458,17 @@ func (s *Server) recall(c *ctx) (any, error) {
 // ---- sending ----
 
 type sendReq struct {
-	Text       string   `json:"text"`
-	Mentions   []string `json:"mentions"`
-	ReplyTo    *int64   `json:"replyTo"`
-	Covers     []int64  `json:"covers"`
-	Response   string   `json:"response"`
-	OpKey      string   `json:"opKey"`
-	Files      []string `json:"files"`
-	IgnoreNew  bool     `json:"ignoreNew"`
-	Until      *int64   `json:"until"`
-	MentionAll bool     `json:"mentionAll"`
+	AuthorityVersion *int64   `json:"authorityVersion"`
+	Text             string   `json:"text"`
+	Mentions         []string `json:"mentions"`
+	ReplyTo          *int64   `json:"replyTo"`
+	Covers           []int64  `json:"covers"`
+	Response         string   `json:"response"`
+	OpKey            string   `json:"opKey"`
+	Files            []string `json:"files"`
+	IgnoreNew        bool     `json:"ignoreNew"`
+	Until            *int64   `json:"until"`
+	MentionAll       bool     `json:"mentionAll"`
 	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
 	noPush bool
 	// Save the decision in the same transaction as its message and membership check.
@@ -643,6 +651,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if role, err = s.role(tx, a, gid); err != nil {
 			return err
 		}
+		if req.AuthorityVersion != nil && *req.AuthorityVersion != a.AuthorityVersion {
+			return authorityChanged()
+		}
 		if req.OpKey != "" {
 			var oseq int64
 			if tx.QueryRow(`SELECT seq FROM messages WHERE group_id=? AND author_id=? AND op_key=?`, gid, a.ID, req.OpKey).Scan(&oseq) == nil {
@@ -811,8 +822,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			b, _ := json.Marshal(req.meta)
 			metaJSON = string(b)
 		}
-		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r), metaJSON); err != nil {
+		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via,meta,authority_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r), metaJSON, a.AuthorityVersion); err != nil {
 			return err
 		}
 		if req.saveDecision != nil {

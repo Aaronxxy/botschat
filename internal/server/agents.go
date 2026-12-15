@@ -162,13 +162,14 @@ func (s *Server) pair(c *ctx) (any, error) {
 }
 
 func (s *Server) agentJSON(id string) (obj, error) {
-	var dn, platform, intro, tier, notes, routing string
+	var dn, platform, intro, tier, notes, routing, bridge, successor string
+	var version int64
 	var disabled int
 	var lastSeen, runMax sql.NullInt64
 	var runModel, runEffort, runAgent sql.NullString
 	var soul string
-	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul,run_agent,routing FROM principals WHERE id=?`, id).
-		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul, &runAgent, &routing)
+	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul,run_agent,routing,bridge_identity,coalesce(successor_id,''),handoff_note_seq FROM principals WHERE id=?`, id).
+		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul, &runAgent, &routing, &bridge, &successor, &version)
 	if err != nil {
 		return nil, notFoundIf(err)
 	}
@@ -209,7 +210,7 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	out := obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
 		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
-		"routing": parseRouting(routing), "model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
+		"bridgeIdentity": bridge, "successorId": successor, "authorityVersion": version, "routing": parseRouting(routing), "model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),
 		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id),
 		"scheduleGroups": s.scheduleGroups(id)}
@@ -278,17 +279,17 @@ func (s *Server) listAgents(c *ctx) (any, error) {
 func (s *Server) patchAgent(c *ctx) (any, error) {
 	id := c.r.PathValue("id")
 	var req struct {
-		DisplayName, CommanderTier, OwnerNotes *string
-		Routing                                *routingPolicy `json:"routing"`
-		Disabled                               *bool
-		RunMaxMinutes                          *int    `json:"runMaxMinutes"`
-		ContextMax                             *int    `json:"contextMax"`
-		Model                                  *string `json:"model"`
-		Effort                                 *string `json:"effort"`
-		RunAgent                               *string `json:"runAgent"` // v1.6.0: '' | claude | codex | pi | agy
-		Soul                                   *string `json:"soul"`
-		WakeBatchMin                           *int    `json:"wakeBatchMin"` // v0.9.0
-		WakeFrom                               *string `json:"wakeFrom"`
+		DisplayName, CommanderTier, OwnerNotes, BridgeIdentity *string
+		Routing                                                *routingPolicy `json:"routing"`
+		Disabled                                               *bool
+		RunMaxMinutes                                          *int    `json:"runMaxMinutes"`
+		ContextMax                                             *int    `json:"contextMax"`
+		Model                                                  *string `json:"model"`
+		Effort                                                 *string `json:"effort"`
+		RunAgent                                               *string `json:"runAgent"` // v1.6.0: '' | claude | codex | pi | agy
+		Soul                                                   *string `json:"soul"`
+		WakeBatchMin                                           *int    `json:"wakeBatchMin"` // v0.9.0
+		WakeFrom                                               *string `json:"wakeFrom"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -374,6 +375,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	}
 	if req.Routing != nil {
 		if err := s.setRouting(id, *req.Routing); err != nil {
+			return nil, err
+		}
+	}
+	if req.BridgeIdentity != nil {
+		if err := s.bindBridge(id, *req.BridgeIdentity); err != nil {
 			return nil, err
 		}
 	}
@@ -522,6 +528,7 @@ func (s *Server) setWake(c *ctx) (any, error) {
 
 func (s *Server) createRunToken(c *ctx) (any, error) {
 	var req struct {
+		AuthorityVersion                                     *int64 `json:"authorityVersion"`
 		GroupID, WakeID, Session, Host, MaxTier, ExecutionID string
 		FromSeq, UntilSeq                                    int64 // v1.4.4: a retry's message range
 	}
@@ -534,17 +541,37 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	if req.MaxTier != "" && tierRank(req.MaxTier) < 0 {
 		return nil, badRequest("maxTier 只能是 restricted、project 或 full")
 	}
-	if _, err := s.role(s.db.R, c.a, req.GroupID); err != nil {
+	// Validate permissions and create the token on the same snapshot. A
+	// handoff racing this request either wins first or revokes this token.
+	tx, err := s.db.W.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if req.AuthorityVersion != nil && *req.AuthorityVersion != c.a.AuthorityVersion {
+		return nil, authorityChanged()
+	}
+	if _, err := s.role(tx, c.a, req.GroupID); err != nil {
 		return nil, err
 	}
 	commander := false
 	if req.WakeID != "" {
 		var cmd int
-		if err := s.db.R.QueryRow(`SELECT commander FROM wakes WHERE id=? AND agent_id=? AND group_id=?`, req.WakeID, c.a.ID, req.GroupID).Scan(&cmd); err != nil {
+		var commandSeq int64
+		if err := tx.QueryRow(`SELECT commander,command_seq FROM wakes WHERE id=? AND agent_id=? AND group_id=?`, req.WakeID, c.a.ID, req.GroupID).Scan(&cmd, &commandSeq); err != nil {
 			return nil, errf(404, "not_found", "wake 不存在或已过期")
 		}
+		// A wake is a pointer, never an enduring grant. Older unbound
+		// wakes fall back to a live unread check.
+		if cmd != 0 && commandSeq > 0 {
+			req.FromSeq, req.UntilSeq = commandSeq, commandSeq
+		}
+		if cmd == 0 {
+			req.FromSeq, req.UntilSeq = 0, 0
+		}
 		commander = cmd != 0
-	} else {
+	}
+	if req.WakeID == "" || commander {
 		// Inbox-discovered job (e.g. after a reconnect): commander if an unread
 		// mention/reply/dm of this agent was written by someone who can command it.
 		// v1.4.4: a retry whose wake has expired names its range instead: its first attempt already
@@ -555,17 +582,19 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		if req.UntilSeq > 0 {
 			inRange, lo, hi = "mn.seq BETWEEN ?3 AND ?4 AND m.created_at>?5", max(req.FromSeq, 1), req.UntilSeq
 		}
-		s.db.R.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
 			JOIN messages m ON m.group_id=mn.group_id AND m.seq=mn.seq
 			WHERE mn.target_id=?1 AND mn.group_id=?2 AND `+inRange+` AND m.recalled_at IS NULL
 			AND ((m.author_id IS NOT NULL AND `+viaCommandsSQL("m")+` AND `+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(canCommandSQL, "?1", "m.author_id"), "?2", "?1"), "?3", "?2")+`)
-			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1)))`,
-			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds()).Scan(&commander)
+			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1 AND m.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=?1))))`,
+			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds()).Scan(&commander); err != nil {
+			return nil, err
+		}
 	}
 	tier := "restricted"
 	scope := req.GroupID
 	if commander {
-		s.db.R.QueryRow(`SELECT commander_tier FROM principals WHERE id=?`, c.a.ID).Scan(&tier)
+		tx.QueryRow(`SELECT commander_tier FROM principals WHERE id=?`, c.a.ID).Scan(&tier)
 	}
 	// The listener may run the job at a lower tier (local maxTier, root, no commander trigger):
 	// the token and its provenance then carry that tier, never a higher one.
@@ -577,25 +606,25 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	}
 	// A run may last as long as the owner's per-agent limit (v0.4.0); its token must too.
 	var runMax sql.NullInt64
-	s.db.R.QueryRow(`SELECT run_max_min FROM principals WHERE id=?`, c.a.ID).Scan(&runMax)
+	tx.QueryRow(`SELECT run_max_min FROM principals WHERE id=?`, c.a.ID).Scan(&runMax)
 	ttl := max(runTTL, time.Duration(runMaxOf(runMax)+5)*time.Minute)
-	tok, exp, err := s.newToken(s.db.W, c.a.ID, "run", req.GroupID, scope, req.WakeID, ttl)
+	tok, exp, err := s.newToken(tx, c.a.ID, "run", req.GroupID, scope, req.WakeID, ttl)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.W.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=?, execution_id=? WHERE hash=?`,
+	if _, err := tx.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=?, execution_id=? WHERE hash=?`,
 		nullStr(cleanSession(req.Session)), nullStr(cleanLabel(req.Host, 64)), tier, req.ExecutionID, store.Hash(tok)); err != nil {
 		return nil, err
 	}
-	res := obj{"token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
+	res := obj{"authorityVersion": c.a.AuthorityVersion, "token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
 	if req.ExecutionID != "" {
-		effects, err := executionEffects(s.db.R, c.a.ID, req.ExecutionID)
+		effects, err := executionEffects(tx, c.a.ID, req.ExecutionID)
 		if err != nil {
 			return nil, err
 		}
 		res["effects"] = effects
 	}
-	return res, nil
+	return res, tx.Commit()
 }
 
 func tierRank(t string) int {
