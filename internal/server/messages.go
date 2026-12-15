@@ -804,6 +804,21 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			sep := s.ta(a, "、")
 			hint = s.ta(a, "没有找到成员：%s。可用的昵称：%s", strings.Join(unmatched, sep), strings.Join(nicks, sep))
 		}
+		if req.saveDecision != nil && a.isAgent() {
+			if err := checkDirections(tx, a); err != nil {
+				return err
+			}
+		}
+		if a.TokenKind == "run" && a.Commander {
+			for _, t := range targets {
+				if byID[t.id].kind == "agent" && s.canCommand(tx, a.ID, t.id, gid) {
+					if err := checkDirections(tx, a); err != nil {
+						return err
+					}
+					break
+				}
+			}
+		}
 		// hop
 		if a.isAgent() {
 			base := int64(-1)

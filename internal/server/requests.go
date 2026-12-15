@@ -115,7 +115,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 					continue
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at) VALUES(?,?,?,?)`, gid, seq, t.id, at); err != nil {
+			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(members[t.id].owner == a.ID && !shortAck(req.Text))); err != nil {
 				return err
 			}
 		}
@@ -221,4 +221,40 @@ func (s *Server) requestBrief(c *ctx) (any, error) {
 		items = append(items, obj{"title": title, "status": status, "assignee": name, "updatedAt": at})
 	}
 	return obj{"pending": true, "ownerDM": private, "text": text, "startedAt": started, "tasks": items, "lang": s.actorLang(c.a)}, rows.Err()
+}
+
+// Pin each execution at its first pickup. Minting a fresh token after a network
+// outage must not let an older session silently adopt a more recent direction.
+// The run's own group and the owner's DM can supersede it. Unrelated groups,
+// broadcasts, simple acknowledgements and other people's messages cannot.
+func pinDirections(tx *sql.Tx, agent, key, gid string, through int64) error {
+	if key == "" {
+		return nil
+	}
+	_, err := tx.Exec(`INSERT INTO run_directions(agent_id,execution_id,group_id,through_seq,dm_seq,created_at)
+ SELECT ?1,?2,?3,CASE WHEN ?4>0 THEN min(g.last_seq,?4) ELSE g.last_seq END,
+ coalesce((SELECT max(d.seq) FROM direct_requests d JOIN groups dm ON dm.id=d.group_id
+ WHERE d.agent_id=?1 AND d.owner_direction=1 AND dm.kind='dm' AND d.group_id<>?3),0),?5
+ FROM groups g WHERE g.id=?3 ON CONFLICT DO NOTHING`, agent, key, gid, through, now())
+	return err
+}
+
+func checkDirections(q querier, a *actor) error {
+	if a.TokenKind != "run" || a.ExecutionID == "" || !a.Commander {
+		return nil
+	}
+	var fresh bool
+	err := q.QueryRow(`SELECT NOT EXISTS(
+ SELECT 1 FROM direct_requests d JOIN groups g ON g.id=d.group_id
+ WHERE d.agent_id=r.agent_id AND d.owner_direction=1
+ AND ((d.group_id=r.group_id AND d.seq>r.through_seq)
+   OR (g.kind='dm' AND d.group_id<>r.group_id AND d.seq>r.dm_seq)))
+ FROM run_directions r WHERE r.agent_id=? AND r.execution_id=? AND r.group_id=?`, a.ID, a.ExecutionID, a.RunLabel).Scan(&fresh)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if !fresh {
+		return errf(409, "direction_changed", "owner 有更新的直达消息。暂停原计划，保留当前结果，等新一轮核对目标后再派工或验收。")
+	}
+	return nil
 }

@@ -537,6 +537,7 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	var req struct {
 		AuthorityVersion                                     *int64 `json:"authorityVersion"`
 		GroupID, WakeID, Session, Host, MaxTier, ExecutionID string
+		ThroughSeq                                           int64 `json:"throughSeq"`
 		FromSeq, UntilSeq                                    int64 // v1.4.4: a retry's message range
 	}
 	if err := c.decode(&req); err != nil {
@@ -625,6 +626,9 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	}
 	res := obj{"authorityVersion": c.a.AuthorityVersion, "token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
 	if req.ExecutionID != "" {
+		if err := pinDirections(tx, c.a.ID, req.ExecutionID, req.GroupID, req.ThroughSeq); err != nil {
+			return nil, err
+		}
 		effects, err := executionEffects(tx, c.a.ID, req.ExecutionID)
 		if err != nil {
 			return nil, err

@@ -239,6 +239,9 @@ func (s *Server) taskAuthority(c *ctx) (any, error) {
 	if err := currentActor(tx, c.a); err != nil {
 		return nil, err
 	}
+	if err := checkDirections(tx, c.a); err != nil {
+		return nil, err
+	}
 	if req.AgentID != c.a.ID || t.LeadID != c.a.ID || req.Operation != "release" || req.BridgeIdentity == "" || !ownerAgentInGroup(tx, c.a.OwnerID, t.GroupID, c.a.ID) {
 		return nil, controlDenied()
 	}

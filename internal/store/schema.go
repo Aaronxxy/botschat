@@ -724,4 +724,19 @@ ALTER TABLE direct_requests ADD COLUMN read_at INTEGER;
 CREATE INDEX ix_requests_unread ON direct_requests(group_id,agent_id,seq) WHERE read_at IS NULL;
 ALTER TABLE request_replies ADD COLUMN response_kind TEXT NOT NULL DEFAULT '';
 ALTER TABLE request_replies ADD COLUMN sent_at INTEGER NOT NULL DEFAULT 0;
+`,
+	// 46: bind a run and retries to the owner's directions at first pickup.
+	`
+ALTER TABLE direct_requests ADD COLUMN owner_direction INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_owner_directions ON direct_requests(agent_id,group_id,seq) WHERE owner_direction=1;
+CREATE TABLE run_directions (
+ agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ execution_id TEXT NOT NULL,
+ group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ through_seq INTEGER NOT NULL,
+ dm_seq INTEGER NOT NULL,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(agent_id,execution_id,group_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_directions_age ON run_directions(created_at);
 `}

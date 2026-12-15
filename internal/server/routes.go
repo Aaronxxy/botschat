@@ -270,6 +270,7 @@ func (s *Server) cleanup() {
 		{`DELETE FROM files WHERE group_id IS NULL AND created_at<?`, t - day},
 		{`DELETE FROM model_circuits WHERE probe_at<?`, t - day},
 		{`DELETE FROM run_effects WHERE created_at<?`, t - 7*day},
+		{`DELETE FROM run_directions WHERE created_at<?`, t - 7*day},
 		{`DELETE FROM runs WHERE created_at<?`, t - 30*day},
 		{`DELETE FROM jobs WHERE ended_at IS NOT NULL AND ended_at<?`, t - 30*day},
 	} {

@@ -425,6 +425,9 @@ func (s *Server) postJob(c *ctx) (any, error) {
 			return err
 		}
 		var n int
+		if err := checkDirections(tx, a); err != nil {
+			return err
+		}
 		if err := tx.QueryRow(`SELECT COUNT(*) FROM jobs WHERE agent_id=? AND status='running'`, a.ID).Scan(&n); err != nil {
 			return err
 		}

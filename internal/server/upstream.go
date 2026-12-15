@@ -472,7 +472,15 @@ func (s *Server) callUpstream(ctx context.Context, a *actor, up *upstream, tool 
 			break
 		}
 		// A timeout cannot tell us whether a remote system applied the call.
-		if err = recordEffect(s.db.W, a, "external", up.ID); err != nil {
+		if err = s.tx(func(tx *sql.Tx, _ *[]func()) error {
+			if err := currentActor(tx, a); err != nil {
+				return err
+			}
+			if err := checkDirections(tx, a); err != nil {
+				return err
+			}
+			return recordEffect(tx, a, "external", up.ID)
+		}); err != nil {
 			return toolErrFrom(s.actorLang(a), err)
 		}
 		raw, err = s.mcpc.CallTool(ctx, conn, sess, tool, args)

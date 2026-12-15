@@ -310,6 +310,9 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if _, err := s.role(tx, a, gid); err != nil {
 			return err
 		}
+		if err := checkDirections(tx, a); err != nil {
+			return err
+		}
 		var assignee string
 		if in.Assignee != nil {
 			id, err := s.resolveAssignee(tx, a, gid, *in.Assignee)
@@ -506,6 +509,11 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		}
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
+		}
+		if p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
+			if err := checkDirections(tx, a); err != nil {
+				return err
+			}
 		}
 		// v0.9.5: a boss reviews (passes or sends back) its direct report's task.
 		reviewer := p.Review != "" && (t.ReviewerID == a.ID || t.AssigneeID != "" && directBoss(tx, t.AssigneeID, a.ID))
@@ -878,6 +886,9 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		role, err := s.role(tx, c.a, t.GroupID)
 		if err != nil || (c.a.TokenKind == "run" && t.GroupID != c.a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
+		}
+		if err := checkDirections(tx, c.a); err != nil {
+			return err
 		}
 		if t.FreezeReason != "" || (c.a.isAgent() && (t.IndependentReview || t.LeadID != "")) {
 			return controlDenied()

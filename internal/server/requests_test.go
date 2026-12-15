@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -123,4 +124,57 @@ func TestQuickStatusDoesNotSettleOrWake(t *testing.T) {
 	if r := a.do("POST", "/groups/"+g+"/messages", brief); r.status != 409 {
 		t.Fatal(r)
 	}
+}
+func TestOwnerCorrectionStopsOldRunAtDecisionPoint(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("owner")
+	v := e.human("someone")
+	g := u.group("team", v)
+	a, b := e.agent(u, "Lead", g), e.agent(u, "Dev", g)
+	u.ok("PUT", "/agents/"+a.id+"/helpers", obj{"helperIds": []string{b.id}})
+	dm := u.ok("POST", "/chats", obj{"with": a.id})["group"].(obj)["id"].(string)
+	seq := u.send(g, obj{"text": "@Lead start plan A"})["message"].(obj)["seq"]
+	issue := func(key string) *client {
+		r := a.ok("POST", "/run-tokens", obj{"groupId": g, "fromSeq": seq, "untilSeq": seq, "executionId": key})
+		if r["commander"] != true || r["tier"] == "restricted" {
+			t.Fatal("need commander")
+		}
+		return &client{e: e, hc: a.hc, token: r["token"].(string), id: a.id}
+	}
+	const oldKey = "busy_0123456789"
+	old := issue(oldKey)
+	create := "/groups/" + g + "/tasks"
+	v.send(g, obj{"text": "@Lead stop now"})
+	u.send(dm, obj{"text": "收到"})
+	task := taskOf(old.ok("POST", create, obj{"title": "A", "assigneeId": a.id}))
+	url := "/tasks/" + task["id"].(string)
+	stop := u.send(dm, obj{"text": "change direction and pause A"})["message"].(obj)["seq"]
+	expectStop := func(c *client) {
+		t.Helper()
+		if r := c.do("PATCH", url, obj{"review": "pass"}); r.errCode() != "direction_changed" {
+			t.Fatal(r)
+		}
+		if r := c.do("POST", create, obj{"title": "more A"}); r.errCode() != "direction_changed" {
+			t.Fatal(r)
+		}
+		if txt, fail := botTool(t, e, c.token, "delegate", obj{"helper": "Dev", "task": "obsolete A"}); !fail || !strings.Contains(txt, "暂停原计划") {
+			t.Fatal(txt)
+		}
+		c.ok("PATCH", url, obj{"progress": "paused"})
+		c.send(g, obj{"replyTo": seq, "text": "paused", "response": "progress", "ignoreNew": true})
+	}
+	expectStop(old)
+	old.ok("DELETE", "/run-tokens", nil)
+	expectStop(issue(oldKey))
+	fresh := issue("next_0123456789")
+	fresh.ok("POST", create, obj{"title": "plan B"})
+	// A group correction must also survive a token rotation or a request
+	// that was queued while an older execution was arriving.
+	q := u.send(g, obj{"text": "@Lead stop B"})["message"].(obj)["seq"]
+	if r := fresh.do("PATCH", url, obj{"status": "done"}); r.errCode() != "direction_changed" {
+		t.Fatal(r)
+	}
+	u.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%d", g, int(q.(float64))), nil)
+	fresh.ok("PATCH", url, obj{"status": "doing"})
+	u.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%d", dm, int(stop.(float64))), nil)
 }

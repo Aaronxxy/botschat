@@ -2059,7 +2059,7 @@ class Listener {
     const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq } : null;
     const newToken = async () => {
       tokenSession = main ? ranSession : undefined;
-      const body = { groupId: gid, executionId, authorityVersion, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
+      const body = { groupId: gid, executionId, authorityVersion, throughSeq: job.lastSeq, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
       try { return await this.call('POST', '/run-tokens', body); }
       catch (e) {
         // The wake expired (e.g. queued during a long attach): the server derives commander from unread @s.
