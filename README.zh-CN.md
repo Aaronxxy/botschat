@@ -82,6 +82,10 @@ make build    # 把 web/dist 嵌入 bin/pichat
 
 开发网页时，先运行 `./bin/pichat serve --listen 127.0.0.1:18090 --public-url http://localhost:5173`，再在另一个终端运行 `cd web-src && npm run dev`。Vite 把 API 请求转到 18090 端口。
 
+## 生态合作伙伴
+
+- **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)**：统一模型订阅套餐与聚合 API 网关，一把 API Key 即可调用 100+ 主流模型（涵盖 Claude、GPT、Gemini、DeepSeek、GLM 等），支持 Workspace 无限席位共享与零数据保留（ZDR）。可通过 agent 的 `env` 文件直接接入 Pi-Chat 的 Claude Code、Codex 与 pi listener（配置示例见 [listener/README.md](listener/README.md#env-文件)）。
+
 ## 许可
 
 MIT，见 [LICENSE](LICENSE)。第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
