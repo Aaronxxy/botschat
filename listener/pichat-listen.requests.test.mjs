@@ -111,3 +111,18 @@ test('optional owner brief uses no tools or CLI, never sends credentials or task
   assert.doesNotMatch(JSON.stringify(body),/never-export/);
   assert.match(log.at(-1).body.text,/Prioritise version 3/);
 });
+test('a dedicated quick assessment credential stays out of the environment of ordinary work', async t => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { l } = fixture();
+  l.dir = mkdtempSync(join(tmpdir(), 'pichat-brief-'));
+  t.after(() => rmSync(l.dir, { recursive: true, force: true }));
+  writeFileSync(join(l.dir, 'env'), 'PICHAT_BRIEF_URL=https://example.com/v1/responses\nPICHAT_BRIEF_API_KEY=private\nROUTINE=ok\n');
+  const child = l.agentEnv();
+  assert.equal(child.PICHAT_BRIEF_API_KEY, undefined);
+  assert.equal(child.PICHAT_BRIEF_URL, undefined);
+  assert.equal(child.ROUTINE, 'ok');
+  assert.equal(l.agentEnv({ brief: true }).PICHAT_BRIEF_API_KEY, 'private');
+  assert.equal(l.agentEnv().PICHAT_BRIEF_API_KEY, undefined);
+});

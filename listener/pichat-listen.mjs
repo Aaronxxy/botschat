@@ -203,6 +203,14 @@ function hostlessEnv(base = process.env) {
   return env;
 }
 
+// The optional Responses endpoint belongs to the listener alone. In
+// particular, never pass its dedicated credential to a CLI, bridge or job.
+function withoutBriefSettings(env) {
+  delete env.PICHAT_BRIEF_API_KEY;
+  delete env.PICHAT_BRIEF_URL;
+  return env;
+}
+
 function readEnvFile(dir) {
   const env = {};
   let text = '';
@@ -467,6 +475,7 @@ async function cmdJob({ pos, opt, rest }) {
   const env = { ...process.env, PICHAT_JOB_SECRET: res.secret, PICHAT_JOB_SERVER: creds.server, PICHAT_JOB_CMD: argv ? JSON.stringify(argv) : cmd, PICHAT_JOB_ARGV: argv ? '1' : '', PICHAT_JOB_LOG: log,
     ...(queued ? { PICHAT_JOB_AFTER: String(after), PICHAT_JOB_MEM: String(mem), PICHAT_JOB_LABEL: label } : {}) };
   // The run's token must not outlive the run inside a long job.
+  withoutBriefSettings(env);
   for (const k of ['PICHAT_TOKEN', 'PICHAT_MCP_TOKEN']) delete env[k];
   const child = spawn(process.execPath, [SCRIPT, 'job-run', id], { cwd: process.cwd(), env, detached: true, stdio: ['ignore', out, out] });
   child.unref();
@@ -1449,7 +1458,10 @@ class Listener {
   attachLive() { return lockAlive(path.join(this.dir, 'attach.lock')); }
   // Neither attach nor an external terminal holds the main session: idle/running may be reported.
   free() { return !this.extTimer && !this.attachLive(); }
-  agentEnv() { return { ...hostlessEnv(), ...readEnvFile(this.dir) }; }
+  agentEnv({ brief = false } = {}) {
+    const env = { ...hostlessEnv(), ...readEnvFile(this.dir) };
+    return brief ? env : withoutBriefSettings(env);
+  }
 
   // Processes outside this listener (and outside attach) that use the main session, e.g. a
   // `claude --resume <main>` the user started directly in a terminal.
@@ -1829,7 +1841,7 @@ class Listener {
     if (snap.ownerDM && this.briefModel && !this.generatingBrief && !unavailable && this.countRun()) {
       this.generatingBrief = true;
       try {
-        text = await generateBrief(this.agentEnv(), this.cli(), this.briefModel, snap.text, tasks, lang);
+        text = await generateBrief(this.agentEnv({ brief: true }), this.cli(), this.briefModel, snap.text, tasks, lang);
       } catch { /* keep the verified status snapshot */ }
       finally { this.generatingBrief = false; }
     }
@@ -4258,7 +4270,7 @@ async function cmdAttach({ opt }) {
     }
   }
   if (lockAlive(lockFile)) die(`已经有一个终端 attach 着这个 agent（pid ${readJSON(lockFile)?.pid}）`);
-  const agentEnv = { ...process.env, ...readEnvFile(a.dir) };
+  const agentEnv = withoutBriefSettings({ ...process.env, ...readEnvFile(a.dir) });
   // v1.6.0 (review fix 4): attach starts config.agent on the main session. When the owner picked
   // another CLI on the web page, that session belongs to a different CLI: refuse rather than run one
   // CLI in a terminal against a session another CLI wrote (and overwrite the main session's CLI).
@@ -4349,6 +4361,7 @@ async function cmdAttach({ opt }) {
     : a.config.agent === 'codex' ? ['resume', main.id, ...await codexAttachSandbox(a)] : ['--session-id', main.id];
   if (a.config.model) args.push(a.config.agent === 'codex' ? '-m' : '--model', a.config.model);
   const env = { ...hostlessEnv(), ...readEnvFile(a.dir), PICHAT_SERVER: a.config.server, PICHAT_NAME: a.name, PICHAT_HOME: HOME, PICHAT_SESSION_ID: main.id };
+  withoutBriefSettings(env);
   // The agent sets its own session id; an outer one (attach run from inside another session) would be wrong.
   for (const k of ['PICHAT_TOKEN', 'PICHAT_GROUP', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID']) delete env[k];
   console.log(`进入主会话 ${main.id}（${cmd} ${args.join(' ')}，目录 ${main.cwd}）。退出后 listener 继续处理排队的消息。`);
