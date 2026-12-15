@@ -144,10 +144,11 @@ type Server struct {
 	vapidKey   *webpush.VAPID
 	pushClient *http.Client
 
-	hopMu     sync.Mutex
-	blobMu    sync.Mutex // serializes blob creation with the blob sweep
-	agentMu   sync.Mutex // serializes 'agent' runtime broadcasts
-	hopNotice map[string]time.Time
+	hopMu      sync.Mutex
+	transferMu [32]sync.Mutex // striped by resumable upload id
+	blobMu     sync.Mutex     // serializes blob creation with the blob sweep
+	agentMu    sync.Mutex     // serializes 'agent' runtime broadcasts
+	hopNotice  map[string]time.Time
 	// agentNotice throttles the per-agent budget notice, keyed by group|agent.
 	agentNotice map[string]time.Time
 
@@ -447,7 +448,8 @@ func (s *Server) handle(pattern string, access int, f hfunc) {
 
 func checkCSRF(r *http.Request) error {
 	ct := r.Header.Get("Content-Type")
-	if strings.HasPrefix(ct, "multipart/form-data") && r.URL.Path == "/api/v1/files" {
+	if (strings.HasPrefix(ct, "multipart/form-data") && r.URL.Path == "/api/v1/files") ||
+		(r.Method == "PUT" && ct == "application/octet-stream" && strings.HasPrefix(r.URL.Path, "/api/v1/file-uploads/") && r.Header.Get("X-Pichat-Chunk") != "") {
 		if o := r.Header.Get("Origin"); o != "" {
 			if i := strings.Index(o, "://"); i < 0 || o[i+3:] != r.Host {
 				return errf(403, "forbidden", "Origin 不匹配")

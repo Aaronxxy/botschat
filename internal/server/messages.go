@@ -473,6 +473,8 @@ type sendReq struct {
 	Response         string   `json:"response"`
 	OpKey            string   `json:"opKey"`
 	Files            []string `json:"files"`
+	FileTaskID       string   `json:"fileTaskId"`
+	FileSeries       string   `json:"fileSeries"`
 	IgnoreNew        bool     `json:"ignoreNew"`
 	Until            *int64   `json:"until"`
 	MentionAll       bool     `json:"mentionAll"`
@@ -630,6 +632,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	}
 	if a.isAgent() && req.meta == nil && isSilentText(req.Text) {
 		return nil, errf(400, "silent", "以 [SILENT] 开头的回复不会发出")
+	}
+	if (req.FileTaskID != "" || req.FileSeries != "") && len(req.Files) == 0 {
+		return nil, badRequest("缺少 file 字段")
 	}
 	if len(req.Files) > 8 {
 		return nil, badRequest("一条消息最多 8 个附件")
@@ -872,8 +877,15 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if err := s.recordRequests(tx, after, a, gid, seq, at, req, targets, byID, ids, allOK); err != nil {
 			return err
 		}
+		if len(req.Files) > 0 {
+			if err := s.validateFilePost(tx, a, gid, req); err != nil {
+				return err
+			}
+		}
 		for _, f := range req.Files {
-			res, err := tx.Exec(`UPDATE files SET group_id=?,seq=? WHERE id=? AND uploader_id=? AND group_id IS NULL`, gid, seq, f, a.ID)
+			res, err := tx.Exec(`UPDATE files SET group_id=?1,seq=?2,file_task_id=?3,series=coalesce(nullif(?4,''),name),
+ version=1+coalesce((SELECT max(v.version) FROM files v WHERE v.group_id=?1 AND v.file_task_id=?3 AND v.series=coalesce(nullif(?4,''),files.name)),0)
+ WHERE id=?5 AND uploader_id=?6 AND group_id IS NULL AND upload_group IN ('',?1)`, gid, seq, req.FileTaskID, req.FileSeries, f, a.ID)
 			if err != nil {
 				return err
 			}

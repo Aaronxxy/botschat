@@ -149,6 +149,12 @@ func (s *Server) routes() {
 	h("GET "+p+"/inbox", human|agentTok|runCmd, s.inbox)
 	s.mux.HandleFunc("GET "+p+"/events", s.events)
 	h("POST "+p+"/files", anyone, s.upload)
+	h("POST "+p+"/groups/{id}/file-uploads", human|agentTok|runCmd, s.beginUpload)
+	h("PUT "+p+"/file-uploads/{id}", human|agentTok|runCmd, s.putChunk)
+	h("GET "+p+"/project-files", human|agentTok|runCmd, s.projectFiles)
+	h("GET "+p+"/groups/{id}/files/{file}", human|agentTok|runCmd, s.fileInfo)
+	h("GET "+p+"/groups/{id}/files/{file}/content", human|agentTok|runCmd, s.fileContent)
+	h("POST "+p+"/groups/{id}/files/{file}/receipts", human|agentTok|runCmd, s.fileReceipt)
 	h("GET "+p+"/files/{id}", anyone, s.download)
 	s.mcpRoutes()
 	h("GET "+p, pub, s.describe)
@@ -230,7 +236,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /groups/{id}/messages[?until=|before=|after=&limit=]",
 			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,ignoreNew,until,covers?,response?,authorityVersion?}", "POST /forward {fromGroupId,toGroupId,seqs,text?,opKey?}",
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
-			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "POST /files (multipart file)", "GET /files/{id}",
+			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "GET /project-files?groupId=&taskId=&q=&version=&before=", "POST /groups/{id}/file-uploads {name,size,sha256}", "PUT /file-uploads/{id}?offset= (bytes, X-Pichat-Chunk SHA-256)", "GET /groups/{id}/files/{file}[/content]", "POST /groups/{id}/files/{file}/receipts {state,sha256?}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",
 			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,note?,assigneeId?,status?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?,risk?,goal?,leadId?,independentReview?,reviewerId?,deliverySeq?,review?,freezeReason?,scopeVersion?}",
@@ -240,7 +246,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 		},
 		"tools": s.toolsInfo(),
 		"limits": obj{"sendPerMinute": 30, "hopLimit": hopLimit, "agentWakesPerOwnerPerHour": agentWakesPerHour, "agentWakesPerAgentPerHour": agentWakesPerAgentHour, "maxAgentWakesPerAgentPerHour": maxAgentWakesPerAgentHour, "maxHopLimit": maxHopLimit, "maxAgentWakesPerHour": maxAgentWakesHour, "humanWakesPerAgentPerHour": 10,
-			"groupMembers": maxMembers, "fileBytes": maxFile, "filesPerMessage": 8, "textChars": 10000, "runTokenMinutes": int(runTTL.Minutes())}}, nil
+			"groupMembers": maxMembers, "fileBytes": maxFile, "transferBytes": maxTransfer, "chunkBytes": chunkSize, "filesPerMessage": 8, "textChars": 10000, "runTokenMinutes": int(runTTL.Minutes())}}, nil
 }
 
 // ---- cleanup ----
@@ -270,6 +276,7 @@ func (s *Server) cleanup() {
 		{`DELETE FROM wakes WHERE created_at<?`, t - 2*time.Hour.Milliseconds()},
 		{`DELETE FROM invites WHERE expires_at<?`, t},
 		{`DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at<?`, t},
+		{`DELETE FROM file_uploads WHERE touched_at<?`, t - day},
 		{`DELETE FROM files WHERE group_id IS NULL AND created_at<?`, t - day},
 		{`DELETE FROM model_circuits WHERE probe_at<?`, t - day},
 		{`DELETE FROM run_effects WHERE created_at<?`, t - 7*day},
@@ -294,6 +301,14 @@ func (s *Server) cleanup() {
 		dirs, _ := os.ReadDir(root)
 		for _, d := range dirs {
 			if !d.IsDir() {
+				if strings.HasPrefix(d.Name(), ".resume-") {
+					if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
+						var live bool
+						if s.db.R.QueryRow("SELECT EXISTS(SELECT 1 FROM file_uploads WHERE id=?)", strings.TrimPrefix(d.Name(), ".resume-")).Scan(&live) == nil && !live {
+							os.Remove(root + "/" + d.Name())
+						}
+					}
+				}
 				if strings.HasPrefix(d.Name(), ".up-") {
 					if fi, err := d.Info(); err == nil && time.Since(fi.ModTime()) > time.Hour {
 						os.Remove(root + "/" + d.Name())

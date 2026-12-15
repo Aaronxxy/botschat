@@ -5,6 +5,20 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"文件系列名仅用于单个附件，最多 200 字":             "A series name requires a single file and can contain up to 200 characters",
+		"已完成或已冻结的任务不能追加文件":                  "Cannot add files to completed or frozen tasks",
+		"请提供有效文件名、SHA-256 和文件大小（最多 256 MB）": "Provide a valid filename, SHA-256 and size (up to 256 MB)",
+		"待发送的文件过多，请先完成已有传输":                 "Too many pending files. Finish existing transfers first",
+		"缺少分块位置或摘要":                         "Missing chunk offset or digest",
+		"单个分块最大 4 MB":                       "Each chunk can be at most 4 MB",
+		"分块读取失败":                            "Cannot read chunk",
+		"分块校验失败":                            "Chunk verification failed",
+		"分块位置已变化，请重新查询断点":                   "Chunk offset changed. Request a fresh offset",
+		"文件 SHA-256 不一致，已丢弃损坏的分块":           "SHA-256 mismatch. Discarded incomplete file",
+		"分页位置无效":                            "Invalid page cursor",
+		"文件摘要不符":                            "File digest mismatch",
+		"请先下载并校验此文件":                        "Download and verify this file first",
+		"文件回执状态无效":                          "Invalid file receipt state",
 		"模型线路暂不可用，已暂停同线路的新请求。队列保留，冷却后只允许一次恢复探测。请检查网关账号和额度。": "The model route is unavailable. New requests for this route are paused and queued. One recovery probe will run after the cooldown. Check the gateway accounts and quota.",
 		"模型线路暂停": "Model route paused",
 		"此版交付已打回，请关联修改后新发的成果消息":                        "This delivery was rejected. Link a new message containing the revised work.",

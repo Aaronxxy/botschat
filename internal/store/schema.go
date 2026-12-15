@@ -743,4 +743,35 @@ CREATE INDEX ix_directions_age ON run_directions(created_at);
 	// 47: a rejected independent delivery needs a new submission before review.
 	`
 ALTER TABLE tasks ADD COLUMN rejected_seq INTEGER NOT NULL DEFAULT 0;
+`,
+	// 48: task-scoped project files, verified receipts and resumable transfers.
+	`
+ALTER TABLE files ADD COLUMN file_task_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE files ADD COLUMN series TEXT NOT NULL DEFAULT '';
+ALTER TABLE files ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE files ADD COLUMN upload_group TEXT NOT NULL DEFAULT '';
+WITH versions AS MATERIALIZED (
+ SELECT id, row_number() OVER (PARTITION BY group_id,name ORDER BY seq,created_at,id) AS v FROM files WHERE group_id IS NOT NULL
+)
+UPDATE files SET series=name,version=(SELECT v FROM versions WHERE versions.id=files.id) WHERE group_id IS NOT NULL;
+CREATE INDEX ix_files_versions ON files(group_id,file_task_id,series,version DESC);
+CREATE INDEX ix_files_created ON files(created_at DESC,id DESC);
+CREATE TABLE file_receipts (
+ file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+ group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ principal_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ downloaded_at INTEGER NOT NULL, verified_at INTEGER, used_at INTEGER,
+ PRIMARY KEY(file_id,group_id,principal_id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE file_uploads (
+ id TEXT PRIMARY KEY, uploader_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ name TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
+ touched_at INTEGER NOT NULL, file_id TEXT REFERENCES files(id) ON DELETE CASCADE,
+ UNIQUE(uploader_id,group_id,name,size,sha256)
+) STRICT;
+CREATE INDEX ix_uploads_age ON file_uploads(touched_at);
+CREATE TRIGGER close_upload AFTER UPDATE OF group_id ON files WHEN NEW.group_id IS NOT NULL AND NEW.upload_group<>'' BEGIN
+ DELETE FROM file_uploads WHERE file_id=NEW.id;
+END;
 `}

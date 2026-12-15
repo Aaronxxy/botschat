@@ -88,28 +88,15 @@ func (s *Server) upload(c *ctx) (any, error) {
 		if size == 0 {
 			return nil, badRequest("文件为空")
 		}
-		mt := http.DetectContentType(head)
-		if base, _, err := mime.ParseMediaType(mt); err == nil {
-			mt = base
-		}
-		// SVG sniffs as text/xml or text/plain; reports embed SVG charts (v0.9.8).
-		if strings.HasSuffix(strings.ToLower(name), ".svg") && (strings.HasPrefix(mt, "text/") || mt == "application/xml") && bytes.Contains(bytes.ToLower(head), []byte("<svg")) {
-			mt = "image/svg+xml"
-		}
+		mt := fileType(name, head)
 		if rejectedMime(mt) {
 			return nil, badRequest("不支持压缩包、音频和这种视频格式（%s）；视频请用 mp4 或 webm", mt)
 		}
 		sum := hex.EncodeToString(h.Sum(nil))
-		dst := s.blobPath(sum)
 		s.blobMu.Lock()
 		defer s.blobMu.Unlock()
-		if _, err := os.Stat(dst); err != nil {
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				return nil, s.storeErr(c, "mkdir", err)
-			}
-			if err := os.Rename(tmp.Name(), dst); err != nil {
-				return nil, s.storeErr(c, "rename", err)
-			}
+		if err := s.placeBlob(c, tmp.Name(), sum); err != nil {
+			return nil, err
 		}
 		id := store.NewID("f_")
 		if err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
@@ -261,4 +248,30 @@ func (s *Server) download(c *ctx) (any, error) {
 	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": name}))
 	http.ServeContent(c.w, c.r, "", fileModTime(f), f)
 	return nil, nil
+}
+
+func fileType(name string, head []byte) string {
+	mt := http.DetectContentType(head)
+	if base, _, err := mime.ParseMediaType(mt); err == nil {
+		mt = base
+	}
+	// SVG sniffs as text/xml or text/plain; reports embed SVG charts (v0.9.8).
+	if strings.HasSuffix(strings.ToLower(name), ".svg") && (strings.HasPrefix(mt, "text/") || mt == "application/xml") && bytes.Contains(bytes.ToLower(head), []byte("<svg")) {
+		mt = "image/svg+xml"
+	}
+	return mt
+}
+
+// Caller holds blobMu through the database commit, as in cleanup.
+func (s *Server) placeBlob(c *ctx, tmp, sum string) error {
+	dst := s.blobPath(sum)
+	if _, err := os.Stat(dst); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return s.storeErr(c, "mkdir", err)
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			return s.storeErr(c, "rename", err)
+		}
+	}
+	return nil
 }
