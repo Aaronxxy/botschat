@@ -15,6 +15,11 @@ type requestStatus struct {
 	Nick      string `json:"nick"`
 	CreatedAt int64  `json:"createdAt"`
 	StartedAt int64  `json:"startedAt,omitempty"`
+	ReadAt    int64  `json:"readAt,omitempty"`
+	FirstAt   int64  `json:"firstAt,omitempty"`
+	FirstKind string `json:"firstKind,omitempty"`
+	UpdateAt  int64  `json:"updateAt,omitempty"`
+	AnswerAt  int64  `json:"answerAt,omitempty"`
 	FirstSeq  int64  `json:"firstSeq,omitempty"`
 	AnswerSeq int64  `json:"answerSeq,omitempty"`
 	Read      bool   `json:"read"`
@@ -23,7 +28,11 @@ type requestStatus struct {
 const requestSelect = `SELECT d.group_id,d.seq,d.agent_id,d.created_at,coalesce(d.started_at,0),
  coalesce((SELECT min(r.reply_seq) FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id),0),
  coalesce((SELECT min(r.reply_seq) FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND r.progress=0),0),
- m.last_read_seq>=d.seq,m.nick
+ m.last_read_seq>=d.seq,m.nick,coalesce(d.read_at,0),
+ coalesce((SELECT sent_at FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id ORDER BY reply_seq LIMIT 1),0),
+ coalesce((SELECT response_kind FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id ORDER BY reply_seq LIMIT 1),''),
+ coalesce((SELECT min(sent_at) FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND response_kind IN ('progress','answer')),0),
+ coalesce((SELECT min(sent_at) FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND r.progress=0),0)
  FROM direct_requests d JOIN members m ON m.group_id=d.group_id AND m.principal_id=d.agent_id WHERE `
 
 func requests(q querier, filter string, args ...any) ([]requestStatus, error) {
@@ -35,7 +44,7 @@ func requests(q querier, filter string, args ...any) ([]requestStatus, error) {
 	list := []requestStatus{}
 	for rows.Next() {
 		var r requestStatus
-		if err := rows.Scan(&r.GroupID, &r.Seq, &r.AgentID, &r.CreatedAt, &r.StartedAt, &r.FirstSeq, &r.AnswerSeq, &r.Read, &r.Nick); err != nil {
+		if err := rows.Scan(&r.GroupID, &r.Seq, &r.AgentID, &r.CreatedAt, &r.StartedAt, &r.FirstSeq, &r.AnswerSeq, &r.Read, &r.Nick, &r.ReadAt, &r.FirstAt, &r.FirstKind, &r.UpdateAt, &r.AnswerAt); err != nil {
 			return nil, err
 		}
 		list = append(list, r)
@@ -83,7 +92,7 @@ func (s *Server) emitRequests(tx *sql.Tx, after *[]func(), gid string, seq int64
 	return s.emit(tx, after, gid, "request_state", obj{"groupId": gid, "seq": seq, "requests": list})
 }
 
-func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid string, seq int64, req sendReq, targets []target, members map[string]gm, explicit []string, all bool) error {
+func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid string, seq, at int64, req sendReq, targets []target, members map[string]gm, explicit []string, all bool) error {
 	if a.isHuman() {
 		// Exclude mass broadcasts, decisions and disabled/non-members. A direct
 		// @ in the same post as @all is still an individual request.
@@ -106,7 +115,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 					continue
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at) VALUES(?,?,?,?)`, gid, seq, t.id, now()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at) VALUES(?,?,?,?)`, gid, seq, t.id, at); err != nil {
 				return err
 			}
 		}
@@ -120,15 +129,24 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 	}
 	// An explicit coverage list may only include this agent's requests in the
 	// same group. The ordinary ReplyTo may point at a system/legacy message.
+	kind := "answer"
+	switch {
+	case req.brief:
+		kind = "brief"
+	case len(req.Files) == 0 && shortAck(req.Text):
+		kind = "ack"
+	case req.Response == "progress":
+		kind = "progress"
+	}
 	seen := map[int64]bool{}
 	for _, ref := range append(req.Covers, *req.ReplyTo) {
 		if seen[ref] {
 			continue
 		}
 		seen[ref] = true
-		res, err := tx.Exec(`INSERT INTO request_replies(group_id,seq,agent_id,reply_seq,progress)
-		 SELECT group_id,seq,agent_id,?,? FROM direct_requests WHERE group_id=? AND seq=? AND agent_id=?`,
-			seq, b2i(req.Response == "progress" || (len(req.Files) == 0 && shortAck(req.Text))), gid, ref, a.ID)
+		res, err := tx.Exec(`INSERT INTO request_replies(group_id,seq,agent_id,reply_seq,progress,response_kind,sent_at)
+		 SELECT group_id,seq,agent_id,?,?,?,? FROM direct_requests WHERE group_id=? AND seq=? AND agent_id=?`,
+			seq, b2i(kind != "answer"), kind, at, gid, ref, a.ID)
 		if err != nil {
 			return err
 		}

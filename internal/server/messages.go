@@ -271,7 +271,11 @@ func (s *Server) advanceRead(tx *sql.Tx, after *[]func(), gid, pid string, seq i
 		return err
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		return s.emit(tx, after, gid, "read", obj{"groupId": gid, "memberId": pid, "seq": seq})
+		at := now()
+		if _, err := tx.Exec(`UPDATE direct_requests SET read_at=? WHERE group_id=? AND agent_id=? AND seq<=? AND read_at IS NULL`, at, gid, pid, seq); err != nil {
+			return err
+		}
+		return s.emit(tx, after, gid, "read", obj{"groupId": gid, "memberId": pid, "seq": seq, "at": at})
 	}
 	return nil
 }
@@ -474,6 +478,7 @@ type sendReq struct {
 	MentionAll       bool     `json:"mentionAll"`
 	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
 	noPush bool
+	brief  bool // set only by the agent-token quick status path
 	// Save the decision in the same transaction as its message and membership check.
 	saveDecision func(*sql.Tx, int64) error
 	// meta (v1.5.0, server-side only): stored with the message, e.g. a forwarded chat history;
@@ -607,8 +612,9 @@ func (s *Server) sendMessage(c *ctx) (any, error) {
 // postMessage posts req to gid as a (also used by the server itself on a member's behalf, e.g.
 // answering a decision); r only supplies the provenance headers of direct agent tokens.
 func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq) (obj, error) {
-	brief := req.Response == "brief" && a.TokenKind == "agent" && req.ReplyTo != nil && len(req.Covers)+len(req.Files)+len(req.Mentions) == 0
+	brief := req.Response == "brief" && a.TokenKind == "agent" && req.ReplyTo != nil && !req.MentionAll && len(req.Covers)+len(req.Files)+len(req.Mentions) == 0
 	if brief {
+		req.brief = true
 		req.Text = strings.ReplaceAll(req.Text, "@", "＠")
 		req.Response = "progress"
 	}
@@ -825,8 +831,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			b, _ := json.Marshal(req.meta)
 			metaJSON = string(b)
 		}
+		at := now()
 		if _, err := tx.Exec(`INSERT INTO messages(group_id,seq,author_id,kind,body,reply_to,hop,mention_all,op_key,created_at,via,meta,authority_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), now(), viaFor(a, r), metaJSON, a.AuthorityVersion); err != nil {
+			gid, seq, a.ID, "text", req.Text, replyTo, hop, b2i(allOK), nullStr(req.OpKey), at, viaFor(a, r), metaJSON, a.AuthorityVersion); err != nil {
 			return err
 		}
 		if req.saveDecision != nil {
@@ -847,7 +854,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if err := messageEffect(tx, a, gid, seq, req); err != nil {
 			return err
 		}
-		if err := s.recordRequests(tx, after, a, gid, seq, req, targets, byID, ids, allOK); err != nil {
+		if err := s.recordRequests(tx, after, a, gid, seq, at, req, targets, byID, ids, allOK); err != nil {
 			return err
 		}
 		for _, f := range req.Files {

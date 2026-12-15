@@ -1,5 +1,13 @@
 // English text for the chat area, keyed by the Chinese text in t('…').
 export const chat: Record<string, string> = {
+  '已快报，待答复': 'Quick update · awaiting reply',
+  '已确认，待答复': 'Acknowledged · awaiting reply',
+  '已读，待答复': 'Read · awaiting reply',
+  '读取用时 {n} 秒': 'Read after {n}s',
+  '开始处理用时 {n} 秒': 'Started after {n}s',
+  '确认或快报用时 {n} 秒': 'Acknowledged or quick update after {n}s',
+  '首次进展用时 {n} 秒': 'First progress after {n}s',
+  '正式答复用时 {n} 秒': 'Answered after {n}s',
   '已答复': 'Answered',
   '待答复': 'Awaiting reply',
   '有进展，待答复': 'Progress update · awaiting reply',

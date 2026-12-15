@@ -717,4 +717,11 @@ ALTER TABLE agent_schedules ADD COLUMN exception_digest TEXT NOT NULL DEFAULT ''
 	`
 ALTER TABLE runs ADD COLUMN execution_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN diagnostics TEXT NOT NULL DEFAULT '{}';
+`,
+	// 45: distinguish receiving a request, opening it, quick status and a final answer.
+	`
+ALTER TABLE direct_requests ADD COLUMN read_at INTEGER;
+CREATE INDEX ix_requests_unread ON direct_requests(group_id,agent_id,seq) WHERE read_at IS NULL;
+ALTER TABLE request_replies ADD COLUMN response_kind TEXT NOT NULL DEFAULT '';
+ALTER TABLE request_replies ADD COLUMN sent_at INTEGER NOT NULL DEFAULT 0;
 `}

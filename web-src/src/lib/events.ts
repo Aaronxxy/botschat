@@ -65,7 +65,13 @@ export function connectEvents() {
     receiveRecall(groupId, seq)
     refreshGroupsSoon()
   })
-  on<{ groupId: string; memberId: string; seq: number }>('read', ({ groupId, memberId, seq }) => {
+  on<{ groupId: string; memberId: string; seq: number; at?: number }>('read', ({ groupId, memberId, seq, at }) => {
+    if (at) {
+      for (const m of getState().chats[groupId]?.msgs ?? []) {
+        if (m.seq > seq || !m.requests?.some((r) => r.agentId === memberId && !r.readAt)) continue
+        patchMessage(groupId, m.seq, { requests: m.requests.map((r) => r.agentId === memberId && !r.readAt ? { ...r, readAt: at } : r) })
+      }
+    }
     const mem = getState().info[groupId]?.members.find((x) => x.id === memberId)
     if (mem && seq > (mem.lastReadSeq || 0)) patchMember(groupId, memberId, { lastReadSeq: seq })
     if (memberId === getState().me?.id) refreshGroupsSoon()

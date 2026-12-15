@@ -42,6 +42,9 @@ func TestRequestCoverage(t *testing.T) {
 		r := a.ok("GET", fmt.Sprintf("/groups/%s/messages?after=%d&limit=1", g, int(seq)-1), nil)["messages"].([]any)[0].(obj)
 		return r["requests"].([]any)[0].(obj)
 	}
+	if rx, ry := requests(x), requests(y); rx["firstKind"] != "ack" || ry["firstKind"] != "progress" || rx["readAt"] == nil || rx["answerAt"] == nil || rx["answerAt"] != rx["updateAt"] || ry["firstAt"] != ry["updateAt"] {
+		t.Fatal(rx, ry)
+	}
 	if requests(x)["answerSeq"] != reply || requests(y)["answerSeq"] != nil || requests(y)["firstSeq"] == nil {
 		t.Fatal("wrong coverage")
 	}
@@ -111,7 +114,7 @@ func TestQuickStatusDoesNotSettleOrWake(t *testing.T) {
 	if r := a.ok("GET", endpoint, nil); r["pending"] != false {
 		t.Fatal(r)
 	}
-	if r := a.ok("GET", "/inbox", nil)["directRequests"].([]any); len(r) != 1 || r[0].(obj)["firstSeq"] == nil {
+	if r := a.ok("GET", "/inbox", nil)["directRequests"].([]any); len(r) != 1 || r[0].(obj)["firstSeq"] == nil || r[0].(obj)["firstKind"] != "brief" || r[0].(obj)["updateAt"] != nil || r[0].(obj)["readAt"] != nil {
 		t.Fatal(r)
 	}
 	y := u.send(g, obj{"text": "@Agent results?"})["message"].(obj)["seq"]

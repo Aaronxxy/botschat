@@ -521,12 +521,22 @@ const MessageRow = memo(function MessageRow({
           <div className="flex max-w-full flex-wrap justify-end gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
             {m.requests.map((r) => {
               const target = r.answerSeq ?? r.firstSeq
-              const label = r.answerSeq ? t('已答复') : r.firstSeq ? t('有进展，待答复') : r.startedAt ? t('处理中，待答复') : t('待答复')
+              const label = r.answerSeq ? t('已答复') : r.updateAt ? t('有进展，待答复')
+                : r.firstKind === 'brief' ? t('已快报，待答复') : r.firstKind === 'ack' ? t('已确认，待答复')
+                : r.startedAt ? t('处理中，待答复') : r.readAt ? t('已读，待答复') : t('待答复')
+              const seconds = (at: number) => Math.max(0, Math.round((at - r.createdAt) / 1000))
+              const title = [
+                r.readAt && t('读取用时 {n} 秒', { n: seconds(r.readAt) }),
+                r.startedAt && t('开始处理用时 {n} 秒', { n: seconds(r.startedAt) }),
+                r.firstAt && ['ack', 'brief'].includes(r.firstKind || '') && t('确认或快报用时 {n} 秒', { n: seconds(r.firstAt) }),
+                r.updateAt && r.updateAt !== r.answerAt && t('首次进展用时 {n} 秒', { n: seconds(r.updateAt) }),
+                r.answerAt && t('正式答复用时 {n} 秒', { n: seconds(r.answerAt) }),
+              ].filter(Boolean).join(' · ')
               return target ? (
-                <button type="button" key={r.agentId} className="break-all hover:text-brand hover:underline" onClick={() => onJump(target)}>
+                <button type="button" key={r.agentId} title={title} className="break-all hover:text-brand hover:underline" onClick={() => onJump(target)}>
                   {r.nick} · {label} #{target}
                 </button>
-              ) : <span className="break-all" key={r.agentId}>{r.nick} · {label}</span>
+              ) : <span className="break-all" title={title} key={r.agentId}>{r.nick} · {label}</span>
             })}
           </div>
         )}

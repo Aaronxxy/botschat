@@ -128,7 +128,19 @@ export interface ForwardItem {
 }
 
 export interface Message {
-  requests?: { agentId: string; nick: string; startedAt?: number; firstSeq?: number; answerSeq?: number }[]
+  requests?: {
+    agentId: string
+    nick: string
+    createdAt: number
+    readAt?: number
+    startedAt?: number
+    firstSeq?: number
+    firstAt?: number
+    firstKind?: 'ack' | 'brief' | 'progress' | 'answer'
+    updateAt?: number
+    answerSeq?: number
+    answerAt?: number
+  }[]
   seq: number
   groupId: string
   kind: 'text' | 'system'
