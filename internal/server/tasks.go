@@ -453,9 +453,6 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if err != nil {
 			return err
 		}
-		if taskReadOnly(a) && !taskSelfReadOnly(a, t) {
-			return errf(403, "forbidden", "这次运行只能查看任务，不能修改")
-		}
 		// v0.9.5 review: pass = done; reject = back to doing, and the 3rd time it stops (blocked).
 		switch p.Review {
 		case "pass":
@@ -489,6 +486,10 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		}
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
+		}
+		// Fork-local: after the visibility check, so a task out of reach stays a 404.
+		if taskReadOnly(a) && !taskSelfReadOnly(a, t) {
+			return errf(403, "forbidden", "这次运行只能查看任务，不能修改")
 		}
 		// v0.9.5: a boss reviews (passes or sends back) its direct report's task.
 		reviewer := p.Review != "" && t.AssigneeID != "" && s.bossOf(t.AssigneeID) == a.ID
