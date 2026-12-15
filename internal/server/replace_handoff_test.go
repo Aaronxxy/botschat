@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestWorkspaceRetainsReportWithPendingWork(t *testing.T) {
 	e := newEnv(t)
@@ -271,5 +274,21 @@ func TestReplaceRebuildsMissingWorkspaces(t *testing.T) {
 			continue
 		}
 		checkGrantPair(t, e, ws, pair[0].id, pair[1].id)
+	}
+}
+func TestFrozenDeliveryStopsWorkspaceMerge(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("owner")
+	old, next, dev, qa := e.agent(u, "Old", ""), e.agent(u, "Next", ""), e.agent(u, "Dev", ""), e.agent(u, "QA", "")
+	u.ok("PUT", "/agents/"+old.id+"/helpers", obj{"helperIds": []string{dev.id}})
+	u.ok("PUT", "/agents/"+next.id+"/helpers", obj{"helperIds": []string{qa.id}})
+	ws := wsOf(t, u, old.id)
+	task := taskOf(u.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "complete but frozen", "leadId": old.id, "status": "done"}))
+	u.ok("PATCH", "/tasks/"+task["id"].(string), obj{"freezeReason": "hold release"})
+	if r := u.do("POST", "/org/replace", obj{"from": old.id, "to": next.id}); r.status != 409 {
+		t.Fatal(r)
+	}
+	if list, _, err := e.s.checkExceptions(e.s.db.R, old.id, ws, time.Now()); err != nil || len(list) != 1 || list[0].reasons[0] != "冻结中，不能放行" {
+		t.Fatal(list, err)
 	}
 }

@@ -649,9 +649,9 @@ func mergeWorkspaces(tx *sql.Tx, src, dst string) error {
 	var blocked bool
 	// The approval used to close a high-risk task also references messages in src.
 	if err := tx.QueryRow(`SELECT `+pendingWorkspace+` OR EXISTS(
-		SELECT 1 FROM tasks t WHERE t.group_id=?1 AND t.status<>'done' AND (
-			t.source_seq IS NOT NULL OR t.delivery_seq>0 OR t.freeze_reason<>'' OR EXISTS(SELECT 1 FROM decisions d
-			WHERE d.group_id=?1 AND d.task_id=t.id AND d.status='answered'))
+		SELECT 1 FROM tasks t WHERE t.group_id=?1 AND (t.freeze_reason<>'' OR (t.status<>'done' AND (
+			t.source_seq IS NOT NULL OR t.delivery_seq>0 OR EXISTS(SELECT 1 FROM decisions d
+			WHERE d.group_id=?1 AND d.task_id=t.id AND d.status='answered'))))
 	)`, src, "").Scan(&blocked); err != nil {
 		return err
 	}
@@ -659,7 +659,7 @@ func mergeWorkspaces(tx *sql.Tx, src, dst string) error {
 		return errf(409, "conflict", "原工作区有未完成的关联任务、待处理事项或接入，不能安全合并，请先处理")
 	}
 	// Preserve the historical assignee on every event, including events for deleted tasks.
-	for _, q := range []string{`UPDATE tasks SET group_id=?,source_seq=NULL,delivery_seq=0,delivered_by=NULL WHERE group_id=?`, `UPDATE task_events SET group_id=? WHERE group_id=?`, `UPDATE agent_schedules SET group_id=? WHERE group_id=?`} {
+	for _, q := range []string{`UPDATE tasks SET group_id=?,source_seq=NULL,delivery_seq=0,rejected_seq=0,delivered_by=NULL WHERE group_id=?`, `UPDATE task_events SET group_id=? WHERE group_id=?`, `UPDATE agent_schedules SET group_id=? WHERE group_id=?`} {
 		if _, err := tx.Exec(q, dst, src); err != nil {
 			return err
 		}
