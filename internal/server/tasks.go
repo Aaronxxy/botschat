@@ -75,7 +75,7 @@ func cleanTaskTitle(s string) (string, error) {
 	if n := utf8.RuneCountInString(s); n == 0 || n > maxTaskTitle {
 		return "", badRequest("任务标题 1 到 %d 字", maxTaskTitle)
 	}
-	return s, nil
+	return normalizeWorkPrefix(s), nil
 }
 
 // cleanTaskNote keeps line breaks and tabs, drops other control characters.
@@ -104,6 +104,20 @@ func checkNote(s string) (string, error) {
 // taskReadOnly: restricted run tokens (a non-commander's @) can only look at tasks.
 func taskReadOnly(a *actor) bool {
 	return a.TokenKind == "run" && (!a.Commander || a.RunTier == "restricted")
+}
+
+// taskOwnerOnlyChange: fields a restricted run may never write, not even on its own task
+// (they move work around: title, assignee, risk, and the review of someone else's work).
+func taskOwnerOnlyChange(p taskPatch) bool {
+	return p.Title != nil || p.SetAssignee || p.Risk != nil || p.Review != ""
+}
+
+// taskSelfReadOnly: a restricted run reporting on the task assigned to itself. v1.5.5:
+// an agent that finished its work under a non-commander @ used to be unable to close the task
+// (the panel stayed open and the dispatcher waited), so status, note and progress on its own
+// task are allowed; everything else still needs a commander run.
+func taskSelfReadOnly(a *actor, t *taskRow) bool {
+	return taskReadOnly(a) && t.AssigneeID == a.ID
 }
 
 type taskRow struct {
@@ -442,8 +456,8 @@ func (s *Server) watchApprovalChange(tx *sql.Tx, after *[]func(), task *taskRow)
 }
 
 func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
-	if taskReadOnly(a) {
-		return nil, errf(403, "forbidden", "这次运行只能查看任务，不能修改")
+	if taskReadOnly(a) && taskOwnerOnlyChange(p) {
+		return nil, errf(403, "forbidden", "这次运行只能更新分给自己任务的进展和状态，不能改标题、负责人、风险等级或审核")
 	}
 	var title, note string
 	var err error
@@ -480,6 +494,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		t, err := s.loadTask(tx, id)
 		if err != nil {
 			return err
+		}
+		if taskReadOnly(a) && !taskSelfReadOnly(a, t) {
+			return errf(403, "forbidden", "这次运行只能查看任务，不能修改")
 		}
 		// v0.9.5 review: pass = done; reject = back to doing, and the 3rd time it stops (blocked).
 		switch p.Review {
@@ -1207,7 +1224,9 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	var b strings.Builder
 	b.WriteString(s.ta(a, "%s\n已建任务：", s.ta(a, taskListPrefix)))
 	fmtTaskLine(s.actorLang(a), &b, t)
-	return toolText(b.String())
+	// Fork-local: 2–3 segment titles get one line of advice when the line (or item) is new.
+	title, _ := t["title"].(string)
+	return toolText(s.withWorkstreamHint(a, b.String(), title))
 }
 
 func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
@@ -1254,5 +1273,9 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	var b strings.Builder
 	b.WriteString(s.ta(a, "%s\n已更新任务：", s.ta(a, taskListPrefix)))
 	fmtTaskLine(s.actorLang(a), &b, t)
-	return toolText(b.String())
+	if p.Title == nil {
+		return toolText(b.String())
+	}
+	title, _ := t["title"].(string)
+	return toolText(s.withWorkstreamHint(a, b.String(), title))
 }
