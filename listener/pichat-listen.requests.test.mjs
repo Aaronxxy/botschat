@@ -11,7 +11,7 @@ const alarm = { seq: 584, new: true, author: null, kind: 'system', mentions: [me
 function fixture() {
   const log = [], queued = [];
   const l = Object.create(Listener.prototype);
-  Object.assign(l, { groups: new Map(), config: {agentId: me, agent: 'codex'}, queue: [], active: 1, scope: 'agent', log() {},
+  Object.assign(l, { groups: new Map(), state: {retries:{}}, saveState() {}, config: {agentId: me, agent: 'codex'}, queue: [], active: 1, scope: 'agent', log() {},
     call: async (method, p, body) => {
       log.push({ method, p, body });
       if (p === '/run-tokens') return { tier: 'full', commander: true };
@@ -54,7 +54,13 @@ test('do not consume a newer wake arriving during merge or borrow its tier', asy
   assert.equal(g.wake.wakeId,'late');
   assert.equal(g.lastSeq,586);
   assert.deepEqual(l.queue,[gid]);
-  assert.deepEqual(g.retries,[{fromSeq:583,lastSeq:583,request:true}]);
+  assert.deepEqual(g.retries[0],{fromSeq:583,lastSeq:583,request:true});
+  assert.equal(g.retries.length,2);
+  assert.equal(g.retries[1].deferredSystem,true);
+  assert.equal(g.retries[1].lastSeq,584);
+  assert.equal(g.retries[1].fromSeq,584);
+  assert.equal(g.retries[1].wake,undefined);
+  assert.ok(g.retries[1].executionId);
 });
 test('read but unstarted request survives a newer completed run and deduplicates on polling', async () => {
   const {l}=fixture();

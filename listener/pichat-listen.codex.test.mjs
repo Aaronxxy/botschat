@@ -652,3 +652,40 @@ test('explicit coverage prevents a nudge, progress and acknowledgements do not s
     else assert.equal(l.runs.sent[0]?.response,'notice');
   }
 });
+test('a direct request and a schedule in one read keep separate runs, effects and model choices', async () => {
+  const l = makeListener({kind:'human',canCommandYou:true});
+  const orig = l.call;
+  const sys = {seq:2, kind:'system',new:true,author:null,text:'background-only',meta:{type:'schedule',agentId:'a_me',name:'check',commander:true,runModel:'timer-model'},mentions:['a_me']};
+  let primary, scheduled;
+  const ids = [];
+  l.active = 1;
+  l.groups.set('g_1',{running:true,doneSeq:0,retries:[]});
+  l.call = async(method,p,body)=>{
+    const res = await orig(method,p,body);
+    if (method==='POST' && p==='/run-tokens') { ids.push(body.executionId); return {...res,authorityVersion:5,effects:[]}; }
+    if (method==='GET' && p.includes('/messages?until=')) {
+      primary = {...res.messages[0],requests:[{agentId:'a_me',seq:1}]};
+      return {messages:[primary,sys]};
+    }
+    if (method==='GET' && p.includes('/messages?after=0')) return {messages:[primary,sys]};
+    return res;
+  };
+  const prompts=[];
+  l.spawnAgent=async (cmd,args,cwd,env,prompt)=>{
+    prompts.push(prompt);
+    return {ok:true,text:prompts.length===1?'user answer':'[SILENT]'};
+  };
+  await l.runJob({groupId:l.gid,lastSeq:2});
+  assert.equal(l.runs.sent[0].replyTo,1);
+  assert.doesNotMatch(prompts[0],/background-only/);
+  scheduled=l.state.retries['g_1:2'];
+  assert.equal(scheduled?.deferredSystem,true);
+  assert.equal(scheduled.authorityVersion,5);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(l.dir,'state.json'))).retries['g_1:2'].executionId,scheduled.executionId);
+  await l.runJob({groupId:l.gid,lastSeq:2,retry:scheduled});
+  assert.equal(prompts.length,2);
+  assert.match(prompts[1],/background-only/);
+  assert.match(l.runs.details[1],/timer-model/);
+  assert.notEqual(ids[0],ids.at(-1));
+  assert.deepEqual(l.state.retries,{});
+});

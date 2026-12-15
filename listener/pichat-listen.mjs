@@ -953,7 +953,7 @@ function pendingRetries(retries, now = Date.now()) {
 // Carry the same execution across a token refresh, crash or a delayed retry.
 // Only stable metadata is persisted, never CLI arguments, outputs or secrets.
 function replayFields(r) {
-  return { ...(Number.isInteger(r?.authorityVersion) && { authorityVersion: r.authorityVersion }), ...(r?.executionId && { executionId: r.executionId }), ...(r?.possibleWrite && { possibleWrite: true }),
+  return { ...(r?.deferredSystem && { deferredSystem: true }), ...(Number.isInteger(r?.authorityVersion) && { authorityVersion: r.authorityVersion }), ...(r?.executionId && { executionId: r.executionId }), ...(r?.possibleWrite && { possibleWrite: true }),
     ...(r?.requestSeq && { requestSeq: r.requestSeq }), ...(r?.receipts && { receipts: true }) };
 }
 
@@ -1864,6 +1864,24 @@ class Listener {
     this.enqueue(gid, { retry: { fromSeq: seq, lastSeq: seq, request: true } });
   }
 
+  // Reading a mixed batch must not consume the automatic checks behind
+  // a direct question. Give each its own range, authority check and retry ID.
+  deferSystem(gid, messages, me, authorityVersion) {
+    const deferred = new Set();
+    for (const m of messages) {
+      if (m.kind !== 'system' || m.meta?.agentId !== me || !['schedule', 'alarm', 'job', 'hook'].includes(m.meta.type) || m.recalled) continue;
+      deferred.add(m.seq);
+      const key = gid + ':' + m.seq;
+      if (this.state.retries[key]) continue;
+      const at = Date.now();
+      const retry = { gid, lastSeq: m.seq, fromSeq: m.seq, at, due: at, deferredSystem: true, executionId: crypto.randomUUID(), authorityVersion };
+      this.state.retries[key] = retry;
+      this.saveState();
+      this.enqueue(gid, { retry });
+    }
+    return deferred;
+  }
+
   schedule(gid, g) {
     if (g.running || g.queued) return;
     g.queued = true;
@@ -1967,6 +1985,7 @@ class Listener {
         const questions = directQuestions(pick.aimedFresh, gr.group, me);
         if (questions.length && questions.every((m) => m.requests?.length)) {
           for (const m of questions) this.queueRequest(gid, m.seq);
+          this.deferSystem(gid, pick.fresh, me, tok.authorityVersion);
           continue;
         }
         if (!pick.cmdTrigger || questions.length) {
@@ -2130,7 +2149,7 @@ class Listener {
       ]);
       let msgs = msgRes.messages || [];
       const group = grpRes.group;
-      const newerRequests = job.retry?.request || job.retry?.requestSeq ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
+      const newerRequests = job.retry?.request || job.retry?.requestSeq || job.retry?.deferredSystem ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
       if (job.retry?.request || job.retry?.requestSeq) {
         const requested = msgs.find((m) => m.seq === (job.retry.requestSeq || job.lastSeq));
@@ -2157,8 +2176,12 @@ class Listener {
       // so no person is left waiting. Agents are not @'d implicitly (v0.3.3): that woke them into
       // reply ping-pong; the model @'s an agent itself when it needs that agent to answer or act.
       const askers = askerIds(aimedFresh.filter((m) => m === trigger || !m.requests?.length), me, trigger);
-      const lastSeq = job.retry ? job.lastSeq : Math.max(...msgs.map((m) => m.seq));
-      const fromSeq = fresh[0].seq;
+      const deferred = requestSeq && !job.retry ? this.deferSystem(gid, fresh, me, authorityVersion) : null;
+      if (deferred?.size || requestSeq && job.retry) {
+        msgs = msgs.filter((m) => !deferred?.has(m.seq) && !(m.new && m.kind === 'system' && m.meta?.agentId === me));
+      }
+      const lastSeq = job.retry ? job.lastSeq : deferred?.size ? requestSeq : Math.max(...msgs.map((m) => m.seq));
+      const fromSeq = deferred?.size ? requestSeq : fresh[0].seq;
       // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
       // Written as soon as the range is known: these messages are already marked read.
       const saveInflight = () => {
@@ -2225,7 +2248,7 @@ class Listener {
       // v1.2.1: other groups already waiting for this agent come along in the same run.
       // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
       // merge other groups' queued messages: nobody there could be answered (review fix 2).
-      extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
+      extras = main && !requestSeq && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
 
       if (extras.length) {
@@ -2283,7 +2306,10 @@ class Listener {
             : tr(lang, '中断前你没有在群里发过消息。）', 'You had posted nothing to the group before it was cut off.)'));
       }
       // v1.6.0: the CLI switch note goes into the prompt itself (first), so a lean prompt carries it too.
-      if (job.retry?.executionId) interruptNote += '\n' + tr(lang,
+      if (job.retry?.deferredSystem) interruptNote += '\n' + tr(lang,
+        '此检查因优先答复用户而延后。先核对最新指示和交付，过时或已完成的事项不要执行。',
+        'This check was deferred for a direct request. Verify current directions and deliveries. Skip superseded or completed work.');
+      else if (job.retry?.executionId) interruptNote += '\n' + tr(lang,
         '正在续办中断或失败的请求。先查最新消息和任务，保留已发的进度，只做仍缺少的步骤。外部结果不明时先核实。',
         'Resuming after failure. Check current messages and tasks. Preserve prior progress and perform only missing steps. Verify uncertain external results first.');
       if (newerRequests.length) interruptNote += '\n' + tr(lang,
@@ -2632,6 +2658,8 @@ class Listener {
   // messages handled (up to the last one this run read, not just the trigger) and report it as a
   // silent run, so nothing is left unread and the owner sees why.
   async settleCapped(gid, trigger, why, upto = trigger.seq) {
+    const key = gid + ':' + upto;
+    if (this.state.retries[key]) { delete this.state.retries[key]; this.saveState(); }
     const g = this.groups.get(gid);
     if (g) g.doneSeq = Math.max(g.doneSeq, upto);
     await this.call('POST', '/runs', { groupId: gid, ok: true, detail: why.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
