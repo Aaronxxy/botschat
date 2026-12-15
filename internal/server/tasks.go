@@ -336,6 +336,9 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if err != nil {
 			return err
 		}
+		if err := recordEffect(tx, a, "created", id); err != nil {
+			return err
+		}
 		if err := logTaskEvent(tx, row, a.ID, "created", ""); err != nil {
 			return err
 		}
@@ -575,6 +578,15 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			}
 			before := *t
 			if t, err = s.loadTask(tx, id); err != nil {
+				return err
+			}
+			kind := "updated"
+			if p.Review != "" {
+				kind = "review_" + p.Review
+			} else if t.Status == "done" {
+				kind = "done"
+			}
+			if err := recordEffect(tx, a, kind, id); err != nil {
 				return err
 			}
 			if err := logTaskChanges(tx, &before, t, a.ID, p.Review, rejectText); err != nil {
@@ -826,6 +838,9 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 			}
 		}
 		if _, err := tx.Exec(`DELETE FROM tasks WHERE id=?`, id); err != nil {
+			return err
+		}
+		if err := recordEffect(tx, c.a, "deleted", id); err != nil {
 			return err
 		}
 		if err := logTaskEvent(tx, t, c.a.ID, "deleted", ""); err != nil {

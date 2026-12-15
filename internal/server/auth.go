@@ -29,6 +29,7 @@ type actor struct {
 	RunGroup, RunWake           string
 	RunLabel                    string // run token: the group it was issued for
 	Commander                   bool   // run token issued for a commander wake
+	ExecutionID                 string // Stable over listener retries and token rotations.
 	RunSession, RunHost         string // run token: listener main session and host (for message provenance)
 	RunTier                     string // run token: tier it was issued with
 	Lang                        string // v1.4.0: the person's language, or for an agent its owner's ('' = instance default)
@@ -76,10 +77,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*actor, e
 	// gets a quick 503 instead of queueing forever (issue #2).
 	qctx, cancel := context.WithTimeout(r.Context(), authWait)
 	defer cancel()
-	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier,
+	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier,t.execution_id,
 		CASE WHEN p.kind='human' THEN p.lang ELSE COALESCE((SELECT o.lang FROM principals o WHERE o.id=p.owner_id),'') END
 		FROM tokens t JOIN principals p ON p.id=t.principal_id WHERE t.hash=?`, hash).
-		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier, &a.Lang)
+		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier, &a.ExecutionID, &a.Lang)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errUnauthorized()

@@ -451,3 +451,68 @@ test('6b. a model error after a compaction message does not replace the Codex se
   // The failure reason on the run and in the group names the model, not "退出码 1".
   assert.doesNotMatch(r.detail, /^.*失败：退出码 1$/);
 });
+test('execution receipts survive a restart and stop a retry before the CLI sees the request', async () => {
+  const l = makeListener({ kind: 'human', canCommandYou: true });
+  const retry = { at: Date.now(), gid: l.gid, lastSeq: 1, fromSeq: 1, executionId: 'stable-12345678', receipts: true, requestSeq: 1 };
+  l.state.inflight = { [l.gid]: retry };
+  l.recoverInflight();
+  const r = l.state.retries['g_1:1'];
+  assert.equal(r.executionId, retry.executionId);
+  assert.equal(r.requestSeq, 1);
+  let ran = 0;
+  l.spawnAgent = async () => { ran++; return { ok: true, text: 'should never be sent' }; };
+  const orig = l.call;
+  l.call = async (method, p, body) => {
+    if (p === '/run-tokens' && method === 'POST') {
+      assert.equal(body.executionId, retry.executionId);
+      return { ...(await orig(method,p,body)), effects: [{ kind: 'delivery', ref: 'g_1#4004' }, { kind: 'review_pass', ref: 't_x' }] };
+    }
+    return orig(method,p,body);
+  };
+  await l.runJob({ groupId: l.gid, lastSeq: 1, retry: r });
+  assert.equal(ran,0);
+  assert.match(l.runs.details[0], /4004.*review_pass/);
+  assert.equal(l.runs.replies.length, 0);
+  assert.deepEqual(l.state.retries, {});
+});
+test('a failed CLI and a successful post are separate facts. Never repeat a write or silently assume a missing receipt', async () => {
+  for (const effect of ['external','reply','delivery','review_pass','progress','none','unavailable','local']) {
+    const l = makeListener({ kind: 'human', canCommandYou: true });
+    let key;
+    const orig = l.call;
+    l.call = async (method,p,body) => {
+      if (p === '/run-tokens' && method === 'POST') {
+        key ||= body.executionId;
+        assert.equal(key,body.executionId);
+        return { ...(await orig(method,p,body)), effects: [] };
+      }
+      if (p === '/run-effects') {
+        if (effect==='unavailable') throw new Error('offline');
+        return { effects: ['none','local'].includes(effect) ? [] : [{kind:effect,ref:'g_1#42'}] };
+      }
+      return orig(method,p,body);
+    };
+    l.spawnAgent = async (...args) => {
+      if (effect==='local') args[6]();
+      return {ok:false, error:'HTTP 503 Service Unavailable',stderr:''};
+    };
+    await l.runJob({groupId:l.gid});
+    assert.ok(key);
+    if (['progress','none'].includes(effect)) assert.equal(l.state.retries['g_1:1']?.executionId,key,effect);
+    else {
+      assert.deepEqual(l.state.retries,{},effect);
+      assert.match(l.runs.details[0],/暂停自动重放/);
+    }
+  }
+});
+test('capture tool activity before a crash without treating a read or untrusted result as a write', () => {
+  let n=0;
+  const p=outputParser('codex',()=>n++);
+  p.line(JSON.stringify({type:'item.started',item:{type:'command_execution',command:"/bin/bash -lc 'git status --short'"}}));
+  p.line(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'file_change'}}));
+  assert.equal(n,0);
+  p.line(JSON.stringify({type:'item.started',item:{type:'file_change'}}));
+  p.line(JSON.stringify({type:'item.started',item:{type:'command_execution',command:'git push origin HEAD'}}));
+  p.line(JSON.stringify({type:'item.started',item:{type:'command_execution',command:'cat a > b'}}));
+  assert.equal(n,3);
+});

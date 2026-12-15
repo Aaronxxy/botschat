@@ -511,11 +511,14 @@ func (s *Server) setWake(c *ctx) (any, error) {
 
 func (s *Server) createRunToken(c *ctx) (any, error) {
 	var req struct {
-		GroupID, WakeID, Session, Host, MaxTier string
-		FromSeq, UntilSeq                       int64 // v1.4.4: a retry's message range
+		GroupID, WakeID, Session, Host, MaxTier, ExecutionID string
+		FromSeq, UntilSeq                                    int64 // v1.4.4: a retry's message range
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
+	}
+	if req.ExecutionID != "" && !executionIDPattern.MatchString(req.ExecutionID) {
+		return nil, badRequest("无效的 executionId")
 	}
 	if req.MaxTier != "" && tierRank(req.MaxTier) < 0 {
 		return nil, badRequest("maxTier 只能是 restricted、project 或 full")
@@ -569,11 +572,19 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.W.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=? WHERE hash=?`,
-		nullStr(cleanSession(req.Session)), nullStr(cleanLabel(req.Host, 64)), tier, store.Hash(tok)); err != nil {
+	if _, err := s.db.W.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=?, execution_id=? WHERE hash=?`,
+		nullStr(cleanSession(req.Session)), nullStr(cleanLabel(req.Host, 64)), tier, req.ExecutionID, store.Hash(tok)); err != nil {
 		return nil, err
 	}
-	return obj{"token": tok, "expiresAt": exp, "commander": commander, "tier": tier}, nil
+	res := obj{"token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
+	if req.ExecutionID != "" {
+		effects, err := executionEffects(s.db.R, c.a.ID, req.ExecutionID)
+		if err != nil {
+			return nil, err
+		}
+		res["effects"] = effects
+	}
+	return res, nil
 }
 
 func tierRank(t string) int {

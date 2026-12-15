@@ -89,6 +89,7 @@ func (s *Server) routes() {
 
 	h("POST "+p+"/pair", pub, s.pair)
 	h("POST "+p+"/run-tokens", agentTok, s.createRunToken)
+	h("GET "+p+"/run-effects", runAny, s.runEffects)
 	h("DELETE "+p+"/run-tokens", runAny, s.deleteRunToken)
 	h("POST "+p+"/runs/start", agentTok|runAny, s.startRun)
 	h("POST "+p+"/runs/beat", agentTok|runAny, s.beatRun)
@@ -230,7 +231,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,note?,assigneeId?,status?,sourceSeq?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?}", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)",
 			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
-			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?}", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId}", "POST /runs {groupId,ok,detail}", "DELETE /token",
+			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?,executionId?}", "GET /run-effects", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId}", "POST /runs {groupId,ok,detail}", "DELETE /token",
 		},
 		"tools": s.toolsInfo(),
 		"limits": obj{"sendPerMinute": 30, "hopLimit": hopLimit, "agentWakesPerOwnerPerHour": agentWakesPerHour, "agentWakesPerAgentPerHour": agentWakesPerAgentHour, "maxAgentWakesPerAgentPerHour": maxAgentWakesPerAgentHour, "maxHopLimit": maxHopLimit, "maxAgentWakesPerHour": maxAgentWakesHour, "humanWakesPerAgentPerHour": 10,
@@ -265,6 +266,7 @@ func (s *Server) cleanup() {
 		{`DELETE FROM invites WHERE expires_at<?`, t},
 		{`DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at<?`, t},
 		{`DELETE FROM files WHERE group_id IS NULL AND created_at<?`, t - day},
+		{`DELETE FROM run_effects WHERE created_at<?`, t - 7*day},
 		{`DELETE FROM runs WHERE created_at<?`, t - 30*day},
 		{`DELETE FROM jobs WHERE ended_at IS NOT NULL AND ended_at<?`, t - 30*day},
 	} {

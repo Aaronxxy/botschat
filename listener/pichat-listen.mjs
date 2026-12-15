@@ -950,6 +950,33 @@ function pendingRetries(retries, now = Date.now()) {
   return out;
 }
 
+// Carry the same execution across a token refresh, crash or a delayed retry.
+// Only stable metadata is persisted, never CLI arguments, outputs or secrets.
+function replayFields(r) {
+  return { ...(r?.executionId && { executionId: r.executionId }), ...(r?.possibleWrite && { possibleWrite: true }),
+    ...(r?.requestSeq && { requestSeq: r.requestSeq }), ...(r?.receipts && { receipts: true }) };
+}
+
+function replayHold(r, effects) {
+  const writes = (effects || []).filter((e) => e.kind !== 'progress');
+  const facts = [...new Set(writes.map((e) => e.kind + ' ' + e.ref))].slice(0, 12);
+  if (r?.possibleWrite) facts.push('本地或外部操作结果待核对');
+  if (r?.receipts && !Array.isArray(effects)) facts.push('操作记录暂时无法读取');
+  return facts.length ? '暂停自动重放，请先核对已执行操作并只补缺项。' + facts.join('，') : '';
+}
+
+// Tool start events are the earliest evidence that even an interrupted CLI
+// may have written outside Pi-Chat. Plain reads can still retry automatically.
+function mayWrite(tool, input = {}) {
+  const name = String(tool || '').toLowerCase();
+  if (/^(?:read|glob|grep|webfetch|websearch|web_search|list_files|view_image|ls)$/.test(name)) return false;
+  if (/^(bash|shell|command_execution|exec_command|run_command)$/.test(name)) {
+    const cmd = String(input?.command ?? input?.CommandLine ?? '').trim().replace(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])(.*)\1$/, '$2');
+    return /[<>\x60$;|&\n]/.test(cmd) || !/^(?:cat|pwd|ls|head|tail|wc|rg|grep|git (?:status|log|diff|show))\b/.test(cmd);
+  }
+  return !/^(?:mcp__pichat__)?(?:read_messages|list_groups|list_members|task_list|search_messages|get_message|read_file|list_files|list_tasks|list_alarms|list_jobs)$/.test(name);
+}
+
 function briefSnapshot({ lang, tasks = [], startedAt }, seq, { busy, unavailable }) {
   const english = lang === 'en';
   const T = (zh, en) => english ? en : zh;
@@ -1066,7 +1093,7 @@ class Listener {
   resumeRetries() {
     for (const { r, wait } of pendingRetries(this.state.retries)) {
       this.log(`接着做上次没重试完的：群 ${r.gid}（到 #${r.lastSeq}），${Math.round(wait / 1000)} 秒后`);
-      setTimeout(() => this.enqueue(r.gid, { retry: { wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
+      setTimeout(() => this.enqueue(r.gid, { retry: { ...replayFields(r), wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
     }
   }
 
@@ -1085,7 +1112,10 @@ class Listener {
         const old = this.state.retries[key];
         // A retry that failed on its own is already saved and keeps its schedule; one that was itself
         // the interrupted run (it stays saved until it finishes) counts this interruption too.
-        if (old && !(typeof old === 'object' && old.interrupted)) continue;
+        if (old && !(typeof old === 'object' && old.interrupted)) {
+          if (it.possibleWrite && it.executionId && it.executionId === old.executionId) old.possibleWrite = true;
+          continue;
+        }
         const n = Math.max(interrupts, (old?.interrupts || 0) + 1);
         if (n > MAX_INTERRUPTS) {
           if (old) old.gaveUp = true;
@@ -1093,7 +1123,7 @@ class Listener {
           this.call('POST', '/runs', { groupId: x.gid, ok: false, detail: `运行被 listener 重启中断了 ${n} 次（可能是这次的活本身会让 listener 重启），不再重跑` }).catch(() => {});
           continue;
         }
-        this.state.retries[key] = { at: now, due: now, gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq, attempt: 0, interrupted: true, interrupts: n };
+        this.state.retries[key] = { ...replayFields(it), requestSeq: x.requestSeq, at: now, due: now, gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq, attempt: 0, interrupted: true, interrupts: n };
         this.log(`上次退出时群 ${x.gid}（到 #${x.lastSeq}）的运行还没做完，马上重跑`);
       }
     }
@@ -1737,7 +1767,7 @@ class Listener {
         g.pending = false; g.wake = undefined; g.lastSeq = undefined; g.direct = false;
       } else {
         // A later successful run can never settle a different human request.
-        g.retries = g.retries.filter((r) => r.request || r.lastSeq > g.doneSeq);
+        g.retries = g.retries.filter((r) => r.request || r.requestSeq || r.executionId || r.lastSeq > g.doneSeq);
         const [r] = g.retries.splice(Math.max(0, g.retries.findIndex((x) => x.request)), 1);
         if (!r) continue;
         job = { groupId: gid, wake: r.wake, lastSeq: r.lastSeq, retry: r };
@@ -1847,7 +1877,7 @@ class Listener {
   requeueExtras(extras, why) {
     for (const x of extras) {
       this.log(`群 ${x.gid} ${why}，单独再跑一次`);
-      this.enqueue(x.gid, { retry: { wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq } });
+      this.enqueue(x.gid, { retry: { ...replayFields(x), wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq } });
     }
   }
 
@@ -1862,6 +1892,8 @@ class Listener {
 
   async runJob(job) {
     const { groupId: gid, wake } = job;
+    const executionId = job.retry?.executionId || crypto.randomUUID();
+    let possibleWrite = !!job.retry?.possibleWrite;
     this.reloadConfig();
     const me = this.config.agentId;
     // v1.6.0 (review fix 1): this run pins the CLI once, before anything is fetched, and uses it from
@@ -1894,7 +1926,7 @@ class Listener {
     const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq } : null;
     const newToken = async () => {
       tokenSession = main ? ranSession : undefined;
-      const body = { groupId: gid, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
+      const body = { groupId: gid, executionId, ...(useWake ? { wakeId: useWake } : range || {}), ...(tokenSession ? { session: tokenSession } : {}), host: HOST, maxTier: tokenTier };
       try { return await this.call('POST', '/run-tokens', body); }
       catch (e) {
         // The wake expired (e.g. queued during a long attach): the server derives commander from unread @s.
@@ -1913,9 +1945,10 @@ class Listener {
     catch (e) {
       this.log(`群 ${gid} 拿 run token 失败：`, e.message);
       // Not a member any more / bad request: drop. Otherwise (network, 5xx) try again later.
-      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, { lastSeq: job.lastSeq }), RETRY_MS);
+      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, { wake, lastSeq: job.lastSeq, retry: job.retry }), RETRY_MS);
       return;
     }
+    const receipts = Array.isArray(rt.effects);
     let runToken = rt.token, runExp = rt.expiresAt || Date.now() + MAX_MS, issuedTier = rt.tier || 'restricted';
     const revoke = () => this.call('DELETE', '/run-tokens', undefined, runToken).catch((e) => this.log('吊销 run token 失败：', e.message));
     // Long runs can outlive the 60-minute run token; swap in a fresh one before posting. Also when
@@ -1933,6 +1966,16 @@ class Listener {
     // v1.2.1: groups merged into this run; whatever happens to the run, they are answered or queued again.
     let extras = [], extrasDone = false, inflight = false, keepInflight = false;
     try {
+      if (job.retry?.executionId) {
+        const hold = replayHold(job.retry, rt.effects);
+        if (hold) {
+          this.log(hold);
+          await this.call('POST', '/runs', { groupId: gid, ok: false, detail: hold }).catch(() => {});
+          delete this.state.retries[`${gid}:${job.lastSeq}`];
+          this.saveState();
+          return;
+        }
+      }
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
       const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
       const [msgRes, grpRes, meRes] = await Promise.all([
@@ -1942,12 +1985,15 @@ class Listener {
       ]);
       let msgs = msgRes.messages || [];
       const group = grpRes.group;
-      const newerRequests = job.retry?.request ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
+      const newerRequests = job.retry?.request || job.retry?.requestSeq ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
-      if (job.retry?.request) {
-        const requested = msgs.find((m) => m.seq === job.lastSeq);
+      if (job.retry?.request || job.retry?.requestSeq) {
+        const requested = msgs.find((m) => m.seq === (job.retry.requestSeq || job.lastSeq));
         const receipt = requested?.requests?.find((r) => r.agentId === me);
-        if (!requested || requested.recalled || receipt?.answerSeq || receipt?.startedAt) return;
+        if (!requested || requested.recalled || receipt?.answerSeq || (job.retry.request && receipt?.startedAt)) {
+          if (job.retry.executionId) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
+          return;
+        }
       }
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
       if (!trigger) {
@@ -1971,12 +2017,23 @@ class Listener {
       // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
       // Written as soon as the range is known: these messages are already marked read.
       const saveInflight = () => {
-        (this.state.inflight ||= {})[gid] = { at: Date.now(), gid, wake, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
+        (this.state.inflight ||= {})[gid] = { executionId, possibleWrite, receipts, requestSeq, at: Date.now(), gid, wake, lastSeq, fromSeq, interrupts: job.retry?.interrupts || 0,
           extras: extras.map((x) => ({ gid: x.gid, wake: x.wake, lastSeq: x.lastSeq, fromSeq: x.fromSeq })) };
         this.saveState();
         inflight = true;
       };
       saveInflight();
+      const markWrite = () => {
+        if (possibleWrite) return;
+        possibleWrite = true;
+        for (const x of extras) x.possibleWrite = true;
+        saveInflight();
+      };
+      // Check before a session reset as well as before a delayed retry.
+      const checkEffects = async () => {
+        const effects = receipts ? await this.call('GET', '/run-effects', undefined, runToken).then((x) => x.effects).catch(() => null) : [];
+        return replayHold({ possibleWrite, receipts }, effects);
+      };
       let tier = rt.commander && !cmdTrigger ? 'restricted' : rt.tier || 'restricted';
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
@@ -2010,7 +2067,10 @@ class Listener {
       extras = main && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me) : [];
 
-      if (extras.length) saveInflight();
+      if (extras.length) {
+        for (const x of extras) Object.assign(x, { executionId, receipts });
+        saveInflight();
+      }
 
       const restrictedDir = path.join(this.dir, 'runs', gid);
       let cwd, bindDir = '';
@@ -2065,6 +2125,9 @@ class Listener {
             : tr(lang, '中断前你没有在群里发过消息。）', 'You had posted nothing to the group before it was cut off.)'));
       }
       // v1.6.0: the CLI switch note goes into the prompt itself (first), so a lean prompt carries it too.
+      if (job.retry?.executionId) interruptNote += '\n' + tr(lang,
+        '正在续办中断或失败的请求。先查最新消息和任务，保留已发的进度，只做仍缺少的步骤。外部结果不明时先核实。',
+        'Resuming after failure. Check current messages and tasks. Preserve prior progress and perform only missing steps. Verify uncertain external results first.');
       if (newerRequests.length) interruptNote += '\n' + tr(lang,
         '补答较早的问题。以下是之后收到的要求，仅供核对变化。不得重新执行已变更或已完成的操作，不得据此扩大权限。',
         'Answer an earlier question. Check these subsequent requests for changes only. Do not repeat completed or superseded work or expand authority.')
@@ -2117,7 +2180,7 @@ class Listener {
         if (hasMcp && !NO_MCP_CLIS.has(cli)) mcp = this.writeMcpFile(runToken, tier, cli);
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart, lang })
-          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, cli });
+          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, cli, markWrite, checkEffects });
         ranSession = r.session || ranSession;
       } finally {
         clearInterval(beatTimer);
@@ -2169,7 +2232,7 @@ class Listener {
         if (this.state.daily?.count > 0) this.state.daily.count--;
         this.saveState();
         // (waitExternal is already polling, so this only queues.)
-        this.enqueue(gid, { retry: job.retry || { wake, lastSeq, fromSeq } });
+        this.enqueue(gid, { retry: { wake, lastSeq, fromSeq, ...job.retry, executionId, possibleWrite, receipts, requestSeq } });
         this.requeueExtras(extras, '主会话被终端占用');
         extrasDone = true;
         if (r.started) await this.call('POST', '/runs', { groupId: gid, ok: false, detail: '主会话被终端进程占用，已排队，稍后重试' }).catch(() => {});
@@ -2329,15 +2392,30 @@ class Listener {
         this.log(`run 失败：群 ${gid} ${r.error}`);
         const key = `${gid}:${lastSeq}`;
         const prev = this.state.retries[key];
-        const delay = retryDelay(`${r.error}\n${r.stderr || ''}`, prev);
+        const hold = r.hold || await checkEffects();
+        const delay = hold ? 0 : retryDelay(`${r.error}\n${r.stderr || ''}`, prev);
         if (delay) {
           // v1.1.1: the retry is kept in state.json, so a restart before it is due (auto-update,
           // reboot) still runs it: the first attempt already marked these messages read.
           const now = Date.now();
-          this.state.retries[key] = { at: now, due: now + delay, gid, wake, lastSeq, fromSeq, attempt: retryAttempts(prev) + 1 };
+          this.state.retries[key] = { executionId, possibleWrite, receipts, requestSeq, at: now, due: now + delay, gid, wake, lastSeq, fromSeq, attempt: retryAttempts(prev) + 1 };
           this.saveState();
           detail += `（${Math.round(delay / 60e3)} 分钟后重试）`;
-          setTimeout(() => this.enqueue(gid, { retry: { wake, lastSeq, fromSeq } }), delay);
+          const retry = this.state.retries[key];
+          setTimeout(() => { if (retry === this.state.retries[key]) this.enqueue(gid, { retry }); }, delay).unref?.();
+        } else if (hold) {
+          detail = hold + ' ' + detail;
+          delete this.state.retries[key];
+          this.saveState();
+          this.log(hold);
+          // Do not announce failure over a valid answer or a file already sent.
+          if (requestSeq) {
+            const status = await this.call('GET', `/groups/${gid}/brief?seq=${requestSeq}`).catch(() => null);
+            if (status?.pending) {
+              const text = tr(lang, '本次运行中断，已有操作需要核对。已暂停自动重做，待确认剩余步骤。', 'This run stopped after possible changes. Automatic replay is paused pending verification.');
+              await this.call('POST', `/groups/${gid}/messages`, { text, response: 'notice', replyTo: requestSeq, opKey: `verify:${executionId}`, ignoreNew: true }, await freshToken(tier)).catch(() => {});
+            }
+          }
         } else {
           if (typeof this.state.retries[key] === 'object') { this.state.retries[key].gaveUp = true; this.saveState(); }
           // Second failure for the same messages: say so, so whoever asked isn't left waiting.
@@ -2522,7 +2600,7 @@ export default function (pi) {
     for (const n of names) if (/^run-[0-9a-f]+\.(json|mjs)$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
   }
 
-  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, cli = this.cli() }) {
+  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, markWrite, checkEffects, cli = this.cli() }) {
     const isMain = this.scope === 'agent';
     // The session belongs to the run's pinned CLI (a config event during an earlier run must not
     // hand this run a session another CLI wrote).
@@ -2544,11 +2622,15 @@ export default function (pi) {
       return usedLean ? prompt.lean : prompt.full;
     };
     for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt && checkEffects) {
+        const hold = await checkEffects();
+        if (hold) { r.hold = hold; break; }
+      }
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
       const cmdCfg = this.runConfig(model, cli);
       const { cmd, args } = agentCommand(cmdCfg, tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
 
-      r = await this.spawnAgent(cmd, args, cwd, env, pick(), cli);
+      r = await this.spawnAgent(cmd, args, cwd, env, pick(), cli, markWrite);
       // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
       // same way every time, so start a fresh one (any agent type) and run the job again; what came
       // before survives in the agent's long-term memory and the group's tasks and messages.
@@ -2706,7 +2788,7 @@ export default function (pi) {
     return plan;
   }
 
-  spawnAgent(cmd, args, cwd, env, prompt, cli = this.cli()) {
+  spawnAgent(cmd, args, cwd, env, prompt, cli = this.cli(), markWrite) {
     return new Promise((resolve) => {
       let child;
       try { child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
@@ -2716,7 +2798,7 @@ export default function (pi) {
         this.childGroups.add(child.pid);
         if (this.childGroups.size > 50) this.childGroups.delete(this.childGroups.values().next().value);
       }
-      const parser = outputParser(cli);
+      const parser = outputParser(cli, markWrite);
       let out = '', stderr = '', why = '', idle;
       // v1.6.1: while Codex runs a command it emits nothing between item.started and item.completed
       // (verified live on 0.168: `sleep 45` produced only item.started at :38 and item.completed at
@@ -3203,7 +3285,7 @@ function describeTool(name, input = {}) {
   return `用工具 ${short(tool, 40)}`;
 }
 
-function outputParser(agent) {
+function outputParser(agent, markWrite) {
   let last = null, leaf = '', activity = '', context = 0, model = '', apiError = '';
   // v0.8.8: context = what the model read on the latest call (input + cache tokens): the session's size.
   const ctxOf = (u) => (u ? num(u.input_tokens ?? u.input) + num(u.cache_read_input_tokens ?? u.cacheRead ?? u.cached_input_tokens) + num(u.cache_creation_input_tokens ?? u.cacheWrite) : 0);
@@ -3236,6 +3318,7 @@ function outputParser(agent) {
         } else if (o.event === 'step_update') {
           const s = o.step_update || {};
           if (s.conversation_id) convId = s.conversation_id;
+          if (s.step_type === 'tool' && markWrite && mayWrite(s.tool_info?.name || s.tool_name, s.tool_info?.parameters)) markWrite();
           if (s.step_type === 'tool') activity = describeTool(s.tool_info?.name || s.tool_name, { command: s.tool_info?.parameters?.CommandLine, path: s.tool_info?.parameters?.path, query: s.tool_info?.parameters?.query });
           // A tool step's usage is that one call; the agent_response usage is the turn (what the model read).
           if (s.usage && s.step_type !== 'tool') {
@@ -3283,6 +3366,9 @@ function outputParser(agent) {
         const o = parse(l);
         if (!o) return;
         const id = o.item?.id;
+        if (markWrite && (o.type === 'item.started' || o.type === 'item.completed') && o.item &&
+            (o.item.type === 'file_change' || (o.item.type === 'command_execution' && mayWrite(o.item.type, o.item)) ||
+             (o.item.type === 'mcp_tool_call' && mayWrite(o.item.tool, o.item.arguments)))) markWrite();
         if (o.type === 'thread.started' && typeof o.thread_id === 'string') threadId = o.thread_id;
         else if (o.type === 'item.completed' && o.item?.type === 'agent_message' && typeof o.item.text === 'string') { text = o.item.text; hasMsg = true; }
         else if (o.type === 'item.completed' && o.item?.type === 'error') warns.push(String(o.item.message || ''));
@@ -3332,7 +3418,7 @@ function outputParser(agent) {
         if (typeof o.message?.model === 'string' && o.message.model !== '<synthetic>') model = o.message.model;
         const c = ctxOf(o.message?.usage);
         if (c) context = c;
-        for (const c of o.message?.content || []) if (c?.type === 'tool_use') activity = describeTool(c.name, c.input);
+        for (const c of o.message?.content || []) if (c?.type === 'tool_use') { activity = describeTool(c.name, c.input); if (markWrite && mayWrite(c.name, c.input)) markWrite(); }
       }
     },
     activity: () => activity,
@@ -3350,7 +3436,10 @@ function outputParser(agent) {
     line(l) {
       const o = parse(l);
       if (o?.type === 'message_end' && o.message?.role === 'assistant') { last = o.message; addUsage(o.message.usage); context = ctxOf(o.message.usage) || context; }
-      else if (o?.type === 'tool_execution_start') activity = describeTool(o.toolName || o.tool?.name, o.args || o.input || {});
+      else if (o?.type === 'tool_execution_start') {
+        activity = describeTool(o.toolName || o.tool?.name, o.args || o.input || {});
+        if (markWrite && mayWrite(o.toolName || o.tool?.name, o.args || o.input)) markWrite();
+      }
     },
     activity: () => activity,
     result() {

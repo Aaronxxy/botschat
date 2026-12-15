@@ -471,6 +471,10 @@ func (s *Server) callUpstream(ctx context.Context, a *actor, up *upstream, tool 
 		if sess, err = s.upSession(ctx, up, conn, attempt > 0); err != nil {
 			break
 		}
+		// A timeout cannot tell us whether a remote system applied the call.
+		if err = recordEffect(s.db.W, a, "external", up.ID); err != nil {
+			return toolErrFrom(s.actorLang(a), err)
+		}
 		raw, err = s.mcpc.CallTool(ctx, conn, sess, tool, args)
 		if !errors.Is(err, tools.ErrSessionExpired) {
 			break

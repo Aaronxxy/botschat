@@ -639,4 +639,17 @@ CREATE TRIGGER request_recall AFTER UPDATE OF recalled_at ON messages WHEN NEW.r
   DELETE FROM direct_requests WHERE group_id=NEW.group_id AND seq=NEW.seq;
   DELETE FROM request_replies WHERE group_id=NEW.group_id AND reply_seq=NEW.seq;
 END;
+`,
+	// 39: write receipts survive token revocation, process restarts and model timeouts.
+	`
+ALTER TABLE tokens ADD COLUMN execution_id TEXT NOT NULL DEFAULT '';
+CREATE TABLE run_effects (
+  agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+  execution_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  ref TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY(agent_id,execution_id,kind,ref)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_effects_age ON run_effects(created_at);
 `}

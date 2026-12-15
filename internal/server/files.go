@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -111,8 +112,13 @@ func (s *Server) upload(c *ctx) (any, error) {
 			}
 		}
 		id := store.NewID("f_")
-		if _, err := s.db.W.Exec(`INSERT INTO files(id,uploader_id,name,mime,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)`,
-			id, c.a.ID, name, mt, size, sum, now()); err != nil {
+		if err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
+			if _, err := tx.Exec(`INSERT INTO files(id,uploader_id,name,mime,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)`,
+				id, c.a.ID, name, mt, size, sum, now()); err != nil {
+				return err
+			}
+			return recordEffect(tx, c.a, "upload", id)
+		}); err != nil {
 			return nil, s.storeErr(c, "insert file row", err)
 		}
 		return obj{"file": fileJSON{ID: id, Name: name, Mime: mt, Size: size}}, nil

@@ -830,6 +830,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return err
 			}
 		}
+		if err := messageEffect(tx, a, gid, seq, req); err != nil {
+			return err
+		}
 		if err := s.recordRequests(tx, after, a, gid, seq, req, targets, byID, ids, allOK); err != nil {
 			return err
 		}

@@ -213,6 +213,9 @@ func (s *Server) setAlarm(a *actor, gid string, r alarmReq, helper string) (obj,
 		if err != nil {
 			return err
 		}
+		if err := recordEffect(tx, a, "alarm", id); err != nil {
+			return err
+		}
 		return s.emitTaskCheck(tx, after, taskID)
 	})
 	if err != nil {
@@ -251,6 +254,9 @@ func (s *Server) deleteAlarm(a *actor, id string) error {
 		err := tx.QueryRow(`DELETE FROM alarms WHERE id=? AND agent_id=? RETURNING group_id,COALESCE(task_id,'')`, id, a.ID).Scan(&gid, &taskID)
 		if err != nil || !a.canGroup(gid) {
 			return errf(404, "not_found", "没有这个定时")
+		}
+		if err := recordEffect(tx, a, "cancel_alarm", id); err != nil {
+			return err
 		}
 		return s.emitTaskCheck(tx, after, taskID)
 	})
@@ -421,7 +427,10 @@ func (s *Server) postJob(c *ctx) (any, error) {
 		}
 		_, err := tx.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,started_at,queued,wait_note) VALUES(?,?,?,?,?,?,?,?,?,?)`,
 			id, a.ID, gid, label, b2i(opsCommander(a)), store.Hash(secret), tmo, now(), b2i(r.Queued), truncRunes(strings.TrimSpace(r.Wait), 200))
-		return err
+		if err != nil {
+			return err
+		}
+		return recordEffect(tx, a, "job", id)
 	})
 	if err != nil {
 		return nil, err
