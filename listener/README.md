@@ -203,19 +203,52 @@ ANTHROPIC_BASE_URL=https://gateway.example
 ANTHROPIC_AUTH_TOKEN=sk-...
 ```
 
-使用 **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** 统一网关时（一把 Key 调用 100+ 主流模型），可直接按如下方式填写（[获取 API Key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)）：
+建议 `chmod 600`。每次 run 都会重新读取，修改后不用重启。
 
-```
-# Claude Code / Anthropic 兼容
+### OpenDesign Go
+
+使用 **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** 统一网关时（一把 Key 调用 100+ 主流模型），请按所用 CLI 配置工作区密钥（[获取 API Key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)）。
+
+只把对应 CLI 的变量写入该 agent 的 `env` 文件。用工作区密钥替换 `sk-...`，用工作区内可用的模型 ID 替换 `<model-id>`。请求会经过 OpenDesign Go，数据保留条款请查阅服务方说明。
+
+**Claude Code** 使用 Anthropic 兼容接口。清空本次运行的 `ANTHROPIC_API_KEY`，避免与已有密钥冲突。
+
+```dotenv
 ANTHROPIC_BASE_URL=https://amr-link.open-design.ai
 ANTHROPIC_AUTH_TOKEN=sk-...
-
-# OpenAI 兼容（如 Codex / pi）
-OPENAI_BASE_URL=https://amr-link.open-design.ai/v1
-OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=
 ```
 
-建议 `chmod 600`。每次 run 都会重新读取，修改后不用重启。
+**Codex 或 pi** 请选择支持 Responses API 的模型。在该 agent 的 `env` 中设置专用密钥，再按下方对应步骤添加提供方。
+
+```dotenv
+COROUTER_API_KEY=sk-...
+```
+
+**Codex** 在 `~/.codex/config.toml` 中添加或更新以下配置。在 Pi-Chat 中选择 `corouter` 下的模型，或用 listener 的 `config --name <名字> --model "corouter::<model-id>"` 指定。这样可以保留 Codex 的全局默认提供方。
+
+```toml
+[model_providers.corouter]
+name = "OpenDesign Go"
+base_url = "https://amr-link.open-design.ai/v1"
+env_key = "COROUTER_API_KEY"
+wire_api = "responses"
+```
+
+**pi（1.10.0）** 将 `opendesign` 合并到 `~/.pi/agent/models.json` 的 `providers` 中。在 Pi-Chat 中将该 agent 的模型设为 `opendesign/<model-id>`。保留下面的 `$COROUTER_API_KEY`，由 pi 从环境中读取密钥。
+
+```json
+{
+  "providers": {
+    "opendesign": {
+      "baseUrl": "https://amr-link.open-design.ai/v1",
+      "api": "openai-responses",
+      "apiKey": "$COROUTER_API_KEY",
+      "models": [{ "id": "<model-id>" }]
+    }
+  }
+}
+```
 
 ## 档位
 

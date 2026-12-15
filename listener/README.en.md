@@ -203,19 +203,52 @@ ANTHROPIC_BASE_URL=https://gateway.example
 ANTHROPIC_AUTH_TOKEN=sk-...
 ```
 
-To use **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** (one API key for 100+ flagship models), add your workspace key ([get an API key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)):
+`chmod 600` is recommended. It is re-read on every run, so no restart is needed after editing.
 
-```
-# Claude Code / Anthropic-compatible
+### OpenDesign Go
+
+To use **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** (one API key for 100+ flagship models), configure your workspace key for the CLI you use ([get an API key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)).
+
+Add only the variables for your CLI to the agent’s `env` file. Replace `sk-...` with your workspace key and `<model-id>` with a model ID available in that workspace. Requests go through OpenDesign Go. Check the provider’s terms for data retention.
+
+**Claude Code** uses the Anthropic-compatible endpoint. Clear `ANTHROPIC_API_KEY` for this agent to avoid conflicts with an existing key.
+
+```dotenv
 ANTHROPIC_BASE_URL=https://amr-link.open-design.ai
 ANTHROPIC_AUTH_TOKEN=sk-...
-
-# OpenAI-compatible (e.g., Codex / pi)
-OPENAI_BASE_URL=https://amr-link.open-design.ai/v1
-OPENAI_API_KEY=sk-...
+ANTHROPIC_API_KEY=
 ```
 
-`chmod 600` is recommended. It is re-read on every run, so no restart is needed after editing.
+For **Codex or pi**, choose a model that supports the Responses API. Set a dedicated key in the agent’s `env` file, then add the provider for your CLI.
+
+```dotenv
+COROUTER_API_KEY=sk-...
+```
+
+**Codex** — Add or update this section in `~/.codex/config.toml`. Choose a model under `corouter` in Pi-Chat or use the listener’s `config --name <name> --model "corouter::<model-id>"` command. This keeps the global Codex provider unchanged.
+
+```toml
+[model_providers.corouter]
+name = "OpenDesign Go"
+base_url = "https://amr-link.open-design.ai/v1"
+env_key = "COROUTER_API_KEY"
+wire_api = "responses"
+```
+
+**pi (1.10.0)** — Merge the `opendesign` entry into `providers` in `~/.pi/agent/models.json`. Set the agent’s model in Pi-Chat to `opendesign/<model-id>`. Keep `$COROUTER_API_KEY` as written so pi reads the key from the environment.
+
+```json
+{
+  "providers": {
+    "opendesign": {
+      "baseUrl": "https://amr-link.open-design.ai/v1",
+      "api": "openai-responses",
+      "apiKey": "$COROUTER_API_KEY",
+      "models": [{ "id": "<model-id>" }]
+    }
+  }
+}
+```
 
 ## Tiers
 
