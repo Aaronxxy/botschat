@@ -21,13 +21,14 @@ const (
 )
 
 type scheduleReq struct {
-	GroupID  *string `json:"groupId"`
-	Name     *string `json:"name"`
-	Prompt   *string `json:"prompt"`
-	At       *string `json:"at"`       // "HH:MM" daily
-	EveryMin *int    `json:"everyMin"` // or every N minutes
-	Enabled  *bool   `json:"enabled"`
-	Model    *string `json:"model"` // v0.9.0: run this firing on another model ("" = the agent's own)
+	ExceptionsOnly *bool   `json:"exceptionsOnly"`
+	GroupID        *string `json:"groupId"`
+	Name           *string `json:"name"`
+	Prompt         *string `json:"prompt"`
+	At             *string `json:"at"`       // "HH:MM" daily
+	EveryMin       *int    `json:"everyMin"` // or every N minutes
+	Enabled        *bool   `json:"enabled"`
+	Model          *string `json:"model"` // v0.9.0: run this firing on another model ("" = the agent's own)
 }
 
 // nextFire: the next time after t for a daily HH:MM or every-N-minutes schedule.
@@ -49,10 +50,11 @@ func (s *Server) scheduleJSON(q querier, id, lang string) (obj, error) {
 	var agent, gid, name, prompt, model string
 	var at sql.NullString
 	var every, last sql.NullInt64
+	var exceptionsOnly bool
 	var enabled int
 	var next, created int64
-	if err := q.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at,run_model FROM agent_schedules WHERE id=?`, id).
-		Scan(&agent, &gid, &name, &prompt, &at, &every, &enabled, &next, &last, &created, &model); err != nil {
+	if err := q.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,enabled,next_at,last_at,created_at,run_model,exceptions_only FROM agent_schedules WHERE id=?`, id).
+		Scan(&agent, &gid, &name, &prompt, &at, &every, &enabled, &next, &last, &created, &model, &exceptionsOnly); err != nil {
 		return nil, notFoundIf(err)
 	}
 	var gname, gkind string
@@ -61,7 +63,7 @@ func (s *Server) scheduleJSON(q querier, id, lang string) (obj, error) {
 		gname = i18n.T(lang, "私聊")
 	}
 	o := obj{"id": id, "agentId": agent, "groupId": gid, "groupName": gname, "name": name, "prompt": prompt, "at": nil, "everyMin": nil,
-		"enabled": enabled != 0, "nextAt": next, "lastAt": nil, "createdAt": created, "model": model}
+		"exceptionsOnly": exceptionsOnly, "enabled": enabled != 0, "nextAt": next, "lastAt": nil, "createdAt": created, "model": model}
 	if at.Valid {
 		o["at"] = at.String
 	}
@@ -197,8 +199,8 @@ func (s *Server) postSchedule(c *ctx) (any, error) {
 		if n >= maxSchedules {
 			return errf(409, "conflict", "每个 agent 最多 %d 个定时任务", maxSchedules)
 		}
-		_, err = tx.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at,run_model) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model)
+		_, err = tx.Exec(`INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,every_min,next_at,created_at,run_model,exceptions_only) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			id, agent, gid, name, prompt, nullStr(at), nullPositive(every), s.nextFire(at, every, time.Now()), now(), model, b2i(boolOr(r.ExceptionsOnly, false)))
 		return err
 	})
 	if err != nil {
@@ -280,8 +282,8 @@ func (s *Server) patchSchedule(c *ctx) (any, error) {
 			}
 		}
 		// A concurrent handoff can change either the agent or the workspace.
-		res, err := tx.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=?,run_model=? WHERE id=? AND agent_id=? AND group_id=?`,
-			gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, id, agent, cur["groupId"])
+		res, err := tx.Exec(`UPDATE agent_schedules SET group_id=?,name=?,prompt=?,at_hhmm=?,every_min=?,enabled=?,next_at=?,run_model=?,exceptions_only=?,exception_digest='' WHERE id=? AND agent_id=? AND group_id=?`,
+			gid, name, prompt, nullStr(at), nullPositive(every), b2i(enabled), s.nextFire(at, every, time.Now()), model, b2i(boolOr(r.ExceptionsOnly, cur["exceptionsOnly"].(bool))), id, agent, cur["groupId"])
 		if err != nil {
 			return err
 		}
@@ -343,9 +345,11 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		var every, lastAt sql.NullInt64
 		var created, next int64
 		var skipIdle, enabled int
-		err := tx.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at,run_model,enabled,next_at
+		var exceptionsOnly bool
+		var previous string
+		err := tx.QueryRow(`SELECT agent_id,group_id,name,prompt,at_hhmm,every_min,skip_idle,last_at,created_at,run_model,enabled,next_at,exceptions_only,exception_digest
 			FROM agent_schedules WHERE id=?`, id).
-			Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created, &model, &enabled, &next)
+			Scan(&agent, &gid, &name, &prompt, &at, &every, &skipIdle, &lastAt, &created, &model, &enabled, &next, &exceptionsOnly, &previous)
 		if advance && err == sql.ErrNoRows {
 			return nil // deleted after the poll
 		}
@@ -358,7 +362,20 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 				return nil
 			}
 			due := s.nextFire(at.String, int(every.Int64), t)
-			if skipIdle != 0 {
+			if exceptionsOnly {
+				_, digest, err := s.checkExceptions(tx, agent, gid, t)
+				if err != nil {
+					return err
+				}
+				if digest == "" || digest == previous {
+					_, err = tx.Exec(`UPDATE agent_schedules SET next_at=?,exception_digest=? WHERE id=?`, due, digest, id)
+					return err
+				}
+				if _, err = tx.Exec(`UPDATE agent_schedules SET exception_digest=? WHERE id=?`, digest, id); err != nil {
+					return err
+				}
+			}
+			if skipIdle != 0 && !exceptionsOnly {
 				since := created
 				if lastAt.Valid {
 					since = lastAt.Int64
@@ -385,9 +402,9 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		if in == 0 {
 			return nil
 		}
-		text := s.t("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), prompt)
+		text := s.t("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), s.dispatchSchedule(prompt))
 		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
-		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": isTidyName(name), "runModel": model}, agent)
+		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "exceptionsOnly": exceptionsOnly, "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": isTidyName(name), "runModel": model}, agent)
 		return err
 	})
 	if err != nil {

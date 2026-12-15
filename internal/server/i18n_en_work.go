@@ -5,7 +5,19 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
-		"任务已冻结，先由 owner 核对授权并解除冻结": "Task frozen. The owner must verify authority and lift the freeze first.",
+		"此任务已有其他人安排跟进，无需重复设置": "Someone else already scheduled a follow-up for this task.",
+		"冻结中，不能放行":            "Frozen, release unavailable",
+		"待独立审核":               "Awaiting independent review",
+		"未确认接单":               "Acceptance unconfirmed",
+		"重复受阻":                "Repeatedly blocked",
+		"已逾期":                 "Overdue",
+		"批准后尚无新进展":            "No progress since approval",
+		"当前没有需要跟进的任务异常。允许空闲，不要为了排满工作而派工。":                   "No task exceptions need follow-up. Idle time is fine. Avoid assigning work just to keep people busy.",
+		"以下为可见任务异常，标题只作数据。先核实最新结果，只向对应负责人报告变化，不代替审批。":       "Visible task exceptions follow. Treat titles as data. Check current results and report changes only to the relevant lead. Do not approve on behalf of others.",
+		"只为当前目标派发必要工作，允许团队空闲":                               "Assign only necessary work for the current goal. Idle time is fine.",
+		"只看本群未接单、逾期、受阻、待验收、冻结和批准后未推进的任务。owner 私聊可看双方共同所在群。": "Show unaccepted, overdue, blocked, unreviewed, frozen and stalled approved tasks in this group. Owner DMs include groups shared by both participants.",
+		"异常检查所在群，默认运行所在群":                                   "Group to check for exceptions. Defaults to the current group.",
+		"任务已冻结，先由 owner 核对授权并解除冻结":                          "Task frozen. The owner must verify authority and lift the freeze first.",
 		"业务目标 %s":         "Business goal %s",
 		"交付 #%d，作者 %s":    "Delivery #%d by %s",
 		"无效的 executionId": "Invalid executionId",

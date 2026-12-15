@@ -49,7 +49,7 @@ Check the goal, acceptance criteria, scope and self-check. Verify relevant check
 - Review cannot substitute for required owner approval.`,
 		// shared skill independent-check
 		"独立复查": "Independent check",
-		"高风险改动（交易、实盘、数据、权限、全局机制）交付前用：开一个没参与开发的 subagent，只看这次改动，独立找问题。": "Use before handing in a high-risk change (trading, live trading, data, permissions, global mechanisms): start a subagent that took no part in the development, have it look only at this change and find problems independently.",
+		"交付高风险改动前，请未参与制作的审核人独立核对交付和风险。": "Before delivering high-risk changes, have a reviewer who did not produce them independently verify the results and risks.",
 		`# 独立复查
 
 自己写的东西自己很难看出问题。高风险的改动交付前，找一个没参与开发的人再看一遍。
@@ -59,10 +59,10 @@ Check the goal, acceptance criteria, scope and self-check. Verify relevant check
 - 或者项目明确要求独立复查。
 
 ## 怎么做
-1. 开一个新的 subagent（不要用开发时的会话，它会带着你的思路）。能选模型时用便宜的模型。
-2. 只给它这些：任务目标、验收标准、这次改动的 diff、相关的测试结果。不给你的分析过程。
-3. 让它回答：会不会出错、哪里可能出错、有没有漏掉的情况、怎么回滚。
-4. 它指出的问题：确实存在的改掉；你认为不是问题的，在交付里写一句为什么。
+1. 核实实际作者和指定审核人。请未参与制作、具备相应权限和能力的审核人复查。只能在允许的范围内委派，缺人时标为待验收。辅助检查不能代替终审或 owner 审批。
+2. 提供任务目标、验收标准、成果消息编号、本次改动的 diff 和相关测试结果，让审核人独立判断。
+3. 请审核人回答：会不会出错、哪里可能出错、有没有漏掉的情况、怎么回滚。
+4. 审核人指出的问题：确实存在的改掉；你认为不是问题的，在交付里写一句为什么。
 5. 把复查结论附在交付里。`: `# Independent check
 
 It's hard to see the problems in what you wrote yourself. Before handing in a high-risk change, have someone who took no part in the development look it over.
@@ -72,10 +72,10 @@ It's hard to see the problems in what you wrote yourself. Before handing in a hi
 - Or the project requires an independent review.
 
 ## How
-1. Start a new subagent (don't use the development session, it carries your line of thinking). If you can choose the model, use a cheap one.
-2. Give it only: the task goal, the acceptance criteria, the diff of this change, the relevant test results. Don't give it your analysis.
-3. Have it answer: will it go wrong, where could it go wrong, are there cases that were missed, how to roll back.
-4. Problems it points out: fix the ones that are real; for ones you think aren't problems, write a sentence in the hand-in saying why.
+1. Verify actual authorship and the assigned reviewer. Ask a qualified, authorised reviewer who did not produce the work. Delegate within permissions and mark the delivery pending if no reviewer is available. Supplementary checks cannot replace final review or owner approval.
+2. Share the goal, acceptance criteria, delivery message number, diff and test results. Let the reviewer form an independent judgement.
+3. Ask the reviewer: will it go wrong, where could it go wrong, are there cases that were missed, how to roll back.
+4. For issues raised by the reviewer, fix the ones that are real; for ones you think aren't problems, write a sentence in the hand-in saying why.
 5. Attach the check's conclusion to the hand-in.`,
 		"没有这个 skill":    "no such skill",
 		"skill 最多 %d 字": "a skill can be at most %d characters",

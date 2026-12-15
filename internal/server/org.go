@@ -163,6 +163,9 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
+	if args.ExceptionsOnly {
+		return s.exceptionReport(a, args)
+	}
 	hours := int(args.Hours)
 	if hours <= 0 || hours > 7*24 {
 		hours = 24
@@ -192,6 +195,15 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 				line += i18n.T(lang, "：") + truncRunes(strings.ReplaceAll(t.Note, "\n", " "), 120)
 			}
 			line += " " + t.ID
+			if t.Goal != "" {
+				line += i18n.T(lang, "｜目标 %s", truncRunes(t.Goal, 90))
+			}
+			if t.DeliverySeq != 0 {
+				line += i18n.T(lang, "｜交付 #%d，作者 %s", t.DeliverySeq, t.DeliveredName)
+			}
+			if t.FreezeReason != "" {
+				line += i18n.T(lang, "｜已冻结 %s", truncRunes(t.FreezeReason, 80))
+			}
 			if t.Progress != "" && t.Status != "done" {
 				line += i18n.T(lang, "｜进展 %s", truncRunes(t.Progress, 80))
 			}

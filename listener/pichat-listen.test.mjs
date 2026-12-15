@@ -536,7 +536,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '7b51d4a794ec2ccdb9b0a111365e2f62e5180b8f36f49bb7904ca6144f62724d');
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '4dc0f7f3c99c55cc76da6e033645ebd6b926b4dd8273e285ab123e7928757044');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -1139,4 +1139,24 @@ test('prompt honours disabled builtins and keeps ordinary replies distinct from 
   const en = buildPrompt({ ...args, lang: 'en' });
   assert.match(en, /Inspect overdue items now/);
   assert.doesNotMatch(en, /ask_decision|task_list|send_message/);
+});
+test('lead and coordinator responsibilities survive session reuse without granting tools', async () => {
+  const { buildPrompt } = await import('./pichat-listen.mjs');
+  const { base } = l10nFixture();
+  const lead = { ...base, tier: 'full', agent: 'codex', seen: {} };
+  buildPrompt(lead);
+  const resumed = buildPrompt(lead);
+  assert.match(resumed, /指挥职责优先.*默认委派.*退出条件.*独审/);
+  assert.match(resumed, /当前身份.*冻结状态/);
+  const pmo = {
+    ...lead, bot: { ...base.bot, org: { ...base.bot.org, title: 'PMO' } },
+    trigger: { seq: 9, kind: 'system', meta: { type: 'schedule', exceptionsOnly: true } },
+  };
+  const prompt = buildPrompt(pmo);
+  assert.match(prompt, /进度协调只处理异常/);
+  assert.match(prompt, /team_report\(exceptionsOnly=true\)/);
+  assert.doesNotMatch(prompt, /指挥职责优先/);
+  assert.match(buildPrompt({ ...pmo, lang: 'en' }), /Never assign work solely/);
+  assert.doesNotMatch(buildPrompt({ ...pmo, group: { ...base.group, builtinTools: [] } }), /team_report\(/);
+  assert.doesNotMatch(buildPrompt({ ...pmo, tier: 'restricted', tools: false }), /进度协调只处理异常|team_report\(/);
 });

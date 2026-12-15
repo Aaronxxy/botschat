@@ -707,4 +707,9 @@ CREATE TRIGGER bridge_changed AFTER UPDATE OF bridge_identity ON principals WHEN
  UPDATE decisions SET task_approval=NULL,status=CASE WHEN status='open' THEN 'canceled' ELSE status END
   WHERE task_approval IS NOT NULL AND task_id IN (SELECT id FROM tasks WHERE lead_id=NEW.id);
 END;
+`,
+	// 43: change-only project checks, without rewriting the owner's schedule text.
+	`
+ALTER TABLE agent_schedules ADD COLUMN exceptions_only INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agent_schedules ADD COLUMN exception_digest TEXT NOT NULL DEFAULT '';
 `}

@@ -187,6 +187,7 @@ function OrgLine({ a }: { a: Agent }) {
 }
 
 interface Schedule {
+  exceptionsOnly?: boolean
   id: string
   groupId: string
   groupName: string
@@ -204,6 +205,7 @@ interface Schedule {
 const OWN_MODEL = '__own'
 
 interface Preset {
+  exceptionsOnly?: boolean
   name: string
   at?: string
   every?: number
@@ -223,9 +225,15 @@ const PRESETS: Preset[] = [
   },
   {
     name: tk('主线检查'),
+    exceptionsOnly: true,
     every: 120,
-    prompt:
-      tk('用 team_report（hours 填 2）核对进行中和受阻任务。优先检查未接单、过期、重复受阻、已批准未推进和待验收事项。先核实结果，在授权内排障、换方案或改派，核对唤醒回执。需要等待就核对下一步和检查时间。不得盲目重试有副作用的操作。没有需要传达的新结果就输出 [SILENT]。'),
+    prompt: tk('用 team_report(exceptionsOnly=true) 检查异常。先验收已有成果，再处理影响目标的缺口。未接单先查投递和权限，重复受阻换方案或改派。没有必要工作时保留空闲，已有跟进不重复设置。没有新结果输出 [SILENT]。'),
+  },
+  {
+    name: tk('进度协调巡检'),
+    every: 60,
+    exceptionsOnly: true,
+    prompt: tk('用 team_report(exceptionsOnly=true) 核实可见异常。只向对应负责人汇报变化、影响和所需决定。不要代做、代验或代批，已有提醒不要重复催办。没有新情况输出 [SILENT]。'),
   },
 ]
 
@@ -241,7 +249,7 @@ function Schedules({ a }: { a: Agent }) {
   // Where it can run: its owner DM, its groups and workspaces (from the server, v0.8.5).
   const places = a.scheduleGroups ?? [{ id: 'owner-dm', name: t('和 owner 的私聊'), kind: 'dm' as const }]
   const [list, setList] = useState<Schedule[] | null>(null)
-  const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string; model: string } | null>(null)
+  const [draft, setDraft] = useState<{ name: string; prompt: string; mode: 'at' | 'every'; at: string; every: number; groupId: string; model: string; exceptionsOnly: boolean } | null>(null)
   const models = a.models ?? []
   const load = () => api<{ schedules: Schedule[] }>('GET', `/agents/${a.id}/schedules`).then((r) => setList(r.schedules ?? []), () => setList([]))
   useEffect(() => {
@@ -267,10 +275,11 @@ function Schedules({ a }: { a: Agent }) {
       every: preset?.every ?? 60,
       groupId: preset?.place || a.workspaceId || 'owner-dm',
       model: '',
+      exceptionsOnly: !!preset?.exceptionsOnly,
     })
   const save = async () => {
     if (!draft) return
-    const body = { name: draft.name, prompt: draft.prompt, groupId: draft.groupId, model: draft.model, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
+    const body = { exceptionsOnly: draft.exceptionsOnly, name: draft.name, prompt: draft.prompt, groupId: draft.groupId, model: draft.model, ...(draft.mode === 'at' ? { at: draft.at } : { everyMin: draft.every }) }
     if (await run(() => api('POST', `/agents/${a.id}/schedules`, body), t('已添加定时任务'))) setDraft(null)
   }
   const when = (x: Schedule) =>
@@ -300,6 +309,10 @@ function Schedules({ a }: { a: Agent }) {
                 </span>
               </div>
               <p className="line-clamp-2 text-[12px] text-muted-foreground">{x.prompt}</p>
+              <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                <Switch checked={!!x.exceptionsOnly} onCheckedChange={(value) => run(() => api('PATCH', `/schedules/${x.id}`, { exceptionsOnly: value }), t('已保存'))} />
+                {t('仅当任务异常有变化时自动运行')}
+              </label>
               <p className="text-[11.5px] text-muted-foreground">
                 {x.enabled ? t('下次 {time}', { time: fmtTime(x.nextAt) }) : t('已暂停')}
                 {x.lastAt ? ` · ${t('上次 {time}', { time: fmtTime(x.lastAt) })}` : ''}
@@ -335,6 +348,10 @@ function Schedules({ a }: { a: Agent }) {
             aria-label={t('定时任务名字')}
             className="h-8 rounded-control border border-input bg-card px-2.5 text-[13px] outline-none focus-visible:border-ring"
           />
+          <label className="flex items-center gap-2 text-xs">
+            <Switch checked={draft.exceptionsOnly} onCheckedChange={(v) => setDraft({ ...draft, exceptionsOnly: v })} />
+            {t('仅当任务异常有变化时自动运行')}
+          </label>
           <Textarea rows={3} maxLength={2000} value={draft.prompt} onChange={(e) => setDraft({ ...draft, prompt: e.target.value })} placeholder={t('到点时要它做什么，写清楚要求和怎么汇报')} className="bg-card text-[13px]" />
           <div className="flex flex-wrap items-center gap-2 text-[13px]">
             <Select value={draft.mode} onValueChange={(v) => setDraft({ ...draft, mode: v as 'at' | 'every' })}>

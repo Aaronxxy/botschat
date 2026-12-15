@@ -237,7 +237,9 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "team_report", "title": s.ta(a, "团队报告"),
 			"description": s.ta(a, "汇总你和你下面所有 agent（你的手下、手下的手下）最近一段时间的运行次数、token 和任务（完成、在做、卡住、待办），写日报、复盘、定计划时用，不用去翻群聊。hours 默认 24。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"hours": obj{"type": "integer", "minimum": 1, "maximum": 168, "description": s.ta(a, "看最近几小时，默认 24")}},
+				"exceptionsOnly": obj{"type": "boolean", "description": s.ta(a, "只看本群未接单、逾期、受阻、待验收、冻结和批准后未推进的任务。owner 私聊可看双方共同所在群。")},
+				"groupId":        obj{"type": "string", "description": s.ta(a, "异常检查所在群，默认运行所在群")},
+				"hours":          obj{"type": "integer", "minimum": 1, "maximum": 168, "description": s.ta(a, "看最近几小时，默认 24")}},
 				"additionalProperties": false},
 			"annotations": ro},
 	}
@@ -410,15 +412,16 @@ func toolErr(msg string) obj {
 
 // toolArgs is the union of the built-in tools' arguments.
 type toolArgs struct {
-	FileID  string  `json:"fileId"`
-	URL     string  `json:"url"`
-	Query   string  `json:"query"`
-	Count   int     `json:"count"`
-	GroupID string  `json:"groupId"`
-	From    string  `json:"from"`
-	Before  flexInt `json:"before"`
-	After   flexInt `json:"after"`
-	Limit   flexInt `json:"limit"`
+	FileID         string  `json:"fileId"`
+	URL            string  `json:"url"`
+	Query          string  `json:"query"`
+	Count          int     `json:"count"`
+	GroupID        string  `json:"groupId"`
+	From           string  `json:"from"`
+	Before         flexInt `json:"before"`
+	After          flexInt `json:"after"`
+	Limit          flexInt `json:"limit"`
+	ExceptionsOnly bool    `json:"exceptionsOnly"`
 	// task_list / task_add / task_update
 	Goal              *string `json:"goal"`
 	IndependentReview *bool   `json:"independentReview"`

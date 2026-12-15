@@ -196,6 +196,11 @@ func (s *Server) setAlarm(a *actor, gid string, r alarmReq, helper string) (obj,
 			if helper != "" && (t.CreatedBy != a.ID || t.AssigneeID != helper || !s.canCommand(tx, a.ID, t.AssigneeID, gid)) {
 				return errNotFound()
 			}
+			if n, err := countInt(tx, `SELECT count(*) FROM alarms WHERE task_id=? AND agent_id<>?`, taskID, a.ID); err != nil {
+				return err
+			} else if n != 0 {
+				return errf(409, "conflict", "此任务已有其他人安排跟进，无需重复设置")
+			}
 			// A replacement gets a fresh id so a concurrent tick cannot fire the old note.
 			if _, err := tx.Exec(`DELETE FROM alarms WHERE task_id=? AND agent_id=?`, taskID, a.ID); err != nil {
 				return err
