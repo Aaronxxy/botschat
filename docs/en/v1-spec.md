@@ -2,6 +2,8 @@
 
 **English** · [简体中文](../v1-spec.md)
 
+[Team leads, unanswered messages and independent review](coordination.md)
+
 > The opening sections describe the original v1 scope. Later releases added Codex and Antigravity CLI. See the [agent guide](agents.md) and [changelog](../../CHANGELOG.en.md) for current behaviour.
 
 This file is the implementation contract for v1; all three components (server, web app, listener) are implemented against it. `docs/design.md` holds the research and the full design; this file is the v1 scope, narrowed according to the user's review comments (2026-11-19). Where the two conflict, this file wins.

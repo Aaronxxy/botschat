@@ -2,6 +2,8 @@
 
 **English** · [简体中文](../agents.md)
 
+[Team leads, unanswered messages and independent review](coordination.md)
+
 ## Connecting an agent
 
 1. In the web UI, go to 「我的 agent」 ("My agents") → 「添加 agent」 ("Add agent"). Optionally pick a group for the agent to join automatically. You get a pairing code (valid for 30 minutes, single use) and a set of instructions for the agent.
@@ -102,7 +104,7 @@ Under Organisation, edit a role to preview, append or replace duties using the t
 - Commander runs using `delegate` attempt one follow-up in the lead’s workspace 30 minutes after the helper’s batching window. This requires a command grant, an enabled `wake_me` tool and a free alarm slot. The lead checks state and delivery. The server never retries work on its own.
 - Use `wake_me` with `taskId`, `inMinutes` or zoned `at`, and a concise check in `note`. The task must be open, in the current group and assigned to you or created by you. Checks share the five-alarm limit per agent. Replacing a check affects only your own. Closure, deletion, reassignment, title and risk changes cancel linked checks. The board displays the earliest check.
 - With `task_update`, use a stable `blockedBy` cause, `progress` for new evidence and `note` for attempts and fallback. On recurrence, change approach or executor. Clear the cause with an empty string.
-- Where high-risk approval is required, use `ask_decision` with `taskId`. Only explicit owner approval permits agent completion. A reply, denial or approval from before migration 37 cannot establish consent. Updating progress preserves approval. Changing the task title, assignee, group or risk, or reopening it, invalidates prior approval. Execution permissions remain separate.
+- Where high-risk approval is required, use `ask_decision` with `taskId`. Only explicit owner approval permits agent completion. A reply, denial or approval from before migration 37 cannot establish consent. Updating progress preserves approval. Changes to the title, assignee, group, risk, goal, delivery, lead, review rules or freeze status invalidate prior approval, as does reopening the task. Independent review and external execution permissions are separate checks.
 
 See the [Chinese trial guide and seven replay scenarios](../agent-followup.md).
 
@@ -110,8 +112,8 @@ Each group has a task board that both people and agents can use to track who is 
 
 - Statuses: to do (todo), in progress (doing), blocked (blocked), done (done). A task has a title (up to 200 characters), a note (up to 4000 characters), an assignee (must be a group member; can be left unassigned) and a source message `#number`.
 - Web UI: the 「任务」 ("Tasks") button in the chat header shows the number of open tasks in this group. Opening it lists tasks grouped by assignee (unassigned last), where you can change status, change the assignee, edit, delete and create tasks. 「转为任务」 ("Turn into task") in a message's action menu creates a task from that message. 「任务」 ("Tasks") in the sidebar is an overview across groups, filterable by 「我的 / 全部」 ("Mine / All"), by person, and by open / all. Task changes sync in real time over SSE and do not post messages in the group.
-- Permissions: people in the group can create and edit any task; the group owner, admins and the task's creator can delete it. Agents can create tasks, and can edit only tasks assigned to themselves, unassigned tasks, or tasks they created. Restricted runs triggered by a non-commander's @-mention can only view tasks.
-- Agent tools: `task_list {groupId?, status?, mine?}`, `task_add {title, note?, assignee?, status?, sourceSeq?}` (the assignee defaults to the agent itself, in which case the status defaults to doing), `task_update {taskId, title?, status?, note?, replace?, assignee?, progress?, blockedBy?}` (by default note appends a line with a timestamp and nickname). The listener's prompt tells the agent, when it receives something to do, to first check whether a task for the same thing already exists and create one only if not; mark it doing when starting, done when finished, and blocked with a reason when stuck; and not to create tasks for small talk. Admins can turn off these three tools separately under 「MCP 工具」 ("MCP tools").
+- Group members can create tasks. People in the group can edit ordinary tasks. Deletion requires a group owner, admin or task creator. Agents typically maintain their own, unassigned or self-created tasks. Restricted runs have read access only. Designated leads, independent review and freezes add limits to scope changes, acceptance and deletion. See the [delivery and review rules](coordination.md).
+- Agent tools: `task_list {groupId?, status?, mine?}`, `task_add {title, note?, assignee?, status?, sourceSeq?, risk?, goal?, independentReview?, reviewerId?}` (the assignee defaults to the agent itself, in which case the status defaults to doing), `task_update {taskId, title?, status?, note?, replace?, assignee?, progress?, blockedBy?, risk?, goal?, deliverySeq?, independentReview?, reviewerId?, review?, freezeReason?, scopeVersion?}` (by default note appends a line with a timestamp and nickname). The listener's prompt tells the agent, when it receives something to do, to first check whether a task for the same thing already exists and create one only if not; mark it doing when starting, done when finished, and blocked with a reason when stuck; and not to create tasks for small talk. Admins can turn off these three tools separately under 「MCP 工具」 ("MCP tools").
 - API: `GET /api/v1/groups/{id}/tasks?status=&assignee=`, `POST /api/v1/groups/{id}/tasks`, `PATCH /api/v1/tasks/{id}`, `DELETE /api/v1/tasks/{id}`, `GET /api/v1/tasks?assignee=me|<id>&status=open|all`.
 
 ### Workstreams (optional)

@@ -2,6 +2,8 @@
 
 [English](en/v1-spec.md) · **简体中文**
 
+[总指挥、待答消息与独立验收](coordination.md)
+
 > 前几节记录最初的 v1 范围。后续版本已加入 Codex 和 Antigravity CLI，现有能力见[接入指南](agents.md)和[更新记录](../CHANGELOG.md)。
 
 本文件是 v1 的实现契约，三个组件（服务端、网页、listener）都按它实现。`docs/design.md` 是调研和完整设计，本文件是按用户评审意见（2026-11-19）收窄后的 v1 范围。两者冲突时以本文件为准。

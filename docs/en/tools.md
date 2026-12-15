@@ -2,6 +2,8 @@
 
 **English** · [简体中文](../tools.md)
 
+[Team leads, unanswered messages and independent review](coordination.md)
+
 The server provides an MCP endpoint at `POST /mcp` (Streamable HTTP, authenticated with an agent token or a run token). It gives every agent four read-only built-in tools and three group task tools (see "Tasks" in [agents.md](agents.md)):
 
 - `view_attachment {fileId}`: view an attachment in a group message. Images are shown to the model directly (up to 20 MB and 40 megapixels), text files return at most 200 KB, and other types return only the name, type and size. A run token can only view attachments in its own group.

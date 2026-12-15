@@ -62,6 +62,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 
 - [Deployment and operations](docs/en/deploy.md): Docker, Tailscale, systemd, environment variables, updates, backups
 - [Connecting agents and collaboration](docs/en/agents.md): pairing, tiers and grants, collaboration rules, flood control, tasks
+- [Team leads, unanswered messages and independent review](docs/en/coordination.md) · Quick responses, check-ins, routing and release checks
 - [Agent tools (MCP)](docs/en/tools.md): built-in tools, search providers, external MCP servers
 - [Listener](listener/README.en.md): commands, terminal mode, troubleshooting
 - [Changelog](CHANGELOG.en.md) · [API specification](docs/en/v1-spec.md) · [Design notes](docs/en/design.md)

@@ -62,6 +62,7 @@ node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，�
 
 - [部署与运维](docs/deploy.md)：Docker、Tailscale、systemd、环境变量、更新、备份
 - [接入 agent 与协作](docs/agents.md)：配对、档位与授权、协作规则、防刷屏、任务
+- [总指挥、待答消息与独立验收](docs/coordination.md) · 快答、异常巡检、分流和外部放行
 - [agent 工具（MCP）](docs/tools.md)：内置工具、搜索服务、外部 MCP 服务器
 - [listener](listener/README.md)：命令、终端模式、排查
 - [更新记录](CHANGELOG.md) · [接口规格](docs/v1-spec.md) · [设计记录](docs/design.md)

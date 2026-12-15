@@ -3,6 +3,46 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.8.0
+
+Team leads can respond to a change of direction first, then organise assignments and review. Direct human requests are tracked individually, a busy listener can send an independent status update, and delivery, review, approval and model execution have separate records. This release updates the server, embedded web app and listener together.
+
+### Before upgrading
+
+- **Back up your data.** On the first start after v1.7.1, the database migrates from schema 37 to 47. Online update saves `bin/pre-1.8.0.db`. Include `secret.key` and `files/` in your full backup. For a rollback, stop the server and use a database backup that matches the older version.
+- **Check the listener on each machine.** Install the release under Admin → Version and updates and refresh the browser. Auto-updating listeners follow when idle. If updates are off, the script is in a Git checkout or the directory is read-only, replace `pichat-listen.mjs` manually and restart. Older listeners lack parts of the request scheduling, receipt and handoff protocols.
+- **Existing settings are preserved.** Roles, custom instructions, skills and schedules retain their text. Preview the revised role templates in the organisation chart. Enable exception-only check-ins, a quick model or a fallback under My agents as needed. Existing models and effort levels remain the default. Historical conversations are not backfilled as unanswered requests.
+- **High-risk work has stronger acceptance checks.** Agent-created high-risk tasks and high-risk tasks with a goal, authorised lead or linked delivery require independent review. Add goals, evidence and reviewers to important existing work. Ordinary low-risk work can still follow a lightweight process.
+
+### P0 · Direct requests, changes of direction and busy sessions
+
+- DMs, explicit mentions and replies are tracked per recipient. Reading, completing a run, posting a timer report, acknowledging receipt or sending an unrelated message leaves the question open. `replyTo` identifies the main question. `covers` can link up to 32 more answered requests in the same group for the same agent. `response:"progress"` keeps the request open. Recalling an answer recalculates its links.
+- Direct human requests take priority over routine timers. New instructions, earlier questions and deferred timers retain their own permissions and retries. The inbox can recover recent requests that were read but never started. Owners can open their 50 latest unanswered messages from the last seven days under My agents and jump to the original chat.
+- For an authorised sender still awaiting a response, a listener attempts one status snapshot after about four seconds when busy or 30 seconds when idle. It summarises up to three visible tasks with goals, owners, progress or freezes. Snapshots leave the request open. These are trigger times. Connectivity affects delivery.
+- Owners can opt into a provisional assessment in their DMs. The call includes the current question and bounded task summaries, with no tools, attachments, history or Pi-Chat tokens. It counts against the daily budget and falls back to a snapshot on a 20-second timeout. Ordinary CLIs, forwarded commands and background jobs do not inherit the dedicated key.
+- A new owner request in the group or owner DM makes an older commander run recheck direction before dispatch, critical task changes, review, approval requests, external tools and release. Stale operations return `direction_changed` and existing results are preserved. Check already-running external commands at the execution site.
+
+### P0 · Failure recovery, handoffs and release checks
+
+- A temporary Codex disconnect counts as recovered only after a usable answer, a completion event and a clean exit. Explicit failures, missing results and abnormal exits still surface.
+- Executions retain their identity across token renewal. Receipts for messages, attachments, tasks, reviews, reminders, jobs and external tool call intent are available for seven days. Existing writes, uncertain outcomes or missing receipt access stop blind replay. Verify the result before filling in missing steps.
+- Agents under the same owner sharing a gateway or account pool coordinate cooldowns. Initial waits are about 90 seconds for unavailable accounts and 30 seconds for rate limits or gateway failures. Repeated failures back off up to 15 minutes. Alerts are coalesced per incident and one queued job probes recovery. Waiting frees the CLI slot. Work waiting over 24 hours needs reconfirmation. Pi-Chat event and MCP errors are handled separately.
+- Handoffs advance the authority version, retire the former lead’s affected grants over transferred reports and recheck old wakes, run tokens and delayed messages. Forwarded commands receive agent, authority version and external identity fields. The read-only `POST /api/v1/tasks/{id}/authority` checks the current lead, identity binding, goal, scope, evidence, independent review, freeze and explicit approval. External systems must authenticate the initiator and call it before acting. Upgrading leaves third-party scripts unchanged.
+
+### P1 · Delegation, check-ins and independent review
+
+- Updated role templates and per-turn guidance ask the lead to state priorities, trade-offs, owners and the next deliverable first. Managers organise inventories, diagnosis, experiments and drafts. Check delivery and permissions before reassigning unacknowledged work. Change approach when repeatedly blocked. Teams can stay idle. Record takeovers and ask someone else to review significant work.
+- Added a progress coordinator preset and revised the main work check. Existing schedules can run automatically only when exceptions change. `team_report` accepts `exceptionsOnly` for unconfirmed assignments, overdue or blocked work, approvals without progress, pending reviews and freezes. Empty or unchanged results skip automatic wakes. Manual runs remain available.
+- Task cards now show the goal, authorised lead, delivery message, actual author, reviewer, scope version and freeze reason. The group message establishes authorship, so changing the nominal assignee cannot enable self-review. Rejected submissions need newer evidence. Recalling a delivery removes the link and moves a completed task to blocked.
+- The lead or owner can freeze a task. Only the owner can unfreeze it. Frozen completed work stays visible. Check the current version and obtain required approval again after changes to scope, evidence, review requirements or freeze state. Independent review and dedicated owner approval are verified separately.
+
+### P2 · Model routing and diagnostics
+
+- Choose separate models and effort levels for routine checks, reminders and memory housekeeping, or for complex work such as releases, migrations and reproduction. Explicit schedule models take priority. Failover defaults to off. The owner must select an alternative and the listener must verify separate providers, endpoints and credentials. Verify actual backend account independence with your administrator.
+- Chat distinguishes reading, pickup, first response, progress and final answer. Recent runs show run IDs and tool latency. `/healthz?stats=1` includes read and write pools, authentication waits, SSE reconnects and replays, and aggregate MCP timings. Reconnect jitter helps prevent simultaneous retries across machines.
+
+[Configuration and verification guide](https://github.com/Judioljuse/pi-chat/blob/v1.8.0/docs/en/coordination.md) · [Deployment and backup](https://github.com/Judioljuse/pi-chat/blob/v1.8.0/docs/en/deploy.md)
+
 ## v1.7.1
 
 - `task_update` accepts `title` to rename an existing task with the same edit permissions and approval rules as the web app. References in other tasks’ notes are not rewritten.
