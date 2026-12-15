@@ -516,3 +516,90 @@ test('capture tool activity before a crash without treating a read or untrusted 
   p.line(JSON.stringify({type:'item.started',item:{type:'command_execution',command:'cat a > b'}}));
   assert.equal(n,3);
 });
+test('a shared outage parks work without spawns, alerts or another paid turn and recovers once',async()=>{
+  const l=makeListener({kind:'human',canCommandYou:true});
+  const orig=l.call,signals=[],alerts=[];
+  let gate={allow:true},spawns=0,execution;
+  l.call=async (method,p,body)=>{
+    if (p==='/me') return {...await orig(method,p,body),routing:{}};
+    if (p==='/model-route') {
+      signals.push(body.action);
+      if (body.action==='fail') { assert.equal(body.reason,'exhausted');gate={allow:false,waitMs:90000};return {...gate,announce:true}; }
+      if (body.action==='success') {assert.equal(body.lease,'only');return {allow:true,recovered:true};}
+      return gate;
+    }
+    if (p==='/run-tokens' && method==='POST') {
+      execution ||= body.executionId;assert.equal(body.executionId,execution);
+      return {...await orig(method,p,body),effects:[]};
+    }
+    if (p==='/groups/g_1/messages?after=0&limit=50') return {messages:[{seq:1,kind:'text',text:'@me hi',author:{kind:'human',id:'x1',canCommandYou:true},new:true,mentions:['a_me'],requests:[{agentId:'a_me',startedAt:1}]}]};
+    if (p==='/run-effects') return {effects:[]};
+    if (p==='/me/runtime'&&body.notice?.includes('线路')) alerts.push(body.notice);
+    return orig(method,p,body);
+  };
+  l.spawnAgent=async()=>++spawns===1?{ok:false,error:'503 account_select_failed no available accounts'}:{ok:true,text:'service recovered'};
+  await l.runJob({groupId:l.gid});
+  assert.equal(l.state.retries['g_1:1'].waitingRoute,true);
+  assert.equal(alerts.length,1);
+  const again = async()=>l.runJob({groupId:l.gid,lastSeq:1,retry:l.state.retries['g_1:1']});
+  await again();
+  assert.equal(l.state.daily.count,1);
+  assert.equal(spawns,1);assert.equal(l.runs.replies.length,0);
+  gate={allow:true,lease:'only'};
+  await again();
+  assert.equal(spawns,2);
+  assert.equal(l.runs.replies[0],'service recovered');
+  assert.deepEqual(signals,['check','fail','check','check','success']);
+  assert.deepEqual(l.state.retries,{});
+});
+test('early termination requires a model error and a quiet CLI, never a live command or a recovered answer',async()=>{
+  const l=makeListener({kind:'human',canCommandYou:true});
+  l.gatewayGraceMs=40;l.idleMs=1000;
+  const emit=(o)=>'console.log('+JSON.stringify(JSON.stringify(o))+');';
+  const err=emit({type:'error',message:'Reconnecting... 503 no available accounts'});
+  const done=emit({type:'item.completed',item:{type:'agent_message',text:'503 is mentioned in this text'}})+emit({type:'turn.completed'});
+  const busy=emit({type:'item.started',item:{type:'command_execution',id:'cmd'}});
+  const go=(script)=>l.spawnAgent(process.execPath,['-e',script],tmp,process.env,'','codex',undefined,{route:'test'});
+  const bad=await go(err+'setTimeout(()=>{},5000);');
+  assert.equal(bad.ok,false);
+  assert.match(bad.error,/gateway unavailable/);
+  const good=await go(busy+err+'setTimeout(()=>{'+done+'},200);');
+  assert.equal(good.ok,true,good.error);
+  const recovered=await go(err+done+'setTimeout(()=>{},100);');
+  assert.equal(recovered.ok,true,recovered.error);
+});
+test('routing respects normal, complex, routine and explicitly configured models',()=>{
+  const policy={complexModel:'reason',complexEffort:'high',routineModel:'fast',routineEffort:'low'};
+  const sys={kind:'system',text:'巡检',meta:{type:'schedule'}};
+  assert.equal(m.modelPlan(sys,policy,'full').mode,'routine');
+  assert.equal(m.modelPlan({...sys,text:'发布前巡检'},policy,'full').effort,'high');
+  assert.equal(m.modelPlan({...sys,meta:{...sys.meta,runModel:'special'}},policy,'full').model,'special');
+  assert.equal(m.modelPlan({kind:'text',text:'上线',author:{canCommandYou:false},meta:{runModel:'injected'}},policy,'full').mode,'normal');
+  assert.equal(m.modelPlan({kind:'text',text:'上线',author:{canCommandYou:true}},policy,'restricted').mode,'normal');
+  assert.equal(m.modelPlan({kind:'text',text:'审核发布',author:{canCommandYou:true}},policy,'full').mode,'complex');
+  assert.equal(m.gatewayFailure('Pi-Chat /api/events 503'),'');
+  assert.equal(m.gatewayFailure('503 Service Unavailable'),'unavailable');
+  assert.equal(m.gatewayFailure('model_not_found'),'');
+  assert.equal(m.gatewayFailure('No available accounts'),'exhausted');
+  assert.equal(m.gatewayFailure('HTTP 429 rate limit exceeded'),'overload');
+});
+test('a different model or provider alias on the same gateway is not an independent fallback',async()=>{
+  const env={CODEX_HOME:path.join(tmp,'test-config'),ONE:'key-one',TWO:'key-two'};
+  fs.mkdirSync(env.CODEX_HOME,{recursive:true});
+  fs.writeFileSync(path.join(env.CODEX_HOME,'config.toml'),[
+    'model_provider = "primary"',
+    ...[['primary','main','ONE'],['alias','main','TWO'],['same','other','ONE'],['alt','other','TWO']].flatMap(([id,host,key])=>['[model_providers.'+id+']','base_url = "https://'+host+'.example/api"','env_key = "'+key+'"'])
+  ].join('\n'));
+  const info=(s,pool)=>m.gatewayInfo(env,'codex',s,pool,'local');
+  assert.equal(info('a').route,info('alias::b').route);
+  assert.equal(info('a','ab').route,info('alt::b','ab').route);
+  assert.ok(!JSON.stringify(info('a')).includes('key-one'));
+  for (const id of ['alias','same','unknown']) assert.equal(m.independentRoute(info('a'),info(id+'::b')),false);
+  assert.equal(m.independentRoute(info('a'),info('alt::b')),true);
+  const l=makeListener({kind:'human',canCommandYou:true});
+  l.signalRoute=async (r)=>({allow:r===info('alt::b').route,waitMs:500});
+  l.setRouting({});
+  assert.equal((await l.selectRoute({mode:'normal'},'codex',env)).allow,false);
+  l.setRouting({fallbackModel:'alt::b'});
+  assert.equal((await l.selectRoute({mode:'normal'},'codex',env)).model,'alt::b');
+});

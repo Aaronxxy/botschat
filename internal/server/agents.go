@@ -162,13 +162,13 @@ func (s *Server) pair(c *ctx) (any, error) {
 }
 
 func (s *Server) agentJSON(id string) (obj, error) {
-	var dn, platform, intro, tier, notes string
+	var dn, platform, intro, tier, notes, routing string
 	var disabled int
 	var lastSeen, runMax sql.NullInt64
 	var runModel, runEffort, runAgent sql.NullString
 	var soul string
-	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul,run_agent FROM principals WHERE id=?`, id).
-		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul, &runAgent)
+	err := s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),intro,commander_tier,owner_notes,disabled,last_seen_at,run_max_min,run_model,run_effort,soul,run_agent,routing FROM principals WHERE id=?`, id).
+		Scan(&dn, &platform, &intro, &tier, &notes, &disabled, &lastSeen, &runMax, &runModel, &runEffort, &soul, &runAgent, &routing)
 	if err != nil {
 		return nil, notFoundIf(err)
 	}
@@ -209,7 +209,7 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	out := obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
 		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
-		"model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
+		"routing": parseRouting(routing), "model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),
 		"soul":            soul, "helpers": s.helpersOf(id), "bots": s.botsOf(id), "workspaceId": s.workspaceOf(id), "models": s.reportedModels(id),
 		"scheduleGroups": s.scheduleGroups(id)}
@@ -279,6 +279,7 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	id := c.r.PathValue("id")
 	var req struct {
 		DisplayName, CommanderTier, OwnerNotes *string
+		Routing                                *routingPolicy `json:"routing"`
 		Disabled                               *bool
 		RunMaxMinutes                          *int    `json:"runMaxMinutes"`
 		ContextMax                             *int    `json:"contextMax"`
@@ -294,6 +295,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	}
 	if err := s.ownAgent(s.db.R, c.a, id); err != nil {
 		return nil, err
+	}
+	if req.Routing != nil {
+		if err := req.Routing.validate(); err != nil {
+			return nil, err
+		}
 	}
 	if req.DisplayName != nil {
 		dn := cleanName(*req.DisplayName)
@@ -363,6 +369,11 @@ func (s *Server) patchAgent(c *ctx) (any, error) {
 	}
 	if req.RunAgent != nil {
 		if err := s.setRunAgent(id, *req.RunAgent); err != nil {
+			return nil, err
+		}
+	}
+	if req.Routing != nil {
+		if err := s.setRouting(id, *req.Routing); err != nil {
 			return nil, err
 		}
 	}

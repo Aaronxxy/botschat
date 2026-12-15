@@ -977,6 +977,74 @@ function mayWrite(tool, input = {}) {
   return !/^(?:mcp__pichat__)?(?:read_messages|list_groups|list_members|task_list|search_messages|get_message|read_file|list_files|list_tasks|list_alarms|list_jobs)$/.test(name);
 }
 
+// Only typed server events may select a scheduled model. User text can raise
+// complexity for an authorised requester, but cannot select a route or tier.
+function modelPlan(trigger, policy = {}, tier = 'restricted') {
+  const system = trigger.kind === 'system' && !trigger.author?.id;
+  const fixed = system && typeof trigger.meta?.runModel === 'string' ? trigger.meta.runModel : '';
+  if (fixed) return { model: fixed, mode: 'schedule' };
+  const normal = { mode: 'normal' };
+  if (tier === 'restricted' || (!system && !trigger.author?.canCommandYou)) return normal;
+  const text = String(trigger.text || '').slice(0, 4000);
+  const complex = trigger.meta?.risk === 'high' || /高风险|上线|发布|放行|部署|交接|解冻|审批|迁移|架构|回滚|复现|独立审核|深入调查|\b(deploy|rollback|migration|release|architecture|approval|investigate|security audit|high risk)\b/i.test(text);
+  if (complex && (policy.complexModel || policy.complexEffort)) return { mode: 'complex', model: policy.complexModel, effort: policy.complexEffort };
+  const routine = system && (trigger.meta?.resetAfter || trigger.meta?.type === 'alarm' ||
+    (trigger.meta?.type === 'schedule' && /巡检|进度|跟进|日报|检查接单|整理记忆|status|check.in|follow.up|progress|memory tidy/i.test(text)));
+  if (!complex && routine && (policy.routineModel || policy.routineEffort)) return { mode: 'routine', model: policy.routineModel, effort: policy.routineEffort };
+  return normal;
+}
+
+function gatewayFailure(s) {
+  const msg = String(s || '');
+  if (/no available (?:accounts?|credentials?)|account_select_failed|no (?:usable|healthy) accounts?|insufficient_quota|quota (?:has been )?exhausted|无可用账号|没有可用的?账号|可用账户不足/i.test(msg)) return 'exhausted';
+  if (MODEL_NOT_SERVED.test(msg) || /(?:Pi-?Chat|\/api\/(?:events|inbox|run-tokens)|\/mcp\b)/i.test(msg)) return '';
+  if (/\b429\b|rate.?limit exceeded|too many requests/i.test(msg)) return 'overload';
+  return /\b(?:502|503|504)\b|service unavailable|bad gateway|gateway timeout/i.test(msg) ? 'unavailable' : '';
+}
+
+// Only the origin digest goes to Pi-Chat. Owner-configured pool names can
+// join aliases of the same gateway. Unknown origins stay local to an agent.
+// An alternate must have distinct local settings, endpoint and credentials.
+function gatewayInfo(env, cli, choice, pool, agent) {
+  let { provider } = splitModel(choice);
+  let url = '', key = '';
+  try {
+    if (cli === 'codex') {
+      const home = env.CODEX_HOME || path.join(os.homedir(), '.codex');
+      const toml = fs.readFileSync(path.join(home, 'config.toml'), 'utf8');
+      const def = /^model_provider\s*=\s*"([^"]+)"/m.exec(toml)?.[1] || 'openai';
+      provider ||= def;
+      const set = tomlSection(toml, 'model_providers.' + provider);
+      url = set?.base_url || (provider === 'openai' ? 'https://api.openai.com' : '');
+      key = set?.experimental_bearer_token || (set?.env_key && env[set.env_key]) ||
+        (provider === def && (readJSON(path.join(home, 'auth.json'), {})?.OPENAI_API_KEY || env.OPENAI_API_KEY)) || '';
+    } else if (cli === 'claude' && (!provider || /^[A-Za-z0-9_-]{1,32}$/.test(provider))) {
+      const f = path.join(claudeDir(env), provider ? 'settings.' + provider + '.json' : 'settings.json');
+      const st = readJSON(f, {})?.env || {};
+      url = st.ANTHROPIC_BASE_URL || (!provider && (env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com'));
+      key = st.ANTHROPIC_AUTH_TOKEN || st.ANTHROPIC_API_KEY || (!provider && (env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY)) || '';
+    }
+  } catch { /* local configuration unavailable */ }
+  let endpoint = '', host = '', secure = false;
+  try {
+    const u = new URL(url);
+    const local = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+    host = local ? 'localhost' : u.hostname;
+    endpoint = local ? 'local:' + HOST + ':' + u.port : u.origin;
+    secure = u.protocol === 'https:' || (local && u.protocol === 'http:');
+  } catch { /* don't guess a shared fault domain */ }
+  const hash = (value) => crypto.createHash('sha256').update(value).digest('hex').slice(0,32);
+  const route = hash(pool ? 'pool:' + pool : endpoint || ('agent:' + agent + ':' + cli + ':' + provider));
+  return { route, provider, endpoint, host, secure, credential: key ? hash(key) : '' };
+}
+
+function independentRoute(primary, other) {
+  return !!(other?.provider && primary?.endpoint && other.endpoint && other.secure &&
+    primary.provider !== other.provider && primary.endpoint !== other.endpoint &&
+    (primary.host !== other.host || primary.host === 'localhost') &&
+    primary.credential && other.credential && primary.credential !== other.credential && primary.route !== other.route);
+}
+
 function briefSnapshot({ lang, tasks = [], startedAt }, seq, { busy, unavailable }) {
   const english = lang === 'en';
   const T = (zh, en) => english ? en : zh;
@@ -1206,8 +1274,65 @@ class Listener {
   // config.json plus the model, effort and CLI the owner set on the web page (those win when set).
   // v0.9.0: a schedule may name the model one firing runs on (model = that override).
   // v1.6.0: cli is the run's pinned CLI (a command line, parser or session needs it, not this.cli()).
-  runConfig(model, cli = this.cli()) {
-    return { ...this.config, agent: cli, model: model || this.serverModel || this.config.model || '', effort: this.serverEffort || this.config.effort || '' };
+  setRouting(policy) {
+    if (!policy || typeof policy !== 'object') return;
+    this.routing = policy;
+    this.briefModel = policy.briefModel || '';
+    this.briefsDisabled = !!policy.briefsDisabled;
+  }
+
+  async signalRoute(route, action, lease = '', reason = '') {
+    // A Pi-Chat API error is never counted as a model outage.
+    try {
+      const r = await this.call('POST', '/model-route', { route, action, lease, reason });
+      if (typeof r?.allow === 'boolean') return r;
+    } catch (e) { this.log('无法核对模型线路', e.status || 'network'); }
+    return { allow: false, waitMs: 30000, unknown: true };
+  }
+
+  async selectRoute(plan, cli, env) {
+    if (!this.routing || this.config.forward) return { ...plan, allow: true };
+    const policy = this.routing;
+    const primary = gatewayInfo(env, cli, this.runConfig(plan.model, cli).model, policy.pool, this.config.agentId);
+    const alt = policy.fallbackModel && gatewayInfo(env, cli, policy.fallbackModel, '', this.config.agentId);
+    const fallback = independentRoute(primary, alt);
+    const gate = await this.signalRoute(primary.route, 'check');
+    if (gate.allow) {
+      this.routeBlockedUntil = 0;
+      return { ...plan, ...gate, route: primary.route, fallback };
+    }
+    this.routeBlockedUntil = Date.now() + gate.waitMs;
+    if (fallback && !gate.unknown) {
+      const backup = await this.signalRoute(alt.route, 'check');
+      if (backup.allow) return { ...plan, ...backup, model: policy.fallbackModel, route: alt.route, mode: 'fallback' };
+      gate.waitMs = Math.min(gate.waitMs, backup.waitMs);
+    }
+    return { ...plan, ...gate };
+  }
+
+  // Persist once and release the worker. Waiting for a probe consumes no CLI
+  // invocation, daily run budget or main-session lock.
+  parkRoute(job, delay) {
+    const key = job.gid + ':' + job.lastSeq;
+    const prev = this.state.retries[key];
+    const ms = Math.max(500, delay || 1000) + Math.floor(Math.random() * 2000);
+    const at = prev?.at || Date.now();
+    if (Date.now() - at > 864e5) {
+      delete this.state.retries[key];
+      this.saveState();
+      this.call('POST', '/runs', { groupId: job.gid, ok: false, detail: '模型线路已暂停超过 24 小时，过期任务需要重新确认。' }).catch(() => {});
+      return;
+    }
+    const retry = { ...job, at, due: Date.now() + ms, attempt: prev?.attempt || 0, waitingRoute: true };
+    this.state.retries[key] = retry;
+    this.saveState();
+    setTimeout(() => {
+      if (retry === this.state.retries[key]) this.enqueue(job.gid, { retry });
+    }, ms).unref?.();
+  }
+
+  runConfig(model, cli = this.cli(), effort) {
+    return { ...this.config, agent: cli, model: model || this.serverModel || this.config.model || '', effort: effort || this.serverEffort || this.config.effort || '' };
   }
   call(method, p, body, token = this.token) { return api(this.config.server, token, method, p, body); }
   reloadConfig() { this.config = readJSON(path.join(this.dir, 'config.json'), this.config); this.scope = sessionScope(this.config); }
@@ -1597,6 +1722,7 @@ class Listener {
       this.flushOutbox();
       if (data.you?.runMaxMinutes > 0) this.runMaxMs = data.you.runMaxMinutes * 60e3;
       if (typeof data.you?.contextMax === 'number') this.contextMax = data.you.contextMax;
+      this.setRouting(data.you?.routing);
       if (typeof data.you?.runModel === 'string') this.serverModel = data.you.runModel;
       if (typeof data.you?.runEffort === 'string') this.serverEffort = data.you.runEffort;
       // Review fix 8: a server older than 1.6.0 sends no runAgent; the config --agent then runs as
@@ -1621,6 +1747,7 @@ class Listener {
     else if (type === 'replaced') this.shutdown('同一 agent 的另一个 listener 已连接，本进程退出', 0);
     else if (type === 'resync') this.pollInbox('resync');
     else if (type === 'config') {
+      this.setRouting(data.routing);
       if (typeof data.contextMax === 'number') { this.contextMax = data.contextMax; this.log(`上下文上限改为 ${data.contextMax > 0 ? Math.round(data.contextMax / 1000) + 'K' : '不限'}`); }
       if (data.runMaxMinutes > 0) {
         this.runMaxMs = data.runMaxMinutes * 60e3;
@@ -1725,6 +1852,7 @@ class Listener {
   // receipt at pickup, since a combined reply may have covered it meanwhile.
   queueRequest(gid, seq) {
     const g = this.groups.get(gid);
+    if (Object.values(this.state?.retries || {}).some((r) => r?.gid === gid && r.requestSeq === seq && !r.gaveUp)) return;
     if (g?.requestSeq === seq || g?.retries.some((r) => r.request && r.lastSeq === seq)) return;
     this.enqueue(gid, { retry: { fromSeq: seq, lastSeq: seq, request: true } });
   }
@@ -1965,6 +2093,7 @@ class Listener {
     };
     // v1.2.1: groups merged into this run; whatever happens to the run, they are answered or queued again.
     let extras = [], extrasDone = false, inflight = false, keepInflight = false;
+    let route, routeHeartbeat;
     try {
       if (job.retry?.executionId) {
         const hold = replayHold(job.retry, rt.effects);
@@ -2055,6 +2184,22 @@ class Listener {
       const restrictedUpto = lastSeq ?? trigger.seq;
       if (tier === 'restricted' && cli === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
       if (tier === 'restricted' && cli === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
+      this.setRouting(meRes.routing);
+      if (typeof meRes.runModel === 'string') this.serverModel = meRes.runModel;
+      if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
+      const env = this.agentEnv();
+      const routedJob = { gid, wake, lastSeq, fromSeq, executionId, receipts, requestSeq };
+      route = await this.selectRoute(modelPlan(trigger, this.routing, tier), cli, env);
+      if (!route.allow) {
+        this.parkRoute(routedJob, route.waitMs);
+        this.log(`群 ${gid} 等待模型线路恢复，暂不启动 CLI`);
+        return;
+      }
+      const runModel = route.model || '', effort = route.effort;
+      if (route.lease) {
+        routeHeartbeat = setInterval(() => this.signalRoute(route.route, 'renew', route.lease), 45000);
+        routeHeartbeat.unref?.();
+      }
       this.cliSwitchedFrom = '';
       if (!this.countRun()) {
         this.log(`今日 run 已达上限 ${DAILY_CAP}，跳过群 ${gid}`);
@@ -2099,9 +2244,6 @@ class Listener {
       const tools = hasMcp && !NO_MCP_CLIS.has(cli);
       if (meRes.runMaxMinutes > 0) this.runMaxMs = meRes.runMaxMinutes * 60e3;
       this.refreshModels?.(cli);
-      // Model and reasoning effort picked on the web page (v0.6.0) win over config.json.
-      if (typeof meRes.runModel === 'string') this.serverModel = meRes.runModel;
-      if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
       const myNick = group.members?.find((m) => m.id === me)?.nick || meRes.displayName || this.config.displayName;
       const ownerId = meRes.ownerId || group.members?.find((m) => m.id === me)?.ownerId;
       // v1.6.0: the CLI changed, so this run starts a new session: say it in the prompt, like a context
@@ -2139,12 +2281,10 @@ class Listener {
       const leanSeen = main && !this.config.forward && main.started && ps?.session === main.id && ps.n < PROMPT_FULL_EVERY ? { ...ps.seen } : null;
       const lean = leanSeen ? buildPrompt({ ...promptArgs, seen: leanSeen }) + extraText : prompt;
       const prompts = { full: prompt, lean, leanFor: leanSeen ? main.id : '', fullSeen, leanSeen };
-      const env = this.agentEnv();
       // Restricted runs pass --setting-sources "" (no permission rules, hooks or plugins), which also
       // drops the gateway env and default model kept in ~/.claude/settings.json. Apply just those, as
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
-      const runModel = trigger.kind === 'system' && typeof trigger.meta?.runModel === 'string' ? trigger.meta.runModel : '';
-      if (runModel) this.log(`定时任务指定模型 ${runModel}（只用于这一次运行）`);
+      if (route.mode !== 'normal') this.log(`本次模型选择 ${route.mode} ${runModel || '默认'} ${effort || '默认档位'}`);
       if (tier === 'restricted' && cli === 'claude') applyClaudeGateway(env, this.runConfig(runModel, cli));
       for (const k of ['PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
@@ -2180,7 +2320,7 @@ class Listener {
         if (hasMcp && !NO_MCP_CLIS.has(cli)) mcp = this.writeMcpFile(runToken, tier, cli);
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart, lang })
-          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, cli, markWrite, checkEffects });
+          : await this.runWithSession({ gid, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, effort, cli, markWrite, checkEffects, route });
         ranSession = r.session || ranSession;
       } finally {
         clearInterval(beatTimer);
@@ -2195,6 +2335,22 @@ class Listener {
       // detail says why. A run that failed is not asked.
       const secs = Math.round((Date.now() - t0) / 1000);
       let detail = `${this.config.forward ? '转交' : cli} ${tier} ${secs}s`;
+      if (route.mode !== 'normal') detail += ` ${route.mode} ${runModel || 'default'} ${effort || this.runConfig(runModel, cli).effort || 'default'}`;
+      let outage;
+      if (route.route && !r.deferred && !this.stopping) {
+        const reason = !r.ok && gatewayFailure([r.apiError, r.error, r.stderr].join('\n'));
+        if (reason) {
+          outage = await this.signalRoute(route.route, 'fail', route.lease, reason);
+          this.routeBlockedUntil = Date.now() + (outage.waitMs || 30000);
+          if (outage.announce) this.reportRuntime('idle', tr(lang,
+            '模型线路暂不可用，已暂停同线路请求并保留队列。恢复时只探测一次。',
+            'Model route unavailable. Work is queued until a single recovery probe succeeds.'));
+        } else if (r.ok && route.lease) {
+          const result = await this.signalRoute(route.route, 'success', route.lease);
+          if (result.recovered) detail += ' 模型线路已恢复';
+        }
+        if (reason || r.ok) { clearInterval(routeHeartbeat); route.lease = ''; }
+      }
       let handoff = false;
       if (r.ok && isHandoffNote(r.text) && !this.config.forward && !r.repeated) {
         this.log(`群 ${gid} 最终回答是内部交接笔记（${String(r.text).trim().slice(0, 40)}…），不发送，追问一次`);
@@ -2206,7 +2362,7 @@ class Listener {
           let deferred = false;
           try {
             if (tier !== 'restricted') env.PICHAT_TOKEN = await freshToken(tier);
-            const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel, cli });
+            const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel, effort, cli, markWrite, checkEffects });
             deferred = !!r2.deferred;
             if (r2.ok) again = normalizeMentions((r2.text || '').trim(), group.members || [], { ownerId });
             else if (!deferred) this.log(`群 ${gid} 交接笔记的追问失败：${r2.error}`);
@@ -2336,7 +2492,7 @@ class Listener {
             let deferred = false;
             try {
               if (tier !== 'restricted') env.PICHAT_TOKEN = await freshToken(tier);
-              const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel, cli });
+              const r2 = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], model: runModel, effort, cli, markWrite, checkEffects });
               deferred = !!r2.deferred;
               if (r2.ok) again = normalizeMentions((r2.text || '').trim(), group.members || [], { ownerId });
               else if (!deferred) this.log(`群 ${gid} 追问失败：${r2.error}`);
@@ -2394,7 +2550,10 @@ class Listener {
         const prev = this.state.retries[key];
         const hold = r.hold || await checkEffects();
         const delay = hold ? 0 : retryDelay(`${r.error}\n${r.stderr || ''}`, prev);
-        if (delay) {
+        if (outage && !hold) {
+          this.parkRoute(routedJob, route.fallback && !outage.unknown ? 500 : outage.waitMs);
+          detail = '已暂停故障线路并保留任务。' + detail;
+        } else if (delay) {
           // v1.1.1: the retry is kept in state.json, so a restart before it is due (auto-update,
           // reboot) still runs it: the first attempt already marked these messages read.
           const now = Date.now();
@@ -2433,6 +2592,8 @@ class Listener {
       if (extras.length) await this.settleExtras(extras, r.ok, me, gid);
       extrasDone = true;
     } finally {
+      clearInterval(routeHeartbeat);
+      if (route?.lease) await this.signalRoute(route.route, 'release', route.lease);
       // The run threw after taking queued groups: their messages are read, so run them again.
       if (extras.length && !extrasDone && !keepInflight) this.requeueExtras(extras, '一起处理时出错');
       if (inflight && !keepInflight) { delete this.state.inflight?.[gid]; this.saveState(); }
@@ -2600,7 +2761,7 @@ export default function (pi) {
     for (const n of names) if (/^run-[0-9a-f]+\.(json|mjs)$/.test(n)) fs.rmSync(path.join(dir, n), { force: true });
   }
 
-  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, markWrite, checkEffects, cli = this.cli() }) {
+  async runWithSession({ gid, tier, cwd, env, prompt, addDirs, onStart = () => {}, mcp, model, effort, markWrite, checkEffects, route, cli = this.cli() }) {
     const isMain = this.scope === 'agent';
     // The session belongs to the run's pinned CLI (a config event during an earlier run must not
     // hand this run a session another CLI wrote).
@@ -2627,10 +2788,11 @@ export default function (pi) {
         if (hold) { r.hold = hold; break; }
       }
       if (attempt && (u = busy())) { this.saveState(); this.waitExternal(u); return { deferred: u, started: true, session: s.id }; }
-      const cmdCfg = this.runConfig(model, cli);
+      const cmdCfg = this.runConfig(model, cli, effort);
       const { cmd, args } = agentCommand(cmdCfg, tier, s, addDirs, plan.resumeAt, mcp, env, cwd);
 
-      r = await this.spawnAgent(cmd, args, cwd, env, pick(), cli, markWrite);
+      r = await this.spawnAgent(cmd, args, cwd, env, pick(), cli, markWrite, route);
+      if (!r.ok && route?.route && gatewayFailure([r.apiError, r.error, r.stderr].join('\n'))) break;
       // v0.8.7: the session outgrew the model's context window. Retrying the same session fails the
       // same way every time, so start a fresh one (any agent type) and run the job again; what came
       // before survives in the agent's long-term memory and the group's tasks and messages.
@@ -2788,7 +2950,7 @@ export default function (pi) {
     return plan;
   }
 
-  spawnAgent(cmd, args, cwd, env, prompt, cli = this.cli(), markWrite) {
+  spawnAgent(cmd, args, cwd, env, prompt, cli = this.cli(), markWrite, route) {
     return new Promise((resolve) => {
       let child;
       try { child = spawn(cmd, args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
@@ -2831,12 +2993,37 @@ export default function (pi) {
       resetIdle();
       child.stdout.setEncoding('utf8');
       child.stderr.setEncoding('utf8');
-      let lastAct = '';
+      let lastAct = '', outageTimer, peerCheck, lastOutput = Date.now();
+      // Codex may spend the whole idle window reconnecting to an exhausted
+      // gateway. Only trusted error events start this grace period. Completed
+      // turns and running tools always win. Never inspect assistant text.
+      const checkGateway = () => {
+        if (!route?.route || cli !== 'codex') return;
+        if (!parser.gatewayError || busyTool()) { clearTimeout(outageTimer); outageTimer = null; return; }
+        if (outageTimer) return;
+        outageTimer = setTimeout(() => {
+          outageTimer = null;
+          if (!finished && !why && !busyTool() && parser.gatewayError) kill('Model gateway unavailable: ' + parser.gatewayError);
+        }, this.gatewayGraceMs || 12000);
+      };
+      if (route?.route && cli === 'codex' && !route.lease) {
+        // A peer may already have diagnosed the same route while this CLI
+        // waits silently. Check only before the first tool or model reply.
+        peerCheck = setInterval(async () => {
+          if (finished || why || parser.progress || busyTool() || Date.now() - lastOutput < 30000) return;
+          const gate = await this.signalRoute(route.route, 'peek');
+          if (!finished && !why && !parser.progress && !busyTool() && !gate.unknown && !gate.allow &&
+              Date.now() - lastOutput >= 30000) kill('503 shared model gateway unavailable');
+        }, 45000);
+        peerCheck.unref?.();
+      }
       child.stdout.on('data', (d) => {
+        lastOutput = Date.now();
         resetIdle();
         out += d;
         let i;
         while ((i = out.indexOf('\n')) >= 0) { parser.line(out.slice(0, i)); out = out.slice(i + 1); }
+        checkGateway();
         const act = parser.activity?.() || '';
         if (act && act !== lastAct) { lastAct = act; this.onActivity?.(act); }
       });
@@ -2848,7 +3035,7 @@ export default function (pi) {
       const done = (code, signal, err) => {
         if (finished) return;
         finished = true;
-        clearTimeout(idle); clearTimeout(max);
+        clearTimeout(idle); clearTimeout(max); clearTimeout(outageTimer); clearInterval(peerCheck);
         this.children.delete(child);
         if (out) parser.line(out);
         const res = parser.result();
@@ -3356,7 +3543,7 @@ function outputParser(agent, markWrite) {
     // from a message alone. spawnAgent also requires a zero process exit.
     // v1.6.1 (dev group #534 item c): the last error event of this run, kept as the reason when the
     // process also failed without saying why (see codexFailHint).
-    let threadId = '', text = '', hasMsg = false, failed = '', reconnect = '';
+    let threadId = '', text = '', hasMsg = false, failed = '', reconnect = '', gatewayError = '', progress = false;
     const warns = [];
     // v1.6.1 (item b): a command or MCP call Codex started and has not finished (item.started with no
     // matching item.completed) is real work, even while no events come: the idle timer waits then.
@@ -3366,6 +3553,14 @@ function outputParser(agent, markWrite) {
         const o = parse(l);
         if (!o) return;
         const id = o.item?.id;
+        if (o.type === 'turn.completed' || o.type === 'item.started' || o.type === 'item.completed') {
+          gatewayError = '';
+          if (o.item?.type !== 'error') progress = true;
+        }
+        if (o.type === 'error' || o.type === 'turn.failed') {
+          const msg = String(o.error?.message || o.message || '');
+          if (gatewayFailure(msg)) gatewayError = msg.slice(0, 300);
+        }
         if (markWrite && (o.type === 'item.started' || o.type === 'item.completed') && o.item &&
             (o.item.type === 'file_change' || (o.item.type === 'command_execution' && mayWrite(o.item.type, o.item)) ||
              (o.item.type === 'mcp_tool_call' && mayWrite(o.item.tool, o.item.arguments)))) markWrite();
@@ -3401,6 +3596,8 @@ function outputParser(agent, markWrite) {
         return { ok: true, threadId, text, errors, usage, context };
       },
       get apiError() { return apiError; },
+      get gatewayError() { return gatewayError; },
+      get progress() { return progress; },
       get commandRunning() { return open.size > 0; },
     };
   }
@@ -4715,7 +4912,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

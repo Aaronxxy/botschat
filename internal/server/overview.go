@@ -106,12 +106,12 @@ func (s *Server) setRunAgent(id, agent string) error {
 	if old.String == a {
 		return nil
 	}
-	if _, err := s.db.W.Exec(`UPDATE principals SET run_agent=?, run_model=NULL WHERE id=?`, nullStr(a), id); err != nil {
+	if _, err := s.db.W.Exec(`UPDATE principals SET run_agent=?, run_model=NULL, routing='{}' WHERE id=?`, nullStr(a), id); err != nil {
 		return err
 	}
 	var m, e sql.NullString
 	s.db.R.QueryRow(`SELECT run_model,run_effort FROM principals WHERE id=?`, id).Scan(&m, &e)
-	s.hub.send(id, encodeEvent(0, "config", obj{"runAgent": a, "runModel": m.String, "runEffort": e.String}))
+	s.hub.send(id, encodeEvent(0, "config", obj{"routing": routingPolicy{}, "runAgent": a, "runModel": m.String, "runEffort": e.String}))
 	return nil
 }
 

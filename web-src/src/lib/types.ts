@@ -195,7 +195,19 @@ export interface Grant {
   fromOrg?: boolean
 }
 
+export interface ModelRouting {
+  briefModel?: string
+  briefsDisabled?: boolean
+  routineModel?: string
+  routineEffort?: string
+  complexModel?: string
+  complexEffort?: string
+  fallbackModel?: string
+  pool?: string
+}
+
 export interface Agent {
+  routing?: ModelRouting
   id: string
   displayName: string
   platform?: Platform | null

@@ -652,4 +652,17 @@ CREATE TABLE run_effects (
   PRIMARY KEY(agent_id,execution_id,kind,ref)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_effects_age ON run_effects(created_at);
+`,
+	// 40: operator-selected model policy and a single recovery lease per owner and gateway.
+	`
+ALTER TABLE principals ADD COLUMN routing TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE model_circuits (
+ owner_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ route TEXT NOT NULL,
+ failures INTEGER NOT NULL,
+ probe_at INTEGER NOT NULL,
+ lease TEXT NOT NULL DEFAULT '',
+ lease_until INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(owner_id,route)
+) STRICT, WITHOUT ROWID;
 `}

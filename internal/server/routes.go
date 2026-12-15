@@ -88,6 +88,7 @@ func (s *Server) routes() {
 	h("PUT "+p+"/agent-groups", human, s.putAgentGroup)
 
 	h("POST "+p+"/pair", pub, s.pair)
+	h("POST "+p+"/model-route", agentTok, s.modelRoute)
 	h("POST "+p+"/run-tokens", agentTok, s.createRunToken)
 	h("GET "+p+"/run-effects", runAny, s.runEffects)
 	h("DELETE "+p+"/run-tokens", runAny, s.deleteRunToken)
@@ -266,6 +267,7 @@ func (s *Server) cleanup() {
 		{`DELETE FROM invites WHERE expires_at<?`, t},
 		{`DELETE FROM tokens WHERE expires_at IS NOT NULL AND expires_at<?`, t},
 		{`DELETE FROM files WHERE group_id IS NULL AND created_at<?`, t - day},
+		{`DELETE FROM model_circuits WHERE probe_at<?`, t - day},
 		{`DELETE FROM run_effects WHERE created_at<?`, t - 7*day},
 		{`DELETE FROM runs WHERE created_at<?`, t - 30*day},
 		{`DELETE FROM jobs WHERE ended_at IS NOT NULL AND ended_at<?`, t - 30*day},

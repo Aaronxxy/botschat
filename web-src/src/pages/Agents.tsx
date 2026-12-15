@@ -33,7 +33,7 @@ import { api, ApiError, getAndKeep, lastGet } from '@/lib/api'
 import { getLang, t, tk, tp } from '@/lib/t'
 import { copy, fmtTime, PLATFORM, PLATFORM_LIMITS } from '@/lib/format'
 import { agentStateOf, terminalModeOf, fail, getState, loadAgents, loadGroups, loadInfo, notify, setState, useStore, workingAgentIds } from '@/lib/store'
-import type { Agent, Grant, Member } from '@/lib/types'
+import type { Agent, Grant, Member, ModelRouting } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 type PairCode = { code: string; instruction: string; expiresAt?: number }
@@ -431,7 +431,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || t('未知平台')
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'runAgent' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'routing' | 'runAgent' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -592,6 +592,7 @@ function AgentCard({ a }: { a: Agent }) {
         )}
         <CliChoice a={a} onSave={(runAgent) => patch({ runAgent }, t('已保存，下一次运作用新的 CLI'))} />
         <ModelEffort a={a} onSave={(body) => patch(body, t('已保存，下一次运行生效'))} />
+        <RoutingEditor key={JSON.stringify([a.id, a.routing])} a={a} onSave={(routing) => patch({ routing }, t('已保存，下一次运行生效'))} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, t('已保存单次运行上限'))} />
         <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, t('已保存上下文上限'))} />
         <WakeRules a={a} onSave={(body) => patch(body, t('已保存唤醒规则'))} />
@@ -758,6 +759,66 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
         </Select>
       </div>
     </Row>
+  )
+}
+
+function RoutingEditor({ a, onSave }: { a: Agent; onSave: (routing: ModelRouting) => Promise<boolean> }) {
+  const [value, setValue] = useState<ModelRouting>(a.routing ?? {})
+  const [saving, setSaving] = useState(false)
+  const update = (patch: ModelRouting) => setValue((v) => ({ ...v, ...patch }))
+  const models = a.models ?? []
+  const modelRow = (key: 'briefModel' | 'routineModel' | 'complexModel' | 'fallbackModel', label: string, effort?: 'routineEffort' | 'complexEffort') => {
+    const choices = key === 'fallbackModel' ? models.filter((m) => m.includes(PROVIDER_SEP)) : models
+    const current = value[key] || ''
+    const opts = current && !choices.includes(current) ? [current, ...choices] : choices
+    const empty = effort ? t('默认模型') : key === 'briefModel' ? t('仅显示任务快照') : t('不切换')
+    return (
+      <div className="grid gap-1.5 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-center">
+        <span className="text-[13px] font-medium">{label}</span>
+        <div className="flex min-w-0 flex-wrap gap-2">
+          <Select value={current || DEFAULT} onValueChange={(v) => update({ [key]: v === DEFAULT ? '' : v })}>
+            <SelectTrigger aria-label={label} className="h-8 min-w-0 flex-1 text-[12.5px]"><SelectValue /></SelectTrigger>
+            <SelectContent className="max-h-72">
+              <SelectItem value={DEFAULT}>{empty}</SelectItem>
+              {opts.map((m) => <SelectItem key={m} value={m}>{m.replace(PROVIDER_SEP, ' · ')}</SelectItem>)}
+            </SelectContent>
+          </Select>
+          {effort && <Select value={value[effort] || DEFAULT} onValueChange={(v) => update({ [effort]: v === DEFAULT ? '' : v })}>
+            <SelectTrigger aria-label={label + ' · ' + t('推理档位')} className="h-8 w-28"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={DEFAULT}>{t('默认档位')}</SelectItem>
+              {EFFORTS.map((e) => <SelectItem key={e.value} value={e.value}>{t(e.label)}</SelectItem>)}
+            </SelectContent>
+          </Select>}
+        </div>
+      </div>
+    )
+  }
+  return (
+    <details className="rounded-control border px-3 py-2.5">
+      <summary className="cursor-pointer text-[13px] font-medium">{t('快答、任务分流与故障切换')}</summary>
+      <div className="mt-3 grid gap-3 text-[12.5px]">
+        <label className="flex items-center gap-2">
+          <Switch checked={!value.briefsDisabled} onCheckedChange={(on) => update({ briefsDisabled: !on })} />
+          {t('忙时先报进展，正式答复另发')}
+        </label>
+        {!value.briefsDisabled && <>
+          {modelRow('briefModel', t('私聊快答'))}
+          <p className="text-muted-foreground">{t('可选模型只接收 owner 私聊的本条问题和可见任务摘要，不能调用工具。需在本机配置 Responses 接口。')}</p>
+        </>}
+        {modelRow('routineModel', t('日常巡检'), 'routineEffort')}
+        {modelRow('complexModel', t('复杂任务'), 'complexEffort')}
+        <p className="text-muted-foreground">{t('定时任务指定的模型优先。巡检和记忆整理可单独选档，发布、迁移、审批等关键任务按复杂任务处理。')}</p>
+        <label className="grid gap-1 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-center">
+          {t('共享线路名称')}
+          <Input className="h-8" maxLength={48} placeholder={t('默认按网关地址识别')} value={value.pool || ''} onChange={(e) => update({ pool: e.target.value })} />
+        </label>
+        {modelRow('fallbackModel', t('批准的备用模型'))}
+        <p className="text-muted-foreground">{t('相同 owner 的 agent 共用账号池时可填写相同名称。仅在故障时切换到已批准且地址与凭据独立的提供方。切换 CLI 会清空这些设置。')}</p>
+        <Button size="sm" className="justify-self-start" disabled={saving || JSON.stringify(value) === JSON.stringify(a.routing ?? {})}
+          onClick={async () => { setSaving(true); try { await onSave(value) } finally { setSaving(false) } }}>{t('保存分流设置')}</Button>
+      </div>
+    </details>
   )
 }
 
