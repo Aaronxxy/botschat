@@ -128,6 +128,7 @@ export interface ForwardItem {
 }
 
 export interface Message {
+  requests?: { agentId: string; nick: string; startedAt?: number; firstSeq?: number; answerSeq?: number }[]
   seq: number
   groupId: string
   kind: 'text' | 'system'
@@ -143,7 +144,7 @@ export interface Message {
   new?: boolean
   via?: Via | null
   /** Server-written details of a structured system message (v0.4.0). */
-  meta?: { type?: 'alarm' | 'job' | 'forward'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[] } | null
+  meta?: { type?: 'alarm' | 'job' | 'forward' | 'notice' | 'progress'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[] } | null
   /** Who this message's reply woke (a human, or an agent asked a question). */
   replyWakes?: string[]
   /** The decision this message asks (v0.4.0). */

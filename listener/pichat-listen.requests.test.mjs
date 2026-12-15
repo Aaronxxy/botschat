@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Listener, pickTrigger } from './pichat-listen.mjs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+
+const me = 'lead', gid = 'dm', group = { kind: 'dm', id: gid };
+const human = (seq) => ({ seq, new: true, kind: 'text', text: 'question', author: { kind: 'human', id: 'owner', canCommandYou: true },
+  requests: [{ agentId: me, groupId: gid, seq }] });
+const alarm = { seq: 584, new: true, author: null, kind: 'system', mentions: [me], meta: { agentId: me, type: 'alarm', commander: true } };
+function fixture() {
+  const log = [], queued = [];
+  const l = Object.create(Listener.prototype);
+  Object.assign(l, { groups: new Map(), config: {agentId: me, agent: 'codex'}, queue: [], active: 1, scope: 'agent', log() {},
+    call: async (method, p, body) => {
+      log.push({ method, p, body });
+      if (p === '/run-tokens') return { tier: 'full', commander: true };
+      if (p === '/groups/dm') return {group};
+      if (p.includes('/messages?until=')) return {messages: [human(583), alarm]};
+      return {messages: queued};
+    },
+  });
+  return {l,log,queued};
+}
+test('owner question outranks a timer, without elevating untrusted questions', () => {
+  const m = human(583);
+  assert.equal(pickTrigger([m,alarm],group,me,true).cmdTrigger.seq,583);
+  m.author.canCommandYou = false;
+  assert.equal(pickTrigger([m,alarm],group,me,true).cmdTrigger.seq,584);
+  assert.equal(pickTrigger([m,alarm],group,me,false).cmdTrigger,null);
+});
+test('the original 581/583/584 failure: an answer to 581 or an unrelated post never settles 583', async () => {
+  for (const replyTo of [581,null,583]) {
+    const {l,log,queued}=fixture();
+    l.groups.set(gid,{doneSeq:580,retries:[]});
+    queued.push({seq:585,author:{id:me},replyTo,text:'new chart'});
+    await l.settleExtras([{gid,group,trigger:alarm,msgs:[{...human(581),new:false},human(583),alarm],lastSeq:584}],true,me,'work');
+    const g=l.groups.get(gid);
+    assert.equal(log.at(-1).body.ok,replyTo===583);
+    assert.equal(g.doneSeq,replyTo===583?584:580);
+    assert.deepEqual(g.retries.map(x=>x.lastSeq),replyTo===583?[]:[583]);
+  }
+});
+test('do not consume a newer wake arriving during merge or borrow its tier', async () => {
+  const {l}=fixture();
+  l.enqueue(gid,{lastSeq:584});
+  const saved=l.call;
+  l.call=async (method,p,...rest)=>{
+    if (p.includes('/messages?until=')) l.enqueue(gid,{lastSeq:586,wake:{wakeId:'late',commander:true},direct:true});
+    return saved(method,p,...rest);
+  };
+  assert.deepEqual(await l.takeQueued('work','full',me),[]);
+  const g=l.groups.get(gid);
+  assert.equal(g.wake.wakeId,'late');
+  assert.equal(g.lastSeq,586);
+  assert.deepEqual(l.queue,[gid]);
+  assert.deepEqual(g.retries,[{fromSeq:583,lastSeq:583,request:true}]);
+});
+test('read but unstarted request survives a newer completed run and deduplicates on polling', async () => {
+  const {l}=fixture();
+  l.scheduleBrief=()=>{};
+  l.call=async()=>({groups:[],directRequests:[{groupId:gid,seq:583,read:true}]});
+  await l.pollInbox('hello'); await l.pollInbox('resync');
+  assert.equal(l.groups.get(gid).retries.length,1);
+  l.groups.get(gid).doneSeq=588;
+  l.queue.unshift('older'); l.groups.set('older',{pending:true,queued:true,retries:[]});
+  let got;
+  Object.assign(l,{active:0,writeRunning(){},clearRunning(){},attachLive:()=>false,externalUsers:()=>[],runJob:async (j)=>{got=j;l.stopping=true;}});
+  l.pump();
+  assert.equal(got.retry.lastSeq,583);
+  assert.equal(got.retry.wake,undefined);
+});
+test('busy progress is derived from actual tasks, text-only and cannot settle an outstanding request', async () => {
+  const {l,log}=fixture();
+  const saved=l.call;
+  l.call=(method,p,body)=>p.includes('/brief?')?{pending:true,lang:'zh',tasks:[{title:'@danger audit',status:'blocked'}]}:saved(method,p,body);
+  await l.replyBrief({groupId:gid,seq:583});
+  assert.equal(log[0].body.response,'brief');
+  assert.equal(log[0].body.replyTo,583);
+  assert.match(log[0].body.text,/优先排队.*\n.*受阻/);
+  assert.doesNotMatch(log[0].body.text,/@/);
+});
+test('optional owner brief uses no tools or CLI, never sends credentials or tasks to another chat', async (t) => {
+  const {l,log}=fixture();
+  let count=0,body;
+  const server=createServer(async (r,res)=>{
+    count++;let data='';for await(const c of r)data+=c;
+    body=JSON.parse(data);res.end(JSON.stringify({output_text:'Prioritise version 3.'}));
+  });
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  t.after(()=>server.close());
+  let privateChat=false;
+  const old=l.call;
+  l.briefModel='small';l.countRun=()=>true;
+  l.agentEnv=()=>({PICHAT_TOKEN:'never-export',PICHAT_BRIEF_API_KEY:'test',PICHAT_BRIEF_URL:'http://127.0.0.1:'+server.address().port+'/responses'});
+  l.call=(m,p,b)=>p.includes('/brief?')?{pending:true,lang:'en',ownerDM:privateChat,text:'What next?'}:old(m,p,b);
+  await l.replyBrief({groupId:gid,seq:583});
+  assert.equal(count,0);
+  privateChat=true;
+  await l.replyBrief({groupId:gid,seq:584});
+  assert.equal(count,1);
+  assert.equal(body.store,false);
+  assert.deepEqual(body.tools,[]);
+  assert.doesNotMatch(JSON.stringify(body),/never-export/);
+  assert.match(log.at(-1).body.text,/Prioritise version 3/);
+});

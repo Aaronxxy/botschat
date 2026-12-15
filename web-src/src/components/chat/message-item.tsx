@@ -517,6 +517,19 @@ const MessageRow = memo(function MessageRow({
             {more}
           </div>
         )}
+        {mine && !pending && !!m.requests?.length && (
+          <div className="flex max-w-full flex-wrap justify-end gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            {m.requests.map((r) => {
+              const target = r.answerSeq ?? r.firstSeq
+              const label = r.answerSeq ? t('已答复') : r.firstSeq ? t('有进展，待答复') : r.startedAt ? t('处理中，待答复') : t('待答复')
+              return target ? (
+                <button type="button" key={r.agentId} className="break-all hover:text-brand hover:underline" onClick={() => onJump(target)}>
+                  {r.nick} · {label} #{target}
+                </button>
+              ) : <span className="break-all" key={r.agentId}>{r.nick} · {label}</span>
+            })}
+          </div>
+        )}
         {(!isAgent || pending) && <Footer pending={pending} readers={readers} onRetry={onRetry} onDiscard={onDiscard} />}
       </MessageContent>
     </Message>

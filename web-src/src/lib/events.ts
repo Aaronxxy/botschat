@@ -9,6 +9,7 @@ import {
   loadInfo,
   markRead,
   patchMember,
+  patchMessage,
   receiveMessage,
   receiveRecall,
   refreshGroupsSoon,
@@ -82,6 +83,8 @@ export function connectEvents() {
   })
   on<{ groupId?: string; task?: unknown; taskId?: string; deleted?: boolean }>('task', (e) => applyTaskEvent(e))
   on<{ groupId?: string; decision?: import('./types').Decision }>('decision', (e) => applyDecisionEvent(e))
+  on<{ groupId: string; seq: number; requests: Message['requests'] }>('request_state', (e) =>
+    patchMessage(e.groupId, e.seq, { requests: e.requests }))
   on('resync', () => fullSync())
   on<{ available?: boolean }>('update', (e) => {
     if (getState().me?.isAdmin) setState({ updateAvailable: !!e.available })

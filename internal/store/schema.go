@@ -610,4 +610,33 @@ END;
 CREATE TRIGGER member_left_task_checks AFTER DELETE ON members BEGIN
   DELETE FROM alarms WHERE agent_id=OLD.principal_id AND group_id=OLD.group_id AND task_id IS NOT NULL;
 END;
+`,
+	// 38: directed human requests outlive read cursors. Never turn old chat histories into work.
+	`
+CREATE TABLE direct_requests (
+  group_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  agent_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  started_at INTEGER,
+  PRIMARY KEY(group_id,seq,agent_id),
+  FOREIGN KEY(group_id,seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE,
+  FOREIGN KEY(group_id,agent_id) REFERENCES members(group_id,principal_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_requests_agent ON direct_requests(agent_id,created_at DESC);
+CREATE TABLE request_replies (
+  group_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  agent_id TEXT NOT NULL,
+  reply_seq INTEGER NOT NULL,
+  progress INTEGER NOT NULL,
+  PRIMARY KEY(group_id,seq,agent_id,reply_seq),
+  FOREIGN KEY(group_id,seq,agent_id) REFERENCES direct_requests(group_id,seq,agent_id) ON DELETE CASCADE,
+  FOREIGN KEY(group_id,reply_seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_request_reply ON request_replies(group_id,reply_seq);
+CREATE TRIGGER request_recall AFTER UPDATE OF recalled_at ON messages WHEN NEW.recalled_at IS NOT NULL BEGIN
+  DELETE FROM direct_requests WHERE group_id=NEW.group_id AND seq=NEW.seq;
+  DELETE FROM request_replies WHERE group_id=NEW.group_id AND reply_seq=NEW.seq;
+END;
 `}

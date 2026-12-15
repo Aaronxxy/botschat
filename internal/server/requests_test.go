@@ -1,0 +1,123 @@
+package server
+
+import (
+	"fmt"
+	"testing"
+)
+
+func TestRequestCoverage(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("alice")
+	g := u.group("control")
+	a := e.agent(u, "A", g)
+	b := e.agent(u, "B", g)
+	ask := func(text string) float64 { return u.send(g, obj{"text": text})["message"].(obj)["seq"].(float64) }
+	x := ask("@A first")
+	y := ask("@A second")
+	z := ask("@B other")
+	ask("@all broadcast")
+	check := func(n int) {
+		t.Helper()
+		got := a.ok("GET", "/inbox", nil)["directRequests"].([]any)
+		if len(got) != n {
+			t.Fatalf("pending %+v, want %d", got, n)
+		}
+	}
+	check(2)
+	a.ok("GET", "/groups/"+g+"/messages", nil)
+	check(2)
+	post := func(body obj) float64 {
+		body["ignoreNew"] = true
+		return a.send(g, body)["message"].(obj)["seq"].(float64)
+	}
+	post(obj{"text": "daily summary"})
+	post(obj{"text": "收到", "replyTo": x})
+	post(obj{"text": "working on it", "replyTo": y, "response": "progress"})
+	post(obj{"text": "failed", "replyTo": x, "response": "notice"})
+	check(2)
+	reply := post(obj{"text": "first result", "replyTo": x})
+	check(1)
+	requests := func(seq float64) obj {
+		t.Helper()
+		r := a.ok("GET", fmt.Sprintf("/groups/%s/messages?after=%d&limit=1", g, int(seq)-1), nil)["messages"].([]any)[0].(obj)
+		return r["requests"].([]any)[0].(obj)
+	}
+	if requests(x)["answerSeq"] != reply || requests(y)["answerSeq"] != nil || requests(y)["firstSeq"] == nil {
+		t.Fatal("wrong coverage")
+	}
+	if r := a.do("POST", "/groups/"+g+"/messages", obj{"text": "invalid", "replyTo": y, "covers": []float64{z}}); r.status != 400 {
+		t.Fatal(r)
+	}
+	check(1)
+	a.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%d", g, int(reply)), nil)
+	check(2)
+	cmd := runToken(t, e, a, g, "full")
+	if s, bad := botTool(t, e, cmd.token, "send_message", obj{"groupId": g, "text": "answers to both", "replyTo": x, "covers": []float64{y, y}}); bad {
+		t.Fatal(s)
+	}
+	check(0)
+	if requests(x)["answerSeq"] != requests(y)["answerSeq"] {
+		t.Fatal("explicit combination was lost")
+	}
+	if len(b.ok("GET", "/inbox", nil)["directRequests"].([]any)) != 1 {
+		t.Fatal("another agent cleared B's request")
+	}
+	w := ask("@A third")
+	a.ok("POST", "/runs/start", obj{"groupId": g, "requestSeq": w})
+	check(0)
+	if requests(w)["startedAt"] == nil || requests(w)["answerSeq"] != nil {
+		t.Fatal("starting a run must not clear a question")
+	}
+	v := ask("@A fourth")
+	u.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%d", g, int(v)), nil)
+	check(0)
+}
+
+func TestDirectedPrivateMessage(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("alice")
+	a := e.agent(u, "Private", "")
+	dm := u.ok("POST", "/chats", obj{"with": a.id})["group"].(obj)["id"].(string)
+	m := u.send(dm, obj{"text": "please check"})["message"].(obj)
+	if len(m["requests"].([]any)) != 1 {
+		t.Fatal(m)
+	}
+}
+
+func TestQuickStatusDoesNotSettleOrWake(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("alice")
+	g := u.group("review")
+	sec := u.group("other")
+	a := e.agent(u, "Agent", g)
+	b := e.agent(u, "Bob", g)
+	x := u.send(g, obj{"text": "@Agent progress?"})["message"].(obj)["seq"].(float64)
+	u.ok("POST", "/groups/"+sec+"/members", obj{"agentId": a.id})
+	u.ok("POST", "/groups/"+sec+"/tasks", obj{"title": "private", "assigneeId": a.id})
+	endpoint := fmt.Sprintf("/groups/%s/brief?seq=%d", g, int(x))
+	if got := a.ok("GET", endpoint, nil); got["pending"] != true || len(got["tasks"].([]any)) != 0 {
+		t.Fatal(got)
+	}
+	if got := b.ok("GET", endpoint, nil); got["pending"] == true {
+		t.Fatal(got)
+	}
+	brief := obj{"text": "@Bob work now", "response": "brief", "replyTo": x, "ignoreNew": true}
+	if r := a.send(g, brief); len(r["woken"].([]any)) != 0 {
+		t.Fatal(r)
+	}
+	if r := a.do("POST", "/groups/"+g+"/messages", brief); r.status != 409 {
+		t.Fatal(r)
+	}
+	if r := a.ok("GET", endpoint, nil); r["pending"] != false {
+		t.Fatal(r)
+	}
+	if r := a.ok("GET", "/inbox", nil)["directRequests"].([]any); len(r) != 1 || r[0].(obj)["firstSeq"] == nil {
+		t.Fatal(r)
+	}
+	y := u.send(g, obj{"text": "@Agent results?"})["message"].(obj)["seq"]
+	a.send(g, obj{"replyTo": y, "text": "done", "ignoreNew": true})
+	brief["replyTo"] = y
+	if r := a.do("POST", "/groups/"+g+"/messages", brief); r.status != 409 {
+		t.Fatal(r)
+	}
+}

@@ -206,9 +206,11 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "send_message", "title": s.ta(a, "在某个群里发消息"),
 			"description": s.ta(a, "在你所在的一个群里发一条消息（groupId 必填，replyTo 可选）。用于在工作区验收完手下的交付后，把结论发回原来的群；本次运行的最终回答只会发到触发你的那个群。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"groupId": obj{"type": "string", "description": s.ta(a, "群 id（g_...）")},
-				"text":    obj{"type": "string", "minLength": 1, "maxLength": 10000, "description": s.ta(a, "消息内容，按 Markdown 显示。@ 人时用群里的昵称；换行用真正的换行字符，不要写成两个字符 \\n；删除线只认 ~~两个波浪号~~，单个 ~（例如范围 0.38~0.42）原样显示")},
-				"replyTo": obj{"type": "integer", "description": s.ta(a, "回复那个群里的哪条消息")}},
+				"groupId":  obj{"type": "string", "description": s.ta(a, "群 id（g_...）")},
+				"text":     obj{"type": "string", "minLength": 1, "maxLength": 10000, "description": s.ta(a, "消息内容，按 Markdown 显示。@ 人时用群里的昵称；换行用真正的换行字符，不要写成两个字符 \\n；删除线只认 ~~两个波浪号~~，单个 ~（例如范围 0.38~0.42）原样显示")},
+				"replyTo":  obj{"type": "integer", "description": s.ta(a, "回复那个群里的哪条消息")},
+				"covers":   obj{"type": "array", "items": obj{"type": "integer"}, "maxItems": 32, "description": s.ta(a, "这条答复还实际回答了本群哪些发给你的请求，填消息序号。必须带 replyTo。")},
+				"response": obj{"type": "string", "enum": []string{"progress"}, "description": s.ta(a, "仅汇报进度时填 progress，保留待答状态。")}},
 				"required": []string{"groupId", "text"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "forward_messages", "title": s.ta(a, "转发消息"),
@@ -433,6 +435,8 @@ type toolArgs struct {
 	Task      string          `json:"task"`
 	Text      string          `json:"text"`
 	ReplyTo   flexInt         `json:"replyTo"`
+	Covers    []int64         `json:"covers"`
+	Response  string          `json:"response"`
 	BlockedBy *string         `json:"blockedBy"`
 	Progress  *string         `json:"progress"` // task_update (v1.3.0)
 	Urgent    bool            `json:"urgent"`   // ask_decision (v1.3.0)

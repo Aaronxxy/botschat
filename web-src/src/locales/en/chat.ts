@@ -1,5 +1,9 @@
 // English text for the chat area, keyed by the Chinese text in t('…').
 export const chat: Record<string, string> = {
+  '已答复': 'Answered',
+  '待答复': 'Awaiting reply',
+  '有进展，待答复': 'Progress update · awaiting reply',
+  '处理中，待答复': 'In progress · awaiting reply',
   '仅限 owner 点选批准，补充说明不单独生效。': 'Only the owner can approve. A note alone cannot grant approval.',
   // common
   '保存': 'Save',

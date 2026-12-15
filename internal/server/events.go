@@ -132,7 +132,15 @@ func (s *Server) inbox(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return obj{"you": obj{"id": c.a.ID, "name": c.a.DisplayName}, "cursor": cursor, "idle": len(groups) == 0, "groups": groups}, nil
+	out := obj{"you": obj{"id": c.a.ID, "name": c.a.DisplayName}, "cursor": cursor, "idle": len(groups) == 0, "groups": groups}
+	if c.a.TokenKind == "agent" && wait == 0 {
+		direct, err := s.directInbox(c.a)
+		if err != nil {
+			return nil, err
+		}
+		out["directRequests"] = direct
+	}
+	return out, nil
 }
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {

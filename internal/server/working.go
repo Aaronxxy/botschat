@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"slices"
 	"sort"
 	"sync"
@@ -303,7 +304,10 @@ func (s *Server) beatRun(c *ctx) (any, error) {
 }
 
 func (s *Server) startRun(c *ctx) (any, error) {
-	var req struct{ GroupID string }
+	var req struct {
+		GroupID    string
+		RequestSeq int64
+	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
 	}
@@ -311,6 +315,20 @@ func (s *Server) startRun(c *ctx) (any, error) {
 		return nil, err
 	}
 	gid, agent, at := req.GroupID, c.a.ID, now()
+	if req.RequestSeq > 0 {
+		if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+			res, err := tx.Exec(`UPDATE direct_requests SET started_at=? WHERE group_id=? AND agent_id=? AND seq=? AND started_at IS NULL`, at, gid, agent, req.RequestSeq)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n > 0 {
+				return s.emitRequests(tx, after, gid, req.RequestSeq)
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	// v1.6.2: the one-time org-change note is NOT cleared here: a run that fails (or a 503 retry)
 	// must still see it next time. It is cleared when a run reports success (reportRun), like the
 	// CLI-switch note that also waits for a real run.

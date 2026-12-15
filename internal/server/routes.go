@@ -110,6 +110,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/principals/{id}", human|agentTok|runCmd, s.getPrincipal)
 
 	h("GET "+p+"/groups/{id}/messages", anyone, s.getMessages)
+	h("GET "+p+"/groups/{id}/brief", agentTok, s.requestBrief)
 	h("POST "+p+"/groups/{id}/messages", anyone, s.sendMessage)
 	h("POST "+p+"/forward", human|agentTok|runCmd, s.postForward) // v1.5.0
 	h("POST "+p+"/groups/{id}/read", anyone, s.markRead)

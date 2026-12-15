@@ -226,6 +226,9 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 		}
 	}
 	mrows.Close()
+	if err := fillRequests(q, reader, gid, lo, hi, bySeq); err != nil {
+		return nil, err
+	}
 	if err := s.fillDecisions(q, out); err != nil {
 		return nil, err
 	}
@@ -416,8 +419,18 @@ func (s *Server) recall(c *ctx) (any, error) {
 		if now()-created > 2*time.Minute.Milliseconds() {
 			return errf(400, "recall_expired", "超过 2 分钟，不能撤回")
 		}
+		affected, err := requests(tx, `d.group_id=? AND d.agent_id=? AND EXISTS
+		 (SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND r.reply_seq=?)`, gid, c.a.ID, seq)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(`UPDATE messages SET recalled_at=? WHERE group_id=? AND seq=?`, now(), gid, seq); err != nil {
 			return err
+		}
+		for _, r := range affected {
+			if err := s.emitRequests(tx, after, gid, r.Seq); err != nil {
+				return err
+			}
 		}
 		// A recalled message no longer @s or replies to anyone (badges, inbox, wake commander check).
 		if _, err := tx.Exec(`DELETE FROM mentions WHERE group_id=? AND seq=?`, gid, seq); err != nil {
@@ -441,6 +454,8 @@ type sendReq struct {
 	Text       string   `json:"text"`
 	Mentions   []string `json:"mentions"`
 	ReplyTo    *int64   `json:"replyTo"`
+	Covers     []int64  `json:"covers"`
+	Response   string   `json:"response"`
 	OpKey      string   `json:"opKey"`
 	Files      []string `json:"files"`
 	IgnoreNew  bool     `json:"ignoreNew"`
@@ -581,6 +596,14 @@ func (s *Server) sendMessage(c *ctx) (any, error) {
 // postMessage posts req to gid as a (also used by the server itself on a member's behalf, e.g.
 // answering a decision); r only supplies the provenance headers of direct agent tokens.
 func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq) (obj, error) {
+	brief := req.Response == "brief" && a.TokenKind == "agent" && req.ReplyTo != nil && len(req.Covers)+len(req.Files)+len(req.Mentions) == 0
+	if brief {
+		req.Text = strings.ReplaceAll(req.Text, "@", "＠")
+		req.Response = "progress"
+	}
+	if (req.Response != "" && req.Response != "progress" && req.Response != "notice") || (a.isHuman() && (len(req.Covers) != 0 || req.Response != "")) {
+		return nil, badRequest("回复类型无效")
+	}
 	n := utf8.RuneCountInString(req.Text)
 	if n > 10000 || req.meta == nil && ((n == 0 && len(req.Files) == 0) || strings.TrimSpace(req.Text) == "" && len(req.Files) == 0) {
 		return nil, badRequest("消息内容 1 到 10000 字")
@@ -596,6 +619,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	}
 	if len(req.OpKey) > 128 {
 		return nil, badRequest("opKey 太长")
+	}
+	if req.Response != "" && req.meta == nil {
+		req.meta = obj{"type": req.Response}
 	}
 	if !s.rl.allow("send:"+string(a.TokenHash), 30, time.Minute) {
 		return nil, errf(429, "rate_limited", "发送太频繁，每分钟最多 30 条")
@@ -661,6 +687,18 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				if aimed == 0 {
 					return errf(403, "not_addressed", "#%d 没有 @ 你，你不能回复它；只回复 @ 你、回复你或私聊你的消息", *req.ReplyTo)
 				}
+			}
+		}
+		if brief {
+			// A substantive reply or a recall may have raced the snapshot.
+			var pending bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM direct_requests d WHERE group_id=? AND seq=? AND agent_id=?
+			  AND NOT EXISTS(SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id))`,
+				gid, *req.ReplyTo, a.ID).Scan(&pending); err != nil {
+				return err
+			}
+			if !pending || !s.canCommand(tx, replyAuthor, a.ID, gid) {
+				return errf(409, "handled", "请求已处理或失效")
 			}
 		}
 		if a.isAgent() && !req.IgnoreNew {
@@ -791,6 +829,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO mentions(target_id,group_id,seq,reason) VALUES(?,?,?,?)`, t.id, gid, seq, t.reason); err != nil {
 				return err
 			}
+		}
+		if err := s.recordRequests(tx, after, a, gid, seq, req, targets, byID, ids, allOK); err != nil {
+			return err
 		}
 		for _, f := range req.Files {
 			res, err := tx.Exec(`UPDATE files SET group_id=?,seq=? WHERE id=? AND uploader_id=? AND group_id IS NULL`, gid, seq, f, a.ID)

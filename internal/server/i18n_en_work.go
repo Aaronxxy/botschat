@@ -5,6 +5,12 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"请求已处理或失效":                      "Request already handled or expired",
+		"回复类型无效":                        "Invalid response type",
+		"covers 需要 replyTo，最多关联 32 条请求": "covers requires replyTo and accepts up to 32 request numbers",
+		"只能关联本群发给自己的请求":                 "Only requests addressed to you in this chat can be covered",
+		"这条答复还实际回答了本群哪些发给你的请求，填消息序号。必须带 replyTo。": "Other requests addressed to you in this chat that this message actually answers. Give their message numbers together with replyTo.",
+		"仅汇报进度时填 progress，保留待答状态。":                "For a progress update only, set progress to keep the request open.",
 		"｜下次检查 %s": " | Next check %s",
 		"\n只有 owner 在审批卡点选批准才会通过，文字说明不算批准。":     "\nOnly the owner choosing approval on this card authorises the task. A text reply alone does not.",
 		"inMinutes 和 at 只填一个，最远 7 天":            "Use either inMinutes or at, up to 7 days ahead",

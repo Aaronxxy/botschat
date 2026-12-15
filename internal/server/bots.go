@@ -537,7 +537,7 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 		return toolErr(s.ta(a, "缺少 groupId"))
 	}
 	text := strings.TrimSpace(args.Text)
-	req := sendReq{Text: text, IgnoreNew: true}
+	req := sendReq{Text: text, IgnoreNew: true, Covers: args.Covers, Response: args.Response}
 	if args.ReplyTo > 0 {
 		r := int64(args.ReplyTo)
 		req.ReplyTo = &r

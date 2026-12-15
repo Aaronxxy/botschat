@@ -339,6 +339,35 @@ test('3g. a non-fatal codex error event does not clear a running command', () =>
   assert.equal(p.commandRunning, false, 'a failed turn ends it');
 });
 
+test('a recovered stream needs a final answer, completion and a successful process exit', async () => {
+  const retrying = { type: 'error', message: 'Reconnecting... 1/2 (stream disconnected before completion)' };
+  const answer = { type: 'item.completed', item: { type: 'agent_message', text: 'Delivered.' } };
+  const complete = { type: 'turn.completed' };
+  const failed = { type: 'turn.failed', error: { message: 'final failure' } };
+  const result = (...events) => {
+    const p = outputParser('codex');
+    for (const event of events) p.line(JSON.stringify(event));
+    return p.result();
+  };
+  const recovered = result(retrying, answer, complete);
+  assert.equal(recovered.ok, true);
+  assert.match(recovered.errors, /Reconnecting/);
+  assert.equal(result(answer, retrying, complete).ok, true);
+  assert.equal(result({type:'error',message:'stream disconnected, retrying'}, answer, complete).ok, true);
+  assert.equal(result(retrying, answer).ok, false);
+  assert.equal(result(retrying, complete).ok, false);
+  assert.equal(result(retrying, answer, failed).ok, false);
+  assert.equal(result(failed, retrying, answer, complete).ok, false);
+  assert.equal(result({type:'error',message:'permission denied'}, answer, complete).ok, false);
+  assert.equal(result(answer, complete, retrying).ok, false);
+  const l = makeListener({ id: 'u_o', kind: 'human', canCommandYou: true });
+  for (const code of [0, 1]) {
+    const lines = [retrying, answer, complete].map((e) => JSON.stringify(e)).join('\n');
+    const r = await l.spawnAgent(process.execPath, ['-e', 'console.log(' + JSON.stringify(lines) + ');process.exitCode=' + code], tmp, {...process.env}, 'hi', 'codex');
+    assert.equal(r.ok, code === 0, r.error);
+  }
+});
+
 test('3a. a Codex run that fails silently reports the error from its JSON stream', () => {
   const p = outputParser('codex');
   p.line('{"type":"thread.started","thread_id":"55555555-5555-4555-8555-555555555555"}');
