@@ -411,7 +411,7 @@ func TestUpstreamProxy(t *testing.T) {
 		t.Fatalf("call: %v", r)
 	}
 	// Restricted run tokens: no external tools listed, calls refused, upstream not contacted.
-	if names := toolNames(t, e, restricted.token); has(names, "fake__echo") || len(names) != 5 || !has(names, "task_list") || has(names, "task_add") {
+	if names := toolNames(t, e, restricted.token); has(names, "fake__echo") || len(names) != 6 || !has(names, "task_list") || !has(names, "task_update") || has(names, "task_add") {
 		t.Fatalf("restricted sees: %v", names)
 	}
 	before := f.calls.Load()
