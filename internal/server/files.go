@@ -216,19 +216,32 @@ func tooLargeOr(err error) error {
 	return badRequest("上传失败：%v", err)
 }
 
-func (s *Server) download(c *ctx) (any, error) {
-	id := c.r.PathValue("id")
-	var gid, uploader, name, mt, sum string
-	var size int64
-	err := s.db.R.QueryRow(`SELECT COALESCE(group_id,''),uploader_id,name,mime,size,sha256 FROM files WHERE id=?`, id).Scan(&gid, &uploader, &name, &mt, &size, &sum)
+// Both the original download route and MCP previews must respect recall.
+// A separately forwarded card retains its own grant until it is recalled.
+func (s *Server) attachment(a *actor, id string) (name, mt, sum string, size int64, ok bool) {
+	var gid, uploader string
+	var posted bool
+	err := s.db.R.QueryRow(`SELECT COALESCE(group_id,''),uploader_id,name,mime,size,sha256,
+ EXISTS(SELECT 1 FROM messages m WHERE m.group_id=f.group_id AND m.seq=f.seq AND m.recalled_at IS NULL)
+ FROM files f WHERE id=?`, id).Scan(&gid, &uploader, &name, &mt, &size, &sum, &posted)
 	if err != nil {
-		return nil, notFoundIf(err)
+		return
 	}
 	if gid == "" {
-		if uploader != c.a.ID {
-			return nil, errNotFound()
-		}
-	} else if _, err := s.role(s.db.R, c.a, gid); err != nil && !s.fileForwardedTo(s.db.R, c.a, id) {
+		ok = uploader == a.ID && a.TokenKind != "run"
+		return
+	}
+	if posted && (a.TokenKind != "run" || gid == a.RunLabel) {
+		_, err = s.role(s.db.R, a, gid)
+		ok = err == nil
+	}
+	ok = ok || s.fileForwardedTo(s.db.R, a, id)
+	return
+}
+
+func (s *Server) download(c *ctx) (any, error) {
+	name, mt, sum, _, ok := s.attachment(c.a, c.r.PathValue("id"))
+	if !ok {
 		return nil, errNotFound()
 	}
 	f, err := os.Open(s.blobPath(sum))

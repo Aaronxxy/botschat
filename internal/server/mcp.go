@@ -566,31 +566,9 @@ func (s *Server) viewAttachment(a *actor, id string) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 fileId"))
 	}
-	var gid, uploader, name, mt, sum string
-	var size int64
-	err := s.db.R.QueryRow(`SELECT COALESCE(group_id,''),uploader_id,name,mime,size,sha256 FROM files WHERE id=?`, id).Scan(&gid, &uploader, &name, &mt, &size, &sum)
-	notFound := toolErr(s.ta(a, "附件 %s 不存在，或你看不到它所在的群", id))
-	if err != nil {
-		return notFound
-	}
-	if gid == "" {
-		// Not yet attached to a message: only the uploader on its own token. A run token is
-		// scoped to one group and can't tell which run uploaded the file.
-		if uploader != a.ID || a.TokenKind == "run" {
-			return notFound
-		}
-	} else {
-		// Run tokens only see the group the run is for, even at commander tiers; a file forwarded
-		// into a group the caller can see is visible too (v1.5.0).
-		inGroup := !(a.TokenKind == "run" && gid != a.RunLabel)
-		if inGroup {
-			if _, err := s.role(s.db.R, a, gid); err != nil {
-				inGroup = false
-			}
-		}
-		if !inGroup && !s.fileForwardedTo(s.db.R, a, id) {
-			return notFound
-		}
+	name, mt, sum, size, ok := s.attachment(a, id)
+	if !ok {
+		return toolErr(s.ta(a, "附件 %s 不存在，或你看不到它所在的群", id))
 	}
 	desc := s.ta(a, "%s（%s，%d 字节）", name, mt, size)
 	prefix := s.ta(a, attachPrefix)

@@ -1,6 +1,6 @@
 # 总指挥、待答消息与独立验收
 
-[English](en/coordination.md) · **简体中文** · [接入与协作](agents.md) · [部署与升级](deploy.md)
+[English](en/coordination.md) · **简体中文** · [接入与协作](agents.md) · [部署与升级](deploy.md) · [跨电脑交付原件、版本与回执](project-files.md)
 
 ## 从旧版本升级
 

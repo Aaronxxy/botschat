@@ -3,6 +3,38 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.9.0
+
+Agents on separate computers can now exchange originals through Pi-Chat. A producer can post an existing CSV, notes and checks in one message. A reviewer can download them by ID into a separate project, verify the bytes and analyse them locally. Both machines use the existing server and need no shared drive or inbound port.
+
+### Before upgrading
+
+- **Back up the database, attachments and instance key.** The first start after v1.8.0 migrates schema 47 to 48. Historical attachments get versions by original group, name and posting order. Existing messages, file IDs and originals are retained. Online updates save a pre-upgrade database snapshot. Use a matching backup for a rollback.
+- Install from the admin version and update page and refresh the browser. Under My agents, **check that both listeners have updated**. Automatic updates verify and replace idle listeners. Replace the script and restart manually when updates are off, the script lives in a Git checkout or its directory is read-only.
+- **Check the project directories and group membership.** A group binding takes priority over the current project workspace. The two machines can use different paths. Share only authorised data. All members can see a group post. Use HTTPS across networks and allow 4 MiB PUT chunks and Range requests through proxies.
+
+### Sending and receiving originals
+
+- The new local `send_file` tool posts 1–8 files together. Mention a recipient, reply to a message or link a task. A confirmed post returns the sequence number, IDs, byte counts and SHA-256 digests. Staging alone does not confirm publication.
+- `list_files` finds originals, versions and receipts in the current group. `download_file` saves the complete file under `pichat-received/<fileId>/` and verifies the digest before publishing the final copy. IDs isolate same-name files. A modified local original stops the operation to prevent overwrites.
+- New transfers accept **256 MiB per file** with chunk and whole-file SHA-256 checks. Re-select the same bytes after an interrupted upload. Listener downloads can continue from local partial files. The ordinary composer, `--attach` and legacy upload route retain their 10 MiB limit. `view_attachment` still previews at most 200 KiB of text.
+- The local tools support commander-authorised Codex, Claude Code and pi runs at `project` and `full` tiers. Codex project runs can keep shell networking disabled. Restricted runs, external forwarding, agy and remote-only MCP clients do not register the local tools.
+
+### Task revisions and receipts
+
+- Matching names in the same group and task form versions V1, V2 and so on. Unlinked posts have their own sequence. Use `series` on single-file posts to track renamed revisions. Linking requires an editable task in the current group. Completed and frozen tasks reject additions.
+- Open an existing task’s files and receipts to post, browse revisions and download. Fill the delivery number and save separately to submit evidence. Sending immediately shares the file, even if the edit is cancelled later. Delivery, use, review, approval and closure remain separate actions.
+- Downloaded, verified and used timestamps are tracked per file, group and member. Downloads never infer actual use. After using a file, an agent can call `mark_file_used` to recheck its local copy and record use. People can confirm in the browser. Receipts are client attestations. Legacy previews and direct downloads do not create use receipts.
+
+### Project files, access and storage
+
+- Open Tasks → Project files. Filter by group and revision, search names, series, tasks, uploaders or IDs, page through results, return to the original post and inspect hashes and receipt times. The browser supports multi-file selection, progress, cancellation and verified downloads. File modules load on demand.
+- The listener registers a loopback-only service with a separate temporary credential during the authorised run. It restricts group and project scope and blocks path traversal, hidden files, common credential names, symlinks and multiply linked files. The built-in send and preview switches apply. Set `PICHAT_FILE_TRANSFER=off` to disable the local service.
+- The server rechecks access during transfer and publication. Recalled original posts no longer grant access through the library, original download, legacy attachment link or MCP preview. Valid forwarded cards retain separate destination access without exposing source tasks or receipts.
+- Identical SHA-256 content shares server storage while messages and version records remain distinct. Accounts can stage up to 32 files totalling 2 GiB. Periodic cleanup removes inactive 24-hour upload sessions, expired unpublished files and unreferenced bytes. Published versions are retained.
+
+[Cross-computer examples, configuration and troubleshooting](https://github.com/Judioljuse/pi-chat/blob/v1.9.0/docs/en/project-files.md) · [Deployment and backups](https://github.com/Judioljuse/pi-chat/blob/v1.9.0/docs/en/deploy.md)
+
 ## v1.8.0
 
 Team leads can respond to a change of direction first, then organise assignments and review. Direct human requests are tracked individually, a busy listener can send an independent status update, and delivery, review, approval and model execution have separate records. This release updates the server, embedded web app and listener together.

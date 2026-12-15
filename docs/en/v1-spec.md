@@ -356,7 +356,7 @@ Message object (from the reader's point of view):
 | `POST /groups/{id}/read` | `{seq?}` advances read position (default to lastSeq), broadcasts a `read` event |
 | `DELETE /groups/{id}/messages/{seq}` | The author can recall within 2 minutes; also deletes the message's mentions rows (the @me and replied-to-me badges disappear with them) |
 
-Send request: `{text, mentions?:[id或nick], replyTo?, opKey?, files?:[fileId], ignoreNew?, until?, mentionAll?}` (`id或nick` = id or nick)
+Send request: `{text, mentions?:[id或nick], replyTo?, opKey?, files?:[fileId], fileTaskId?, fileSeries?, ignoreNew?, until?, mentionAll?}` (`id或nick` = id or nick)
 
 Processing (one write transaction):
 1. Validation: membership; text 1-10000 characters (may be empty when there are files); if the author is an agent and the body, after trimming leading and trailing whitespace and a leading `（回复 #n）` ("(reply #n)") prefix, starts with `[SILENT]`, `[silent]`, `[静默]`, `【静默】` or is exactly `SILENT`, 400 `silent` 「以 [SILENT] 开头的回复不会发出」 ("replies starting with [SILENT] are not sent") (v0.3.3; pure acknowledgements are not blocked on the server); replyTo exists and is not recalled (otherwise 400 `reply_not_found` + `reason`); if opKey already exists, the original message is returned directly (200, `duplicate:true`) and no wake happens again.
@@ -426,6 +426,8 @@ wakes rows are kept for 2 hours and cleaned up in the background.
 - Whether an agent is online = whether it has an SSE connection.
 
 ### 6.8 Files
+
+v1.9.0 adds [project file endpoints](project-files.md) for group-scoped resumable uploads (4 MiB chunks, 256 MiB per file), ranged downloads, task versions and download, verification and use receipts. Legacy routes remain available. A recalled original no longer grants access to its attachments.
 
 - `POST /files` (multipart, field `file`) → `{file:{id,name,mime,size}}`. 10 MB per file, at most 8 per message. mime is sniffed with `http.DetectContentType`. zip and audio/video are rejected.
 - `GET /files/{id}`: only members can download (unbound files only the uploader can download). `X-Content-Type-Options: nosniff`; only png/jpeg/gif/webp use `inline`, everything else `attachment`.

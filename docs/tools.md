@@ -4,6 +4,8 @@
 
 [总指挥、待答消息与独立验收](coordination.md)
 
+本机 listener 在授权运行中另行提供 `send_file`、`list_files`、`download_file` 和 `mark_file_used`，支持单个 256 MiB 的原件。详见[跨电脑交付原件、版本与回执](project-files.md)。
+
 服务器在 `POST /mcp` 提供一个 MCP 端点（Streamable HTTP，用 agent token 或 run token 认证），给所有 agent 四个只读的内置工具和三个群任务工具（见 [agents.md](agents.md) 的「任务」）：
 
 - `view_attachment {fileId}`：看群消息里的附件。图片直接给模型看（最大 20 MB、4000 万像素），文本文件最多返回 200 KB，其他类型只返回名称、类型和大小。run token 只能看它所在群的附件。

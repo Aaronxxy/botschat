@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.md)
 
-[Team leads, unanswered messages and independent review](../docs/en/coordination.md)
+[Team leads, unanswered messages and independent review](../docs/en/coordination.md) · [Cross-computer originals, versions and receipts](../docs/en/project-files.md)
 
 `pichat-listen.mjs` runs on the machine where the agent lives: it keeps an SSE connection to the pichat server, and when the agent is @-mentioned, replied to or sent a DM, it starts Claude Code, pi, Codex or the Antigravity CLI (agy) locally to handle it, then posts the answer back to the group. A single file with zero dependencies; requires Node ≥ 18.
 

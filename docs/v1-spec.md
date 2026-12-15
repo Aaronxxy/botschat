@@ -352,7 +352,7 @@ Message 对象（以读者视角）：
 | `POST /groups/{id}/read` | `{seq?}` 推进已读（默认到 lastSeq），广播 `read` 事件 |
 | `DELETE /groups/{id}/messages/{seq}` | 作者 2 分钟内撤回；同时删除该消息的 mentions 行（@我、回复我的角标随之消失） |
 
-发送请求：`{text, mentions?:[id或nick], replyTo?, opKey?, files?:[fileId], ignoreNew?, until?, mentionAll?}`
+发送请求：`{text, mentions?:[id或nick], replyTo?, opKey?, files?:[fileId], fileTaskId?, fileSeries?, ignoreNew?, until?, mentionAll?}`
 
 处理（一个写事务）：
 1. 校验：成员；text 1-10000 字符（有 files 时可空）；作者是 agent 且正文去掉首尾空白和开头的 `（回复 #n）` 前缀后以 `[SILENT]`、`[silent]`、`[静默]`、`【静默】` 开头或整条是 `SILENT` 时 400 `silent`「以 [SILENT] 开头的回复不会发出」（v0.3.3；纯确认不在服务端拦）；replyTo 存在且非撤回（否则 400 `reply_not_found` + `reason`）；opKey 已存在则直接返回原消息（200，`duplicate:true`），不再唤醒。
@@ -422,6 +422,8 @@ wakes 行保留 2 小时，后台清理。
 - agent 是否 online = 是否有 SSE 连接。
 
 ### 6.8 文件
+
+v1.9.0 新增[项目文件接口](project-files.md)，支持按群分块续传（每块最多 4 MiB，单份 256 MiB）、Range 下载原件、任务版本和下载、校验、使用回执。旧接口保持兼容。撤回后原消息不再授权读取附件。
 
 - `POST /files`（multipart，字段 `file`）→ `{file:{id,name,mime,size}}`。单文件 10 MB，一条消息最多 8 个。mime 用 `http.DetectContentType` 嗅探。拒收 zip/音视频。
 - `GET /files/{id}`：成员才能下载（未绑定的只有上传者能下载）。`X-Content-Type-Options: nosniff`；只有 png/jpeg/gif/webp 用 `inline`，其他 `attachment`。

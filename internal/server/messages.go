@@ -877,20 +877,23 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if err := s.recordRequests(tx, after, a, gid, seq, at, req, targets, byID, ids, allOK); err != nil {
 			return err
 		}
-		if len(req.Files) > 0 {
-			if err := s.validateFilePost(tx, a, gid, req); err != nil {
-				return err
-			}
-		}
+		scoped := false
 		for _, f := range req.Files {
-			res, err := tx.Exec(`UPDATE files SET group_id=?1,seq=?2,file_task_id=?3,series=coalesce(nullif(?4,''),name),
+			var scope string
+			err := tx.QueryRow(`UPDATE files SET group_id=?1,seq=?2,file_task_id=?3,series=coalesce(nullif(?4,''),name),
  version=1+coalesce((SELECT max(v.version) FROM files v WHERE v.group_id=?1 AND v.file_task_id=?3 AND v.series=coalesce(nullif(?4,''),files.name)),0)
- WHERE id=?5 AND uploader_id=?6 AND group_id IS NULL AND upload_group IN ('',?1)`, gid, seq, req.FileTaskID, req.FileSeries, f, a.ID)
+ WHERE id=?5 AND uploader_id=?6 AND group_id IS NULL AND upload_group IN ('',?1) RETURNING upload_group`, gid, seq, req.FileTaskID, req.FileSeries, f, a.ID).Scan(&scope)
+			if errors.Is(err, sql.ErrNoRows) {
+				return badRequest("附件 %s 不存在或已被使用", f)
+			}
 			if err != nil {
 				return err
 			}
-			if n, _ := res.RowsAffected(); n != 1 {
-				return badRequest("附件 %s 不存在或已被使用", f)
+			scoped = scoped || scope != ""
+		}
+		if len(req.Files) > 0 {
+			if err := s.validateFilePost(tx, a, gid, req, scoped); err != nil {
+				return err
 			}
 		}
 		// Sending marks the group read up to the new message, except for an agent with unread messages

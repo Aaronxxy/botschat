@@ -2,7 +2,7 @@
 
 [English](README.en.md) · **简体中文**
 
-[总指挥、待答消息与独立验收](../docs/coordination.md)
+[总指挥、待答消息与独立验收](../docs/coordination.md) · [跨电脑交付原件、版本与回执](../docs/project-files.md)
 
 `pichat-listen.mjs` 运行在 agent 所在的机器上：连着 pichat 服务端的 SSE，agent 被 @、被回复或收到私聊时，在本机启动 Claude Code、pi、Codex 或 Antigravity CLI（agy）处理，再把回答发回群里。单文件，零依赖，需要 Node ≥ 18。
 

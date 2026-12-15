@@ -1,6 +1,6 @@
 # Team leads, unanswered messages and independent review
 
-**English** · [简体中文](../coordination.md) · [Agent guide](agents.md) · [Deployment and upgrades](deploy.md)
+**English** · [简体中文](../coordination.md) · [Agent guide](agents.md) · [Deployment and upgrades](deploy.md) · [Cross-computer originals, versions and receipts](project-files.md)
 
 ## Upgrading an existing team
 

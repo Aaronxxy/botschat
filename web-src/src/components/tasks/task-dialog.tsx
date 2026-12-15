@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -17,6 +17,7 @@ import { t } from '@/lib/t'
 export type TaskDraft = { mode: 'new'; gid: string; title?: string; sourceSeq?: number | null } | { mode: 'edit'; task: Task }
 
 const NONE = '__none'
+const ProjectFiles = lazy(() => import('./project-files').then(m => ({ default: m.ProjectFiles })))
 
 export function TaskDialog({
   draft,
@@ -37,6 +38,7 @@ export function TaskDialog({
   const [busy, setBusy] = useState(false)
   const [goal, setGoal] = useState('')
   const [risk, setRisk] = useState<Task['risk']>('')
+  const [filesFor, setFilesFor] = useState('')
   const [delivery, setDelivery] = useState('')
   const [chooseReview, setReview] = useState(false)
   const [reviewer, setReviewer] = useState('')
@@ -48,6 +50,7 @@ export function TaskDialog({
 
   useEffect(() => {
     if (!draft) return
+    setFilesFor('')
     setGoal(task?.goal ?? '')
     setRisk(task?.risk ?? '')
     setDelivery(task?.deliverySeq ? String(task.deliverySeq) : '')
@@ -146,7 +149,7 @@ export function TaskDialog({
             <DialogTitle className="font-serif text-[20px] font-normal text-foreground">{draft?.mode === 'edit' ? t('编辑任务') : t('新建任务')}</DialogTitle>
             <DialogDescription className="text-[13px]">
               {sourceSeq ? t('来自消息 #{seq}。', { seq: sourceSeq }) : ''}
-              {t('任务只在任务面板里显示，不会发到群聊。')}
+              {task && !__PICHAT_DEMO__ ? t('编辑任务不会发消息，发送文件会分享给全群。') : t('任务只在任务面板里显示，不会发到群聊。')}
             </DialogDescription>
           </DialogHeader>
           <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">
@@ -193,7 +196,16 @@ export function TaskDialog({
                 </Select>
               </div>
             </div>
-            <details open={!!(task?.independentReview || task?.deliverySeq || task?.freezeReason || task?.leadId)} className="rounded-control border p-3">
+            {task && !__PICHAT_DEMO__ && <details key={task.id} className="rounded-control border p-3"
+              onToggle={e => { if (e.currentTarget.open) setFilesFor(task.id) }}>
+              <summary className="cursor-pointer text-[13px] font-medium">{t('任务文件与回执')}</summary>
+              <div className="mt-3">
+                {filesFor === task.id && <Suspense fallback={t('加载中')}>
+                  <ProjectFiles task={task} onEvidence={task.freezeReason || task.status === 'done' ? undefined : n => setDelivery(String(n))} />
+                </Suspense>}
+              </div>
+            </details>}
+            <details open={!!(task?.independentReview || delivery || task?.freezeReason || task?.leadId)} className="rounded-control border p-3">
               <summary className="cursor-pointer text-[13px] font-medium">{t('交付、审核与冻结')}</summary>
               <div className="mt-3 grid gap-3">
                 <div className="grid grid-cols-2 gap-3">

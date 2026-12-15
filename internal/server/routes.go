@@ -234,7 +234,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /events (SSE)",
 			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",
 			"GET /groups/{id}/messages[?until=|before=|after=&limit=]",
-			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,ignoreNew,until,covers?,response?,authorityVersion?}", "POST /forward {fromGroupId,toGroupId,seqs,text?,opKey?}",
+			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,fileTaskId?,fileSeries?,ignoreNew,until,covers?,response?,authorityVersion?}", "POST /forward {fromGroupId,toGroupId,seqs,text?,opKey?}",
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
 			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "GET /project-files?groupId=&taskId=&q=&version=&before=", "POST /groups/{id}/file-uploads {name,size,sha256}", "PUT /file-uploads/{id}?offset= (bytes, X-Pichat-Chunk SHA-256)", "GET /groups/{id}/files/{file}[/content]", "POST /groups/{id}/files/{file}/receipts {state,sha256?}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",

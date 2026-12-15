@@ -47,17 +47,16 @@ func (s *Server) transferAccess(q querier, a *actor, gid string, write bool) err
 	return nil
 }
 
-func (s *Server) validateFilePost(tx *sql.Tx, a *actor, gid string, req sendReq) error {
-	if err := checkDirections(tx, a); err != nil {
-		return err
-	}
+func (s *Server) validateFilePost(tx *sql.Tx, a *actor, gid string, req sendReq, scoped bool) error {
 	if req.FileSeries != "" && (len(req.Files) != 1 || strings.TrimSpace(req.FileSeries) == "" || utf8.RuneCountInString(req.FileSeries) > 200 || strings.IndexFunc(req.FileSeries, unicode.IsControl) >= 0) {
 		return badRequest("文件系列名仅用于单个附件，最多 200 字")
 	}
-	if req.FileTaskID != "" || req.FileSeries != "" {
+	if scoped || req.FileTaskID != "" || req.FileSeries != "" {
 		if err := s.transferAccess(tx, a, gid, true); err != nil {
 			return err
 		}
+	} else {
+		return checkDirections(tx, a)
 	}
 	if req.FileTaskID != "" {
 		t, err := s.loadTask(tx, req.FileTaskID)

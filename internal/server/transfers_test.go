@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fileHash(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
@@ -77,6 +78,9 @@ func TestTransferResumeAndVerify(t *testing.T) {
 	if a.do("POST", "/groups/"+other+"/messages", obj{"files": []string{fid}, "ignoreNew": true}).status == 200 {
 		t.Fatal("cross group post")
 	}
+	if r := restricted.do("POST", "/groups/"+g+"/messages", obj{"files": []string{fid}, "ignoreNew": true}); r.status != 403 {
+		t.Fatal("restricted run posted a staged upload", r.status)
+	}
 	seq := send.send(g, obj{"files": []string{fid}, "ignoreNew": true})["message"].(obj)["seq"]
 	if get.ok("GET", resource, nil)["file"].(obj)["sha256"] != sum {
 		t.Fatal("wrong sha")
@@ -105,6 +109,9 @@ func TestTransferResumeAndVerify(t *testing.T) {
 	send.ok("DELETE", fmt.Sprintf("/groups/%s/messages/%.0f", g, seq), nil)
 	if get.do("GET", resource+"/content", nil).status != 404 {
 		t.Fatal("recalled")
+	}
+	if get.do("GET", "/files/"+fid, nil).status != 404 {
+		t.Fatal("recalled file visible in legacy download")
 	}
 	if x := begin(); x["offset"] != float64(0) || x["uploadId"] == id {
 		t.Fatal(x)
@@ -188,10 +195,24 @@ func TestUploadMismatchAndExpiry(t *testing.T) {
 	}
 	id = start()
 	u.chunk(id, 0, []byte("te"), fileHash([]byte("te")), 200)
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(e.s.partialPath(id), old, old); err != nil {
+		t.Fatal(err)
+	}
+	e.s.cleanup()
+	if start() != id {
+		t.Fatal("active upload expired")
+	}
+	if b, err := os.ReadFile(e.s.partialPath(id)); err != nil || string(b) != "te" {
+		t.Fatal("active partial removed", err)
+	}
 	if _, err := e.s.db.W.Exec("UPDATE file_uploads SET touched_at=0"); err != nil {
 		t.Fatal(err)
 	}
 	e.s.cleanup()
+	if _, err := os.Stat(e.s.partialPath(id)); !os.IsNotExist(err) {
+		t.Fatal("expired partial retained", err)
+	}
 	if start() == id {
 		t.Fatal("stale upload retained")
 	}
