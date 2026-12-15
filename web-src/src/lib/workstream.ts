@@ -850,6 +850,12 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   return result
 }
 
+export function defaultGraphItem(lines: Line[]): Item | undefined {
+  // Keep the board's priority order within each tier. A lone step is still worth showing.
+  const items = lines.flatMap((line) => line.items)
+  return items.find((item) => item.edges.length) ?? items.find((item) => item.steps.length)
+}
+
 /** The longest a step of this item has been stuck, over its unfinished steps (0 = moving). */
 /** The open step that is held up the most (bad before warn, then longer first). */
 export function alertOf(item: Item): { step: Step; alert: StepAlert } | undefined {

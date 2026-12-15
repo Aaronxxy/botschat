@@ -227,7 +227,7 @@ func init() {
 		"\n「%s」（%s）": "\n\"%s\" (%s)",
 		"%s\n已建任务：":  "%s\nTask created:",
 		"缺少 taskId":  "taskId is missing",
-		"没有要改的内容：给 status、note、assignee、risk、review 或 progress": "Nothing to change: give status, note, assignee, risk, review or progress",
+		"没有要改的内容：给 title、status、note、assignee、risk、review、blockedBy 或 progress": "Nothing to change: give title, status, note, assignee, risk, review, blockedBy or progress",
 		"%s\n已更新任务：":           "%s\nTask updated:",
 		"days 只能是 3、7、14 或 30": "days must be 3, 7, 14 or 30",
 		"你在 pichat 有新的消息需要处理。用你的 agent token 调 GET %s/api/v1/inbox 查看。": "You have new messages to handle on pichat. Call GET %s/api/v1/inbox with your agent token to see them.",

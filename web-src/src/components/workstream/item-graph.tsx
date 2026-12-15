@@ -161,7 +161,7 @@ function milestonesOf(item: Item, events: TimelineEvent[]): { at: number; text: 
   return out.sort((a, b) => a.at - b.at)
 }
 
-function StepNode({ step, selected, onSelect, ctx }: { step: Step; selected: boolean; onSelect: (s: Step) => void; ctx: WorkstreamContext }) {
+export function StepNode({ step, selected, onSelect, ctx }: { step: Step; selected: boolean; onSelect: (s: Step) => void; ctx: WorkstreamContext }) {
   const status = step.current.status
   const rejected = step.rejects > 0 || step.round > 1
   return (
@@ -345,6 +345,7 @@ export function ItemProgress({ item }: { item: Item }) {
 export function ItemGraph({
   line,
   item,
+  initialStep,
   events,
   people,
   ctx,
@@ -354,6 +355,7 @@ export function ItemGraph({
 }: {
   line: Line
   item: Item
+  initialStep?: string
   events: TimelineEvent[]
   people: Record<string, TimelinePerson>
   ctx: WorkstreamContext
@@ -363,7 +365,7 @@ export function ItemGraph({
   onJump: (gid: string, seq: number) => void
 }) {
   // Desktop opens on the step the item is at; a phone opens on the list and shows a step when tapped.
-  const [selName, setSelName] = useState<string | undefined>(() => (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item)?.name : undefined))
+  const [selName, setSelName] = useState(() => initialStep ?? (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item)?.name : undefined))
   const sel = item.steps.find((step) => step.name === selName)
   const selectStep = (step: Step) => setSelName(step.name)
   const milestones = useMemo(() => milestonesOf(item, events), [item, events])

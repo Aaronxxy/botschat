@@ -3,6 +3,11 @@
 **English** · [简体中文](CHANGELOG.md)
 
 
+## v1.7.1
+
+- `task_update` accepts `title` to rename an existing task with the same edit permissions and approval rules as the web app. References in other tasks’ notes are not rewritten.
+- Tasks → Workstreams opens a flowchart by default, preferring an item with connected steps. Scroll horizontally on phones and tap a step for details. Items and Details remain available.
+
 ## v1.7.0
 
 Leads can follow work through delivery within existing authority. Dispatch receipts show whether a wake was queued, delegated tasks get a one-time check when eligible, and recurring blockers are visible. This release includes the server, embedded web app and listener.

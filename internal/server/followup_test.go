@@ -228,6 +228,15 @@ func TestApprovalScopeAndDenial(t *testing.T) {
 	if closeTask() != 409 {
 		t.Fatal("approval survived scope change")
 	}
+	d = dev.ok("POST", path, ask)["decision"].(obj)
+	alice.ok("POST", "/decisions/"+d["id"].(string)+"/answer", obj{"option": 0})
+	cmd := runToken(t, e, dev, gid, "project")
+	if r := callTool(t, e, cmd.token, "task_update", obj{"taskId": id, "title": "new scope", "status": "done"}); !isErr(r) {
+		t.Fatal("renamed and closed under the old approval")
+	}
+	if r := callTool(t, e, cmd.token, "task_update", obj{"taskId": id, "title": "new scope"}); isErr(r) || closeTask() != 409 {
+		t.Fatalf("MCP rename must invalidate approval: %v", r)
+	}
 	pending := dev.ok("POST", path, ask)["decision"].(obj)
 	alice.ok("DELETE", "/tasks/"+id, nil)
 	if r := alice.do("POST", "/decisions/"+pending["id"].(string)+"/answer", obj{"option": 0}); r.status != 409 {

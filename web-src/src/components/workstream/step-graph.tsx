@@ -41,7 +41,7 @@ export function itemEdges(item: Item): { from: Step; to: Step; state: EdgeState;
 export function StepGraph({ item, selected, node }: { item: Item; selected?: string; node: (s: Step) => ReactNode }) {
   const box = useRef<HTMLDivElement>(null)
   const [paths, setPaths] = useState<Path[]>([])
-  const [size, setSize] = useState({ w: 0, h: 0 })
+  const [size, setSize] = useState({ w: 0, h: 0, scrollable: false })
   const edges = itemEdges(item)
   const sig = edges.map((e) => `${e.from.name}>${e.to.name}:${e.state}:${e.declared}:${e.back}`).join('|') + `#${selected ?? ''}`
 
@@ -52,8 +52,10 @@ export function StepGraph({ item, selected, node }: { item: Item; selected?: str
       const base = el.getBoundingClientRect()
       const rect = new Map<string, DOMRect>()
       for (const n of el.querySelectorAll<HTMLElement>('[data-step]')) rect.set(n.dataset.step!, n.getBoundingClientRect())
-      let w = el.scrollWidth
-      let h = el.scrollHeight
+      // Ignore the previous SVG's dimensions when the viewport shrinks.
+      let w = el.clientWidth
+      let h = el.clientHeight
+      for (const r of rect.values()) w = Math.max(w, r.right - base.left)
       const out: Path[] = []
       for (const e of edges) {
         const a = rect.get(e.from.name)
@@ -96,7 +98,7 @@ export function StepGraph({ item, selected, node }: { item: Item; selected?: str
         h = Math.max(h, y1, y2)
       }
       setPaths(out)
-      setSize({ w, h })
+      setSize({ w, h, scrollable: w > base.width + 1 })
     }
     draw()
     const ro = new ResizeObserver(draw)
@@ -135,6 +137,7 @@ export function StepGraph({ item, selected, node }: { item: Item; selected?: str
           ))}
         </div>
       </div>
+      {size.scrollable && <p className="text-[11.5px] text-muted-foreground">{t('左右滑动查看后续步骤')}</p>}
       {edges.length > 0 && <EdgeLegend states={used} dashed={edges.some((e) => !e.declared)} solid={edges.some((e) => e.declared)} />}
     </div>
   )

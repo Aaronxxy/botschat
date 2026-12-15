@@ -3,7 +3,9 @@ import { ChevronDown, GitBranch, LoaderCircle } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
-import { ItemGraph, ItemProgress, ItemStatus, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
+import { ItemGraph, ItemProgress, ItemStatus, StepNode, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
+import { StepGraph } from '@/components/workstream/step-graph'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, errorText } from '@/lib/api'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
@@ -11,6 +13,7 @@ import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/
 import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
 import {
   buildWorkstreams,
+  defaultGraphItem,
   eventLabel,
   etaLabel,
   eventText,
@@ -176,6 +179,43 @@ function Details({ line, tasks, events, people }: { line: Line; tasks: Task[]; e
   )
 }
 
+function LineGraph({ line, ctx, onOpen }: { line: Line; ctx: WorkstreamContext; onOpen: (ref: ItemRef) => void }) {
+  const [choice, setChoice] = useState(() => defaultGraphItem([line])?.name)
+  const items = line.items.filter((it) => it.steps.length)
+  const item = items.find((it) => it.name === choice) ?? defaultGraphItem([line])
+  if (!item) {
+    return (
+      <p className="px-1.5 py-1 text-[12px] text-muted-foreground">
+        {t('还没有步骤。把任务标题改为【{line}·{item}·步骤名】开头，步骤名写在括号内。', { line: line.name, item: line.items[0]?.name ?? t('事项') })}
+      </p>
+    )
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <div className="flex items-center gap-2">
+        {items.length > 1 ? (
+          <Select value={item.name} onValueChange={setChoice}>
+            <SelectTrigger size="sm" className="min-w-0 max-w-[60%]" aria-label={t('事项')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent position="popper">
+              {items.map((it) => <SelectItem key={it.name} value={it.name}>{it.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        ) : <span className="truncate text-[13px] font-medium">{item.name}</span>}
+        <ItemStatus item={item} />
+        <button type="button" className="ml-auto shrink-0 text-xs text-brand hover:underline" onClick={() => onOpen({ line: line.name, item: item.name })}>
+          {t('事项详情')}
+        </button>
+      </div>
+      <ItemRefs item={item} onOpen={onOpen} />
+      <StepGraph key={item.name} item={item} node={(step) => (
+        <StepNode step={step} selected={false} onSelect={(s) => onOpen({ line: line.name, item: item.name, step: s.name })} ctx={ctx} />
+      )} />
+    </div>
+  )
+}
+
 /**
  * The workstreams view: a pinned bar of decisions waiting for the reader, then one card per line
  * (health, goal, one-line summary, newest milestone, counts), each opening to its items and detail
@@ -188,9 +228,9 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   const [people, setPeople] = useState<Record<string, TimelinePerson>>({})
   const [err, setErr] = useState('')
   const [truncated, setTruncated] = useState(false)
-  const [openLine, setOpenLine] = useState('')
-  const [tab, setTab] = useState<'items' | 'detail'>('items')
-  const [picked, setPicked] = useState<{ line: string; item: string } | null>(null)
+  const [openLine, setOpenLine] = useState<string>()
+  const [tab, setTab] = useState<'graph' | 'items' | 'detail'>('graph')
+  const [picked, setPicked] = useState<ItemRef | null>(null)
   const [unknownOpen, setUnknownOpen] = useState(false)
   const [looseOpen, setLooseOpen] = useState(false)
   const [jobs, setJobs] = useState<WsJob[]>([])
@@ -248,12 +288,14 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     }
     return m
   }, [tasks])
+  // An explicit collapse ('') must survive background refreshes.
+  const expanded = openLine ?? defaultGraphItem(ws.lines)?.line ?? ws.lines[0]?.name
   const pickedLine = ws.lines.find((line) => line.name === picked?.line)
   const pickedItem = pickedLine?.items.find((item) => item.name === picked?.item)
   const openRef = (r: ItemRef) => {
     const l = ws.lines.find((x) => x.name === r.line)
     const it = l?.items.find((x) => x.name === r.item)
-    if (l && it) setPicked({ line: l.name, item: it.name })
+    if (l && it) setPicked(r)
   }
   const pinned = useMemo(() => ws.lines.flatMap((l) => l.decisions.map((d) => ({ ...d, line: l.name }))).sort((a, b) => b.at - a.at), [ws])
 
@@ -294,7 +336,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
 
       {ws.lines.map((line) => {
         const lineTasks = perLine.get(line.name) ?? []
-        const open = openLine === line.name
+        const open = expanded === line.name
         return (
           <section key={line.name} className="rounded-card border border-border bg-card">
             <button
@@ -340,17 +382,19 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
             </button>
             {open && (
               <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
-                {line.task && <LineNotes note={line.task.note} />}
                 <Segmented
                   label={t('显示方式')}
                   value={tab}
-                  onValueChange={(v) => setTab(v as 'items' | 'detail')}
+                  onValueChange={(v) => { setOpenLine(line.name); setTab(v as typeof tab) }}
                   options={[
+                    { value: 'graph', label: t('流程图') },
                     { value: 'items', label: t('事项') },
                     { value: 'detail', label: t('明细') },
                   ]}
                 />
-                {tab === 'items' ? (
+                {tab === 'graph' && <LineGraph line={line} ctx={ctx} onOpen={openRef} />}
+                {line.task && <LineNotes note={line.task.note} />}
+                {tab === 'items' && (
                   line.items.length ? (
                     <ul className="flex flex-col">
                       {line.items.map((it) => (
@@ -377,9 +421,8 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
                   ) : (
                     <p className="px-1.5 py-1 text-[12px] text-muted-foreground">{t('这条主线还没有事项')}</p>
                   )
-                ) : (
-                  <Details line={line} tasks={lineTasks} events={events} people={people} />
                 )}
+                {tab === 'detail' && <Details line={line} tasks={lineTasks} events={events} people={people} />}
               </div>
             )}
           </section>
@@ -409,7 +452,7 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       )}
 
       {pickedLine && pickedItem && (
-        <ItemGraph key={JSON.stringify([pickedLine.name, pickedItem.name])} line={pickedLine} item={pickedItem} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
+        <ItemGraph key={JSON.stringify([pickedLine.name, pickedItem.name, picked?.step])} line={pickedLine} item={pickedItem} initialStep={picked?.step} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
       )}
     </div>
   )

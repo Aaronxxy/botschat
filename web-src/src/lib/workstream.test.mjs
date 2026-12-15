@@ -5,6 +5,7 @@ import { normalizeTask } from './tasks.ts'
 import {
   normalizeWorkstream,
   buildWorkstreams,
+  defaultGraphItem,
   currentStep,
   itemBlocker,
   itemProgress,
@@ -53,6 +54,18 @@ const mk = (title, o = {}) => {
 }
 
 const ev = (kind, taskId, time, extra = {}) => ({ at: time, day: 0, kind, groupId: 'g1', title: '', actorId: 'a1', laneId: 'a1', taskId, ...extra })
+
+test('default flow skips empty lines and prefers a connected item over isolated steps', () => {
+  const tasks = [mk('【空】'), mk('【空·只有事项】'), mk('【孤立】'), mk('【发布】')]
+  const pick = () => defaultGraphItem(buildWorkstreams(tasks, [], at(3)).lines)
+  assert.equal(pick(), undefined)
+  tasks.push(mk('【孤立·检查·准备】', { updated: at(2, 12) }))
+  assert.equal(pick().line, '孤立')
+  tasks.push(mk('【发布·其他·准备】', { updated: at(2, 11) }), mk('【发布·文档·起草】'),
+    mk('【发布·文档·审核】', { note: '依赖：【发布·文档·起草】' }))
+  assert.equal(pick().line, '发布')
+  assert.equal(pick().name, '文档')
+})
 
 // The fixture from the specification: one real line with an item of parallel/sequential steps and
 // a dependency, one line that only has 2/3-segment tasks, one plain title, and an English team.

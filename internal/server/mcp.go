@@ -129,6 +129,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"taskId":    obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
+				"title":     obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。主线用【主线名】，事项用【主线名·事项名】，步骤用【主线名·事项名·步骤名】。改名会使原审批失效。")},
 				"status":    obj{"type": "string", "enum": taskStatuses},
 				"note":      obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
 				"replace":   obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
@@ -405,7 +406,7 @@ type toolArgs struct {
 	After   flexInt `json:"after"`
 	Limit   flexInt `json:"limit"`
 	// task_list / task_add / task_update
-	Title     string  `json:"title"`
+	Title     *string `json:"title"`
 	Note      string  `json:"note"`
 	Status    string  `json:"status"`
 	Assignee  *string `json:"assignee"`

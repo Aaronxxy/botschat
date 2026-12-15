@@ -296,6 +296,48 @@ func TestTaskSSEAudience(t *testing.T) {
 	}
 }
 
+func TestTaskMCPRename(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	g := alice.group("g", bob)
+	cc := e.agent(alice, "CC", g)
+	cmd := runToken(t, e, cc, g, "project")
+	_, out := mcpPost(t, e, cmd.token, obj{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+	var advertised bool
+	for _, x := range out["result"].(obj)["tools"].([]any) {
+		tool := x.(obj)
+		if tool["name"] == "task_update" {
+			_, advertised = tool["inputSchema"].(obj)["properties"].(obj)["title"]
+		}
+	}
+	if !advertised {
+		t.Error("task_update does not advertise title")
+	}
+	makeTask := func(group, who string) any {
+		return taskOf(alice.ok("POST", "/groups/"+group+"/tasks", obj{"title": "原名", "assigneeId": who, "note": "保留"}))["id"]
+	}
+	id := makeTask(g, cc.id)
+	const title = "【发布·网站·复核】检查"
+	if r := callTool(t, e, cmd.token, "task_update", obj{"taskId": id, "title": "  " + title}); isErr(r) || !strings.Contains(resultText(r), title) {
+		t.Fatalf("rename: %s", resultText(r))
+	}
+	for _, invalid := range []string{"", "   ", strings.Repeat("字", 201)} {
+		if !isErr(callTool(t, e, cmd.token, "task_update", obj{"taskId": id, "title": invalid, "note": "不能追加"})) {
+			t.Fatal("accepted invalid title with note")
+		}
+	}
+	for _, other := range []any{makeTask(g, bob.id), makeTask(alice.group("other", cc), cc.id)} {
+		if !isErr(callTool(t, e, cmd.token, "task_update", obj{"taskId": other, "title": title})) {
+			t.Fatal("renamed another assignee's or another group's task")
+		}
+	}
+	r := callTool(t, e, cmd.token, "task_update", obj{"taskId": id, "progress": "完成第一轮"})
+	var got, note string
+	if err := e.s.db.R.QueryRow(`SELECT title,note FROM tasks WHERE id=?`, id).Scan(&got, &note); err != nil || isErr(r) || got != title || note != "保留" {
+		t.Fatalf("unexpected task after progress: %q %q %v %v", got, note, r, err)
+	}
+}
+
 func TestTaskMCPTools(t *testing.T) {
 	e := newEnv(t)
 	alice, bob, carol := e.human("alice"), e.human("bob"), e.human("carol")

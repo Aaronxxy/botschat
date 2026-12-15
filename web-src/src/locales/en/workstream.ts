@@ -36,6 +36,11 @@ export const workstream: Record<string, string> = {
   '最近进展': 'Latest progress',
   '主线记录': 'Workstream note',
   '{n} 件待你决定': '{n} decision waiting|{n} decisions waiting',
+  '流程图': 'Flowchart',
+  '左右滑动查看后续步骤': 'Scroll horizontally to see more steps',
+  '事项详情': 'Item details',
+  '还没有步骤。把任务标题改为【{line}·{item}·步骤名】开头，步骤名写在括号内。':
+    'No steps yet. Start a task title with [{line} / {item} / step name], keeping the step name inside the brackets.',
   '事项': 'Items',
   '等待依赖': 'Waiting on dependencies',
   '明细': 'Details',

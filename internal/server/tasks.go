@@ -1091,7 +1091,10 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 			}
 		}
 	}
-	t, err := s.createTask(a, gid, newTask{Title: args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk)})
+	if args.Title == nil {
+		return toolErr(s.ta(a, "任务标题 1 到 %d 字", maxTaskTitle))
+	}
+	t, err := s.createTask(a, gid, newTask{Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
@@ -1106,7 +1109,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{BlockedBy: args.BlockedBy}
+	p := taskPatch{Title: args.Title, BlockedBy: args.BlockedBy}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}
@@ -1134,8 +1137,8 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		pr := cleanProgress(*args.Progress)
 		p.Progress = &pr
 	}
-	if p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil {
-		return toolErr(s.ta(a, "没有要改的内容：给 status、note、assignee、risk、review 或 progress"))
+	if p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil {
+		return toolErr(s.ta(a, "没有要改的内容：给 title、status、note、assignee、risk、review、blockedBy 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
 	t, err := s.updateTask(a, id, p)
