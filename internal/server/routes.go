@@ -121,6 +121,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/groups/{id}/search", anyone, s.searchGroupMessages)
 	h("GET "+p+"/groups/{id}/tasks", anyone, s.listGroupTasks)
 	h("POST "+p+"/groups/{id}/tasks", anyone, s.postTask)
+	h("POST "+p+"/tasks/{id}/authority", agentTok|runCmd, s.taskAuthority)
 	h("PATCH "+p+"/tasks/{id}", anyone, s.patchTask)
 	h("DELETE "+p+"/tasks/{id}", anyone, s.deleteTask)
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)

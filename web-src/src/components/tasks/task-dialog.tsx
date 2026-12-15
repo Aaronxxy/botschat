@@ -4,6 +4,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Switch } from '@/components/ui/switch'
+import { RISK_LABEL } from '@/lib/tasks'
 import { Textarea } from '@/components/ui/textarea'
 import { memberName } from '@/components/chat/util'
 import { createTask, fail, updateTask } from '@/lib/store'
@@ -33,9 +35,24 @@ export function TaskDialog({
   const [assignee, setAssignee] = useState(NONE)
   const [status, setStatus] = useState<TaskStatus>('todo')
   const [busy, setBusy] = useState(false)
+  const [goal, setGoal] = useState('')
+  const [risk, setRisk] = useState<Task['risk']>('')
+  const [delivery, setDelivery] = useState('')
+  const [review, setReview] = useState(false)
+  const [reviewer, setReviewer] = useState('')
+  const [lead, setLead] = useState('')
+  const [reason, setReason] = useState('')
+  const task = draft?.mode === 'edit' ? draft.task : undefined
 
   useEffect(() => {
     if (!draft) return
+    setGoal(task?.goal ?? '')
+    setRisk(task?.risk ?? '')
+    setDelivery(task?.deliverySeq ? String(task.deliverySeq) : '')
+    setReview(!!task?.independentReview)
+    setReviewer(task?.reviewerId ?? '')
+    setLead(task?.leadId ?? '')
+    setReason('')
     if (draft.mode === 'new') {
       setTitle(draft.title ?? '')
       setNote('')
@@ -49,7 +66,7 @@ export function TaskDialog({
       setStatus(t.status)
     }
     setBusy(false)
-  }, [draft, meId])
+  }, [draft, meId, task])
 
   const options = (members ?? []).map((m) => ({ id: m.id, name: memberName(m) + (m.id === meId ? t('（我）') : ''), kind: m.kind }))
   const current = draft?.mode === 'edit' ? draft.task.assignee : null
@@ -57,6 +74,30 @@ export function TaskDialog({
   options.sort((a, b) => (a.id === meId ? -1 : b.id === meId ? 1 : a.kind === b.kind ? 0 : a.kind === 'human' ? -1 : 1))
 
   const clean = title.replace(/\s+/g, ' ').trim()
+  const dirty = task && (clean !== task.title || goal.trim() !== (task.goal ?? '') || risk !== task.risk ||
+    note.trim() !== task.note.trim() || status !== task.status || (assignee === NONE ? null : assignee) !== (task.assignee?.id ?? null) ||
+    (Number(delivery) || 0) !== (task.deliverySeq || 0) || review !== !!task.independentReview ||
+    (review ? reviewer : '') !== (task.reviewerId || '') || lead !== (task.leadId || ''))
+  const separateAction = async (patch: Parameters<typeof updateTask>[1]) => {
+    if (!task || busy) return
+    setBusy(true)
+    try { await updateTask(task, patch); onClose() } catch (e) { fail(e); setBusy(false) }
+  }
+  const approvedLead = (members || []).filter((m) => m.kind === 'agent' && m.ownerId === meId)
+  const leadOptions = approvedLead.map((m) => ({ id: m.id, name: memberName(m) }))
+  if (task?.leadId && !leadOptions.some((m) => m.id === task.leadId)) leadOptions.push({ id: task.leadId, name: options.find((m) => m.id === task.leadId)?.name || task.leadId })
+  const personSelect = (label: string, value: string, set: (v: string) => void, opts: {id: string; name: string}[]) => (
+    <div className="grid min-w-0 gap-1.5">
+      <Label className="text-[13px]">{label}</Label>
+      <Select value={value || NONE} onValueChange={(id) => set(id === NONE ? '' : id)}>
+        <SelectTrigger className="w-full" aria-label={label}><SelectValue /></SelectTrigger>
+        <SelectContent position="popper">
+          <SelectItem value={NONE}>{t('不指定')}</SelectItem>
+          {opts.map((o) => <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>
+  )
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!draft || !clean || busy) return
@@ -66,6 +107,7 @@ export function TaskDialog({
       if (draft.mode === 'new') {
         await createTask(draft.gid, {
           title: clean,
+          goal: goal.trim(), risk, independentReview: review, reviewerId: review ? reviewer : '', leadId: lead,
           note: note.trim() || undefined,
           assigneeId: assigneeId ?? undefined,
           status,
@@ -73,7 +115,13 @@ export function TaskDialog({
         })
       } else {
         const t = draft.task
-        const patch: { title?: string; note?: string; assigneeId?: string | null; status?: string } = {}
+        const patch: Parameters<typeof updateTask>[1] = {}
+        if (goal.trim() !== (t.goal ?? '')) patch.goal = goal.trim()
+        if (risk !== t.risk) patch.risk = risk
+        if (delivery && Number(delivery) !== t.deliverySeq) patch.deliverySeq = Number(delivery)
+        if (review !== !!t.independentReview) patch.independentReview = review
+        if ((review ? reviewer : '') !== (t.reviewerId || '')) patch.reviewerId = review ? reviewer : ''
+        if (lead !== (t.leadId || '')) patch.leadId = lead
         if (clean !== t.title) patch.title = clean
         if (note.trim() !== t.note.trim()) patch.note = note.trim()
         if (assigneeId !== (t.assignee?.id ?? null)) patch.assigneeId = assigneeId
@@ -91,7 +139,7 @@ export function TaskDialog({
   return (
     <Dialog open={!!draft} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="gap-0 p-0 sm:max-w-md">
-        <form onSubmit={submit} className="flex flex-col">
+        <form onSubmit={submit} className="flex max-h-[90dvh] flex-col">
           <DialogHeader className="gap-1 px-5 pt-5">
             <DialogTitle className="font-serif text-[20px] font-normal text-foreground">{draft?.mode === 'edit' ? t('编辑任务') : t('新建任务')}</DialogTitle>
             <DialogDescription className="text-[13px]">
@@ -99,12 +147,16 @@ export function TaskDialog({
               {t('任务只在任务面板里显示，不会发到群聊。')}
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-3 px-5 py-4">
+          <div className="flex min-h-0 flex-col gap-3 overflow-y-auto px-5 py-4">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="task-title" className="text-[13px] font-medium text-body">
                 {t('标题')}
               </Label>
               <Input id="task-title" autoFocus value={title} maxLength={TITLE_MAX} onChange={(e) => setTitle(e.target.value)} placeholder={t('要做什么')} />
+            </div>
+            <div className="grid gap-1.5">
+              <Label htmlFor="task-goal" className="text-[13px]">{t('业务目标')}</Label>
+              <Input id="task-goal" value={goal} maxLength={300} onChange={(e) => setGoal(e.target.value)} placeholder={t('要得到什么结果，怎样才算通过')} />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div className="flex min-w-0 flex-col gap-1.5">
@@ -130,7 +182,7 @@ export function TaskDialog({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent position="popper">
-                    {TASK_STATUSES.map((s) => (
+                    {TASK_STATUSES.filter((s) => s !== 'done' || !review || task?.status === 'done').map((s) => (
                       <SelectItem key={s} value={s}>
                         {t(STATUS_LABEL[s])}
                       </SelectItem>
@@ -139,6 +191,52 @@ export function TaskDialog({
                 </Select>
               </div>
             </div>
+            <details open={!!(task?.independentReview || task?.deliverySeq || task?.freezeReason || task?.leadId)} className="rounded-control border p-3">
+              <summary className="cursor-pointer text-[13px] font-medium">{t('交付、审核与冻结')}</summary>
+              <div className="mt-3 grid gap-3">
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="grid min-w-0 gap-1.5">
+                    <Label className="text-[13px]">{t('风险等级')}</Label>
+                    <Select value={risk || NONE} onValueChange={(v) => setRisk(v === NONE ? '' : v as Task['risk'])}>
+                      <SelectTrigger className="w-full" aria-label={t('风险等级')}><SelectValue /></SelectTrigger>
+                      <SelectContent position="popper">
+                        <SelectItem value={NONE}>{t('不指定')}</SelectItem>
+                        {(['low', 'medium', 'high'] as const).map((v) => <SelectItem key={v} value={v}>{t(RISK_LABEL[v])}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {personSelect(t('授权负责人'), lead, setLead, leadOptions)}
+                </div>
+                {task && <div className="grid gap-1.5">
+                  <Label htmlFor="delivery" className="text-[13px]">{t('本群交付消息编号')}</Label>
+                  <Input id="delivery" type="number" inputMode="numeric" min={1} step={1} required={!!task.deliverySeq} value={delivery} onChange={(e) => setDelivery(e.target.value)} />
+                  {task.deliveredName && <span className="text-xs text-muted-foreground">{t('交付人 {name}', { name: task.deliveredName })}</span>}
+                </div>}
+                <label className="flex items-center gap-2 text-[13px]">
+                  <Switch checked={review} disabled={!!(task?.deliverySeq && task.independentReview)}
+                    onCheckedChange={(v) => { setReview(v); if (v && status === 'done') setStatus('doing') }} />
+                  {t('要求交付人以外的成员审核')}
+                </label>
+                {review && personSelect(t('独立审核人'), reviewer, setReviewer, options.filter((o) => o.id !== task?.deliveredBy))}
+                {task && <>
+                  {!!task.deliverySeq && task.independentReview && task.status !== 'done' && task.deliveredBy !== meId &&
+                    (!task.reviewerId || task.reviewerId === meId) && !task.freezeReason &&
+                    <Button type="button" size="sm" variant="outline" disabled={busy || dirty} onClick={() => separateAction({ review: 'pass' })}>
+                      {t('已核对交付 #{n}，审核通过', { n: task.deliverySeq })}
+                    </Button>}
+                  <div className="flex flex-wrap items-center gap-2 border-t pt-3">
+                    {task.freezeReason ? <>
+                      <p className="w-full text-[13px] break-words text-destructive">{t('已冻结 · {reason}', { reason: task.freezeReason })}</p>
+                      <Button type="button" size="sm" disabled={busy || dirty} onClick={() => separateAction({ freezeReason: '' })}>{t('核对后解除冻结')}</Button>
+                    </> : <>
+                      <Input value={reason} maxLength={300} className="min-w-32 flex-1" onChange={(e) => setReason(e.target.value)} placeholder={t('冻结原因')} aria-label={t('冻结原因')} />
+                      <Button type="button" size="sm" variant="outline" disabled={!reason.trim() || busy || dirty} onClick={() => separateAction({ freezeReason: reason.trim() })}>{t('冻结任务')}</Button>
+                    </>}
+                  </div>
+                  <p className="text-xs text-muted-foreground">{dirty ? t('请先保存改动，再单独验收或更改冻结状态。') : t('范围版本 {n}。更换交付或调整冻结状态后需要重新审批。', { n: task.scopeVersion || 1 })}</p>
+                </>}
+              </div>
+            </details>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="task-note" className="text-[13px] font-medium text-body">
                 {t('备注')}<span className="ml-1 font-normal text-muted-foreground">{t('（可选）')}</span>

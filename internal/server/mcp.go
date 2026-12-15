@@ -116,28 +116,37 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "task_add", "title": s.ta(a, "新建群任务"),
 			"description": s.ta(a, "在群里建一个任务。负责人默认是你自己（状态默认 doing）；指定别人时（群昵称或 id，必须是群成员；none 表示不分配）状态默认 todo。sourceSeq 写这件事来自哪条消息的序号。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"title":     obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "任务标题（1 到 200 字）")},
-				"note":      obj{"type": "string", "maxLength": maxTaskNote, "description": s.ta(a, "备注（最多 4000 字）")},
-				"assignee":  obj{"type": "string", "description": s.ta(a, "负责人：群昵称或 id；默认你自己；none 表示不分配")},
-				"status":    obj{"type": "string", "enum": taskStatuses, "description": s.ta(a, "默认：分给自己时 doing，否则 todo")},
-				"sourceSeq": obj{"type": "integer", "description": s.ta(a, "来源消息的序号")},
-				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险：low 文案/样式/文档，自动检查通过就算完成；medium 普通功能，上级验收一次；high 交易/数据/权限/全局机制，上级验收并可能要 owner 批准")},
-				"groupId":   obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}},
+				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "任务标题（1 到 200 字）")},
+				"note":              obj{"type": "string", "maxLength": maxTaskNote, "description": s.ta(a, "备注（最多 4000 字）")},
+				"assignee":          obj{"type": "string", "description": s.ta(a, "负责人：群昵称或 id；默认你自己；none 表示不分配")},
+				"status":            obj{"type": "string", "enum": taskStatuses, "description": s.ta(a, "默认：分给自己时 doing，否则 todo")},
+				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "来源消息的序号")},
+				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
+				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
+				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
+				"risk":              obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险：low 文案/样式/文档，自动检查通过就算完成；medium 普通功能，上级验收一次；high 交易/数据/权限/全局机制，上级验收并可能要 owner 批准")},
+				"groupId":           obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}},
 				"required": []string{"title"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "task_update", "title": s.ta(a, "更新群任务"),
 			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"taskId":    obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
-				"title":     obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。主线用【主线名】，事项用【主线名·事项名】，步骤用【主线名·事项名·步骤名】。改名会使原审批失效。")},
-				"status":    obj{"type": "string", "enum": taskStatuses},
-				"note":      obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
-				"replace":   obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
-				"assignee":  obj{"type": "string", "description": s.ta(a, "新负责人：群昵称或 id；none 取消分配")},
-				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "改风险等级")},
-				"review":    obj{"type": "string", "enum": []string{"pass", "reject"}, "description": s.ta(a, "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定")},
-				"blockedBy": obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "受阻时用简短稳定的原因标识，重试仍失败用相同值，解除时传空串")},
-				"progress":  obj{"type": "string", "maxLength": 200, "description": s.ta(a, "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉")}},
+				"taskId":            obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
+				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。主线用【主线名】，事项用【主线名·事项名】，步骤用【主线名·事项名·步骤名】。改名会使原审批失效。")},
+				"status":            obj{"type": "string", "enum": taskStatuses},
+				"note":              obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
+				"replace":           obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
+				"assignee":          obj{"type": "string", "description": s.ta(a, "新负责人：群昵称或 id；none 取消分配")},
+				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
+				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
+				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
+				"risk":              obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "改风险等级")},
+				"deliverySeq":       obj{"type": "integer", "minimum": 1, "description": s.ta(a, "自己在此群实际发出的交付消息序号")},
+				"scopeVersion":      obj{"type": "integer", "description": s.ta(a, "操作依赖的任务范围版本，过期则拒绝")},
+				"freezeReason":      obj{"type": "string", "description": s.ta(a, "当前授权负责人可单独设置冻结原因，解除仅限 owner")},
+				"review":            obj{"type": "string", "enum": []string{"pass", "reject"}, "description": s.ta(a, "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定")},
+				"blockedBy":         obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "受阻时用简短稳定的原因标识，重试仍失败用相同值，解除时传空串")},
+				"progress":          obj{"type": "string", "maxLength": 200, "description": s.ta(a, "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉")}},
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": s.ta(a, "定时叫醒自己"),
@@ -197,10 +206,13 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "delegate", "title": s.ta(a, "派活给手下"),
 			"description": s.ta(a, "在自己的工作区派给直接下属并创建待办。核对建卡和唤醒回执，排队不代表接单。可用时自动安排一次跟进。验收后用 send_message 把结论发回来源群。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"helper":    obj{"type": "string", "description": s.ta(a, "手下的昵称或 id")},
-				"task":      obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
-				"sourceSeq": obj{"type": "integer", "description": s.ta(a, "这件事来自原来群里哪条消息的 #序号")},
-				"risk":      obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险等级，决定验收流程：low 自动检查通过就算完成，medium 你验收一次，high 你验收并可能要 owner 批准")}},
+				"helper":            obj{"type": "string", "description": s.ta(a, "手下的昵称或 id")},
+				"task":              obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
+				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "这件事来自原来群里哪条消息的 #序号")},
+				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
+				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
+				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
+				"risk":              obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险等级，决定验收流程：low 自动检查通过就算完成，medium 你验收一次，high 你验收并可能要 owner 批准")}},
 				"required": []string{"helper", "task"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "send_message", "title": s.ta(a, "在某个群里发消息"),
@@ -408,14 +420,20 @@ type toolArgs struct {
 	After   flexInt `json:"after"`
 	Limit   flexInt `json:"limit"`
 	// task_list / task_add / task_update
-	Title     *string `json:"title"`
-	Note      string  `json:"note"`
-	Status    string  `json:"status"`
-	Assignee  *string `json:"assignee"`
-	TaskID    string  `json:"taskId"`
-	SourceSeq flexInt `json:"sourceSeq"`
-	Mine      bool    `json:"mine"`
-	Replace   bool    `json:"replace"`
+	Goal              *string `json:"goal"`
+	IndependentReview *bool   `json:"independentReview"`
+	ReviewerID        *string `json:"reviewerId"`
+	DeliverySeq       *int64  `json:"deliverySeq"`
+	ScopeVersion      *int64  `json:"scopeVersion"`
+	FreezeReason      *string `json:"freezeReason"`
+	Title             *string `json:"title"`
+	Note              string  `json:"note"`
+	Status            string  `json:"status"`
+	Assignee          *string `json:"assignee"`
+	TaskID            string  `json:"taskId"`
+	SourceSeq         flexInt `json:"sourceSeq"`
+	Mine              bool    `json:"mine"`
+	Replace           bool    `json:"replace"`
 	// wake_me / ask_decision (v0.4.0)
 	InMinutes flexInt   `json:"inMinutes"`
 	At        string    `json:"at"`

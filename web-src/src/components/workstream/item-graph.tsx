@@ -247,6 +247,11 @@ function StepDetail({
       <span className="flex flex-wrap gap-x-2 gap-y-0.5">
         <StepStatus step={step} groupId={cur.groupId} ctx={ctx} />
       </span>
+      {cur.goal && <p className="text-[13px] break-words text-body">{t('目标 · {goal}', { goal: cur.goal })}</p>}
+      {cur.freezeReason && <p className="text-xs break-words text-destructive">{t('已冻结 · {reason}', { reason: cur.freezeReason })}</p>}
+      {!!cur.deliverySeq && <button type="button" className="text-left text-xs text-brand hover:underline" onClick={() => onJump(cur.groupId, cur.deliverySeq!)}>
+        {t('交付 #{n} · {name}', { n: cur.deliverySeq, name: cur.deliveredName || cur.deliveredBy || '' })}
+      </button>}
       <p className="text-[12.5px] whitespace-pre-wrap text-body">
         {progress.health && <span className="mr-1 text-muted-foreground">{t(HEALTH_LABEL[progress.health])}</span>}
         {progress.text || t('没有写进展')}

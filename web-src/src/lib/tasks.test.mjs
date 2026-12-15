@@ -83,3 +83,16 @@ test('task card keeps the next check and repeated blocker, including a cleared a
   assert.equal(task.nextCheckAt, 9000)
   assert.equal(normalizeTask({ ...task, nextCheckAt: 0 }).nextCheckAt, 0)
 })
+test('the board preserves evidence separately from the assignee and the human request', () => {
+  const item = t('t_3', 'doing', 'dev', 20, { sourceSeq: 11, goal: 'verify all rows', deliverySeq: 33, deliveredBy: 'lead',
+    deliveredName: 'Alice', independentReview: true, reviewerId: 'qa', leadId: 'lead', freezeReason: 'evidence required', scopeVersion: 4 })
+  assert.equal(item.assignee.id, 'dev')
+  assert.equal(item.deliveredBy, 'lead')
+  assert.equal(item.sourceSeq, 11)
+  assert.equal(item.deliverySeq, 33)
+  assert.equal(item.goal, 'verify all rows')
+  assert.equal(item.independentReview, true)
+  assert.equal(item.reviewerId, 'qa')
+  assert.equal(item.freezeReason, 'evidence required')
+  assert.equal(item.scopeVersion, 4)
+})

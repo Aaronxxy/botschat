@@ -145,10 +145,10 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 	return nil
 }
 
-// i18n-ignore: protocol acknowledgements in both languages.
 func shortAck(body string) bool {
+	// i18n-ignore: punctuation in both languages.
 	switch strings.ToLower(strings.Trim(strings.TrimSpace(body), "!！。.,，~～👍 ")) {
-	case "收到", "好的", "好", "ok", "okay", "got it", "ack", "已收到", "明白", "收到了解", "了解", "已阅", "acknowledged", "":
+	case "收到", "好的", "好", "ok", "okay", "got it", "ack", "已收到", "明白", "收到了解", "了解", "已阅", "acknowledged", "": // i18n-ignore: common acknowledgements
 		return true
 	}
 	return false

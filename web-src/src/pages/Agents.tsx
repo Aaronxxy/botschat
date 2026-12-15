@@ -431,7 +431,7 @@ function AgentCard({ a }: { a: Agent }) {
   }, [focused])
   const platform = PLATFORM[a.platform ?? ''] || a.platform || t('未知平台')
 
-  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'routing' | 'runAgent' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
+  const patch = async (body: Partial<Pick<Agent, 'displayName' | 'commanderTier' | 'ownerNotes' | 'disabled' | 'runMaxMinutes' | 'model' | 'effort' | 'routing' | 'bridgeIdentity' | 'runAgent' | 'soul' | 'contextMax' | 'wakeBatchMin' | 'wakeFrom'>>, msg = t('已保存')) => {
     try {
       const { agent } = await api<{ agent?: Agent }>('PATCH', `/agents/${a.id}`, body)
       replaceAgent(a.id, agent ?? body)
@@ -593,6 +593,7 @@ function AgentCard({ a }: { a: Agent }) {
         <CliChoice a={a} onSave={(runAgent) => patch({ runAgent }, t('已保存，下一次运作用新的 CLI'))} />
         <ModelEffort a={a} onSave={(body) => patch(body, t('已保存，下一次运行生效'))} />
         <RoutingEditor key={JSON.stringify([a.id, a.routing])} a={a} onSave={(routing) => patch({ routing }, t('已保存，下一次运行生效'))} />
+        <BridgeEditor key={a.bridgeIdentity} a={a} save={(bridgeIdentity) => patch({ bridgeIdentity })} />
         <RunLimit a={a} onSave={(runMaxMinutes) => patch({ runMaxMinutes }, t('已保存单次运行上限'))} />
         <ContextLimit a={a} onSave={(contextMax) => patch({ contextMax }, t('已保存上下文上限'))} />
         <WakeRules a={a} onSave={(body) => patch(body, t('已保存唤醒规则'))} />
@@ -757,6 +758,19 @@ function ModelEffort({ a, onSave }: { a: Agent; onSave: (body: { model?: string;
             ))}
           </SelectContent>
         </Select>
+      </div>
+    </Row>
+  )
+}
+
+function BridgeEditor({ a, save }: { a: Agent; save: (id: string) => Promise<boolean> }) {
+  const [id, setId] = useState(a.bridgeIdentity ?? '')
+  return (
+    <Row label={t('外部身份绑定')} hint={t('使用平台名和稳定账号 ID。变更绑定会撤销旧运行令牌和该负责人的任务审批。外部执行方必须先校验放行权限。')}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Input value={id} maxLength={120} onChange={(e) => setId(e.target.value)} placeholder="platform:account-id" className="h-8 w-60" aria-label={t('外部身份绑定')} />
+        <Button size="sm" variant="outline" disabled={id.trim() === (a.bridgeIdentity ?? '')} onClick={() => save(id.trim())}>{t('保存')}</Button>
+        <span className="text-xs text-muted-foreground">{t('授权版本 {n}', { n: a.authorityVersion ?? 0 })}</span>
       </div>
     </Row>
   )

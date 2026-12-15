@@ -207,6 +207,9 @@ export interface ModelRouting {
 }
 
 export interface Agent {
+  bridgeIdentity?: string
+  authorityVersion?: number
+  successorId?: string
   routing?: ModelRouting
   id: string
   displayName: string

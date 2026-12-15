@@ -686,8 +686,11 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		if err != nil || t.GroupID != gid {
 			return nil, badRequest("这个群里没有任务 %s", taskID)
 		}
-		if t.Risk == "high" && s.highNeedsOwner(s.db.R, t.AssigneeID, a.ID) {
-			if changesJSON != "" || to != a.OwnerID || t.Status == "done" || (!canEditTask(a, t) && s.bossOf(t.AssigneeID) != a.ID) {
+		if t.FreezeReason != "" {
+			return nil, errf(409, "frozen", "任务已冻结，先由 owner 核对授权并解除冻结")
+		}
+		if t.Risk == "high" && (t.LeadID != "" || s.highNeedsOwner(s.db.R, t.AssigneeID, a.ID)) {
+			if changesJSON != "" || to != a.OwnerID || (t.LeadID != "" && !ownerAgentInGroup(s.db.R, a.OwnerID, gid, t.LeadID)) || t.Status == "done" || (!canEditTask(a, t) && s.bossOf(t.AssigneeID) != a.ID) {
 				return nil, badRequest("高风险任务请单独交给负责人的 owner 审批")
 			}
 			if t.AssigneeKind == "agent" {
@@ -698,6 +701,12 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			approvalTask = t
 			opts = []string{s.t("批准此任务"), s.t("不批准")}
 			q = s.t("高风险任务 %s「%s」申请批准。%s", t.ID, t.Title, q)
+			if t.Goal != "" {
+				q += "\n" + s.t("业务目标 %s", t.Goal)
+			}
+			if t.DeliverySeq > 0 {
+				q += "\n" + s.t("交付 #%d，作者 %s", t.DeliverySeq, t.DeliveredName)
+			}
 		}
 	}
 	var open int
@@ -748,7 +757,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		var approval any
 		if approvalTask != nil {
 			t, err := s.loadTask(tx, taskID)
-			if err != nil || t.GroupID != gid || t.Risk != "high" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
+			if err != nil || t.GroupID != gid || t.Risk != "high" || t.ScopeVersion != approvalTask.ScopeVersion || t.FreezeReason != "" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
 				return errf(409, "conflict", "任务范围已变，请先核对任务")
 			}
 			n, err := countInt(tx, `SELECT COUNT(*) FROM decisions WHERE task_id=? AND task_approval='pending' AND status='open'`, taskID)

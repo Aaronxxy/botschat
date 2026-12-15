@@ -62,7 +62,7 @@ function StatusMenu({ task, disabled }: { task: Task; disabled?: boolean }) {
       <DropdownMenuTrigger>{chip}</DropdownMenuTrigger>
       <DropdownMenuContent className="min-w-36">
         <DropdownMenuRadioGroup value={task.status} onValueChange={set}>
-          {TASK_STATUSES.map((s) => (
+          {TASK_STATUSES.filter((s) => s !== 'done' || !task.independentReview || task.status === 'done').map((s) => (
             <DropdownMenuRadioItem key={s} value={s} closeOnSelect>
               <span className={cn('size-1.5 rounded-full', DOT[s])} />
               {t(STATUS_LABEL[s])}
@@ -106,7 +106,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
     <li className="group/task rounded-control px-2 py-1.5 hover:bg-accent/60">
       <div className="flex min-w-0 items-start gap-2">
         <span className="pt-px">
-          <StatusMenu task={task} />
+          <StatusMenu task={task} disabled={!!task.freezeReason} />
         </span>
         <div className="min-w-0 flex-1">
           <button
@@ -142,6 +142,11 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 <ChevronRight className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               ))}
           </button>
+          {task.goal && <p className="mt-1 text-[12.5px] break-words text-body">{t('目标 · {goal}', { goal: task.goal })}</p>}
+          {task.freezeReason && <p className="mt-1 text-xs break-words text-destructive">{t('已冻结 · {reason}', { reason: task.freezeReason })}</p>}
+          {task.independentReview && <p className="mt-1 text-xs text-muted-foreground">
+            {task.reviewedBy ? t('已独立审核') : task.deliverySeq ? t('待独立审核') : t('待关联交付')}
+          </p>}
           {task.status === 'blocked' && task.blockedBy && (
             <p className="mt-0.5 text-[12.5px] leading-5 break-words text-body">
               {t('受阻 {n} 次 · {reason}', { n: task.blockCount || 1, reason: task.blockedBy })}
@@ -174,6 +179,9 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             <span className="tabular-nums" title={who ? t('{who} 更新于 {time}', { who, time: fmtTime(task.updatedAt) }) : t('更新于 {time}', { time: fmtTime(task.updatedAt) })}>
               {fmtShort(task.updatedAt)}
             </span>
+            {!!task.deliverySeq && <button type="button" onClick={() => onJump({ ...task, sourceSeq: task.deliverySeq! })} className="text-brand tabular-nums hover:underline">
+              {t('交付 #{n} · {name}', { n: task.deliverySeq, name: task.deliveredName || task.deliveredBy || '' })}
+            </button>}
             {task.sourceSeq && (
               <button type="button" onClick={() => onJump(task)} className="font-mono tabular-nums hover:text-brand hover:underline" title={t('跳到来源消息')}>
                 #{task.sourceSeq}
@@ -225,7 +233,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 )}
               </DropdownMenuSubContent>
             </DropdownMenuSub>
-            {canDelete && (
+            {canDelete && !task.freezeReason && (
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem tone="destructive" onSelect={() => onDelete(task)}>

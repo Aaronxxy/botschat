@@ -33,6 +33,17 @@ export interface Task {
   blockedBy?: string
   blockCount?: number
   nextCheckAt?: number
+  goal?: string
+  deliverySeq?: number
+  deliveredBy?: string
+  deliveredName?: string
+  independentReview?: boolean
+  reviewerId?: string
+  reviewedBy?: string
+  leadId?: string
+  freezeReason?: string
+  scopeVersion?: number
+  approvalId?: string
 }
 
 /** Translation keys: show with t(). */
@@ -91,6 +102,17 @@ export function normalizeTask(raw: unknown): Task | null {
     blockedBy: str(r.blockedBy),
     blockCount: num(r.blockCount),
     nextCheckAt: num(r.nextCheckAt),
+    goal: str(r.goal),
+    deliverySeq: num(r.deliverySeq),
+    deliveredBy: str(r.deliveredBy),
+    deliveredName: str(r.deliveredName),
+    independentReview: r.independentReview === true,
+    reviewerId: str(r.reviewerId),
+    reviewedBy: str(r.reviewedBy),
+    leadId: str(r.leadId),
+    freezeReason: str(r.freezeReason),
+    scopeVersion: num(r.scopeVersion),
+    approvalId: str(r.approvalId),
   }
 }
 

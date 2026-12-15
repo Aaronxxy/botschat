@@ -960,6 +960,11 @@ export function stepAge(step: Step, now = Date.now()): { key: string; d: string 
 /** The label of one timeline event, e.g. 新建 / 开工 / 打回第 2 轮 / ★里程碑. */
 export function eventLabel(e: TimelineEvent, rejects = 0): string {
   switch (e.kind) {
+    case 'delivered': return t('提交成果')
+    case 'withdrawn': return t('撤回成果')
+    case 'frozen': return t('已冻结')
+    case 'unfrozen': return t('解除冻结')
+    case 'scope': return t('调整任务范围')
     case 'created':
       return t('新建')
     case 'status':

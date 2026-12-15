@@ -678,4 +678,33 @@ WHEN NEW.handoff_note_seq<>OLD.handoff_note_seq BEGIN
  DELETE FROM tokens WHERE principal_id=NEW.id AND kind='run';
  DELETE FROM wakes WHERE agent_id=NEW.id;
 END;
+`,
+	// 42: verifiable delivery, separation of duties and task-specific authority.
+	`
+ALTER TABLE tasks ADD COLUMN goal TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN delivery_seq INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN delivered_by TEXT REFERENCES principals(id);
+ALTER TABLE tasks ADD COLUMN independent_review INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN reviewer_id TEXT REFERENCES principals(id);
+ALTER TABLE tasks ADD COLUMN reviewed_by TEXT REFERENCES principals(id);
+ALTER TABLE tasks ADD COLUMN lead_id TEXT REFERENCES principals(id);
+ALTER TABLE tasks ADD COLUMN freeze_reason TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN scope_version INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX ix_tasks_delivery ON tasks(group_id,delivery_seq) WHERE delivery_seq>0;
+CREATE INDEX ix_tasks_lead ON tasks(lead_id) WHERE lead_id IS NOT NULL;
+CREATE TRIGGER task_evidence_changed AFTER UPDATE OF goal,delivery_seq,independent_review,reviewer_id,lead_id,freeze_reason,title,group_id,assignee_id,risk,status ON tasks
+WHEN NEW.goal<>OLD.goal OR NEW.delivery_seq<>OLD.delivery_seq OR NEW.independent_review<>OLD.independent_review
+ OR NEW.reviewer_id IS NOT OLD.reviewer_id OR NEW.lead_id IS NOT OLD.lead_id OR NEW.freeze_reason<>OLD.freeze_reason
+ OR NEW.title<>OLD.title OR NEW.group_id<>OLD.group_id OR NEW.assignee_id IS NOT OLD.assignee_id OR NEW.risk<>OLD.risk
+ OR (OLD.status='done' AND NEW.status<>'done')
+BEGIN
+ UPDATE tasks SET scope_version=OLD.scope_version+1,reviewed_by=NULL WHERE id=NEW.id;
+ UPDATE decisions SET task_approval=NULL,status=CASE WHEN status='open' THEN 'canceled' ELSE status END
+  WHERE task_id=OLD.id AND task_approval IS NOT NULL;
+END;
+CREATE TRIGGER bridge_changed AFTER UPDATE OF bridge_identity ON principals WHEN NEW.bridge_identity<>OLD.bridge_identity BEGIN
+ UPDATE tasks SET scope_version=scope_version+1 WHERE lead_id=NEW.id;
+ UPDATE decisions SET task_approval=NULL,status=CASE WHEN status='open' THEN 'canceled' ELSE status END
+  WHERE task_approval IS NOT NULL AND task_id IN (SELECT id FROM tasks WHERE lead_id=NEW.id);
+END;
 `}

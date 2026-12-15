@@ -434,6 +434,9 @@ func (s *Server) recall(c *ctx) (any, error) {
 		if _, err := tx.Exec(`UPDATE messages SET recalled_at=? WHERE group_id=? AND seq=?`, now(), gid, seq); err != nil {
 			return err
 		}
+		if err := s.recallDelivery(tx, after, gid, seq, c.a.ID); err != nil {
+			return err
+		}
 		for _, r := range affected {
 			if err := s.emitRequests(tx, after, gid, r.Seq); err != nil {
 				return err

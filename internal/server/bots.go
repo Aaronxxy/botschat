@@ -439,6 +439,14 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if task == "" || utf8.RuneCountInString(task) > 8000 {
 		return toolErr(s.ta(a, "task 1 到 8000 字：写清楚要做什么、交付什么、验收标准"))
 	}
+	if _, err := taskGoal(taskGoalArg(args)); err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	if reviewer := taskReviewerArg(args); reviewer != "" {
+		if err := checkTaskMember(s.db.R, ws, reviewer); err != nil {
+			return toolErrFrom(s.actorLang(a), err)
+		}
+	}
 	hid := helper["id"].(string)
 	nick := s.principalName(s.db.R, ws, hid)
 	origin := ""
@@ -464,6 +472,12 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	}[strings.TrimSpace(args.Risk)]; k != "" {
 		riskLine = s.ta(a, k)
 	}
+	if goal := taskGoalArg(args); goal != "" {
+		riskLine += "\n" + s.ta(a, "业务目标 %s", goal)
+	}
+	if boolOr(args.IndependentReview, false) || taskReviewerArg(args) != "" {
+		riskLine += "\n" + s.ta(a, "需要独立审核。请用 deliverySeq 关联你实际发出的交付消息，交由另一人审核。")
+	}
 	text := "@" + nick + " " + task + riskLine + s.ta(a, "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。")
 	if origin != "" {
 		text += s.ta(a, "\n来源：%s", origin)
@@ -482,8 +496,8 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		note += s.ta(a, "；来源：%s", origin)
 	}
 	// A posted message cannot safely be retried just because the task or alarm failed.
-	t, taskErr := s.createTask(&actor{ID: a.ID, Kind: "agent", OwnerID: a.OwnerID, DisplayName: a.DisplayName, TokenKind: "agent"}, ws,
-		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk)})
+	t, taskErr := s.createTask(a, ws,
+		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 	queued := slices.Contains(res["woken"].([]string), hid)
 	result := s.ta(a, "已发到 %s，#%d", ws, seq)
 	if queued && s.canCommand(s.db.R, a.ID, hid, ws) {

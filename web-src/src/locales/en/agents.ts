@@ -1,5 +1,8 @@
 // English text for the agents area, keyed by the Chinese text in t('…').
 export const agents: Record<string, string> = {
+  '外部身份绑定': 'External account binding',
+  '使用平台名和稳定账号 ID。变更绑定会撤销旧运行令牌和该负责人的任务审批。外部执行方必须先校验放行权限。': 'Enter the platform and stable account ID. Rebinding revokes current run tokens and task approvals for this lead. The external executor must check release authority before acting.',
+  '授权版本 {n}': 'Authority version {n}',
   '仅显示任务快照': 'Task snapshot only',
   '不切换': 'No fallback',
   '快答、任务分流与故障切换': 'Quick replies, task routing and failover',

@@ -107,29 +107,37 @@ func taskReadOnly(a *actor) bool {
 }
 
 type taskRow struct {
-	ID, GroupID, GroupKind, GroupName      string
-	Title, Note, Status                    string
-	AssigneeID, AssigneeName, AssigneeKind string
-	SourceSeq                              sql.NullInt64
-	CreatedBy, CreatedByName               string
-	UpdatedBy, UpdatedByName               string
-	CreatedAt, UpdatedAt                   int64
-	DoneAt                                 sql.NullInt64
-	Risk                                   string // v0.9.5: low | medium | high | ''
-	Rounds                                 int    // times a reviewer sent it back
-	Progress                               string // v1.3.0: what the assignee is doing now
-	ProgressAt                             int64
-	BlockedBy                              string
-	BlockCount                             int
-	NextCheckAt                            int64
+	Goal, DeliveredBy, DeliveredName, ReviewerID, ReviewedBy, LeadID, FreezeReason, ApprovalID string
+	DeliverySeq, ScopeVersion                                                                  int64
+	IndependentReview                                                                          bool
+	ID, GroupID, GroupKind, GroupName                                                          string
+	Title, Note, Status                                                                        string
+	AssigneeID, AssigneeName, AssigneeKind                                                     string
+	SourceSeq                                                                                  sql.NullInt64
+	CreatedBy, CreatedByName                                                                   string
+	UpdatedBy, UpdatedByName                                                                   string
+	CreatedAt, UpdatedAt                                                                       int64
+	DoneAt                                                                                     sql.NullInt64
+	Risk                                                                                       string // v0.9.5: low | medium | high | ''
+	Rounds                                                                                     int    // times a reviewer sent it back
+	Progress                                                                                   string // v1.3.0: what the assignee is doing now
+	ProgressAt                                                                                 int64
+	BlockedBy                                                                                  string
+	BlockCount                                                                                 int
+	NextCheckAt                                                                                int64
 }
 
 const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status,
 	COALESCE(t.assignee_id,''),COALESCE(ma.nick,pa.display_name,''),COALESCE(pa.kind,''),t.source_seq,
 	t.created_by,COALESCE(mc.nick,pc.display_name,''),t.updated_by,COALESCE(mu.nick,pu.display_name,''),
 	t.created_at,t.updated_at,t.done_at,t.risk,t.review_rounds,t.progress,t.progress_at,t.blocked_by,t.block_count,
-	COALESCE((SELECT MIN(a.fire_at) FROM alarms a WHERE a.task_id=t.id),0)
-	FROM tasks t JOIN groups g ON g.id=t.group_id
+	COALESCE((SELECT MIN(a.fire_at) FROM alarms a WHERE a.task_id=t.id),0),
+ t.goal,t.delivery_seq,coalesce(t.delivered_by,''),coalesce(pd.display_name,''),t.independent_review,
+ coalesce(t.reviewer_id,''),coalesce(t.reviewed_by,''),coalesce(t.lead_id,''),t.freeze_reason,t.scope_version,
+ coalesce((SELECT CASE WHEN d.task_approval='approved' AND d.status='answered' AND d.ask_to=d.answered_by THEN d.id ELSE '' END
+ FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
+ FROM tasks t JOIN groups g ON g.id=t.group_id
+	LEFT JOIN principals pd ON pd.id=t.delivered_by
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
 	LEFT JOIN principals pu ON pu.id=t.updated_by LEFT JOIN members mu ON mu.group_id=t.group_id AND mu.principal_id=t.updated_by`
@@ -147,7 +155,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var t taskRow
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID); err != nil {
 			return nil, err
 		}
 		out = append(out, t)
@@ -178,7 +186,7 @@ func (t *taskRow) json() obj {
 	if t.DoneAt.Valid {
 		done = t.DoneAt.Int64
 	}
-	return obj{"id": t.ID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
+	return obj{"id": t.ID, "goal": t.Goal, "deliverySeq": t.DeliverySeq, "deliveredBy": t.DeliveredBy, "deliveredName": t.DeliveredName, "independentReview": t.IndependentReview, "reviewerId": t.ReviewerID, "reviewedBy": t.ReviewedBy, "leadId": t.LeadID, "freezeReason": t.FreezeReason, "scopeVersion": t.ScopeVersion, "approvalId": t.ApprovalID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
 		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt, "blockedBy": t.BlockedBy, "blockCount": t.BlockCount, "nextCheckAt": t.NextCheckAt}
@@ -259,10 +267,12 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 }
 
 type newTask struct {
-	Title, Note, Status string
-	Assignee            *string // nil: unassigned; else id / nick / "me"
-	SourceSeq           int64
-	Risk                string // v0.9.5: low | medium | high | ''
+	Goal, ReviewerID, LeadID string
+	IndependentReview        bool
+	Title, Note, Status      string
+	Assignee                 *string // nil: unassigned; else id / nick / "me"
+	SourceSeq                int64
+	Risk                     string // v0.9.5: low | medium | high | ''
 }
 
 // cleanProgress: one line, at most maxTaskProgress characters.
@@ -324,12 +334,30 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 		if status == "done" {
 			done = t
 		}
+		goal, err := taskGoal(in.Goal)
+		if err != nil {
+			return err
+		}
+		if in.ReviewerID != "" {
+			if err := checkTaskMember(tx, gid, in.ReviewerID); err != nil {
+				return err
+			}
+			in.IndependentReview = true
+		}
+		if in.IndependentReview && status == "done" {
+			return independentRequired()
+		}
+		if in.LeadID != "" {
+			if !a.isHuman() || !ownerControls(tx, a.ID, gid, assignee, a.ID, "") || !ownerAgentInGroup(tx, a.ID, gid, in.LeadID) {
+				return controlDenied()
+			}
+		}
 		if a.isAgent() && status == "done" && in.Risk == "high" && s.highNeedsOwner(tx, assignee, a.ID) {
 			return highApprovalRequired()
 		}
 		id := store.NewID("t_")
-		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk); err != nil {
+		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk,goal,independent_review,reviewer_id,lead_id)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID)); err != nil {
 			return err
 		}
 		row, err := s.loadTask(tx, id)
@@ -352,9 +380,12 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 }
 
 type taskPatch struct {
-	Title, Note, Status *string
-	SetAssignee         bool
-	Assignee            *string // with SetAssignee: nil unassigns
+	Goal, ReviewerID, LeadID, FreezeReason *string
+	DeliverySeq, ScopeVersion              *int64
+	IndependentReview                      *bool
+	Title, Note, Status                    *string
+	SetAssignee                            bool
+	Assignee                               *string // with SetAssignee: nil unassigns
 	// NoteAppend appends Note as a timestamped line instead of replacing the note.
 	NoteAppend bool
 	Risk       *string
@@ -369,7 +400,7 @@ const maxReviewRounds = 3
 
 // canEditTask: humans edit any task of their group; agents only their own, unassigned, or created by them.
 func canEditTask(a *actor, t *taskRow) bool {
-	return a.isHuman() || t.AssigneeID == "" || t.AssigneeID == a.ID || t.CreatedBy == a.ID
+	return a.isHuman() || a.ID == t.LeadID || t.AssigneeID == a.ID || (t.LeadID == "" && (t.AssigneeID == "" || t.CreatedBy == a.ID))
 }
 
 func highApprovalRequired() error {
@@ -477,14 +508,17 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
 		// v0.9.5: a boss reviews (passes or sends back) its direct report's task.
-		reviewer := p.Review != "" && t.AssigneeID != "" && s.bossOf(t.AssigneeID) == a.ID
+		reviewer := p.Review != "" && (t.ReviewerID == a.ID || t.AssigneeID != "" && directBoss(tx, t.AssigneeID, a.ID))
 		if !canEditTask(a, t) && !reviewer {
 			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务（上级可以审核直接下属的任务）")
 		}
-		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil) {
+		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil || p.changesEvidence()) {
 			return errf(403, "forbidden", "审核下属的任务时只能给结论和备注")
 		}
-		sets, args := []string{}, []any{}
+		sets, args, err := s.evidenceChanges(tx, after, a, t, p)
+		if err != nil {
+			return err
+		}
 		if p.Title != nil {
 			sets, args = append(sets, "title=?"), append(args, title)
 		}
@@ -543,17 +577,23 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			}
 			sets, args = append(sets, "assignee_id=?"), append(args, nullStr(nextAssignee))
 		}
-		if a.isAgent() {
+		if a.isAgent() || t.LeadID != "" {
 			risk := t.Risk
 			if p.Risk != nil {
 				risk = *p.Risk
 			}
-			if t.Risk == "high" && risk != "high" && s.highNeedsOwner(tx, t.AssigneeID, a.ID) {
+			if t.Risk == "high" && risk != "high" && a.isAgent() && (t.LeadID != "" || s.highNeedsOwner(tx, t.AssigneeID, a.ID)) {
 				return errf(403, "forbidden", "需要 owner 批准的高风险任务只能由人降低风险等级")
 			}
 			closing := p.Status != nil && *p.Status == "done" && t.Status != "done"
-			if risk == "high" && (closing || (t.Status == "done" && t.Risk != risk && (p.Status == nil || *p.Status == "done"))) && s.highNeedsOwner(tx, nextAssignee, a.ID) {
-				if risk != t.Risk || nextAssignee != t.AssigneeID || (p.Title != nil && title != t.Title) || !taskApproved(tx, t.ID, nextAssignee, a.OwnerID) {
+			if risk == "high" && (closing || (t.Status == "done" && t.Risk != risk && (p.Status == nil || *p.Status == "done"))) && (t.LeadID != "" || s.highNeedsOwner(tx, nextAssignee, a.ID)) {
+				approvalOwner := a.OwnerID
+				if t.LeadID != "" {
+					if err := tx.QueryRow(`SELECT owner_id FROM principals WHERE id=? AND deleted_at IS NULL AND disabled=0 AND successor_id IS NULL`, t.LeadID).Scan(&approvalOwner); err != nil {
+						return controlDenied()
+					}
+				}
+				if risk != t.Risk || nextAssignee != t.AssigneeID || (p.Title != nil && title != t.Title) || !taskApproved(tx, t.ID, nextAssignee, approvalOwner) {
 					return highApprovalRequired()
 				}
 			}
@@ -587,6 +627,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 				kind = "done"
 			}
 			if err := recordEffect(tx, a, kind, id); err != nil {
+				return err
+			}
+			if err := logEvidenceChanges(tx, &before, t, a.ID); err != nil {
 				return err
 			}
 			if err := logTaskChanges(tx, &before, t, a.ID, p.Review, rejectText); err != nil {
@@ -730,12 +773,14 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 // POST /groups/{id}/tasks {title, note?, assigneeId?, status?, sourceSeq?}
 func (s *Server) postTask(c *ctx) (any, error) {
 	var req struct {
-		Title      string  `json:"title"`
-		Note       string  `json:"note"`
-		AssigneeID *string `json:"assigneeId"`
-		Status     string  `json:"status"`
-		SourceSeq  int64   `json:"sourceSeq"`
-		Risk       string  `json:"risk"`
+		Goal, ReviewerID, LeadID string
+		IndependentReview        bool
+		Title                    string  `json:"title"`
+		Note                     string  `json:"note"`
+		AssigneeID               *string `json:"assigneeId"`
+		Status                   string  `json:"status"`
+		SourceSeq                int64   `json:"sourceSeq"`
+		Risk                     string  `json:"risk"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -743,7 +788,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 	if req.AssigneeID != nil && *req.AssigneeID == "" {
 		req.AssigneeID = nil
 	}
-	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk})
+	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
 	if err != nil {
 		return nil, err
 	}
@@ -769,6 +814,11 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 		return &v, nil
 	}
 	var err error
+	for key, dst := range map[string]any{"goal": &p.Goal, "deliverySeq": &p.DeliverySeq, "reviewerId": &p.ReviewerID, "independentReview": &p.IndependentReview, "leadId": &p.LeadID, "freezeReason": &p.FreezeReason, "scopeVersion": &p.ScopeVersion} {
+		if b, ok := raw[key]; ok && (string(b) == "null" || json.Unmarshal(b, dst) != nil) {
+			return nil, badRequest("无效的任务字段 %s", key)
+		}
+	}
 	if p.Title, err = str("title"); err != nil {
 		return nil, err
 	}
@@ -828,6 +878,9 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		role, err := s.role(tx, c.a, t.GroupID)
 		if err != nil || (c.a.TokenKind == "run" && t.GroupID != c.a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
+		}
+		if t.FreezeReason != "" || (c.a.isAgent() && (t.IndependentReview || t.LeadID != "")) {
+			return controlDenied()
 		}
 		if t.CreatedBy != c.a.ID && !(c.a.isHuman() && isManager(role)) {
 			return errf(403, "forbidden", "只有群主、管理员和建任务的人能删除任务")
@@ -924,10 +977,12 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 	rows, err := s.db.R.Query(`SELECT t.id,substr(t.title,1,72),t.status,COALESCE(t.assignee_id,''),
 		t.risk,substr(t.progress,1,96),t.progress_at,substr(t.blocked_by,1,64),t.block_count,
 		COALESCE(a.fire_at,0),substr(COALESCE(a.note,''),1,80),COALESCE(t.source_seq,0),
+   substr(t.goal,1,100),t.delivery_seq,coalesce(t.delivered_by,''),t.independent_review,
+   coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,
 		COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
 		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
 		FROM tasks t LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
-		WHERE t.group_id=?2 AND t.status<>'done' AND (t.created_by=?1 OR t.assignee_id=?1)
+		WHERE t.group_id=?2 AND t.status<>'done' AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
 		ORDER BY t.status='blocked' DESC,t.updated_at DESC,t.id LIMIT 6`, agent, gid)
 	if err != nil {
 		return nil, err
@@ -936,13 +991,15 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 	out := []obj{}
 	for rows.Next() {
 		var id, title, status, assignee, risk, progress, cause, action, decision string
-		var progressAt, fire, source int64
+		var goal, author, reviewer, lead, frozen string
+		var independent bool
+		var progressAt, fire, source, delivery, scope int64
 		var count int
-		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &decision); err != nil {
+		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &decision); err != nil {
 			return nil, err
 		}
 		t := obj{"id": id, "title": title, "status": status, "assigneeId": assignee, "sourceSeq": source, "risk": risk,
-			"progress": progress, "progressAt": progressAt, "decision": decision}
+			"progress": progress, "progressAt": progressAt, "decision": decision, "goal": goal, "deliverySeq": delivery, "deliveredBy": author, "independentReview": independent, "reviewerId": reviewer, "leadId": lead, "freezeReason": frozen, "scopeVersion": scope}
 		if status == "blocked" {
 			t["blockedBy"], t["blockCount"] = cause, count
 		}
@@ -994,6 +1051,24 @@ func fmtTaskLine(lang string, b *strings.Builder, t obj) {
 		}
 	}
 	b.WriteString(i18n.T(lang, "\n%s [%s] %s｜负责人：%s", t["id"], i18n.T(lang, taskStatusName[t["status"].(string)]), t["title"], who))
+	if goal, _ := t["goal"].(string); goal != "" {
+		b.WriteString(i18n.T(lang, "｜目标 %s", goal))
+	}
+	if n, _ := t["deliverySeq"].(int64); n > 0 {
+		b.WriteString(i18n.T(lang, "｜交付 #%d，作者 %s", n, t["deliveredBy"]))
+	}
+	if t["independentReview"] == true {
+		b.WriteString(i18n.T(lang, "｜独审 %s", t["reviewerId"]))
+	}
+	if frozen, _ := t["freezeReason"].(string); frozen != "" {
+		b.WriteString(i18n.T(lang, "｜已冻结 %s", frozen))
+	}
+	if lead, _ := t["leadId"].(string); lead != "" {
+		b.WriteString(i18n.T(lang, "｜授权负责人 %s", lead))
+	}
+	if v, _ := t["scopeVersion"].(int64); v > 0 {
+		fmt.Fprintf(b, " scopeVersion=%d", v)
+	}
 	if src := t["sourceSeq"]; src != nil {
 		b.WriteString(i18n.T(lang, "｜来自 #%v", src))
 	}
@@ -1109,7 +1184,7 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	if args.Title == nil {
 		return toolErr(s.ta(a, "任务标题 1 到 %d 字", maxTaskTitle))
 	}
-	t, err := s.createTask(a, gid, newTask{Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk)})
+	t, err := s.createTask(a, gid, newTask{Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
@@ -1124,7 +1199,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{Title: args.Title, BlockedBy: args.BlockedBy}
+	p := taskPatch{Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}
@@ -1152,7 +1227,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		pr := cleanProgress(*args.Progress)
 		p.Progress = &pr
 	}
-	if p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil {
+	if p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil && !p.changesEvidence() {
 		return toolErr(s.ta(a, "没有要改的内容：给 title、status、note、assignee、risk、review、blockedBy 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.

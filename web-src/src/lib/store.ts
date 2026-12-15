@@ -649,7 +649,8 @@ const taskOf = (r: { task?: unknown }) => normalizeTask(r.task ?? r)
 
 export async function createTask(
   gid: string,
-  body: { title: string; note?: string; assigneeId?: string | null; status?: string; sourceSeq?: number | null },
+  body: { title: string; note?: string; assigneeId?: string | null; status?: string; sourceSeq?: number | null }
+    & Pick<Task, 'goal' | 'independentReview' | 'reviewerId' | 'leadId'> & { risk?: Task['risk'] },
 ): Promise<Task | null> {
   const r = await api<{ task?: unknown }>('POST', `/groups/${encodeURIComponent(gid)}/tasks`, body)
   const t = taskOf(r)
@@ -658,10 +659,11 @@ export async function createTask(
 }
 
 export async function updateTask(
-  t: Pick<Task, 'id' | 'groupId'>,
-  patch: { title?: string; note?: string; assigneeId?: string | null; status?: string },
+  t: Pick<Task, 'id' | 'groupId' | 'scopeVersion'>,
+  patch: { title?: string; note?: string; assigneeId?: string | null; status?: string; risk?: Task['risk']; review?: 'pass' | 'reject' }
+    & Pick<Task, 'goal' | 'independentReview' | 'reviewerId' | 'leadId' | 'deliverySeq' | 'freezeReason'>,
 ): Promise<Task | null> {
-  const r = await api<{ task?: unknown }>('PATCH', `/tasks/${encodeURIComponent(t.id)}`, patch)
+  const r = await api<{ task?: unknown }>('PATCH', `/tasks/${encodeURIComponent(t.id)}`, { ...patch, scopeVersion: t.scopeVersion || undefined })
   const next = taskOf(r)
   if (next) applyTaskEvent({ groupId: next.groupId || t.groupId, task: next })
   return next
