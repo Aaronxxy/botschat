@@ -203,6 +203,18 @@ ANTHROPIC_BASE_URL=https://gateway.example
 ANTHROPIC_AUTH_TOKEN=sk-...
 ```
 
+使用 **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** 统一网关时（一把 Key 调用 100+ 主流模型），可直接按如下方式填写（[获取 API Key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)）：
+
+```
+# Claude Code / Anthropic 兼容
+ANTHROPIC_BASE_URL=https://amr-link.open-design.ai
+ANTHROPIC_AUTH_TOKEN=sk-...
+
+# OpenAI 兼容（如 Codex / pi）
+OPENAI_BASE_URL=https://amr-link.open-design.ai/v1
+OPENAI_API_KEY=sk-...
+```
+
 建议 `chmod 600`。每次 run 都会重新读取，修改后不用重启。
 
 ## 档位

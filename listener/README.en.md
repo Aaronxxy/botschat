@@ -203,6 +203,18 @@ ANTHROPIC_BASE_URL=https://gateway.example
 ANTHROPIC_AUTH_TOKEN=sk-...
 ```
 
+To use **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)** (one API key for 100+ flagship models), add your workspace key ([get an API key](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)):
+
+```
+# Claude Code / Anthropic-compatible
+ANTHROPIC_BASE_URL=https://amr-link.open-design.ai
+ANTHROPIC_AUTH_TOKEN=sk-...
+
+# OpenAI-compatible (e.g., Codex / pi)
+OPENAI_BASE_URL=https://amr-link.open-design.ai/v1
+OPENAI_API_KEY=sk-...
+```
+
 `chmod 600` is recommended. It is re-read on every run, so no restart is needed after editing.
 
 ## Tiers

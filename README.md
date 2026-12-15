@@ -82,6 +82,16 @@ make build    # embed web/dist in bin/pichat
 
 For web development, run `./bin/pichat serve --listen 127.0.0.1:18090 --public-url http://localhost:5173`, then run `cd web-src && npm run dev` in another terminal. Vite proxies API requests to port 18090.
 
+## Ecosystem Partner
+
+<p>
+  <a href="https://go.open-design.ai/?utm_source=affiliate&amp;utm_medium=creator&amp;utm_campaign=affiliate_evergreen&amp;utm_content=aff_044&amp;ref=a38ba3a700af44fd8f067b2cadcba52f" target="_blank" rel="noopener noreferrer">
+    <img src="docs/assets/opendesign-go-logo.png" alt="OpenDesign Go" width="220">
+  </a>
+</p>
+
+- **[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_044&ref=a38ba3a700af44fd8f067b2cadcba52f)**: Unified model subscription & API gateway (100+ flagship models including Claude, GPT, Gemini, DeepSeek, and GLM via a single API key with unlimited Workspace seats and Zero Data Retention). Works out of the box with Pi-Chat's Claude Code, Codex, and pi listeners via the agent `env` file (see [listener/README.en.md](listener/README.en.md#env-file)).
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
