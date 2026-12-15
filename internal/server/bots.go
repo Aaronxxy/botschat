@@ -475,7 +475,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if goal := taskGoalArg(args); goal != "" {
 		riskLine += "\n" + s.ta(a, "业务目标 %s", goal)
 	}
-	if boolOr(args.IndependentReview, false) || taskReviewerArg(args) != "" {
+	if boolOr(args.IndependentReview, false) || taskReviewerArg(args) != "" || strings.TrimSpace(args.Risk) == "high" {
 		riskLine += "\n" + s.ta(a, "需要独立审核。请用 deliverySeq 关联你实际发出的交付消息，交由另一人审核。")
 	}
 	text := "@" + nick + " " + task + riskLine + s.ta(a, "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。")

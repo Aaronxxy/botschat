@@ -157,3 +157,33 @@ func TestReviewControlsFollowHandoff(t *testing.T) {
 		t.Fatal(goal, required, err)
 	}
 }
+func TestRevisionAfterRejection(t *testing.T) {
+	e := newEnv(t)
+	u := e.human("owner")
+	g := u.group("team")
+	lead, dev, qa := e.agent(u, "Lead", g), e.agent(u, "Dev", g), e.agent(u, "QA", g)
+	high := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"title": "important", "risk": "high", "assigneeId": dev.id}))
+	if high["independentReview"] != true {
+		t.Fatal(high)
+	}
+	task := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"title": "spec", "assigneeId": dev.id, "reviewerId": qa.id}))
+	url := "/tasks/" + task["id"].(string)
+	submit := func(text string) any {
+		seq := lead.send(g, obj{"ignoreNew": true, "text": text})["message"].(obj)["seq"]
+		lead.ok("PATCH", url, obj{"deliverySeq": seq})
+		return seq
+	}
+	first := submit("my draft")
+	task = taskOf(qa.ok("PATCH", url, obj{"review": "reject", "note": "missing tests"}))
+	if task["deliverySeq"] != nil && task["deliverySeq"] != float64(0) {
+		t.Fatal(task)
+	}
+	if r := qa.do("PATCH", url, obj{"review": "pass"}); r.errCode() != "review_required" {
+		t.Fatal(r)
+	}
+	if r := lead.do("PATCH", url, obj{"deliverySeq": first}); r.errCode() != "delivery_rejected" {
+		t.Fatal(r)
+	}
+	submit("the new report with tests")
+	qa.ok("PATCH", url, obj{"review": "pass"})
+}

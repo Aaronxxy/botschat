@@ -739,4 +739,8 @@ CREATE TABLE run_directions (
  PRIMARY KEY(agent_id,execution_id,group_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_directions_age ON run_directions(created_at);
+`,
+	// 47: a rejected independent delivery needs a new submission before review.
+	`
+ALTER TABLE tasks ADD COLUMN rejected_seq INTEGER NOT NULL DEFAULT 0;
 `}

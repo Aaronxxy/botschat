@@ -347,6 +347,11 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 			}
 			in.IndependentReview = true
 		}
+		// New high-risk delegations and explicitly controlled releases need
+		// evidence even if the sender forgets the review switch.
+		if in.Risk == "high" && (a.isAgent() || in.LeadID != "" || goal != "") {
+			in.IndependentReview = true
+		}
 		if in.IndependentReview && status == "done" {
 			return independentRequired()
 		}

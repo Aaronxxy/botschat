@@ -131,6 +131,13 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 	seq := t.DeliverySeq
 	if p.DeliverySeq != nil {
 		seq = *p.DeliverySeq
+		var rejected int64
+		if err := tx.QueryRow(`SELECT rejected_seq FROM tasks WHERE id=?`, t.ID).Scan(&rejected); err != nil {
+			return nil, nil, err
+		}
+		if rejected > 0 && seq <= rejected {
+			return nil, nil, errf(409, "delivery_rejected", "此版交付已打回，请关联修改后新发的成果消息")
+		}
 		if seq <= 0 {
 			return nil, nil, badRequest("交付必须关联本群有效的成果消息或附件")
 		}
@@ -148,7 +155,9 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 	if reviewer != "" && author == reviewer {
 		return nil, nil, independentRequired()
 	}
-	if reviewer != "" || seq != 0 && (t.Risk == "high" || p.Risk != nil && *p.Risk == "high") {
+	high := t.Risk == "high" || p.Risk != nil && *p.Risk == "high"
+	controlled := t.LeadID != "" || t.Goal != "" || p.LeadID != nil && *p.LeadID != "" || p.Goal != nil && strings.TrimSpace(*p.Goal) != ""
+	if reviewer != "" || high && (seq != 0 || controlled || p.Risk != nil && a.isAgent()) {
 		required = true
 	}
 	if required != t.IndependentReview {
@@ -156,6 +165,9 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 	}
 	if closing && p.changesEvidence() {
 		return nil, nil, errf(409, "conflict", "交付或授权变更后，请重新核对再验收")
+	}
+	if p.Review != "" && seq > 0 && a.ID == author {
+		return nil, nil, independentRequired()
 	}
 	if required && closing {
 		if p.Review != "pass" || seq == 0 || author == "" || a.ID == author || (reviewer != "" && a.ID != reviewer) || p.SetAssignee || p.Title != nil || p.Risk != nil {
@@ -167,10 +179,17 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 		}
 		add("reviewed_by", a.ID)
 	}
-	if p.Review == "reject" && required && (a.ID == author || reviewer != "" && reviewer != a.ID) {
-		return nil, nil, independentRequired()
+	if p.Review == "reject" && required {
+		if p.changesEvidence() || reviewer != "" && reviewer != a.ID {
+			return nil, nil, independentRequired()
+		}
+		if seq != 0 {
+			add("rejected_seq", seq)
+			add("delivery_seq", 0)
+			add("delivered_by", nil)
+		}
 	}
-	if t.Risk == "high" && len(sets) > 0 && p.changesEvidence() {
+	if t.Risk == "high" && len(sets) > 0 && (p.changesEvidence() || p.Review == "reject") {
 		if err := s.watchApprovalChange(tx, after, t); err != nil {
 			return nil, nil, err
 		}
@@ -188,7 +207,7 @@ func logEvidenceChanges(tx *sql.Tx, before, after *taskRow, actor string) error 
 			return err
 		}
 	}
-	if before.DeliverySeq != after.DeliverySeq {
+	if before.DeliverySeq != after.DeliverySeq && after.DeliverySeq != 0 {
 		if err := logTaskEvent(tx, after, actor, "delivered", fmt.Sprintf("#%d %s", after.DeliverySeq, after.DeliveredBy)); err != nil {
 			return err
 		}

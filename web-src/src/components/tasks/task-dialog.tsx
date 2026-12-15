@@ -38,9 +38,11 @@ export function TaskDialog({
   const [goal, setGoal] = useState('')
   const [risk, setRisk] = useState<Task['risk']>('')
   const [delivery, setDelivery] = useState('')
-  const [review, setReview] = useState(false)
+  const [chooseReview, setReview] = useState(false)
   const [reviewer, setReviewer] = useState('')
   const [lead, setLead] = useState('')
+  const mustReview = risk === 'high' && !!(lead || goal.trim() || delivery)
+  const review = mustReview || chooseReview
   const [reason, setReason] = useState('')
   const task = draft?.mode === 'edit' ? draft.task : undefined
 
@@ -213,7 +215,7 @@ export function TaskDialog({
                   {task.deliveredName && <span className="text-xs text-muted-foreground">{t('交付人 {name}', { name: task.deliveredName })}</span>}
                 </div>}
                 <label className="flex items-center gap-2 text-[13px]">
-                  <Switch checked={review} disabled={!!(task?.deliverySeq && task.independentReview)}
+                  <Switch checked={review} disabled={mustReview || !!(task?.deliverySeq && task.independentReview)}
                     onCheckedChange={(v) => { setReview(v); if (v && status === 'done') setStatus('doing') }} />
                   {t('要求交付人以外的成员审核')}
                 </label>

@@ -5,6 +5,7 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"此版交付已打回，请关联修改后新发的成果消息":                        "This delivery was rejected. Link a new message containing the revised work.",
 		"owner 有更新的直达消息。暂停原计划，保留当前结果，等新一轮核对目标后再派工或验收。": "The owner sent a newer message. Pause the previous plan and preserve results. Let the next run confirm the goal before assigning or reviewing work.",
 		"此任务已有其他人安排跟进，无需重复设置":                          "Someone else already scheduled a follow-up for this task.",
 		"冻结中，不能放行": "Frozen, release unavailable",
