@@ -115,16 +115,17 @@ type Assets struct {
 }
 
 type Server struct {
-	cfg    Config
-	db     *store.DB
-	assets Assets
-	mux    *http.ServeMux
-	hub    *hub
-	wk     *waker
-	work   *working
-	rl     *limiter
-	log    *slog.Logger
-	client *http.Client
+	cfg     Config
+	db      *store.DB
+	assets  Assets
+	mux     *http.ServeMux
+	hub     *hub
+	wk      *waker
+	work    *working
+	rl      *limiter
+	metrics metrics
+	log     *slog.Logger
+	client  *http.Client
 
 	// WakeDelay is the coalescing window; WebhookRetry the delay before the single retry.
 	WakeDelay    time.Duration

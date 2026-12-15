@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"strings"
@@ -184,18 +185,24 @@ func (s *Server) agentJSON(id string) (obj, error) {
 		return nil, err
 	}
 	runs := []obj{}
-	rows, err := s.db.R.Query(`SELECT COALESCE(group_id,''),ok,detail,created_at,COALESCE(model,''),provider,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,prompt_mode,prompt_chars
+	rows, err := s.db.R.Query(`SELECT COALESCE(group_id,''),ok,detail,created_at,COALESCE(model,''),provider,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,prompt_mode,prompt_chars,id,execution_id,diagnostics
 		FROM runs WHERE agent_id=? ORDER BY id DESC LIMIT 10`, id)
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
-		var g, d, model, prov, pmode string
+		var g, d, model, prov, pmode, execution, diagnostics string
+		var runID int64
 		var ok int
 		var at, in, outT, cache, dur, pchars int64
 		var cost float64
-		rows.Scan(&g, &ok, &d, &at, &model, &prov, &in, &outT, &cache, &cost, &dur, &pmode, &pchars)
-		runs = append(runs, obj{"groupId": g, "ok": ok != 0, "detail": d, "createdAt": at, "model": model, "provider": prov,
+		if err := rows.Scan(&g, &ok, &d, &at, &model, &prov, &in, &outT, &cache, &cost, &dur, &pmode, &pchars, &runID, &execution, &diagnostics); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		var diag obj
+		_ = json.Unmarshal([]byte(diagnostics), &diag)
+		runs = append(runs, obj{"id": runID, "executionId": execution, "diagnostics": diag, "groupId": g, "ok": ok != 0, "detail": d, "createdAt": at, "model": model, "provider": prov,
 			"inputTokens": in, "outputTokens": outT, "cacheTokens": cache, "costUsd": cost, "durationMs": dur, "promptMode": pmode, "promptChars": pchars})
 	}
 	rows.Close()
@@ -669,9 +676,11 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		// v0.8.8: how much context the model read on the run's last call (the session's size).
 		ContextTokens int64 `json:"contextTokens"`
 		// v1.0.0: the message this run posted (a rating on it rates the run) and the model's window.
-		ReplySeq       int64 `json:"replySeq"`
-		ContextWindow  int64 `json:"contextWindow"`
-		HandoffNoteSeq int64 `json:"handoffNoteSeq"`
+		ReplySeq       int64  `json:"replySeq"`
+		ContextWindow  int64  `json:"contextWindow"`
+		HandoffNoteSeq int64  `json:"handoffNoteSeq"`
+		ExecutionID    string `json:"executionId"`
+		SSEReconnects  int64  `json:"sseReconnects"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -679,14 +688,21 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	if req.GroupID != "" && !c.a.canGroup(req.GroupID) {
 		return nil, errForbidden()
 	}
+	if c.a.TokenKind == "run" {
+		req.ExecutionID = c.a.ExecutionID
+	}
+	if req.ExecutionID != "" && !executionIDPattern.MatchString(req.ExecutionID) {
+		return nil, badRequest("无效的 executionId")
+	}
+	diag, _ := json.Marshal(s.metrics.finish(c.a.ID, req.ExecutionID, req.SSEReconnects))
 	// Usage is self-reported by the agent's listener: clamp it so a bad report can't wreck the totals.
 	clamp := func(v, hi int64) int64 { return min(max(v, 0), hi) }
 	cost := min(max(req.CostUSD, 0), 1000)
 	err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
-		_, err := tx.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := tx.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq,execution_id,diagnostics) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
 			clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7),
-			clamp(req.ContextTokens, 1e8), clamp(req.ReplySeq, 1e12))
+			clamp(req.ContextTokens, 1e8), clamp(req.ReplySeq, 1e12), req.ExecutionID, string(diag))
 		// A run started before a replacement cannot consume its successor's note.
 		if err == nil && req.OK && req.HandoffNoteSeq > 0 {
 			_, err = tx.Exec(`UPDATE principals SET handoff_note='' WHERE id=? AND handoff_note_seq=? AND handoff_note<>''`, c.a.ID, req.HandoffNoteSeq)

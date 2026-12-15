@@ -155,7 +155,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, s.reqLang(r, nil), err)
 		return
 	}
-	fl, ok := w.(http.Flusher)
+	_, ok := w.(http.Flusher)
 	if !ok {
 		s.writeErr(w, s.reqLang(r, nil), errf(500, "internal", "不支持流式响应"))
 		return
@@ -166,6 +166,13 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			lastID = n
 		}
 	}
+	m := &s.metrics.streams
+	m.active.Add(1)
+	m.opened.Add(1)
+	if lastID >= 0 || r.Header.Get("X-Pichat-Reconnect") == "1" {
+		m.reconnects.Add(1)
+	}
+	defer func() { m.active.Add(-1); m.closed.Add(1) }()
 	if a.isAgent() {
 		// Online/offline changes the state clients see. Registered before the
 		// unsubscribe defer so it runs after it (LIFO) and reports offline.
@@ -184,10 +191,11 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(200)
 	write := func(b []byte) bool {
 		rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
-		if _, err := w.Write(b); err != nil {
+		n, err := w.Write(b)
+		if err != nil || n != len(b) || rc.Flush() != nil {
+			m.writeErrors.Add(1)
 			return false
 		}
-		fl.Flush()
 		return true
 	}
 	cursor := s.maxEventID()
@@ -221,20 +229,27 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 				for rows.Next() {
 					var id int64
 					var typ, data string
-					rows.Scan(&id, &typ, &data)
+					if err := rows.Scan(&id, &typ, &data); err != nil {
+						ok = false
+						break
+					}
 					frames = append(frames, encodeEvent(id, typ, json.RawMessage(data)))
 				}
 				rows.Close()
-				ok = len(frames) <= maxReplay
+				ok = ok && rows.Err() == nil && len(frames) <= maxReplay
 			}
 		}
 		if !ok {
 			// Unknown, expired or too-far-behind cursor: the client must refetch.
+			m.resyncs.Add(1)
 			frames = []frame{encodeEvent(0, "resync", obj{})}
 		}
 		for _, f := range frames {
 			if !write(f.data) {
 				return
+			}
+			if ok {
+				m.replayed.Add(1)
 			}
 		}
 	}
@@ -254,7 +269,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			for {
 				select {
 				case f := <-sub.ch:
-					write(f.data)
+					if !write(f.data) {
+						return
+					}
 				default:
 					return
 				}

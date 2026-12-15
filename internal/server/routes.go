@@ -164,7 +164,7 @@ func (s *Server) routes() {
 			if err != nil {
 				code = 503
 			}
-			writeJSON(w, code, obj{"ok": err == nil, "read": poolStats(s.db.R), "write": poolStats(s.db.W)})
+			writeJSON(w, code, s.stats(err == nil))
 			return
 		}
 		if err != nil {

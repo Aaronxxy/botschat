@@ -1648,10 +1648,12 @@ class Listener {
     }, 15e3).unref();
     let backoff = 1;
     for (;;) {
+      const since = Date.now();
       const ok = await this.connect().catch((e) => { this.log('SSE 错误：', e.message); return false; });
-      if (ok) backoff = 1;
-      this.log(`SSE 断开，${backoff} 秒后重连`);
-      await new Promise((r) => setTimeout(r, backoff * 1e3));
+      if (ok && Date.now() - since >= 30000) backoff = 1;
+      const delay = reconnectDelay(backoff);
+      this.log(`SSE 断开，${delay} 毫秒后重连`);
+      await new Promise((r) => setTimeout(r, delay));
       backoff = Math.min(backoff * 2, 60);
     }
   }
@@ -1670,6 +1672,7 @@ class Listener {
 
   // Returns true if the connection got past hello (resets backoff).
   async connect() {
+    this.streamAttempts = (this.streamAttempts || 0) + 1;
     const ac = new AbortController();
     let timer;
     const touch = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), QUIET_MS); };
@@ -1677,7 +1680,7 @@ class Listener {
     let gotHello = false;
     try {
       const res = await fetch(this.config.server + '/api/v1/events', {
-        headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream' }, signal: ac.signal,
+        headers: { Authorization: `Bearer ${this.token}`, Accept: 'text/event-stream', ...(this.streamAttempts > 1 && { 'X-Pichat-Reconnect': '1' }) }, signal: ac.signal,
       });
       if (res.status === 401) return this.shutdown('token 无效（401），agent 可能已被删除或 token 已重置', 0);
       if (res.status === 403) throw new Error('agent 已被 owner 停用，稍后重试');
@@ -2021,6 +2024,7 @@ class Listener {
   async runJob(job) {
     const { groupId: gid, wake } = job;
     const executionId = job.retry?.executionId || crypto.randomUUID();
+    const streamStart = this.streamAttempts || 0;
     let authorityVersion = job.retry?.authorityVersion;
     let possibleWrite = !!job.retry?.possibleWrite;
     this.reloadConfig();
@@ -2107,7 +2111,7 @@ class Listener {
         const hold = replayHold(job.retry, rt.effects);
         if (hold) {
           this.log(hold);
-          await this.call('POST', '/runs', { groupId: gid, ok: false, detail: hold }).catch(() => {});
+          await this.call('POST', '/runs', { groupId: gid, executionId, ok: false, detail: hold }).catch(() => {});
           delete this.state.retries[`${gid}:${job.lastSeq}`];
           this.saveState();
           return;
@@ -2599,7 +2603,7 @@ class Listener {
       if (replySeq) usage.replySeq = replySeq;
       if (extras.length) detail += ` 一起处理了 ${extras.length} 个排队的群`;
       const handoffNoteSeq = r.ok && meRes.handoffNote?.trim() ? meRes.handoffNoteSeq : undefined;
-      await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage, handoffNoteSeq }).catch((e) => this.log('上报 run 失败：', e.message));
+      await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage, handoffNoteSeq, executionId, sseReconnects: (this.streamAttempts || 0) - streamStart }).catch((e) => this.log('上报 run 失败：', e.message));
       if (extras.length) await this.settleExtras(extras, r.ok, me, gid);
       extrasDone = true;
     } finally {
@@ -3309,6 +3313,11 @@ const isPermanent = (e) => ((MODEL_NOT_SERVED.test(e) || MODEL_NAME.test(e)) ? !
 // Failed attempts a saved retry record stands for: older records have no count (one failure), and a
 // run interrupted by a restart (v1.5.2) is saved with attempt 0, since it never failed.
 const retryAttempts = (prev) => (!prev ? 0 : typeof prev === 'object' ? prev.attempt ?? 1 : 1);
+// Avoid a synchronized retry spike after an event stream outage.
+function reconnectDelay(backoff, random = Math.random) {
+  return Math.round(Math.min(60, Math.max(1, backoff)) * (750 + random() * 250));
+}
+
 function retryDelay(err, prev) {
   const done = retryAttempts(prev);
   const e = String(err || '');
@@ -4944,7 +4953,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));

@@ -78,15 +78,25 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*actor, e
 	// gets a quick 503 instead of queueing forever (issue #2).
 	qctx, cancel := context.WithTimeout(r.Context(), authWait)
 	defer cancel()
-	err := s.db.R.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier,t.execution_id,p.handoff_note_seq,
+	started := time.Now()
+	conn, err := s.db.R.Conn(qctx)
+	wait := time.Since(started)
+	s.metrics.authWait.observe(wait, err != nil)
+	if err == nil {
+		err = func() error {
+			defer conn.Close() // Release before doing any more reads or writes.
+			return conn.QueryRowContext(qctx, `SELECT p.id,p.kind,p.name,p.display_name,p.owner_id,p.is_admin,p.disabled,p.deleted_at,t.kind,t.label,t.run_group,t.run_wake,t.expires_at,t.last_used_at,t.run_session,t.run_host,t.run_tier,t.execution_id,p.handoff_note_seq,
 		CASE WHEN p.kind='human' THEN p.lang ELSE COALESCE((SELECT o.lang FROM principals o WHERE o.id=p.owner_id),'') END
 		FROM tokens t JOIN principals p ON p.id=t.principal_id WHERE t.hash=?`, hash).
-		Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier, &a.ExecutionID, &a.AuthorityVersion, &a.Lang)
+				Scan(&a.ID, &a.Kind, &a.Name, &a.DisplayName, &owner, &admin, &disabled, &deleted, &a.TokenKind, &label, &runGroup, &runWake, &exp, &lastUsed, &runSession, &runHost, &runTier, &a.ExecutionID, &a.AuthorityVersion, &a.Lang)
+		}()
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errUnauthorized()
 		}
 		if errors.Is(err, context.DeadlineExceeded) && r.Context().Err() == nil {
+			s.metrics.timeouts.Add(1)
 			st := s.db.R.Stats()
 			s.log.Warn("read pool busy", "inUse", st.InUse, "waitCount", st.WaitCount, "path", r.URL.Path)
 			return nil, errf(503, "busy", "服务器忙，数据库连接都被占用，请稍后再试")
@@ -103,6 +113,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request) (*actor, e
 	}
 	a.OwnerID, a.IsAdmin, a.RunGroup, a.RunWake, a.RunLabel = owner.String, admin != 0, runGroup.String, runWake.String, label.String
 	if a.TokenKind == "run" {
+		s.metrics.measure(a, wait, 0, false)
 		a.Commander = a.RunGroup == "*"
 		a.RunSession, a.RunHost, a.RunTier = runSession.String, runHost.String, runTier.String
 	}

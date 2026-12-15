@@ -1160,3 +1160,9 @@ test('lead and coordinator responsibilities survive session reuse without granti
   assert.doesNotMatch(buildPrompt({ ...pmo, group: { ...base.group, builtinTools: [] } }), /team_report\(/);
   assert.doesNotMatch(buildPrompt({ ...pmo, tier: 'restricted', tools: false }), /进度协调只处理异常|team_report\(/);
 });
+test('event reconnects use bounded jitter', async () => {
+  const { reconnectDelay } = await import('./pichat-listen.mjs');
+  assert.equal(reconnectDelay(1, () => 0), 750);
+  assert.equal(reconnectDelay(120, () => 1), 60000);
+  assert.ok(reconnectDelay(4, () => 0.15) < reconnectDelay(4, () => 0.95));
+});

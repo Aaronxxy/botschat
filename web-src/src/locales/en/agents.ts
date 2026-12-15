@@ -1,5 +1,8 @@
 // English text for the agents area, keyed by the Chinese text in t('…').
 export const agents: Record<string, string> = {
+  '运行编号': 'Run ID',
+  '耗时': 'Timing',
+  '鉴权等待 {auth} ms · SSE 重连 {sse} 次 · MCP {calls} 次，失败 {errors} 次，合计 {total} ms，最长 {max} ms': 'Auth wait {auth} ms · {sse} SSE reconnects · {calls} MCP calls, {errors} failed, {total} ms total, {max} ms longest',
   '仅当任务异常有变化时自动运行': 'Run automatically only when task exceptions change',
   '进度协调巡检': 'Progress coordinator check',
   '用 team_report(exceptionsOnly=true) 检查异常。先验收已有成果，再处理影响目标的缺口。未接单先查投递和权限，重复受阻换方案或改派。没有必要工作时保留空闲，已有跟进不重复设置。没有新结果输出 [SILENT]。': 'Use team_report(exceptionsOnly=true) to check exceptions. Review existing results before addressing gaps. For unaccepted tasks check delivery and permissions. Change the approach or owner for repeated blockers. Allow idle time and avoid duplicate follow-ups. Output [SILENT] when there are no new results.',

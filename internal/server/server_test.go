@@ -887,6 +887,9 @@ func TestSSEFutureCursorResync(t *testing.T) {
 	if typ, _ := readEvent(t, hb); typ != "resync" {
 		t.Fatalf("want resync, got %s", typ)
 	}
+	if m := e.s.metrics.streams.snapshot(); m["resyncs"] != int64(1) || m["reconnects"] != int64(1) || m["active"] != int64(1) {
+		t.Fatal(m)
+	}
 }
 
 func TestDisabledAgentAndPasswordChange(t *testing.T) {

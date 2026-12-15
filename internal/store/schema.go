@@ -712,4 +712,9 @@ END;
 	`
 ALTER TABLE agent_schedules ADD COLUMN exceptions_only INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE agent_schedules ADD COLUMN exception_digest TEXT NOT NULL DEFAULT '';
+`,
+	// 44: lightweight timings retained with the existing run history.
+	`
+ALTER TABLE runs ADD COLUMN execution_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN diagnostics TEXT NOT NULL DEFAULT '{}';
 `}

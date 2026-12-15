@@ -347,7 +347,17 @@ func (s *Server) mcp(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s.mcpCall(r.Context(), a, q.rpcReq))
 }
 
-func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) rpcResp {
+func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcResp) {
+	if q.Method == "tools/call" {
+		start := time.Now()
+		defer func() {
+			d := time.Since(start)
+			result, _ := response.Result.(obj)
+			failed := response.Error != nil || result["isError"] == true
+			s.metrics.mcp.observe(d, failed)
+			s.metrics.measure(a, 0, d, failed)
+		}()
+	}
 	ok := func(v any) rpcResp { return rpcResp{JSONRPC: "2.0", ID: q.ID, Result: v} }
 	if q.JSONRPC != "2.0" {
 		return rpcError(q.ID, -32600, "Invalid Request")

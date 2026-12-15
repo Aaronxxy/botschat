@@ -145,6 +145,9 @@ func TestBusyPoolFailsFast(t *testing.T) {
 	if h.StatusCode != 503 || body["read"].(map[string]any)["inUse"].(float64) != 4 {
 		t.Fatalf("healthz %d %v", h.StatusCode, body)
 	}
+	if m := body["authWait"].(obj); m["timeouts"].(float64) != 1 || m["errors"].(float64) < 1 || m["maxMs"].(float64) < 200 {
+		t.Fatal(m)
+	}
 	for _, c := range held {
 		c.Close()
 	}

@@ -223,6 +223,9 @@ export interface Agent {
   wake: { kind: 'listener' | 'webhook' | 'none'; url: string; failStreak: number; lastError: string }
   grants: Grant[]
   recentRuns: {
+    id?: number
+    executionId?: string
+    diagnostics?: { authWaitMs: number; mcpCalls: number; mcpErrors: number; mcpMs: number; mcpMaxMs: number; sseReconnects: number } | null
     groupId: string
     ok: boolean
     detail: string

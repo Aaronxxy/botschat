@@ -1529,6 +1529,14 @@ function Runs({ a }: { a: Agent }) {
     amount: fmtTime(r.createdAt),
     status: r.ok ? 'done' : 'failed',
     details: [
+      ...(r.id ? [{ label: [`R${r.id}`, r.executionId].filter(Boolean).join(' · '), meta: t('运行编号') }] : []),
+      ...(r.executionId && r.diagnostics ? [{
+        label: t('鉴权等待 {auth} ms · SSE 重连 {sse} 次 · MCP {calls} 次，失败 {errors} 次，合计 {total} ms，最长 {max} ms', {
+          auth: r.diagnostics.authWaitMs, sse: r.diagnostics.sseReconnects, calls: r.diagnostics.mcpCalls,
+          errors: r.diagnostics.mcpErrors, total: r.diagnostics.mcpMs, max: r.diagnostics.mcpMaxMs,
+        }),
+        meta: t('耗时'),
+      }] : []),
       // v0.8.14: which provider and model the run went to, and how many tokens it used.
       ...(r.model || r.provider ? [{ label: `${r.provider ? `${r.provider} · ` : ''}${r.model || t('默认模型')}`, meta: t('模型') }] : []),
       ...(r.promptMode ? [{ label: r.promptMode === 'lean' ? tp('精简（只发有变化的部分），{n} 字', r.promptChars ?? 0) : tp('全量，{n} 字', r.promptChars ?? 0), meta: t('提示词') }] : []),
