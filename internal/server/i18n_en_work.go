@@ -5,6 +5,8 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"模型线路暂不可用，已暂停同线路的新请求。队列保留，冷却后只允许一次恢复探测。请检查网关账号和额度。": "The model route is unavailable. New requests for this route are paused and queued. One recovery probe will run after the cooldown. Check the gateway accounts and quota.",
+		"模型线路暂停": "Model route paused",
 		"此版交付已打回，请关联修改后新发的成果消息":                        "This delivery was rejected. Link a new message containing the revised work.",
 		"owner 有更新的直达消息。暂停原计划，保留当前结果，等新一轮核对目标后再派工或验收。": "The owner sent a newer message. Pause the previous plan and preserve results. Let the next run confirm the goal before assigning or reviewing work.",
 		"此任务已有其他人安排跟进，无需重复设置":                          "Someone else already scheduled a follow-up for this task.",
@@ -143,10 +145,10 @@ func init() {
 		"你没有定时。":                       "You have no alarms.",
 		"你的定时：":                        "Your alarms:",
 		"\n%s %s 「%s」 %s":              "\n%s %s \"%s\" %s",
-		"已设定时 %s：%s 叫醒你（本群）。到点时群里会出现一条给你的提醒，你会被唤醒并看到备注。":                  "Alarm %s set: you will be woken at %s (in this group). When it fires, a reminder for you appears in the group, you are woken and see the note.",
-		"已发起决定 %s（群里 #%d），已 @ %s。对方点选项后会回复这条消息并叫醒你；在那之前不用再追问。":            "Decision %s asked (#%d in the group), @-mentioned %s. When they pick an option, the reply goes to this message and wakes you; no need to ask again before that.",
-		"模型网关暂时不可用（5xx / 没有可用账号）":                                         "The model gateway is temporarily unavailable (5xx / no available accounts)",
-		"去模型网关后台看账号和额度；急的话在「我的 agent」里临时换一个别的网关的模型。listener 会每 5 分钟自动重试。": "Check the accounts and quota in the model gateway's console; if it's urgent, switch to a model on another gateway for now in My agents. The listener retries automatically every 5 minutes.",
+		"已设定时 %s：%s 叫醒你（本群）。到点时群里会出现一条给你的提醒，你会被唤醒并看到备注。":       "Alarm %s set: you will be woken at %s (in this group). When it fires, a reminder for you appears in the group, you are woken and see the note.",
+		"已发起决定 %s（群里 #%d），已 @ %s。对方点选项后会回复这条消息并叫醒你；在那之前不用再追问。": "Decision %s asked (#%d in the group), @-mentioned %s. When they pick an option, the reply goes to this message and wakes you; no need to ask again before that.",
+		"模型网关暂时不可用（5xx / 没有可用账号）":                              "The model gateway is temporarily unavailable (5xx / no available accounts)",
+		"请检查网关账号和额度。只有确认独立且已获授权的线路才能用于故障切换。":                   "Check the gateway accounts and quota. Use only a confirmed independent, authorised route for failover.",
 		"模型额度不足或被限流（429）":     "Model quota exhausted or rate-limited (429)",
 		"去模型网关后台看额度；或者临时换模型。": "Check the quota in the model gateway's console, or switch models for now.",
 		"模型网关拒绝了请求（400）":      "The model gateway rejected the request (400)",

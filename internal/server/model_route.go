@@ -183,5 +183,9 @@ func (s *Server) modelRoute(c *ctx) (any, error) {
    lease=excluded.lease,lease_until=excluded.lease_until`, owner, route, cur.failures, cur.probeAt, cur.lease, cur.leaseUntil)
 		return err
 	})
+	if err == nil && result["announce"] == true && s.rl.allow("alert:route:"+owner, 12, time.Hour) {
+		s.alertOwner(c.a.ID, owner, s.ta(c.a, "模型线路暂不可用，已暂停同线路的新请求。队列保留，冷却后只允许一次恢复探测。请检查网关账号和额度。"), s.ta(c.a, "模型线路暂停"))
+		result["notified"] = true
+	}
 	return result, err
 }

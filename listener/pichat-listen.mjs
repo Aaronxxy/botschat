@@ -2387,7 +2387,7 @@ class Listener {
         if (reason) {
           outage = await this.signalRoute(route.route, 'fail', route.lease, reason);
           this.routeBlockedUntil = Date.now() + (outage.waitMs || 30000);
-          if (outage.announce) this.reportRuntime('idle', tr(lang,
+          if (outage.announce && !outage.notified) this.reportRuntime('idle', tr(lang,
             '模型线路暂不可用，已暂停同线路请求并保留队列。恢复时只探测一次。',
             'Model route unavailable. Work is queued until a single recovery probe succeeds.'));
         } else if (r.ok && route.lease) {

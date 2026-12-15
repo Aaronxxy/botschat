@@ -24,6 +24,17 @@ func TestSharedModelCircuit(t *testing.T) {
 	if v := call(b, "fail", ""); v["announce"] == true || v["allow"] != false {
 		t.Fatal(v)
 	}
+
+	dm, err := e.s.ensureOwnerDM(a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 4; i++ {
+		a.ok("POST", "/runs", obj{"groupId": dm, "ok": false, "detail": "已暂停故障线路并保留任务。HTTP 503"})
+	}
+	if n := countSystem(t, u, dm, "模型线路暂不可用"); n != 1 || countSystem(t, u, dm, "连续 3 次") != 0 {
+		t.Fatal(n)
+	}
 	if v := call(other, "check", ""); v["allow"] != true {
 		t.Fatal("other owner blocked", v)
 	}

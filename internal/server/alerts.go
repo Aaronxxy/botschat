@@ -31,7 +31,7 @@ func failKind(detail string) (key, label, advice string) {
 	switch {
 	// Not the agent failing: the run was queued again (merged group without a reply, the main
 	// session held by a terminal). They neither alert nor count towards a streak.
-	case strings.Contains(detail, "一起处理时没有回复") || strings.Contains(detail, "被终端进程占用"): // i18n-ignore
+	case strings.HasPrefix(detail, "已暂停故障线路并保留任务。") || strings.Contains(detail, "一起处理时没有回复") || strings.Contains(detail, "被终端进程占用"): // i18n-ignore
 		return "requeued", "", ""
 	// v1.6.1: a model the gateway group does not serve (Codex model_not_found). Not the gateway being
 	// down: it fails every run until the owner picks another model, and a new session does not help.
@@ -41,7 +41,7 @@ func failKind(detail string) (key, label, advice string) {
 	case isModelError(detail, d) && !gatewayStatus(detail, d) && !rateStatus(detail, d): // i18n-ignore
 		return "model", i18n.K("模型在当前网关的组里不可用"), i18n.K("在「我的 agent」里换一个模型；换新会话没用。")
 	case gatewayStatus(detail, d):
-		return "gateway", i18n.K("模型网关暂时不可用（5xx / 没有可用账号）"), i18n.K("去模型网关后台看账号和额度；急的话在「我的 agent」里临时换一个别的网关的模型。listener 会每 5 分钟自动重试。")
+		return "gateway", i18n.K("模型网关暂时不可用（5xx / 没有可用账号）"), i18n.K("请检查网关账号和额度。只有确认独立且已获授权的线路才能用于故障切换。")
 	case rateStatus(detail, d): // i18n-ignore
 		return "ratelimit", i18n.K("模型额度不足或被限流（429）"), i18n.K("去模型网关后台看额度；或者临时换模型。")
 	case strings.Contains(detail, "（400）") || strings.Contains(d, "api error: 400"): // i18n-ignore
