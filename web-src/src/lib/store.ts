@@ -650,7 +650,7 @@ const taskOf = (r: { task?: unknown }) => normalizeTask(r.task ?? r)
 
 export async function createTask(
   gid: string,
-  body: { title: string; note?: string; assigneeId?: string | null; status?: string; sourceSeq?: number | null }
+  body: { title: string; note?: string; assigneeId?: string | null; status?: string; sourceSeq?: number | null; dependsOn: string[] }
     & Pick<Task, 'goal' | 'independentReview' | 'reviewerId' | 'leadId'> & { risk?: Task['risk'] },
 ): Promise<Task | null> {
   const r = await api<{ task?: unknown }>('POST', `/groups/${encodeURIComponent(gid)}/tasks`, body)

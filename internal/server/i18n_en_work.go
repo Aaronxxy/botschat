@@ -5,6 +5,16 @@ import "pichat/internal/i18n"
 // English versions of server text (work area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"必须提供 dependsOn；无前置任务请传 []":     "Provide dependsOn; use [] for a task with no predecessors",
+		"前置任务最多 %d 个":                   "At most %d predecessors are allowed",
+		"reviewOf 和 reworkOf 不能同时设置":    "Cannot set both reviewOf and reworkOf",
+		"前置任务必须是本群已有任务":                 "Predecessors must be existing tasks in this group",
+		"审核或返工需要关联前置任务的交付消息":            "Review or rework requires a linked delivery message on the predecessor",
+		"reworkOf 必须指向带 reviewOf 的审核任务": "reworkOf must refer to a review task with reviewOf",
+		"前置任务不能重复":                      "Duplicate predecessors are not allowed",
+		"任务依赖只能在创建时声明":                  "Declare dependencies only when creating a task",
+		"仍有后续任务依赖此任务，不能删除":              "Cannot delete this task while other tasks depend on it",
+
 		"文件系列名仅用于单个附件，最多 200 字":             "A series name requires a single file and can contain up to 200 characters",
 		"已完成或已冻结的任务不能追加文件":                  "Cannot add files to completed or frozen tasks",
 		"请提供有效文件名、SHA-256 和文件大小（最多 256 MB）": "Provide a valid filename, SHA-256 and size (up to 256 MB)",
@@ -87,7 +97,6 @@ func init() {
 		"任务范围已变，请先核对任务":                                                              "The task scope changed. Check the task first",
 		"此任务已有待处理的审批，不要重复申请":                                                         "This task already has a pending approval. Do not ask twice.",
 		"已派给 @%s（工作区 %s #%d），尚未确认接单。":                                                "Assigned to @%s (workspace %s #%d), acceptance unconfirmed.",
-		" 未能建卡，请查重补卡并安排跟进，不要重发消息。":                                                   " Could not create the task. Check for duplicates, add the missing task and arrange follow-up without resending the message.",
 		"。已设一次跟进 %s（%s），完成或改派后自动取消。":                                                 ". One check scheduled, %s (%s). Completion or reassignment cancels it.",
 		"。未能自动安排跟进，请核对定时权限、名额和任务状态。":                                                 ". No automatic check scheduled. Verify alarm permissions, capacity and task status.",
 		" 未唤醒 %s（%s）。核对路由、限制或改派，不要重复发送。":                                             " No wake for %s (%s). Check routing or limits, or reassign. Do not resend.",

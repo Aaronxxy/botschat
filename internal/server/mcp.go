@@ -116,6 +116,9 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "task_add", "title": s.ta(a, "新建群任务"),
 			"description": s.ta(a, "在群里建一个任务。负责人默认是你自己（状态默认 doing）；指定别人时（群昵称或 id，必须是群成员；none 表示不分配）状态默认 todo。sourceSeq 写这件事来自哪条消息的序号。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
+				"dependsOn":         obj{"type": "array", "items": obj{"type": "string"}, "uniqueItems": true, "maxItems": maxTaskDependencies, "description": s.ta(a, "必填：目标群已有前置任务 ID 列表，起点填 []。派活只填工作区任务。")},
+				"reviewOf":          obj{"type": "string", "description": s.ta(a, "审核时填已交付的原任务 ID，自动加入前置任务。")},
+				"reworkOf":          obj{"type": "string", "description": s.ta(a, "返工时填已交付的审核任务 ID，自动加入原任务和审核任务。")},
 				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "任务标题（1 到 200 字）")},
 				"note":              obj{"type": "string", "maxLength": maxTaskNote, "description": s.ta(a, "备注（最多 4000 字）")},
 				"assignee":          obj{"type": "string", "description": s.ta(a, "负责人：群昵称或 id；默认你自己；none 表示不分配")},
@@ -126,7 +129,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
 				"risk":              obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险：low 文案/样式/文档，自动检查通过就算完成；medium 普通功能，上级验收一次；high 交易/数据/权限/全局机制，上级验收并可能要 owner 批准")},
 				"groupId":           obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}},
-				"required": []string{"title"}, "additionalProperties": false},
+				"required": []string{"title", "dependsOn"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "task_update", "title": s.ta(a, "更新群任务"),
 			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
@@ -206,6 +209,9 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 		{"name": "delegate", "title": s.ta(a, "派活给手下"),
 			"description": s.ta(a, "在自己的工作区派给直接下属并创建待办。核对建卡和唤醒回执，排队不代表接单。可用时自动安排一次跟进。验收后用 send_message 把结论发回来源群。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
+				"dependsOn":         obj{"type": "array", "items": obj{"type": "string"}, "uniqueItems": true, "maxItems": maxTaskDependencies, "description": s.ta(a, "必填：目标群已有前置任务 ID 列表，起点填 []。派活只填工作区任务。")},
+				"reviewOf":          obj{"type": "string", "description": s.ta(a, "审核时填已交付的原任务 ID，自动加入前置任务。")},
+				"reworkOf":          obj{"type": "string", "description": s.ta(a, "返工时填已交付的审核任务 ID，自动加入原任务和审核任务。")},
 				"helper":            obj{"type": "string", "description": s.ta(a, "手下的昵称或 id")},
 				"task":              obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
 				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "这件事来自原来群里哪条消息的 #序号")},
@@ -213,7 +219,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
 				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
 				"risk":              obj{"type": "string", "enum": []string{"low", "medium", "high"}, "description": s.ta(a, "风险等级，决定验收流程：low 自动检查通过就算完成，medium 你验收一次，high 你验收并可能要 owner 批准")}},
-				"required": []string{"helper", "task"}, "additionalProperties": false},
+				"required": []string{"helper", "task", "dependsOn"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "send_message", "title": s.ta(a, "在某个群里发消息"),
 			"description": s.ta(a, "在你所在的一个群里发一条消息（groupId 必填，replyTo 可选）。用于在工作区验收完手下的交付后，把结论发回原来的群；本次运行的最终回答只会发到触发你的那个群。"),
@@ -404,6 +410,13 @@ func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcR
 			if err := json.Unmarshal(p.Arguments, &args); err != nil {
 				return ok(toolErr(s.ta(a, "参数格式错误：%s", i18n.Text(s.actorLang(a), err))))
 			}
+			if p.Name == "task_update" {
+				// Check presence, not values: reject null too, before any other edits.
+				var raw map[string]json.RawMessage
+				if err := json.Unmarshal(p.Arguments, &raw); err != nil || hasDependencyFields(raw) {
+					return ok(toolErr(s.ta(a, "任务依赖只能在创建时声明")))
+				}
+			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
@@ -422,6 +435,7 @@ func toolErr(msg string) obj {
 
 // toolArgs is the union of the built-in tools' arguments.
 type toolArgs struct {
+	taskDependencies
 	FileID         string  `json:"fileId"`
 	URL            string  `json:"url"`
 	Query          string  `json:"query"`

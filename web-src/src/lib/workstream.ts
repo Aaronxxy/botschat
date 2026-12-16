@@ -312,6 +312,8 @@ export function stalledHours(last: number, doing: boolean, now = Date.now()): nu
 
 export interface Step {
   name: string
+  /** Stable key inside its item; equals name unless same-named explicit tasks stay separate. */
+  key: string
   /** Every round of this step, oldest first (the same step name used again is another round). */
   rounds: Task[]
   current: Task
@@ -359,6 +361,8 @@ export interface Edge {
   declared: boolean
   /** A written 依赖 that points back (a fix round waiting for the review of the round before). */
   back?: boolean
+  /** A review/rework link: delivered work is enough, so it never waits for the source to be done. */
+  relaxed?: boolean
 }
 
 /**
@@ -366,11 +370,15 @@ export interface Edge {
  * done, the later one is open), waiting (the later one waits for open work), stuck (it waits for
  * work that is blocked, stalled or long held up).
  */
-export type EdgeState = 'past' | 'handed' | 'waiting' | 'stuck' | 'sequence'
+export type EdgeState = 'past' | 'handed' | 'waiting' | 'stuck' | 'sequence' | 'linked'
 
-export function edgeState(from: Step, to: Step, declared = true): EdgeState {
+export function edgeState(from: Step, to: Step, declared = true, relaxed = false): EdgeState {
   if (!declared) return 'sequence'
   if (to.current.status === 'done') return 'past'
+  const linked =
+    relaxed ||
+    (!!from.current.id && (to.current.reviewOf === from.current.id || to.current.reworkOf === from.current.id))
+  if (linked) return from.current.status === 'done' ? 'handed' : 'linked'
   if (from.current.status === 'done') return 'handed'
   if (taskHealth(from.current) === 'blocked' || from.stalledHours > 0 || from.alert?.level === 'bad') return 'stuck'
   return 'waiting'
@@ -381,6 +389,8 @@ export interface ItemRef {
   line: string
   item: string
   step?: string
+  /** Distinguishes same-named steps that stay separate because of explicit dependencies. */
+  stepKey?: string
 }
 
 export interface Item {
@@ -486,6 +496,8 @@ export interface TaskGroup {
   tasks: Task[]
   /** Verifiable links between tasks of this group only. */
   edges: TaskEdge[]
+  /** Tasks laid out by dependency depth: unrelated tasks in one column are parallel branches. */
+  columns: Task[][]
   /** Same-source message clusters inside this group (informational only). */
   sources: SourceCluster[]
 }
@@ -522,6 +534,38 @@ interface LineDraft {
 
 const newer = (a?: Task, b?: Task) => (!a ? b : !b ? a : b.updatedAt > a.updatedAt ? b : a)
 
+/** New tasks carry dependsOn (even []); historical tasks omit it and may use legacy inference. */
+const taskExplicit = (t: Task): boolean => t.dependsOn !== undefined || !!t.reviewOf || !!t.reworkOf
+
+/**
+ * Declared task dependencies: explicit ids when present, else legacy written 依赖 references.
+ * reviewOf/reworkOf are merged by the server into dependsOn, and also accepted defensively.
+ */
+function taskDependencyRefs(t: Task): Dep[] {
+  const out: Dep[] = []
+  const add = (d: Dep) => {
+    const key = d.id ?? (d.segs ?? []).join('·')
+    if (!key || out.some((x) => (x.id ?? (x.segs ?? []).join('·')) === key)) return
+    out.push(d)
+  }
+  if (t.dependsOn !== undefined) for (const id of t.dependsOn) add({ id })
+  else for (const d of parseDepRefs(t.note)) add(d)
+  for (const id of [t.reviewOf, t.reworkOf]) if (id) add({ id })
+  return out
+}
+
+/** Sources whose link to `t` comes from reviewOf/reworkOf: the delivery is enough, not a done task. */
+function deliveryLinkedSources(t: Task, byId: ReadonlyMap<string, Task>): Set<string> {
+  const out = new Set<string>()
+  if (t.reviewOf) out.add(t.reviewOf)
+  if (t.reworkOf) {
+    out.add(t.reworkOf)
+    const review = byId.get(t.reworkOf)
+    if (review?.reviewOf) out.add(review.reviewOf)
+  }
+  return out
+}
+
 /**
  * Groups tasks into workstreams, the items under each and the steps of each item, with the health
  * rolled up, the columns laid out and the milestones / pending decisions picked out of the events.
@@ -531,6 +575,14 @@ const newer = (a?: Task, b?: Task) => (!a ? b : !b ? a : b.updatedAt > a.updated
  * `busy` (optional): "groupId/agentId" of agents running in that group right now. A step whose assignee is busy in its group is being worked on, so not stalled.
  */
 export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = Date.now(), busy?: Set<string>): Workstreams {
+  const taskById = new Map(tasks.map((t) => [t.id, t]))
+  // Unique delivery message per group: shared receipts are ambiguous.
+  const deliveries = new Map<string, Task | null>()
+  for (const t of tasks) {
+    if (!t.deliverySeq) continue
+    const key = `${t.groupId}\u0000${t.deliverySeq}`
+    deliveries.set(key, deliveries.has(key) ? null : t)
+  }
   const lines = new Map<string, LineDraft>()
   const unclassified: Task[] = []
   const lineOf = (name: string) => {
@@ -580,11 +632,11 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   }
   const decisionKey = (e: TimelineEvent) => e.decisionId ?? `${e.taskId}|${e.laneId}|${e.title}`
 
-  const buildStep = (name: string, list: Task[]): Step => {
+  const buildStep = (name: string, list: Task[], key = name): Step => {
     const rounds = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
     const current = rounds[rounds.length - 1]
     // Current dependencies come from the latest round. Older notes stay in the history panel.
-    const refs = parseDepRefs(current.note)
+    const refs = taskDependencyRefs(current)
     const deps = refs.flatMap((ref) => ref.id ? [ref.id] : [])
     // The last sign of work: events of any round and the current row's own update, but not what a
     // person did to it (renaming or tidying tasks is not the step moving on).
@@ -626,6 +678,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     const eta = parseEta(current.progress, now) ?? undefined
     return {
       name,
+      key,
       rounds,
       current,
       round: rounds.length,
@@ -655,20 +708,25 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     const byTask = (id: string) => ordered.find((x) => x.rounds.some((r) => r.id === id))
     const byRef = (segs: string[]) =>
       segs.length === 3 && segs[0] === lineName && segs[1] === itemName ? ordered.find((x) => x.name === segs[2]) : undefined
-    // "after"s: to → from → declared. The inferred ones never loop (a finished before b began).
-    const after = new Map<Step, Map<Step, boolean>>()
-    const add = (a: Step, b: Step, declared: boolean) => {
+    // "after"s: to → from → {declared, relaxed}. The inferred ones never loop (a finished before b began).
+    const after = new Map<Step, Map<Step, { declared: boolean; relaxed: boolean }>>()
+    const add = (a: Step, b: Step, declared: boolean, relaxed = false) => {
       if (a === b) return
-      const m = after.get(b) ?? new Map<Step, boolean>()
-      m.set(a, (m.get(a) ?? false) || declared)
+      const m = after.get(b) ?? new Map<Step, { declared: boolean; relaxed: boolean }>()
+      const prev = m.get(a)
+      m.set(a, { declared: (prev?.declared ?? false) || declared, relaxed: (prev?.relaxed ?? false) || relaxed })
       after.set(b, m)
     }
+    const relaxedByStep = new Map(ordered.map((s) => [s, deliveryLinkedSources(s.current, taskById)]))
     // Only keep immediate predecessors. If A finished before a more recent predecessor
     // began, the path through that predecessor already orders A before this step.
+    // Explicit task dependencies are authoritative: timing never adds edges around them.
     for (const s of ordered) {
+      if (taskExplicit(s.current)) continue
       let latestStart = -Infinity
       for (let i = ordered.length - 1; i >= 0; i--) {
         const a = ordered[i]
+        if (taskExplicit(a.current)) continue
         const end = firstEnd.get(a) ?? Infinity
         if (a.start >= s.start || end > s.start || (a.start < latestStart && end <= latestStart)) continue
         add(a, s, false)
@@ -695,9 +753,22 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       for (const d of s.refs) {
         const a = d.id ? byTask(d.id) : d.segs ? byRef(d.segs) : undefined
         if (!a || a === s) continue
-        if (reach(s, a)) back.push({ from: a.name, to: s.name, declared: true, back: true })
-        else add(a, s, true)
+        const relaxed = !!d.id && relaxedByStep.get(s)?.has(d.id) === true
+        if (reach(s, a)) back.push({ from: a.key, to: s.key, declared: true, back: true, ...(relaxed ? { relaxed: true } : {}) })
+        else add(a, s, true, relaxed)
       }
+    // Historical delivery follow-ups: a legacy task created from a unique delivery message in the
+    // same group gets a dashed edge from the step whose task delivered it. Same source or close
+    // timing is not causality here either, explicit declarations (even []) are authoritative, and
+    // an implausible/late source or one that would close a loop is skipped rather than drawn back.
+    for (const s of ordered) {
+      if (taskExplicit(s.current) || !s.current.sourceSeq) continue
+      const src = deliveries.get(`${s.current.groupId}\u0000${s.current.sourceSeq}`)
+      if (!src || src.id === s.current.id || src.createdAt > s.current.createdAt) continue
+      const a = byTask(src.id)
+      if (!a || a === s || reach(s, a)) continue
+      add(a, s, false)
+    }
     // Column: one past the furthest step it comes after.
     const colOf = new Map<Step, number>()
     const col = (s: Step): number => {
@@ -713,20 +784,22 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     for (const s of ordered) (columns[col(s)] ??= []).push(s)
     const edges: Edge[] = []
     for (const b of ordered)
-      for (const [a, declared] of after.get(b) ?? []) if (declared || after.get(b)?.size === 1 || !reach(a, b, true)) edges.push({ from: a.name, to: b.name, declared })
+      for (const [a, info] of after.get(b) ?? [])
+        if (info.declared || after.get(b)?.size === 1 || !reach(a, b, true))
+          edges.push({ from: a.key, to: b.key, declared: info.declared, ...(info.relaxed ? { relaxed: true } : {}) })
     return { columns: columns.filter(Boolean), edges: [...edges, ...back] }
   }
 
   // Held-up steps: blocked long in all, or able to start (all before it done) and not started.
   const alertsOf = (item: Item, waitingSteps: Set<Step>, waitingItem: boolean) => {
-    const byName = new Map(item.steps.map((x) => [x.name, x]))
+    const byKey = new Map(item.steps.map((x) => [x.key, x]))
     for (const s of item.steps) {
       const st = s.current.status
       if (st === 'blocked') {
         const h = Math.floor(s.blockedMs / 3_600_000)
         if (h >= BLOCKED_WARN_HOURS) s.alert = { level: h >= BLOCKED_BAD_HOURS ? 'bad' : 'warn', kind: 'blocked', hours: h }
       } else if (st === 'todo' && !waitingItem && !waitingSteps.has(s)) {
-        const before = item.edges.filter((e) => e.declared && e.to === s.name).map((e) => byName.get(e.from))
+        const before = item.edges.filter((e) => e.declared && !e.relaxed && e.to === s.key).map((e) => byKey.get(e.from))
         if (before.some((b) => !b || b.current.status !== 'done')) continue
         const ready = Math.max(s.since, ...before.map((b) => b!.end ?? b!.current.doneAt ?? 0))
         const h = Math.floor((now - ready) / 3_600_000)
@@ -736,7 +809,21 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   }
 
   const buildItem = (d: ItemDraft, lineName: string): Item => {
-    const steps = [...d.steps.entries()].map(([name, list]) => buildStep(name, list))
+    const steps: Step[] = []
+    const usedKeys = new Set<string>()
+    for (const [name, list] of d.steps) {
+      const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      // Old rounds with one name collapse as before. Explicit dependency tasks keep their identity
+      // even when they share a step name, so edges between them are not folded away.
+      const split = sorted.length > 1 && sorted.some(taskExplicit)
+      for (const rounds of split ? sorted.map((x) => [x]) : [sorted]) {
+        const current = rounds[rounds.length - 1]
+        let key = split ? current.id : name
+        if (usedKeys.has(key)) key = `${name}#${current.id}`
+        usedKeys.add(key)
+        steps.push(buildStep(name, rounds, key))
+      }
+    }
     const { columns, edges } = layout(steps, lineName, d.name)
     let health: Health = d.task && d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
     let done = 0
@@ -795,14 +882,18 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   for (const b of built)
     for (const it of b.items) {
       // A dependency may be written on the item task itself; its steps' notes count as well.
-      const refs: { dep: Dep; source?: Step }[] = it.task?.status !== 'done'
-        ? parseDepRefs(it.task?.note ?? '').map((dep) => ({ dep })) : []
+      const refs: { dep: Dep; source?: Step; relaxed?: boolean }[] = it.task && it.task.status !== 'done'
+        ? taskDependencyRefs(it.task).map((dep) => ({ dep, relaxed: !!dep.id && deliveryLinkedSources(it.task!, taskById).has(dep.id) })) : []
       for (const st of it.steps) {
-        if (st.current.status !== 'done') for (const dep of st.refs) refs.push({ dep, source: st })
+        if (st.current.status !== 'done') {
+          const linked = deliveryLinkedSources(st.current, taskById)
+          for (const dep of st.refs) refs.push({ dep, source: st, relaxed: !!dep.id && linked.has(dep.id) })
+        }
       }
       const waitingSteps = new Set<Step>()
       let waitingItem = false
-      for (const { dep, source } of refs) {
+      for (const { dep, source, relaxed } of refs) {
+        if (relaxed) continue // review/rework waits for a delivery, never for the source to be done
         let target: { item: Item; step?: Step } | undefined
         if (dep.id) {
           const own = stepOwner.get(dep.id)
@@ -820,7 +911,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
         if (source) waitingSteps.add(source)
         else waitingItem = true
         if (!target) continue
-        const from: ItemRef = { line: target.item.line, item: target.item.name, ...(target.step ? { step: target.step.name } : {}) }
+        const from: ItemRef = { line: target.item.line, item: target.item.name, ...(target.step ? { step: target.step.name, ...(target.step.key !== target.step.name ? { stepKey: target.step.key } : {}) } : {}) }
         const self: ItemRef = { line: it.line, item: it.name }
         if (!it.blockedBy.some((x) => sameRef(x, from))) it.blockedBy.push(from)
         if (!target.item.blocks.some((x) => sameRef(x, self))) target.item.blocks.push(self)
@@ -947,14 +1038,30 @@ export function taskLinks(tasks: Task[]): TaskEdge[] {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const out: TaskEdge[] = []
   const seen = new Set<string>()
+  const next = new Map<string, Set<string>>()
   const add = (e: TaskEdge) => {
     const key = `${e.from}\u0000${e.to}\u0000${e.kind}`
     if (seen.has(key)) return
     seen.add(key)
     out.push(e)
+    let set = next.get(e.from)
+    if (!set) next.set(e.from, (set = new Set()))
+    set.add(e.to)
+  }
+  const reaches = (from: string, to: string): boolean => {
+    const visited = new Set<string>()
+    const stack = [from]
+    while (stack.length) {
+      const x = stack.pop()!
+      if (x === to) return true
+      if (visited.has(x)) continue
+      visited.add(x)
+      for (const y of next.get(x) ?? []) if (!visited.has(y)) stack.push(y)
+    }
+    return false
   }
   for (const t of tasks) {
-    for (const dep of parseDepRefs(t.note)) {
+    for (const dep of taskDependencyRefs(t)) {
       if (!dep.id || dep.id === t.id || !byId.has(dep.id)) continue
       add({ from: dep.id, to: t.id, kind: 'dependency', declared: true })
     }
@@ -966,19 +1073,61 @@ export function taskLinks(tasks: Task[]): TaskEdge[] {
     deliveries.set(key, deliveries.has(key) ? null : t)
   }
   for (const t of tasks) {
-    if (!t.sourceSeq) continue
+    if (!t.sourceSeq || taskExplicit(t)) continue
     const src = deliveries.get(`${t.groupId}\u0000${t.sourceSeq}`)
     if (!src || src.id === t.id || seen.has(`${src.id}\u0000${t.id}\u0000dependency`)) continue
+    // Same guards as the step layout: a delivery source created later than its downstream task,
+    // or one that would close a loop through existing links, is not a historical causal edge.
+    if (src.createdAt > t.createdAt || reaches(t.id, src.id)) continue
     add({ from: src.id, to: t.id, kind: 'delivery', declared: false })
   }
   return out
+}
+
+/**
+ * Lay tasks out by dependency depth. Every task appears once; tasks sharing a column with no edge
+ * between them are parallel branches. Cyclic leftovers sit in the first column instead of looping.
+ */
+export function layoutTaskColumns(tasks: Task[], edges: Pick<TaskEdge, 'from' | 'to'>[]): Task[][] {
+  const ids = new Set(tasks.map((t) => t.id))
+  const adj = new Map<string, string[]>()
+  const indeg = new Map(tasks.map((t) => [t.id, 0]))
+  const seen = new Set<string>()
+  for (const e of edges) {
+    if (e.from === e.to || !ids.has(e.from) || !ids.has(e.to)) continue
+    const k = `${e.from}\u0000${e.to}`
+    if (seen.has(k)) continue
+    seen.add(k)
+    const list = adj.get(e.from) ?? []
+    list.push(e.to)
+    adj.set(e.from, list)
+    indeg.set(e.to, (indeg.get(e.to) ?? 0) + 1)
+  }
+  const rank = new Map(tasks.map((t) => [t.id, 0]))
+  const queue = tasks.filter((t) => !indeg.get(t.id)).map((t) => t.id)
+  const order = new Map(tasks.map((t, i) => [t.id, i]))
+  for (let qi = 0; qi < queue.length; qi++) {
+    const u = queue[qi]
+    for (const v of adj.get(u) ?? []) {
+      rank.set(v, Math.max(rank.get(v) ?? 0, (rank.get(u) ?? 0) + 1))
+      const n = (indeg.get(v) ?? 0) - 1
+      indeg.set(v, n)
+      if (n === 0) queue.push(v)
+    }
+  }
+  const cols: Task[][] = []
+  for (const t of tasks.slice().sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0) || (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))) {
+    const r = rank.get(t.id) ?? 0
+    ;(cols[r] ??= []).push(t)
+  }
+  return cols.filter(Boolean)
 }
 
 function buildTaskGroups(plain: Task[], links: TaskEdge[]): TaskGroup[] {
   const map = new Map<string, TaskGroup>()
   for (const t of plain) {
     let g = map.get(t.groupId)
-    if (!g) map.set(t.groupId, (g = { groupId: t.groupId, groupName: t.groupName, tasks: [], edges: [], sources: [] }))
+    if (!g) map.set(t.groupId, (g = { groupId: t.groupId, groupName: t.groupName, tasks: [], edges: [], columns: [], sources: [] }))
     g.tasks.push(t)
   }
   for (const g of map.values()) {
@@ -998,6 +1147,7 @@ function buildTaskGroups(plain: Task[], links: TaskEdge[]): TaskGroup[] {
     g.tasks = order.flatMap((key) => bySource.get(key)!)
     const ids = new Set(g.tasks.map((t) => t.id))
     g.edges = links.filter((e) => ids.has(e.from) && ids.has(e.to))
+    g.columns = layoutTaskColumns(g.tasks, g.edges)
     g.sources = sourceClusters(g.tasks)
   }
   return [...map.values()].sort((a, b) => (a.groupName || a.groupId).localeCompare(b.groupName || b.groupId) || a.groupId.localeCompare(b.groupId))

@@ -120,8 +120,8 @@ func TestTeamReport(t *testing.T) {
 	alice.ok("PUT", "/agents/"+ceo.id+"/helpers", map[string]any{"helperIds": []string{lead.id}})
 	alice.ok("PUT", "/agents/"+lead.id+"/helpers", map[string]any{"helperIds": []string{dev.id}})
 	dev.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": true, "detail": "x", "inputTokens": 100, "outputTokens": 50})
-	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "修回测脚本", "assigneeId": dev.id, "status": "blocked", "note": "缺数据"})
-	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "别人的活", "assigneeId": other.id, "status": "doing"})
+	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "修回测脚本", "assigneeId": dev.id, "status": "blocked", "note": "缺数据"})
+	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "别人的活", "assigneeId": other.id, "status": "doing"})
 	txt, isErr := botTool(t, e, ceo.token, "team_report", map[string]any{})
 	if isErr {
 		t.Fatal(txt)
@@ -321,7 +321,7 @@ func TestReviewLimits(t *testing.T) {
 	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
 
 	// Review: reject twice goes back to doing; the 3rd reject stops it (blocked) and tells the group.
-	task := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "修回测", "assigneeId": dev.id, "status": "doing", "risk": "medium"})["task"].(map[string]any)
+	task := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "修回测", "assigneeId": dev.id, "status": "doing", "risk": "medium"})["task"].(map[string]any)
 	id := task["id"].(string)
 	if task["risk"] != "medium" {
 		t.Fatalf("risk: %v", task)
@@ -346,7 +346,7 @@ func TestReviewLimits(t *testing.T) {
 	}
 
 	// High risk: an agent can't close it until a decision about it is answered (org switch on by default).
-	hi := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "改实盘下单", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
+	hi := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "改实盘下单", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
 	if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": hi["id"], "review": "pass"}); !isErr || !strings.Contains(txt, "owner 批准") {
 		t.Fatalf("high risk closed without approval: %s", txt)
 	}
@@ -359,7 +359,7 @@ func TestReviewLimits(t *testing.T) {
 	org := alice.ok("POST", "/orgs", map[string]any{"name": "o"})["org"].(map[string]any)
 	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"orgId": org["id"]})
 	alice.ok("PATCH", "/orgs/"+org["id"].(string), map[string]any{"highOwner": false})
-	hi2 := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "改权限", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
+	hi2 := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "改权限", "assigneeId": dev.id, "status": "doing", "risk": "high"})["task"].(map[string]any)
 	if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": hi2["id"], "review": "pass"}); isErr {
 		t.Fatalf("switch off still asks: %s", txt)
 	}
@@ -538,7 +538,7 @@ func TestCheckup(t *testing.T) {
 	}
 	// Hands-on work is fine. Flag a stalled assignment without a follow-up.
 	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
-	txt, isErr := botTool(t, e, lead.token, "task_add", map[string]any{"groupId": gid, "title": "写接口", "assignee": "Dev"})
+	txt, isErr := botTool(t, e, lead.token, "task_add", map[string]any{"dependsOn": []string{}, "groupId": gid, "title": "写接口", "assignee": "Dev"})
 	if isErr {
 		t.Fatal(txt)
 	}

@@ -2,6 +2,11 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.11.0
+
+- **Creation contract change:** update web clients and Listener, refresh MCP tools and send `dependsOn` on task creation and delegation (`[]` for roots). Old requests that omit it are rejected. Migration 49 does not infer or backfill historical links.
+- Review and rework link to delivered tasks. Delegation now saves the card and message together. Workstreams distinguish parallel branches, same-named rounds, declared edges and historical inferences.
+
 ## v1.10.0
 
 - **Tasks → Workstreams** opens the global flow, groups existing steps without requiring parent tasks and shows ordinary tasks by group. Solid dependencies are explicit; dashed links are inferred. No task rewrites. The snapshot includes up to 2,000 tasks and flags omissions.

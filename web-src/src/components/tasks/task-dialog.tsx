@@ -5,11 +5,25 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
-import { RISK_LABEL } from '@/lib/tasks'
+import { Checkbox } from '@/components/ui/checkbox'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Textarea } from '@/components/ui/textarea'
 import { memberName } from '@/components/chat/util'
 import { createTask, fail, updateTask } from '@/lib/store'
-import { NOTE_MAX, STATUS_LABEL, TASK_STATUSES, TITLE_MAX, type Task, type TaskStatus } from '@/lib/tasks'
+import {
+  dependencyOptions,
+  MAX_TASK_DEPENDENCIES,
+  NOTE_MAX,
+  RISK_LABEL,
+  sortTasks,
+  STATUS_LABEL,
+  TASK_STATUSES,
+  taskDependsOnValue,
+  TITLE_MAX,
+  type DependencyChoice,
+  type Task,
+  type TaskStatus,
+} from '@/lib/tasks'
 import type { Member } from '@/lib/types'
 import { t } from '@/lib/t'
 
@@ -23,12 +37,15 @@ export function TaskDialog({
   draft,
   onClose,
   members,
+  tasks,
   meId,
 }: {
   draft: TaskDraft | null
   onClose: () => void
   /** Members of the task's group; undefined while unknown (the assignee select then only offers the current value). */
   members?: Member[]
+  /** Tasks of the group, used to pick prerequisite task ids for a new task. */
+  tasks?: Task[]
   meId: string
 }) {
   const [title, setTitle] = useState('')
@@ -46,11 +63,15 @@ export function TaskDialog({
   const mustReview = risk === 'high' && !!(lead || goal.trim() || delivery)
   const review = mustReview || chooseReview
   const [reason, setReason] = useState('')
+  const [depChoice, setDepChoice] = useState<DependencyChoice | null>(null)
+  const [dependsOn, setDependsOn] = useState<string[]>([])
   const task = draft?.mode === 'edit' ? draft.task : undefined
 
   useEffect(() => {
     if (!draft) return
     setFilesFor('')
+    setDepChoice(null)
+    setDependsOn([])
     setGoal(task?.goal ?? '')
     setRisk(task?.risk ?? '')
     setDelivery(task?.deliverySeq ? String(task.deliverySeq) : '')
@@ -83,6 +104,13 @@ export function TaskDialog({
     note.trim() !== task.note.trim() || status !== task.status || (assignee === NONE ? null : assignee) !== (task.assignee?.id ?? null) ||
     (Number(delivery) || 0) !== (task.deliverySeq || 0) || review !== !!task.independentReview ||
     (review ? reviewer : '') !== (task.reviewerId || '') || lead !== (task.leadId || ''))
+  const depOptions = draft?.mode === 'new' ? sortTasks(dependencyOptions(tasks, draft.gid)) : []
+  const depValue = draft?.mode === 'new' ? taskDependsOnValue(depChoice, dependsOn, depOptions) : []
+  const depsReady = depValue !== null
+  const toggleDep = (id: string, on: boolean) => {
+    setDepChoice('selected')
+    setDependsOn((prev) => (on ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)))
+  }
   const separateAction = async (patch: Parameters<typeof updateTask>[1]) => {
     if (!task || busy) return
     setBusy(true)
@@ -105,7 +133,7 @@ export function TaskDialog({
   )
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!draft || !clean || busy) return
+    if (!draft || !clean || busy || !depsReady) return
     setBusy(true)
     const assigneeId = assignee === NONE ? null : assignee
     try {
@@ -117,6 +145,7 @@ export function TaskDialog({
           assigneeId: assigneeId ?? undefined,
           status,
           sourceSeq: draft.sourceSeq || undefined,
+          dependsOn: depValue ?? [],
         })
       } else {
         const t = draft.task
@@ -196,6 +225,51 @@ export function TaskDialog({
                 </Select>
               </div>
             </div>
+            {draft?.mode === 'new' && (
+              <div className="grid gap-1.5">
+                <Label className="text-[13px] font-medium text-body">
+                  {t('前置任务')}<span className="ml-1 font-normal text-muted-foreground">{t('（必选）')}</span>
+                </Label>
+                <p className="text-[11.5px] text-muted-foreground">{t('最多 32 个前置任务（审核/返工自动合并的上游也计入）')}</p>
+                <RadioGroup value={depChoice ?? ''} onValueChange={(v) => {
+                  const choice = v as DependencyChoice
+                  setDepChoice(choice)
+                  if (choice === 'none') setDependsOn([])
+                }} className="gap-1.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-[13px]">
+                    <RadioGroupItem value="none" id="task-dep-none" />
+                    <span>{t('无前置')}</span>
+                    <span className="text-[11.5px] text-muted-foreground">{t('明确没有前置任务')}</span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 text-[13px]">
+                    <RadioGroupItem value="selected" id="task-dep-selected" className="mt-0.5" />
+                    <span className="min-w-0">
+                      <span className="block">{t('选择同群前置任务')}</span>
+                      <span className="block text-[11.5px] text-muted-foreground">{t('可多选，只列出本群已有任务')}</span>
+                    </span>
+                  </label>
+                </RadioGroup>
+                {depChoice === 'selected' && (
+                  <div className="flex max-h-44 flex-col gap-px overflow-y-auto rounded-control border border-border p-1">
+                    {depOptions.length ? depOptions.map((o) => {
+                      const checked = dependsOn.includes(o.id)
+                      return (
+                        <label key={o.id} className="flex cursor-pointer items-center gap-2 rounded-chip px-2 py-1.5 hover:bg-accent">
+                          <Checkbox
+                            checked={checked}
+                            disabled={!checked && dependsOn.length >= MAX_TASK_DEPENDENCIES}
+                            onCheckedChange={(v) => toggleDep(o.id, v === true)}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground">{o.title}</span>
+                          <span className="shrink-0 text-[11.5px] text-muted-foreground">{t(STATUS_LABEL[o.status])}</span>
+                        </label>
+                      )
+                    }) : <p className="px-2 py-2 text-xs text-muted-foreground">{t('这个群还没有可选的前置任务')}</p>}
+                  </div>
+                )}
+                {!depsReady && <p className="text-[11.5px] text-muted-foreground">{t('请先选择：无前置，或至少一个同群前置任务')}</p>}
+              </div>
+            )}
             {task && !__PICHAT_DEMO__ && <details key={task.id} className="rounded-control border p-3"
               onToggle={e => { if (e.currentTarget.open) setFilesFor(task.id) }}>
               <summary className="cursor-pointer text-[13px] font-medium">{t('任务文件与回执')}</summary>
@@ -270,7 +344,7 @@ export function TaskDialog({
             <Button type="button" variant="ghost" onClick={onClose}>
               {t('取消')}
             </Button>
-            <Button type="submit" disabled={!clean || busy}>
+            <Button type="submit" disabled={!clean || busy || !depsReady}>
               {draft?.mode === 'edit' ? t('保存') : t('创建')}
             </Button>
           </DialogFooter>

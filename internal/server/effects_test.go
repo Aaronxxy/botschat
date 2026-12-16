@@ -22,7 +22,7 @@ func TestExecutionReceipts(t *testing.T) {
 	}
 	r := &client{e: e, hc: a.hc, token: rt["token"].(string), id: a.id}
 	r.send(g, obj{"text": "private detail", "replyTo": seq, "ignoreNew": true})
-	task := r.ok("POST", "/groups/"+g+"/tasks", obj{"title": "do something"})["task"].(obj)["id"].(string)
+	task := r.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "do something"})["task"].(obj)["id"].(string)
 	r.ok("PATCH", "/tasks/"+task, obj{"review": "pass"})
 	if s := r.do("POST", "/groups/"+g+"/messages", obj{"text": "rollback", "replyTo": seq, "covers": []int{100000}, "ignoreNew": true}); s.status != 400 {
 		t.Fatal(s)

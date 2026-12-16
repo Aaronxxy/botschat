@@ -76,7 +76,7 @@ func TestOverview(t *testing.T) {
 	a1.ok("POST", "/runs/start", map[string]any{"groupId": gid})
 	a1.ok("POST", "/runs", map[string]any{"groupId": gid, "ok": false, "detail": "失败：模型服务暂时不可用", "durationMs": 60000, "inputTokens": 10})
 	a1.ok("POST", "/runs/start", map[string]any{"groupId": gid})
-	a1.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "下一步", "status": "todo", "assigneeId": "me"})
+	a1.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "下一步", "status": "todo", "assigneeId": "me"})
 	a1.ok("POST", "/jobs", map[string]any{"groupId": gid, "label": "全量回测"})
 	ov := alice.ok("GET", "/agents/overview", nil)
 	ags := ov["agents"].([]any)

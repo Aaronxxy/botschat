@@ -120,7 +120,7 @@ func TestBotDelegation(t *testing.T) {
 	// the owner asks the bot in the group; the bot delegates.
 	alice.send(gid, map[string]any{"text": "@Boss 跑一下回测"})
 	rt := commanderRun(t, e, bot, gid)
-	txt, isErr := botTool(t, e, rt, "delegate", map[string]any{"helper": "Worker", "task": "跑 2018-2024 的回测，交付 csv 路径", "sourceSeq": 3})
+	txt, isErr := botTool(t, e, rt, "delegate", map[string]any{"dependsOn": []string{}, "helper": "Worker", "task": "跑 2018-2024 的回测，交付 csv 路径", "sourceSeq": 3})
 	if isErr || !strings.Contains(txt, "已派给 @Worker") {
 		t.Fatalf("delegate: %s", txt)
 	}
@@ -157,7 +157,7 @@ func TestBotDelegation(t *testing.T) {
 		t.Fatalf("report: %v", lm)
 	}
 	// A helper's delegate fails (it has no helpers); removing the helper takes it out of the workspace.
-	if _, isErr := botTool(t, e, hrt, "delegate", map[string]any{"helper": "Boss", "task": "x"}); !isErr {
+	if _, isErr := botTool(t, e, hrt, "delegate", map[string]any{"dependsOn": []string{}, "helper": "Boss", "task": "x"}); !isErr {
 		t.Fatal("helper could delegate")
 	}
 	// Summaries mark the workspace so the sidebar can keep it apart.

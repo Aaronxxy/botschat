@@ -482,33 +482,37 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	if origin != "" {
 		text += s.ta(a, "\n来源：%s", origin)
 	}
-	res, err := s.postMessage(a, nil, ws, sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true})
-	if err != nil {
-		return toolErrFrom(s.actorLang(a), err)
-	}
-	seq := res["message"].(obj)["seq"].(int64)
 	title := strings.SplitN(task, "\n", 2)[0]
 	if utf8.RuneCountInString(title) > 80 {
 		title = string([]rune(title)[:79]) + "…" // i18n-ignore: ellipsis
 	}
-	note := s.ta(a, "派活：#%d", seq)
-	if origin != "" {
-		note += s.ta(a, "；来源：%s", origin)
+	var t obj
+	req := sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true}
+	req.saveDelegation = func(tx *sql.Tx, after *[]func(), seq int64) error {
+		if s.workspaceBot(tx, ws) != a.ID || !directBoss(tx, hid, a.ID) {
+			return errForbidden()
+		}
+		note := s.ta(a, "派活：#%d", seq)
+		if origin != "" {
+			note += s.ta(a, "；来源：%s", origin)
+		}
+		var err error
+		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+		return err
 	}
-	// A posted message cannot safely be retried just because the task or alarm failed.
-	t, taskErr := s.createTask(a, ws,
-		newTask{Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+	res, err := s.postMessage(a, nil, ws, req)
+	if err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	seq := res["message"].(obj)["seq"].(int64)
 	queued := slices.Contains(res["woken"].([]string), hid)
 	result := s.ta(a, "已发到 %s，#%d", ws, seq)
 	if queued && s.canCommand(s.db.R, a.ID, hid, ws) {
 		result = s.ta(a, "已派给 @%s（工作区 %s #%d），尚未确认接单。", nick, ws, seq)
 	}
 	result += s.wakeReceipt(a, ws, res)
-	if taskErr != nil {
-		return toolText(result + s.ta(a, " 未能建卡，请查重补卡并安排跟进，不要重发消息。"))
-	}
 	taskID := t["id"].(string)
-	result += s.ta(a, "，任务 %v", taskID)
+	result += s.ta(a, "，任务 %v", taskID) + dependencyReceipt(t)
 	if opsCommander(a) && s.builtinFor(a, "wake_me") {
 		// One check beyond the helper's batching window. Never poll indefinitely.
 		delay := 30 + int(s.wakePolicy(hid).batch/time.Minute)

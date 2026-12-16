@@ -489,6 +489,8 @@ type sendReq struct {
 	brief  bool // set only by the agent-token quick status path
 	// Save the decision in the same transaction as its message and membership check.
 	saveDecision func(*sql.Tx, int64) error
+	// Never wake a helper for an invalid task. Roll both writes back together.
+	saveDelegation func(*sql.Tx, *[]func(), int64) error
 	// meta (v1.5.0, server-side only): stored with the message, e.g. a forwarded chat history;
 	// fwdFiles: attachments of that history the target group may open.
 	meta     obj
@@ -922,7 +924,13 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		}
 		msg = list[0]
 		human := cloneMsg(msg)
-		return s.emit(tx, after, gid, "message", human)
+		if err := s.emit(tx, after, gid, "message", human); err != nil {
+			return err
+		}
+		if req.saveDelegation != nil {
+			return req.saveDelegation(tx, after, seq)
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

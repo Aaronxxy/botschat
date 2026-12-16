@@ -1,7 +1,7 @@
 // Run: node --test src/lib/tasks.test.mjs (Node 22.18+ strips the TypeScript types).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { boardQuery, matchesBoard, normalizeTask, normalizeTasks, openCount, removeTask, sectionTasks, sortTasks, taskTitleFrom, upsertTask } from './tasks.ts'
+import { boardQuery, dependencyOptions, MAX_TASK_DEPENDENCIES, matchesBoard, normalizeTask, normalizeTasks, openCount, removeTask, sectionTasks, sortTasks, taskDependsOnValue, taskTitleFrom, upsertTask } from './tasks.ts'
 
 const t = (id, status, assignee, updatedAt = 1, extra = {}) =>
   normalizeTask({ id, groupId: 'g1', title: id, status, assignee: assignee ? { id: assignee, name: assignee.toUpperCase(), kind: 'human' } : null, updatedAt, ...extra })
@@ -74,6 +74,38 @@ test('board query and live filter', () => {
   assert.equal(matchesBoard(t('a', 'todo', 'u2'), { assignee: 'me' }, 'me'), false)
   assert.equal(matchesBoard(t('a', 'todo', 'u2'), { assignee: 'u2' }, 'me'), true)
   assert.equal(matchesBoard(t('a', 'todo', null), {}, 'me'), true)
+})
+
+test('task dependencies keep legacy missing separate from explicit empty and ids', () => {
+  const legacy = normalizeTask({ id: 't_legacy', title: 'legacy' })
+  assert.equal(legacy.dependsOn, undefined)
+  assert.equal('dependsOn' in legacy, false)
+  const none = normalizeTask({ id: 't_none', title: 'none', dependsOn: [] })
+  assert.deepEqual(none.dependsOn, [])
+  const some = normalizeTask({ id: 't_some', title: 'some', dependsOn: ['t_a', ' t_b ', 't_a', '', 3, 't_c'] })
+  assert.deepEqual(some.dependsOn, ['t_a', 't_b', 't_c'])
+  assert.equal(normalizeTask({ id: 't_bad', dependsOn: 't_a' }).dependsOn, undefined)
+  const linked = normalizeTask({ id: 't_review', reviewOf: 't_a', reworkOf: 't_b' })
+  assert.equal(linked.reviewOf, 't_a')
+  assert.equal(linked.reworkOf, 't_b')
+})
+
+test('new task dependency choice must be explicit and stays in the same group', () => {
+  const a = t('t_a', 'todo', 'u1', 1, { groupId: 'g1' })
+  const b = t('t_b', 'doing', 'u1', 2, { groupId: 'g1' })
+  const other = t('t_other', 'todo', 'u1', 3, { groupId: 'g2' })
+  const opts = dependencyOptions([a, b, other], 'g1')
+  assert.deepEqual(opts.map((x) => x.id), ['t_a', 't_b'])
+  assert.deepEqual(dependencyOptions([a, b, other], 'g1', 't_a').map((x) => x.id), ['t_b'])
+  assert.equal(taskDependsOnValue(null, [], opts), null)
+  assert.deepEqual(taskDependsOnValue('none', ['t_a'], opts), [])
+  assert.equal(taskDependsOnValue('selected', [], opts), null)
+  assert.deepEqual(taskDependsOnValue('selected', ['t_b', 't_other', 't_b'], opts), ['t_b'])
+  assert.equal(MAX_TASK_DEPENDENCIES, 32)
+  const many = Array.from({ length: 33 }, (_, i) => t(`t_${i}`, 'todo', 'u1', i, { groupId: 'g1' }))
+  const manyOpts = dependencyOptions(many, 'g1')
+  assert.equal(taskDependsOnValue('selected', many.slice(0, 32).map((x) => x.id), manyOpts)?.length, 32)
+  assert.equal(taskDependsOnValue('selected', many.map((x) => x.id), manyOpts), null)
 })
 
 test('task card keeps the next check and repeated blocker, including a cleared alarm', () => {

@@ -97,7 +97,7 @@ func TestQuickStatusDoesNotSettleOrWake(t *testing.T) {
 	b := e.agent(u, "Bob", g)
 	x := u.send(g, obj{"text": "@Agent progress?"})["message"].(obj)["seq"].(float64)
 	u.ok("POST", "/groups/"+sec+"/members", obj{"agentId": a.id})
-	u.ok("POST", "/groups/"+sec+"/tasks", obj{"title": "private", "assigneeId": a.id})
+	u.ok("POST", "/groups/"+sec+"/tasks", obj{"dependsOn": []string{}, "title": "private", "assigneeId": a.id})
 	endpoint := fmt.Sprintf("/groups/%s/brief?seq=%d", g, int(x))
 	if got := a.ok("GET", endpoint, nil); got["pending"] != true || len(got["tasks"].([]any)) != 0 {
 		t.Fatal(got)
@@ -146,7 +146,7 @@ func TestOwnerCorrectionStopsOldRunAtDecisionPoint(t *testing.T) {
 	create := "/groups/" + g + "/tasks"
 	v.send(g, obj{"text": "@Lead stop now"})
 	u.send(dm, obj{"text": "收到"})
-	task := taskOf(old.ok("POST", create, obj{"title": "A", "assigneeId": a.id}))
+	task := taskOf(old.ok("POST", create, obj{"dependsOn": []string{}, "title": "A", "assigneeId": a.id}))
 	url := "/tasks/" + task["id"].(string)
 	stop := u.send(dm, obj{"text": "change direction and pause A"})["message"].(obj)["seq"]
 	expectStop := func(c *client) {
@@ -154,10 +154,10 @@ func TestOwnerCorrectionStopsOldRunAtDecisionPoint(t *testing.T) {
 		if r := c.do("PATCH", url, obj{"review": "pass"}); r.errCode() != "direction_changed" {
 			t.Fatal(r)
 		}
-		if r := c.do("POST", create, obj{"title": "more A"}); r.errCode() != "direction_changed" {
+		if r := c.do("POST", create, obj{"dependsOn": []string{}, "title": "more A"}); r.errCode() != "direction_changed" {
 			t.Fatal(r)
 		}
-		if txt, fail := botTool(t, e, c.token, "delegate", obj{"helper": "Dev", "task": "obsolete A"}); !fail || !strings.Contains(txt, "暂停原计划") {
+		if txt, fail := botTool(t, e, c.token, "delegate", obj{"dependsOn": []string{}, "helper": "Dev", "task": "obsolete A"}); !fail || !strings.Contains(txt, "暂停原计划") {
 			t.Fatal(txt)
 		}
 		c.ok("PATCH", url, obj{"progress": "paused"})
@@ -167,7 +167,7 @@ func TestOwnerCorrectionStopsOldRunAtDecisionPoint(t *testing.T) {
 	old.ok("DELETE", "/run-tokens", nil)
 	expectStop(issue(oldKey))
 	fresh := issue("next_0123456789")
-	fresh.ok("POST", create, obj{"title": "plan B"})
+	fresh.ok("POST", create, obj{"dependsOn": []string{}, "title": "plan B"})
 	// A group correction must also survive a token rotation or a request
 	// that was queued while an older execution was arriving.
 	q := u.send(g, obj{"text": "@Lead stop B"})["message"].(obj)["seq"]

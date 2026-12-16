@@ -238,7 +238,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
 			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "GET /project-files?groupId=&taskId=&q=&version=&before=", "POST /groups/{id}/file-uploads {name,size,sha256}", "PUT /file-uploads/{id}?offset= (bytes, X-Pichat-Chunk SHA-256)", "GET /groups/{id}/files/{file}[/content]", "POST /groups/{id}/files/{file}/receipts {state,sha256?}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",
-			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,note?,assigneeId?,status?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
+			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,dependsOn:[],reviewOf?,reworkOf?,note?,assigneeId?,status?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?,risk?,goal?,leadId?,independentReview?,reviewerId?,deliverySeq?,review?,freezeReason?,scopeVersion?}",
 			"POST /tasks/{id}/authority {agentId,groupId,bridgeIdentity,operation,goal,approvalId,authorityVersion,scopeVersion} (read-only check)", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)",
 			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",

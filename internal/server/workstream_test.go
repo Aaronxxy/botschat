@@ -16,9 +16,9 @@ func TestTasksPrefixedFilter(t *testing.T) {
 	g := alice.group("g", bob)
 	bobs := bob.group("bob 自己的群")
 	for _, title := range []string{"【A】主线", "[B · B2] 事项", "普通任务", "【A·B】事项", "旧任务没有前缀"} {
-		alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": title})
+		alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": title})
 	}
-	other := taskOf(bob.ok("POST", "/groups/"+bobs+"/tasks", map[string]any{"title": "【B·I】别人的"}))["id"].(string)
+	other := taskOf(bob.ok("POST", "/groups/"+bobs+"/tasks", map[string]any{"dependsOn": []string{}, "title": "【B·I】别人的"}))["id"].(string)
 
 	prefixed := alice.ok("GET", "/tasks?status=all&prefixed=1", nil)
 	if n := len(taskIDs(prefixed)); n != 3 {
@@ -45,8 +45,8 @@ func TestWorkstreamSquareParent(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.human("alpha"), e.human("bravo")
 	g, other := a.group("parent"), b.group("child")
-	parent := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "[Release] Ship"}))["id"].(string)
-	b.ok("POST", "/groups/"+other+"/tasks", obj{"title": "[Release / Docs] Write"})
+	parent := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "[Release] Ship"}))["id"].(string)
+	b.ok("POST", "/groups/"+other+"/tasks", obj{"dependsOn": []string{}, "title": "[Release / Docs] Write"})
 	a.ok("PATCH", "/tasks/"+parent, obj{"progress": "ordinary tag"})
 	const path = "/tasks?prefixed=1&status=all"
 	if ids := taskIDs(a.ok("GET", path, nil)); len(ids) != 0 {
@@ -82,8 +82,8 @@ func TestWorkstreamTaskSnapshot(t *testing.T) {
 	a, b := e.human("alice"), e.human("bob")
 	g := a.group("visible")
 	cc := e.agent(a, "worker", g)
-	older := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Old·Item·Step】"}))["id"].(string)
-	other := taskOf(b.ok("POST", "/groups/"+b.group("private")+"/tasks", obj{"title": "Private"}))["id"].(string)
+	older := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "【Old·Item·Step】"}))["id"].(string)
+	other := taskOf(b.ok("POST", "/groups/"+b.group("private")+"/tasks", obj{"dependsOn": []string{}, "title": "Private"}))["id"].(string)
 	seed := func(n int) {
 		if _, err := e.s.db.W.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
 			INSERT INTO tasks(id,group_id,title,status,created_by,created_at,updated_by,updated_at)
@@ -98,6 +98,13 @@ func TestWorkstreamTaskSnapshot(t *testing.T) {
 	}
 	r := a.ok("GET", path, nil)
 	rows, _ := r["tasks"].([]any)
+	for _, v := range rows {
+		task := v.(obj)
+		_, declared := task["dependsOn"]
+		if declared != (task["id"] == older) {
+			t.Fatal("lost legacy distinction", task)
+		}
+	}
 	if len(rows) != 977 || !slices.Contains(taskIDs(r), older) || slices.Contains(taskIDs(r), other) || r["truncated"] != nil {
 		t.Fatalf("wrong snapshot: %d tasks, truncated=%v", len(rows), r["truncated"])
 	}
@@ -113,8 +120,8 @@ func TestWorkstreamRevokedDuringRead(t *testing.T) {
 	a, b := e.human("alpha"), e.human("bravo")
 	g, keep := b.group("removed", a), a.group("keep")
 	cc := e.agent(b, "Runner", g)
-	b.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Lost】old"})
-	a.ok("POST", "/groups/"+keep+"/tasks", obj{"title": "【Keep】ok"})
+	b.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "【Lost】old"})
+	a.ok("POST", "/groups/"+keep+"/tasks", obj{"dependsOn": []string{}, "title": "【Keep】ok"})
 	c := &ctx{a: &actor{Kind: "human", TokenKind: "session", ID: a.id}, r: httptest.NewRequest("GET", "/workstream?tasks=1", nil)}
 	// Revoke in a separate committed write between the SQL and in-memory reads.
 	revoked := false
@@ -140,10 +147,10 @@ func TestTaskProgressEvents(t *testing.T) {
 	e := newEnv(t)
 	alice := e.human("alice")
 	g := alice.group("g")
-	pref := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "【L·I】开工"}))["id"].(string)
-	plain := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "普通任务"}))["id"].(string)
+	pref := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "【L·I】开工"}))["id"].(string)
+	plain := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "普通任务"}))["id"].(string)
 	for _, title := range []string{"[WIP] Fix login", "[P0] Fix / export", "[broken", "[a/b/c/d] test"} {
-		id := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": title}))["id"].(string)
+		id := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": title}))["id"].(string)
 		alice.ok("PATCH", "/tasks/"+id, map[string]any{"progress": "working"})
 		var n int
 		if err := e.s.db.R.QueryRow(`SELECT COUNT(*) FROM task_events WHERE task_id=? AND kind='progress'`, id).Scan(&n); err != nil || n != 0 {
@@ -209,9 +216,9 @@ func TestWorkstreamEndpoint(t *testing.T) {
 	carol.group("carol 的群")
 	cc := e.agent(alice, "CC", g)
 
-	pref := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "【L·I·S】一步", "assigneeId": cc.id}))["id"].(string)
-	plain := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "普通任务", "assigneeId": cc.id}))["id"].(string)
-	other := taskOf(bob.ok("POST", "/groups/"+bobs+"/tasks", map[string]any{"title": "【B·I】别人的"}))["id"].(string)
+	pref := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "【L·I·S】一步", "assigneeId": cc.id}))["id"].(string)
+	plain := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "普通任务", "assigneeId": cc.id}))["id"].(string)
+	other := taskOf(bob.ok("POST", "/groups/"+bobs+"/tasks", map[string]any{"dependsOn": []string{}, "title": "【B·I】别人的"}))["id"].(string)
 
 	alice.ok("PATCH", "/tasks/"+pref, map[string]any{"progress": "【正常】开工：第一步"})
 	alice.ok("PATCH", "/tasks/"+plain, map[string]any{"progress": "【正常】开工：普通"})

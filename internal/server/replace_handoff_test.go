@@ -11,7 +11,7 @@ func TestWorkspaceRetainsReportWithPendingWork(t *testing.T) {
 	boss, dev, qa := e.agent(a, "Boss", ""), e.agent(a, "Dev", ""), e.agent(a, "QA", "")
 	a.ok("PUT", "/agents/"+boss.id+"/helpers", obj{"helperIds": []string{dev.id, qa.id}})
 	ws := wsOf(t, a, boss.id)
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "pending", "assigneeId": dev.id})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "pending", "assigneeId": dev.id})
 	r := a.do("PUT", "/agents/"+dev.id+"/org", obj{"bossId": ""})
 	var assigned string
 	err := e.s.db.R.QueryRow(`SELECT COALESCE(assignee_id,'') FROM tasks WHERE group_id=?`, ws).Scan(&assigned)
@@ -27,7 +27,7 @@ func TestReplaceOptOutLeavesSharedGroupWorkAlone(t *testing.T) {
 	g := a.group("shared")
 	old, next := e.agent(a, "Old", g), e.agent(a, "Next", g)
 	a.ok("PUT", "/agents/"+old.id+"/org", obj{"title": "Lead"})
-	a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "work", "assigneeId": old.id})
+	a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "work", "assigneeId": old.id})
 	a.ok("POST", "/agents/"+old.id+"/schedules", obj{"groupId": g, "name": "weekly", "prompt": "x", "at": "21:00"})
 	r := a.ok("POST", "/org/replace", obj{"from": old.id, "to": next.id, "joinGroups": false, "moveSchedules": true})
 	var tasks, schedules int
@@ -50,7 +50,7 @@ func TestReplaceSharedGroupsAndBoss(t *testing.T) {
 	a.ok("PUT", "/agents/"+old.id+"/helpers", obj{"helperIds": []string{dev.id}})
 	ws, team := wsOf(t, a, boss.id), wsOf(t, a, old.id)
 	for _, g := range []string{gid, ws, team} {
-		a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "work", "assigneeId": old.id})
+		a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "work", "assigneeId": old.id})
 	}
 	a.ok("POST", "/agents/"+old.id+"/schedules", obj{"groupId": gid, "name": "weekly", "prompt": "x", "at": "21:00"})
 	r := a.ok("POST", "/org/replace", obj{"from": old.id, "to": next.id, "fromFate": "report"})
@@ -118,14 +118,14 @@ func TestReplaceMergeSafety(t *testing.T) {
 	a.ok("PUT", "/agents/"+next.id+"/helpers", obj{"helperIds": []string{h.id}})
 	src, dst := wsOf(t, a, old.id), wsOf(t, a, next.id)
 	a.send(src, obj{"text": "assignment"})
-	a.ok("POST", "/groups/"+src+"/tasks", obj{"title": "linked", "sourceSeq": 1, "assigneeId": old.id})
+	a.ok("POST", "/groups/"+src+"/tasks", obj{"dependsOn": []string{}, "title": "linked", "sourceSeq": 1, "assigneeId": old.id})
 	id := taskIDin(t, a, src, "linked")
 	req := obj{"from": old.id, "to": next.id}
 	if r := a.do("POST", "/org/replace", req); r.status != 409 || e.s.bossOf(dev.id) != old.id || wsOf(t, a, old.id) != src {
 		t.Fatalf("lost source instead of rolling back: %d", r.status)
 	}
 	a.ok("PATCH", "/tasks/"+id, obj{"status": "done"})
-	a.ok("POST", "/groups/"+src+"/tasks", obj{"title": "other", "assigneeId": old.id})
+	a.ok("POST", "/groups/"+src+"/tasks", obj{"dependsOn": []string{}, "title": "other", "assigneeId": old.id})
 	id = taskIDin(t, a, src, "other")
 	a.ok("POST", "/org/replace", req)
 	checkGrantPair(t, e, dst, dev.id, next.id)
@@ -144,7 +144,7 @@ func TestReplaceProtectsPreviousWorkspace(t *testing.T) {
 	old, next, boss := e.agent(a, "Old", ""), e.agent(a, "Next", ""), e.agent(a, "Boss", "")
 	a.ok("PUT", "/agents/"+boss.id+"/helpers", obj{"helperIds": []string{next.id}})
 	ws := wsOf(t, a, boss.id)
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "pending", "assigneeId": next.id})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "pending", "assigneeId": next.id})
 	if r := a.do("POST", "/org/replace", obj{"from": old.id, "to": next.id}); r.status != 409 || e.s.bossOf(next.id) != boss.id {
 		t.Fatalf("would erase prior assignment: %d", r.status)
 	}
@@ -190,7 +190,7 @@ func TestReplaceProtectsLinkedApproval(t *testing.T) {
 		a.ok("PUT", "/agents/"+b.id+"/helpers", obj{"helperIds": []string{h.id}})
 	}
 	ws := wsOf(t, a, old.id)
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "pending", "assigneeId": old.id, "risk": "high"})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "pending", "assigneeId": old.id, "risk": "high"})
 	id := taskIDin(t, a, ws, "pending")
 	d := old.ok("POST", "/groups/"+ws+"/decisions", obj{"question": "release?", "options": []string{"yes", "no"}, "taskId": id})["decision"].(map[string]any)
 	a.ok("POST", "/decisions/"+d["id"].(string)+"/answer", obj{"option": 0})
@@ -215,7 +215,7 @@ func TestReplaceScheduleLimitRollsBack(t *testing.T) {
 		}
 		a.ok("POST", "/agents/"+agent.id+"/schedules", obj{"groupId": g, "name": "daily" + string(rune('a'+i)), "prompt": "x", "at": "20:30"})
 	}
-	a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "pending", "assigneeId": old.id})
+	a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "pending", "assigneeId": old.id})
 	if r := a.do("POST", "/org/replace", obj{"from": old.id, "to": next.id}); r.status != 409 {
 		t.Fatalf("schedule limit: %d", r.status)
 	}
@@ -251,7 +251,7 @@ func TestReplaceDoesNotOrphanGuestWork(t *testing.T) {
 	a.ok("PUT", "/agents/"+next.id+"/helpers", obj{"helperIds": []string{k.id}})
 	ws := wsOf(t, a, old.id)
 	a.ok("POST", "/groups/"+ws+"/members", obj{"agentId": guest.id})
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "guest work", "assigneeId": guest.id})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "guest work", "assigneeId": guest.id})
 	if r := a.do("POST", "/org/replace", obj{"from": old.id, "to": next.id}); r.status != 409 || !memberOfGID(a, ws, guest.id) {
 		t.Fatalf("guest's task moved to an inaccessible workspace: %d", r.status)
 	}
@@ -283,7 +283,7 @@ func TestFrozenDeliveryStopsWorkspaceMerge(t *testing.T) {
 	u.ok("PUT", "/agents/"+old.id+"/helpers", obj{"helperIds": []string{dev.id}})
 	u.ok("PUT", "/agents/"+next.id+"/helpers", obj{"helperIds": []string{qa.id}})
 	ws := wsOf(t, u, old.id)
-	task := taskOf(u.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "complete but frozen", "leadId": old.id, "status": "done"}))
+	task := taskOf(u.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "complete but frozen", "leadId": old.id, "status": "done"}))
 	u.ok("PATCH", "/tasks/"+task["id"].(string), obj{"freezeReason": "hold release"})
 	if r := u.do("POST", "/org/replace", obj{"from": old.id, "to": next.id}); r.status != 409 {
 		t.Fatal(r)

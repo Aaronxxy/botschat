@@ -44,6 +44,11 @@ export interface Task {
   freezeReason?: string
   scopeVersion?: number
   approvalId?: string
+  /** Explicit same-group prerequisite task ids. Missing means historical; [] means no prerequisites. */
+  dependsOn?: string[]
+  /** Review/rework links accepted by the task API; the server merges their upstream into dependsOn. */
+  reviewOf?: string
+  reworkOf?: string
 }
 
 /** Translation keys: show with t(). */
@@ -55,6 +60,8 @@ export const OPEN_STATUSES: TaskStatus[] = ['doing', 'blocked', 'todo']
 export const STATUS_LABEL: Record<TaskStatus, string> = { todo: tk('待办'), doing: tk('进行中'), blocked: tk('受阻'), done: tk('已完成') }
 export const TITLE_MAX = 200
 export const NOTE_MAX = 4000
+/** Server cap after merging reviewOf/reworkOf upstream into dependsOn. */
+export const MAX_TASK_DEPENDENCIES = 32
 
 const STATUS_RANK: Record<TaskStatus, number> = { doing: 0, blocked: 1, todo: 2, done: 3 }
 
@@ -72,6 +79,18 @@ function person(raw: unknown): TaskPerson | null {
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : Number(v) || 0)
+
+/** Explicit dependency list: keep [] distinct from a missing field (historical task). */
+function dependsOn(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const out: string[] = []
+  for (const v of raw) {
+    if (typeof v !== 'string') continue
+    const id = v.trim()
+    if (id && !out.includes(id)) out.push(id)
+  }
+  return out
+}
 
 /** Normalizes a task from the API or an SSE event; null when it has no id. */
 export function normalizeTask(raw: unknown): Task | null {
@@ -113,6 +132,9 @@ export function normalizeTask(raw: unknown): Task | null {
     freezeReason: str(r.freezeReason),
     scopeVersion: num(r.scopeVersion),
     approvalId: str(r.approvalId),
+    ...(Array.isArray(r.dependsOn) ? { dependsOn: dependsOn(r.dependsOn)! } : {}),
+    ...(str(r.reviewOf) ? { reviewOf: str(r.reviewOf) } : {}),
+    ...(str(r.reworkOf) ? { reworkOf: str(r.reworkOf) } : {}),
   }
 }
 
@@ -190,4 +212,24 @@ export function matchesBoard(t: Task, opts: { assignee?: string; status?: 'open'
   if (!opts.assignee) return true
   const want = opts.assignee === 'me' ? meId : opts.assignee
   return t.assignee?.id === want
+}
+
+/** Prerequisite candidates: tasks of the same group, excluding the task being edited. */
+export function dependencyOptions(tasks: Task[] | undefined, groupId: string, excludeId?: string): Task[] {
+  return (tasks ?? []).filter((t) => t.groupId === groupId && t.id !== excludeId)
+}
+
+export type DependencyChoice = 'none' | 'selected'
+
+/**
+ * The dependsOn value to send. null means the user has not made the required choice yet:
+ * choose no prerequisites ([]) or pick at least one same-group task.
+ */
+export function taskDependsOnValue(choice: DependencyChoice | null, selected: readonly string[], options: readonly Task[]): string[] | null {
+  if (choice === 'none') return []
+  if (choice !== 'selected') return null
+  const allowed = new Set(options.map((t) => t.id))
+  const ids: string[] = []
+  for (const id of selected) if (allowed.has(id) && !ids.includes(id)) ids.push(id)
+  return ids.length && ids.length <= MAX_TASK_DEPENDENCIES ? ids : null
 }

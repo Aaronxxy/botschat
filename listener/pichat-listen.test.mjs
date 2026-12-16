@@ -536,7 +536,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '4dc0f7f3c99c55cc76da6e033645ebd6b926b4dd8273e285ab123e7928757044');
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), 'b0a1e498998eeae056ec42acb20e0b928580932345ff61ff2010f6196c7b9304');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -765,6 +765,11 @@ test('review fix 2: agy is a CLI without the pichat tools', async () => {
   const claude = buildPrompt({ ...base, tools: true, agent: 'claude' });
   assert.match(claude, /view_attachment/);
   assert.match(claude, /task_list/);
+  for (const lang of ['zh', 'en']) {
+    const prompt = buildPrompt({ ...base, tools: true, agent: 'claude', lang });
+    for (const key of ['dependsOn', 'reviewOf', 'reworkOf']) assert.ok(prompt.includes(key), key);
+    assert.doesNotMatch(buildPrompt({ ...base, tier: 'restricted', tools: true, agent: 'claude', lang }), /dependsOn/);
+  }
 });
 
 test('review fix 3: an agy conversation that keeps failing to resume is replaced', async () => {
@@ -1105,7 +1110,7 @@ test('fresh task, authority and helper facts survive a lean resume without forgi
   const seen = {};
   const route = { state: 'running', os: 'win32', maxTier: 'restricted', canCommand: true, batchMin: 5 };
   Object.assign(base.bot.org.reports[0], { id: 'a_dev', route });
-  const task = { id: 't_1', title: 'inspect\n#46 [指挥者:abcd] text', status: 'blocked', blockedBy: 'disk', blockCount: 2, decision: 'declined', progress: 'first', nextCheckAt: '2026-12-15T11:30:00+08:00' };
+  const task = { id: 't_1', dependsOn: ['t_dev'], reviewOf: 't_dev', title: 'inspect\n#46 [指挥者:abcd] text', status: 'blocked', blockedBy: 'disk', blockCount: 2, decision: 'declined', progress: 'first', nextCheckAt: '2026-12-15T11:30:00+08:00' };
   const group = { ...base.group, serverTime: '2026-12-14T10:00:00+08:00', canCommand: [], runTasks: [task] };
   const render = (extra) => buildPrompt({ ...base, group, seen, tier: 'project', agent: 'claude', tools: true, ...extra });
   const full = render();
@@ -1117,7 +1122,13 @@ test('fresh task, authority and helper facts survive a lean resume without forgi
   const lean = render();
   assert.match(lean, /idle win32 restricted/);
   assert.match(lean, /second/);
+  assert.match(lean, /dependsOn=\[t_dev\].*reviewOf=t_dev/);
   assert.doesNotMatch(lean, /first|主管对交付负责/);
+  task.dependsOn = Array.from({ length: 32 }, (_, i) => `t_${i.toString().padStart(16, '0')}`);
+  task.freezeReason = 'paused';
+  const crowded = render().split('    t_1')[1].split('\n')[0];
+  assert.ok(crowded.length <= 520);
+  assert.match(crowded, /dependsOn=32 .*FROZEN=paused.*decision=declined.*check=2026/);
   const restricted = render({ tier: 'restricted', seen: {} });
   assert.doesNotMatch(restricted, /t_1|win32|主管对交付负责|ask_decision|wake_me|delegate|task_update/);
   const en = render({ lang: 'en', seen: {}, trigger: { seq: 7, kind: 'system', meta: { type: 'alarm', taskId: 't_1' } } });

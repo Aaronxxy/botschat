@@ -30,7 +30,7 @@ func TestTasksHTTPPermissions(t *testing.T) {
 	// Human member creates; defaults, cleaning, JSON shape.
 	m := alice.send(g, map[string]any{"text": "请修一下登录页", "ignoreNew": true})
 	seq := m["message"].(map[string]any)["seq"].(float64)
-	t1 := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "  修\n登录页  ", "note": "细节\x07", "assigneeId": cc.id, "sourceSeq": seq}))
+	t1 := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "  修\n登录页  ", "note": "细节\x07", "assigneeId": cc.id, "sourceSeq": seq}))
 	if t1["title"] != "修 登录页" || t1["note"] != "细节" || t1["status"] != "todo" || t1["groupId"] != g || t1["groupName"] != "g" ||
 		t1["sourceSeq"].(float64) != seq || t1["doneAt"] != nil || !strings.HasPrefix(t1["id"].(string), "t_") {
 		t.Fatalf("create: %v", t1)
@@ -52,12 +52,13 @@ func TestTasksHTTPPermissions(t *testing.T) {
 		{"title": "x", "sourceSeq": 9999},
 		{"title": "x", "assigneeId": carol.id},
 	} {
+		body["dependsOn"] = []string{}
 		if r := alice.do("POST", "/groups/"+g+"/tasks", body); r.status != 400 {
 			t.Fatalf("%v -> %d %s", body, r.status, r.raw)
 		}
 	}
 	// Non-members can't see or touch anything.
-	if r := carol.do("POST", "/groups/"+g+"/tasks", map[string]any{"title": "x"}); r.status != 404 {
+	if r := carol.do("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "x"}); r.status != 404 {
 		t.Fatalf("non-member create: %d", r.status)
 	}
 	if r := carol.do("GET", "/groups/"+g+"/tasks", nil); r.status != 404 {
@@ -87,14 +88,14 @@ func TestTasksHTTPPermissions(t *testing.T) {
 	}
 
 	// Agents on their own token: create; edit own / unassigned / created by them; not others'.
-	tb := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "bob 的事", "assigneeId": bob.id}))
+	tb := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "bob 的事", "assigneeId": bob.id}))
 	if r := cc.do("PATCH", "/tasks/"+tb["id"].(string), map[string]any{"status": "done"}); r.status != 403 {
 		t.Fatalf("agent edits other's task: %d", r.status)
 	}
 	cc.ok("PATCH", "/tasks/"+id1, map[string]any{"status": "blocked"}) // unassigned
-	tc := taskOf(cc.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "CC 自己建的", "assigneeId": bob.id}))
+	tc := taskOf(cc.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "CC 自己建的", "assigneeId": bob.id}))
 	cc.ok("PATCH", "/tasks/"+tc["id"].(string), map[string]any{"status": "doing"}) // created by CC
-	tmine := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "给 CC", "assigneeId": cc.id}))
+	tmine := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "给 CC", "assigneeId": cc.id}))
 	cc.ok("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"status": "doing"})
 	if r := bobAgent.do("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"status": "done"}); r.status != 403 {
 		t.Fatalf("other agent edits CC's task: %d", r.status)
@@ -105,7 +106,7 @@ func TestTasksHTTPPermissions(t *testing.T) {
 	if r := rr.do("GET", "/groups/"+g+"/tasks", nil); r.status != 200 || len(taskIDs(r.body)) != 4 {
 		t.Fatalf("restricted list: %d %s", r.status, r.raw)
 	}
-	if r := rr.do("POST", "/groups/"+g+"/tasks", map[string]any{"title": "x"}); r.status != 403 {
+	if r := rr.do("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "x"}); r.status != 403 {
 		t.Fatalf("restricted create: %d", r.status)
 	}
 	if r := rr.do("PATCH", "/tasks/"+tmine["id"].(string), map[string]any{"status": "done"}); r.status != 403 {
@@ -115,10 +116,10 @@ func TestTasksHTTPPermissions(t *testing.T) {
 		t.Fatalf("restricted delete: %d", r.status)
 	}
 	cmd := runToken(t, e, cc, g, "project")
-	cmd.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "指挥者让建的"})
+	cmd.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "指挥者让建的"})
 	// Commander run tokens stay inside the run's group: tasks of g2 are invisible to it.
 	g2 := alice.group("g2", cc)
-	t2 := taskOf(alice.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"title": "别的群", "assigneeId": cc.id}))
+	t2 := taskOf(alice.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"dependsOn": []string{}, "title": "别的群", "assigneeId": cc.id}))
 	if r := cmd.do("PATCH", "/tasks/"+t2["id"].(string), map[string]any{"status": "done"}); r.status != 404 {
 		t.Fatalf("commander patches other group's task: %d", r.status)
 	}
@@ -140,7 +141,7 @@ func TestTasksHTTPPermissions(t *testing.T) {
 	cc.ok("DELETE", "/tasks/"+tc["id"].(string), nil)
 	dave.ok("DELETE", "/tasks/"+tb["id"].(string), nil)
 	alice.ok("DELETE", "/tasks/"+id1, nil)
-	tbob := taskOf(bob.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "bob 自己建"}))
+	tbob := taskOf(bob.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "bob 自己建"}))
 	bob.ok("DELETE", "/tasks/"+tbob["id"].(string), nil)
 	if r := alice.do("PATCH", "/tasks/"+id1, map[string]any{"status": "done"}); r.status != 404 {
 		t.Fatalf("deleted task: %d", r.status)
@@ -157,16 +158,16 @@ func TestTasksFiltersAndGlobal(t *testing.T) {
 	// Lists order by status, then newest change: space the creations so equal timestamps (same
 	// millisecond, then a random id tie-break) can't make the expected order flaky.
 	tick := func() { time.Sleep(3 * time.Millisecond) }
-	a1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "a1", "assigneeId": alice.id}))
+	a1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"dependsOn": []string{}, "title": "a1", "assigneeId": alice.id}))
 	tick()
-	b1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "b1", "assigneeId": bob.id, "status": "blocked"}))
+	b1 := taskOf(alice.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"dependsOn": []string{}, "title": "b1", "assigneeId": bob.id, "status": "blocked"}))
 	tick()
-	u1 := taskOf(bob.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"title": "u1"}))
+	u1 := taskOf(bob.ok("POST", "/groups/"+g1+"/tasks", map[string]any{"dependsOn": []string{}, "title": "u1"}))
 	tick()
-	a2 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"title": "a2", "assigneeId": alice.id, "status": "done"}))
+	a2 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"dependsOn": []string{}, "title": "a2", "assigneeId": alice.id, "status": "done"}))
 	tick()
-	a3 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"title": "a3", "assigneeId": alice.id, "status": "doing"}))
-	carol.ok("POST", "/groups/"+g3+"/tasks", map[string]any{"title": "c", "assigneeId": carol.id})
+	a3 := taskOf(bob.ok("POST", "/groups/"+g2+"/tasks", map[string]any{"dependsOn": []string{}, "title": "a3", "assigneeId": alice.id, "status": "doing"}))
+	carol.ok("POST", "/groups/"+g3+"/tasks", map[string]any{"dependsOn": []string{}, "title": "c", "assigneeId": carol.id})
 	id := func(m map[string]any) string { return m["id"].(string) }
 
 	// Group list: status and assignee filters, ordering doing > blocked > todo > done.
@@ -244,7 +245,7 @@ func TestTaskSSEAudience(t *testing.T) {
 	defer closeA()
 	readEvent(t, ab)
 
-	tk := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "看 SSE"}))
+	tk := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "看 SSE"}))
 	nextTask := func() map[string]any {
 		t.Helper()
 		for {
@@ -257,7 +258,7 @@ func TestTaskSSEAudience(t *testing.T) {
 		}
 	}
 	ev := nextTask()
-	if ev["groupId"] != g || ev["task"].(map[string]any)["id"] != tk["id"] || ev["deleted"] != nil {
+	if ev["groupId"] != g || fmt.Sprint(ev["task"].(obj)["dependsOn"]) != "[]" || ev["task"].(map[string]any)["id"] != tk["id"] || ev["deleted"] != nil {
 		t.Fatalf("create event: %v", ev)
 	}
 	bob.ok("PATCH", "/tasks/"+tk["id"].(string), map[string]any{"status": "doing"})
@@ -287,7 +288,7 @@ func TestTaskSSEAudience(t *testing.T) {
 	// Task events are stored: a resuming human gets them replayed.
 	cursor := e.s.maxEventID()
 	closeB()
-	alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "离线时建的"})
+	alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "离线时建的"})
 	hb2, close2 := openSSE(t, bob, fmt.Sprint(cursor))
 	defer close2()
 	readEvent(t, hb2)
@@ -314,7 +315,7 @@ func TestTaskMCPRename(t *testing.T) {
 		t.Error("task_update does not advertise title")
 	}
 	makeTask := func(group, who string) any {
-		return taskOf(alice.ok("POST", "/groups/"+group+"/tasks", obj{"title": "原名", "assigneeId": who, "note": "保留"}))["id"]
+		return taskOf(alice.ok("POST", "/groups/"+group+"/tasks", obj{"dependsOn": []string{}, "title": "原名", "assigneeId": who, "note": "保留"}))["id"]
 	}
 	id := makeTask(g, cc.id)
 	const title = "【发布·网站·复核】检查"
@@ -349,24 +350,24 @@ func TestTaskMCPTools(t *testing.T) {
 
 	cmd := runToken(t, e, cc, g, "project")
 	// task_add: default assignee is the caller and status doing; sourceSeq accepted as string.
-	res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": "写周报", "sourceSeq": fmt.Sprint(seq)})
+	res := callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "写周报", "sourceSeq": fmt.Sprint(seq)})
 	if isErr(res) || !strings.Contains(resultText(res), "[进行中] 写周报｜负责人：CC(agent)") || !strings.Contains(resultText(res), fmt.Sprintf("来自 #%d", seq)) {
 		t.Fatalf("add: %q", resultText(res))
 	}
 	var id string
 	e.s.db.R.QueryRow(`SELECT id FROM tasks WHERE title='写周报'`).Scan(&id)
 	// Assigned to someone else by nick: todo.
-	res = callTool(t, e, cmd.token, "task_add", map[string]any{"title": "审核周报", "assignee": "bob"})
+	res = callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "审核周报", "assignee": "bob"})
 	if isErr(res) || !strings.Contains(resultText(res), "[待办] 审核周报｜负责人：bob") {
 		t.Fatalf("add bob: %q", resultText(res))
 	}
-	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": "x", "assignee": "carol"}); !isErr(res) || !strings.Contains(resultText(res), "不是这个群的成员") {
+	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "x", "assignee": "carol"}); !isErr(res) || !strings.Contains(resultText(res), "不是这个群的成员") {
 		t.Fatalf("add non-member assignee: %v", res)
 	}
-	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": "x", "groupId": other}); !isErr(res) {
+	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "x", "groupId": other}); !isErr(res) {
 		t.Fatalf("add other group: %v", res)
 	}
-	res = callTool(t, e, cmd.token, "task_add", map[string]any{"title": "没人管", "assignee": "none"})
+	res = callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "没人管", "assignee": "none"})
 	if isErr(res) || !strings.Contains(resultText(res), "[待办] 没人管｜负责人：未分配") {
 		t.Fatalf("add unassigned: %q", resultText(res))
 	}
@@ -390,12 +391,12 @@ func TestTaskMCPTools(t *testing.T) {
 		t.Fatalf("empty update: %v", res)
 	}
 	// Agent can't update a task assigned to someone else that it didn't create.
-	tb := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "alice 给 bob", "assigneeId": bob.id}))
+	tb := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "alice 给 bob", "assigneeId": bob.id}))
 	if res := callTool(t, e, cmd.token, "task_update", map[string]any{"taskId": tb["id"], "status": "done"}); !isErr(res) || !strings.Contains(resultText(res), "只能修改") {
 		t.Fatalf("other's task: %v", res)
 	}
 	// Reassign own task to bob, then unassign.
-	tm := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "给 CC 的", "assigneeId": cc.id}))
+	tm := taskOf(alice.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "给 CC 的", "assigneeId": cc.id}))
 	// Empty assignee means "unchanged", not "unassign".
 	if res := callTool(t, e, cmd.token, "task_update", map[string]any{"taskId": tm["id"], "assignee": "", "status": "doing"}); isErr(res) || !strings.Contains(resultText(res), "负责人：CC(agent)") || !strings.HasPrefix(resultText(res), taskListPrefix) {
 		t.Fatalf("empty assignee: %q", resultText(res))
@@ -403,12 +404,12 @@ func TestTaskMCPTools(t *testing.T) {
 	if res := callTool(t, e, cmd.token, "task_update", map[string]any{"taskId": tm["id"], "assignee": "none"}); isErr(res) || !strings.Contains(resultText(res), "未分配") {
 		t.Fatalf("unassign: %v", res)
 	}
-	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": "空负责人", "assignee": ""}); isErr(res) || !strings.Contains(resultText(res), "[进行中] 空负责人｜负责人：CC(agent)") || !strings.HasPrefix(resultText(res), taskListPrefix) {
+	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "空负责人", "assignee": ""}); isErr(res) || !strings.Contains(resultText(res), "[进行中] 空负责人｜负责人：CC(agent)") || !strings.HasPrefix(resultText(res), taskListPrefix) {
 		t.Fatalf("add empty assignee: %q", resultText(res))
 	}
 	// Commander run token: other groups are off limits even if the agent is a member.
 	g2 := alice.group("g2", cc)
-	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"title": "x", "groupId": g2}); !isErr(res) {
+	if res := callTool(t, e, cmd.token, "task_add", map[string]any{"dependsOn": []string{}, "title": "x", "groupId": g2}); !isErr(res) {
 		t.Fatalf("commander adds in other group: %v", res)
 	}
 	if res := callTool(t, e, cmd.token, "task_list", map[string]any{"groupId": g2}); !isErr(res) {
@@ -472,7 +473,7 @@ func TestTaskToolsAdminToggle(t *testing.T) {
 		t.Fatalf("task_list still listed: %v", names)
 	}
 	// The HTTP API is not an MCP tool: disabling the tools doesn't block the web.
-	admin.ok("POST", "/groups/"+g+"/tasks", map[string]any{"title": "网页上建"})
+	admin.ok("POST", "/groups/"+g+"/tasks", map[string]any{"dependsOn": []string{}, "title": "网页上建"})
 	admin.ok("PUT", "/admin/tools/builtin", map[string]any{"name": "task_add", "enabled": true})
 	if names := toolNames(t, e, cc.token); !has(names, "task_add") {
 		t.Fatalf("re-enabled: %v", names)

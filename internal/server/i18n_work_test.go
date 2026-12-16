@@ -16,7 +16,7 @@ func TestWorkTextEnglish(t *testing.T) {
 	alice.ok("PUT", "/agents/"+dev.id+"/org", map[string]any{"bossId": lead.id})
 
 	alice.ok("PUT", "/admin/lang", map[string]any{"lang": "en"})
-	task := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "fix backtest", "assigneeId": dev.id, "status": "doing"})["task"].(map[string]any)
+	task := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "fix backtest", "assigneeId": dev.id, "status": "doing"})["task"].(map[string]any)
 	for i := 0; i < maxReviewRounds; i++ {
 		if txt, isErr := botTool(t, e, lead.token, "task_update", map[string]any{"taskId": task["id"], "review": "reject", "note": "tests fail"}); isErr {
 			t.Fatalf("reject %d: %s", i, txt)

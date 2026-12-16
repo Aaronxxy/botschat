@@ -65,6 +65,9 @@ const mk = (title, o = {}) => {
     progress: o.progress ?? '',
     progressAt: o.progress ? updated : 0,
     blockedBy: o.blockedBy,
+    ...(o.dependsOn !== undefined ? { dependsOn: o.dependsOn } : {}),
+    ...(o.reviewOf ? { reviewOf: o.reviewOf } : {}),
+    ...(o.reworkOf ? { reworkOf: o.reworkOf } : {}),
   })
 }
 
@@ -735,6 +738,22 @@ test('ordinary tasks are grouped side by side per group and links only use verif
   assert.deepEqual(lineBlockers({ items: [] }), [])
 })
 
+
+test('ordinary task delivery inference skips late sources and loops', () => {
+  // A earlier with sourceSeq=10; B later with deliverySeq=10 and depends on A: no B→A guess.
+  const a = mk('A', { id: 't_a', groupId: 'g1', status: 'doing', created: at(0, 1), sourceSeq: 10 })
+  const b = mk('B', { id: 't_b', groupId: 'g1', status: 'doing', created: at(0, 2), deliverySeq: 10, dependsOn: ['t_a'] })
+  assert.deepEqual(taskLinks([a, b]), [{ from: 't_a', to: 't_b', kind: 'dependency', declared: true }])
+  // A late delivery source by itself is not a historical link.
+  const c = mk('C', { id: 't_c', groupId: 'g1', status: 'doing', created: at(0, 1), sourceSeq: 11 })
+  const d = mk('D', { id: 't_d', groupId: 'g1', status: 'doing', created: at(0, 3), deliverySeq: 11 })
+  assert.deepEqual(taskLinks([c, d]), [])
+  // Even an earlier source whose delivery would close a loop through a dependency is skipped.
+  const x = mk('X', { id: 't_x', groupId: 'g1', status: 'doing', created: at(0, 1), sourceSeq: 12 })
+  const y = mk('Y', { id: 't_y', groupId: 'g1', status: 'doing', created: at(0, 0), deliverySeq: 12, dependsOn: ['t_x'] })
+  assert.deepEqual(taskLinks([x, y]), [{ from: 't_x', to: 't_y', kind: 'dependency', declared: true }])
+})
+
 test('shared delivery receipts do not create an ambiguous fan-out', () => {
   const t = [mk('A', { deliverySeq: 7 }), mk('B', { deliverySeq: 7 }), mk('C', { sourceSeq: 7 })]
   assert.deepEqual(taskLinks(t), [])
@@ -743,6 +762,194 @@ test('shared delivery receipts do not create an ambiguous fan-out', () => {
 test('structured blocker is visible when the last progress line is stale', () => {
   const t = mk('【A·B·C】', { status: 'blocked', progress: '开始整理', blockedBy: '等权限' })
   assert.deepEqual(lineBlockers(buildWorkstreams([t], [], at(3)).lines[0]), ['等权限'])
+})
+
+test('explicit task dependencies drive the mainline graph with solid id edges', () => {
+  const l = mk('【L】主线', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】事项', { status: 'doing', created: at(0, 0) })
+  const a = mk('【L·I·开发】A', { id: 't_dev', status: 'todo', created: at(0, 1), dependsOn: [] })
+  const b = mk('【L·I·审核】B', { id: 't_rev', status: 'todo', created: at(0, 2), dependsOn: ['t_dev'] })
+  const c = mk('【L·I·修复】C', { id: 't_fix', status: 'todo', created: at(0, 3), dependsOn: ['t_dev', 't_rev'] })
+  const d = mk('【L·I·复审】D', { id: 't_recheck', status: 'todo', created: at(0, 4), dependsOn: ['t_fix'] })
+  const item = buildWorkstreams([l, i, a, b, c, d], [], at(0, 6)).lines[0].items[0]
+  assert.deepEqual(item.columns.map((col) => col.map((s) => s.name)), [['开发'], ['审核'], ['修复'], ['复审']])
+  assert.deepEqual(
+    item.edges.map((e) => `${e.from}>${e.to}${e.declared ? '!' : ''}`).sort(),
+    ['修复>复审!', '审核>修复!', '开发>修复!', '开发>审核!'],
+  )
+  assert.deepEqual(item.steps.find((s) => s.name === '修复').deps.sort(), ['t_dev', 't_rev'])
+  // The declared graph must not be joined by inferred timing edges.
+  assert.ok(item.edges.every((e) => e.declared))
+})
+
+test('explicit dependency choices override timing inference and legacy delivery guesses', () => {
+  const l = mk('【L】line')
+  const i = mk('【L·I】item')
+  const longDone = mk('【L·I·早先】early', { id: 't_early', status: 'done', created: at(0, 1), done: at(0, 2) })
+  const parallel = mk('【L·I·并行】now', { id: 't_parallel', status: 'doing', created: at(0, 3), dependsOn: [] })
+  const explicit = mk('【L·I·只等】waits', { id: 't_explicit', status: 'todo', created: at(0, 4), dependsOn: ['t_early'] })
+  const item = buildWorkstreams([l, i, longDone, parallel, explicit], [], at(0, 5)).lines[0].items[0]
+  assert.equal(item.edges.some((e) => e.to === '并行'), false, '[] must not get inferred predecessors')
+  assert.equal(item.edges.some((e) => e.from === '并行'), false)
+  assert.deepEqual(
+    item.edges.filter((e) => e.to === '只等').map((e) => `${e.from}>${e.to}${e.declared ? '!' : ''}`),
+    ['早先>只等!'],
+  )
+  // The same task without the new field keeps legacy timing inference (dashed).
+  const legacy = mk('【L·I·旧】old', { id: 't_old', status: 'todo', created: at(0, 4) })
+  const oldItem = buildWorkstreams([l, i, longDone, legacy], [], at(0, 5)).lines[0].items[0]
+  assert.ok(oldItem.edges.some((e) => e.from === '早先' && e.to === '旧' && !e.declared))
+  // Ordinary legacy delivery inference remains dashed, while explicit [] suppresses it.
+  const delivered = mk('交付', { id: 't_delivered', groupId: 'g1', status: 'done', created: at(0, 1), done: at(0, 2), deliverySeq: 10 })
+  const oldFollow = mk('后续', { id: 't_follow', groupId: 'g1', sourceSeq: 10, created: at(0, 3) })
+  assert.deepEqual(taskLinks([delivered, oldFollow]), [{ from: 't_delivered', to: 't_follow', kind: 'delivery', declared: false }])
+  const newFollow = mk('新后续', { id: 't_new_follow', groupId: 'g1', sourceSeq: 10, created: at(0, 4), dependsOn: [] })
+  assert.deepEqual(taskLinks([delivered, newFollow]).filter((e) => e.to === 't_new_follow'), [])
+  // reviewOf/reworkOf also declare a new relationship even if a server has not merged them yet.
+  const review = mk('审核', { id: 't_review', groupId: 'g1', sourceSeq: 10, created: at(0, 5), reviewOf: 't_delivered' })
+  assert.deepEqual(taskLinks([delivered, review]), [{ from: 't_delivered', to: 't_review', kind: 'dependency', declared: true }])
+  const otherDelivery = mk('另一个交付', { id: 't_other_delivery', groupId: 'g1', status: 'done', created: at(0, 6), done: at(0, 7), deliverySeq: 11 })
+  const reviewOnly = mk('审核', { id: 't_review_only', groupId: 'g1', sourceSeq: 11, created: at(0, 8), reviewOf: 't_delivered' })
+  assert.deepEqual(
+    taskLinks([delivered, otherDelivery, reviewOnly]).filter((e) => e.to === 't_review_only'),
+    [{ from: 't_delivered', to: 't_review_only', kind: 'dependency', declared: true }],
+  )
+})
+
+test('same-named steps stay distinct when they declare different dependencies', () => {
+  const l = mk('【L】line')
+  const i = mk('【L·I】item')
+  const a = mk('【L·I·开发】A', { id: 't_a', status: 'done', created: at(0, 1), done: at(0, 2), dependsOn: [] })
+  const b = mk('【L·I·审核】B', { id: 't_b', status: 'todo', created: at(0, 3), dependsOn: ['t_a'] })
+  const c = mk('【L·I·开发】C', { id: 't_c', status: 'todo', created: at(0, 4), dependsOn: ['t_a', 't_b'] })
+  const d = mk('【L·I·复审】D', { id: 't_d', status: 'todo', created: at(0, 5), dependsOn: ['t_c'] })
+  const item = buildWorkstreams([l, i, a, b, c, d], [], at(0, 6)).lines[0].items[0]
+  assert.equal(item.steps.length, 4)
+  assert.deepEqual(new Set(item.steps.map((s) => s.current.id)), new Set(['t_a', 't_b', 't_c', 't_d']))
+  assert.deepEqual(item.columns.map((col) => col.map((s) => s.current.id)), [['t_a'], ['t_b'], ['t_c'], ['t_d']])
+  const pairs = item.edges.map((e) => `${e.from}>${e.to}:${e.declared}`).sort()
+  assert.equal(pairs.length, 4)
+  assert.ok(item.edges.every((e) => e.declared))
+})
+
+test('ordinary tasks keep a task-id graph with declared solid and legacy inferred dashed edges', () => {
+  const a = mk('开发', { id: 't_a', groupId: 'g1', status: 'doing', created: at(0, 1), dependsOn: [] })
+  const b = mk('审核', { id: 't_b', groupId: 'g1', status: 'doing', created: at(0, 2), dependsOn: [] })
+  const c = mk('修复', { id: 't_c', groupId: 'g1', status: 'todo', created: at(0, 3), dependsOn: ['t_a', 't_b'] })
+  const d = mk('审核', { id: 't_d', groupId: 'g1', status: 'todo', created: at(0, 4), dependsOn: ['t_c'] })
+  const oldDelivered = mk('旧交付', { id: 't_old_delivered', groupId: 'g1', status: 'done', created: at(0, 1), done: at(0, 2), deliverySeq: 20 })
+  const oldFollow = mk('旧后续', { id: 't_old_follow', groupId: 'g1', status: 'done', created: at(0, 3), sourceSeq: 20 })
+  const ws = buildWorkstreams([a, b, c, d, oldDelivered, oldFollow], [], at(0, 5))
+  const g = ws.groups[0]
+  assert.equal(g.tasks.length, 6)
+  const declared = g.edges.filter((e) => e.declared).map((e) => `${e.from}>${e.to}`).sort()
+  assert.deepEqual(declared, ['t_a>t_c', 't_b>t_c', 't_c>t_d'])
+  assert.deepEqual(g.edges.filter((e) => !e.declared), [{ from: 't_old_delivered', to: 't_old_follow', kind: 'delivery', declared: false }])
+  assert.deepEqual(g.columns.map((col) => col.map((x) => x.id).sort()), [['t_a', 't_b', 't_old_delivered'], ['t_c', 't_old_follow'], ['t_d']])
+  // Two unrelated doing tasks are parallel branches, never a fake chain.
+  const p1 = mk('并行一', { id: 't_p1', groupId: 'g2', status: 'doing', created: at(0, 1) })
+  const p2 = mk('并行二', { id: 't_p2', groupId: 'g2', status: 'doing', created: at(0, 2) })
+  const parallel = buildWorkstreams([p1, p2], [], at(0, 3)).groups[0]
+  assert.deepEqual(parallel.edges, [])
+  assert.deepEqual(parallel.columns, [[p1, p2]])
+})
+
+
+test('review and rework links use delivery, not source done, so they do not wait', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  // A is delivered but not done yet: review B can exist and start.
+  const a = mk('【L·I·开发】A', { id: 't_a', status: 'doing', created: at(0, 1), deliverySeq: 12, dependsOn: [] })
+  const b = mk('【L·I·审核】B', { id: 't_b', status: 'todo', created: at(0, 2), dependsOn: ['t_a'], reviewOf: 't_a' })
+  // B was delivered, then A was rejected and its delivery reset: rework C merged A and B.
+  const c = mk('【L·I·修复】C', { id: 't_c', status: 'todo', created: at(0, 3), dependsOn: ['t_a', 't_b'], reworkOf: 't_b' })
+  const item = buildWorkstreams([l, i, a, b, c], [], at(0, 4)).lines[0].items[0]
+  const byName = (n) => item.steps.find((s) => s.name === n)
+  for (const pair of [['开发', '审核'], ['开发', '修复'], ['审核', '修复']]) {
+    const e = item.edges.find((x) => x.from === pair[0] && x.to === pair[1])
+    assert.equal(e?.relaxed, true, `${pair[0]}→${pair[1]} is relaxed`)
+    assert.equal(edgeState(byName(pair[0]), byName(pair[1]), true, true), 'linked')
+  }
+  // A normal dependency on the same not-done source still waits.
+  const d = mk('【L·I·测试】D', { id: 't_d', status: 'todo', created: at(0, 4), dependsOn: ['t_a'] })
+  const normal = buildWorkstreams([l, i, a, d], [], at(0, 5)).lines[0].items[0]
+  assert.equal(normal.edges.find((x) => x.from === '开发' && x.to === '测试')?.relaxed, undefined)
+  assert.equal(edgeState(normal.steps.find((s) => s.name === '开发'), normal.steps.find((s) => s.name === '测试'), true, false), 'waiting')
+})
+
+test('review and rework links neither block another item nor wait to be ready', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i1 = mk('【L·A】item A', { status: 'doing', created: at(0, 0) })
+  const i2 = mk('【L·B】item B', { status: 'doing', created: at(0, 0) })
+  const orig = mk('【L·A·开发】dev', { id: 't_orig', status: 'doing', created: at(0, 1), deliverySeq: 9, dependsOn: [] })
+  const review = mk('【L·B·审核】rev', { id: 't_rev', status: 'todo', created: at(0, 2), dependsOn: ['t_orig'], reviewOf: 't_orig' })
+  const ws = buildWorkstreams([l, i1, i2, orig, review], [], at(0, 16))
+  assert.deepEqual(ws.lines[0].items.find((x) => x.name === 'B').blockedBy, [])
+  const normal = mk('【L·B·实现】impl', { id: 't_impl', status: 'todo', created: at(0, 2), dependsOn: ['t_orig'] })
+  const ws2 = buildWorkstreams([l, i1, i2, orig, normal], [], at(0, 16))
+  assert.deepEqual(ws2.lines[0].items.find((x) => x.name === 'B').blockedBy, [{ line: 'L', item: 'A', step: '开发' }])
+  // A todo review step with a relaxed predecessor is ready, not held back by source done.
+  const l2 = mk('【L2】line', { status: 'doing', created: at(0, 0) })
+  const i3 = mk('【L2·I】item', { status: 'doing', created: at(0, 0) })
+  const a2 = mk('【L2·I·开发】A', { id: 't_a2', status: 'doing', created: at(0, 1), deliverySeq: 5, dependsOn: [] })
+  const r2 = mk('【L2·I·审核】B', { id: 't_r2', status: 'todo', created: at(0, 2), dependsOn: ['t_a2'], reviewOf: 't_a2' })
+  const item = buildWorkstreams([l2, i3, a2, r2], [], at(0, 16)).lines[0].items[0]
+  assert.deepEqual(item.steps.find((s) => s.name === '审核').alert, { level: 'warn', kind: 'ready', hours: 14 })
+})
+
+
+test('step layout infers dashed edges from a unique delivery message in the same group', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  // Both steps are doing; only the unique delivered message links them.
+  const dev = mk('【L·I·开发】dev', { id: 't_dev', status: 'doing', created: at(0, 1), deliverySeq: 20 })
+  const rev = mk('【L·I·审核】rev', { id: 't_rev', status: 'doing', created: at(0, 2), sourceSeq: 20 })
+  const item = buildWorkstreams([l, i, dev, rev], [], at(0, 3)).lines[0].items[0]
+  assert.deepEqual(item.edges, [{ from: '开发', to: '审核', declared: false }])
+  assert.deepEqual(item.columns.map((col) => col.map((s) => s.name)), [['开发'], ['审核']])
+  // Cross-group source with the same sequence number is not a link.
+  const cross = mk('【L·I·审核】cross', { id: 't_cross', groupId: 'g2', groupName: 'g2', status: 'doing', created: at(0, 2), sourceSeq: 20 })
+  assert.deepEqual(buildWorkstreams([l, i, dev, cross], [], at(0, 3)).lines[0].items[0].edges, [])
+  // A shared delivery receipt is ambiguous and creates no edge.
+  const shared1 = mk('【L·I·开发】a', { id: 't_sh1', status: 'doing', created: at(0, 1), deliverySeq: 20 })
+  const shared2 = mk('【L·I·测试】b', { id: 't_sh2', status: 'doing', created: at(0, 1, 30), deliverySeq: 20 })
+  const afterShared = mk('【L·I·审核】c', { id: 't_sh3', status: 'doing', created: at(0, 2), sourceSeq: 20 })
+  assert.ok(!buildWorkstreams([l, i, shared1, shared2, afterShared], [], at(0, 3)).lines[0].items[0].edges.some((e) => e.to === '审核'))
+  // Explicit [] declares no prerequisites and is not overridden by delivery inference.
+  const explicit = mk('【L·I·审核】explicit', { id: 't_explicit', status: 'doing', created: at(0, 2), sourceSeq: 20, dependsOn: [] })
+  assert.deepEqual(buildWorkstreams([l, i, dev, explicit], [], at(0, 3)).lines[0].items[0].edges, [])
+  // Same-source siblings only share the source; they are not linked to each other.
+  const sib1 = mk('【L·I·审核】s1', { id: 't_sib1', status: 'doing', created: at(0, 2), sourceSeq: 21 })
+  const sib2 = mk('【L·I·复审】s2', { id: 't_sib2', status: 'doing', created: at(0, 3), sourceSeq: 21 })
+  assert.deepEqual(buildWorkstreams([l, i, sib1, sib2], [], at(0, 4)).lines[0].items[0].edges, [])
+  // One unique delivery may fan out to several follow-ups, from the source to each (never between them).
+  const delivered = mk('【L·I·开发】del', { id: 't_del', status: 'doing', created: at(0, 1), deliverySeq: 21 })
+  const fan = buildWorkstreams([l, i, delivered, sib1, sib2], [], at(0, 4)).lines[0].items[0]
+  assert.deepEqual(
+    fan.edges.map((e) => `${e.from}>${e.to}:${e.declared}`).sort(),
+    ['开发>复审:false', '开发>审核:false'],
+  )
+})
+
+
+test('historical delivery inference skips late sources and never turns a reverse link into rework', () => {
+  const l = mk('【L】line', { status: 'doing', created: at(0, 0) })
+  const i = mk('【L·I】item', { status: 'doing', created: at(0, 0) })
+  // The delivery source was created after its downstream task: not a historical edge.
+  const down = mk('【L·I·审核】down', { id: 't_down', status: 'doing', created: at(0, 1), sourceSeq: 30 })
+  const late = mk('【L·I·开发】late', { id: 't_late', status: 'doing', created: at(0, 3), deliverySeq: 30 })
+  assert.deepEqual(buildWorkstreams([l, i, down, late], [], at(0, 4)).lines[0].items[0].edges, [])
+  // Even with a timing edge from down to late, the late delivery edge is skipped, not drawn as rework.
+  const doneDown = mk('【L·I·审核】done', { id: 't_done', status: 'done', created: at(0, 1), done: at(0, 2), sourceSeq: 31 })
+  const late2 = mk('【L·I·开发】late2', { id: 't_late2', status: 'doing', created: at(0, 3), deliverySeq: 31 })
+  const timed = buildWorkstreams([l, i, doneDown, late2], [], at(0, 4)).lines[0].items[0]
+  assert.equal(timed.edges.some((e) => e.from === '开发' && e.to === '审核'), false)
+  assert.ok(timed.edges.every((e) => !e.back))
+  // A declared edge closing a loop with the delivery guess keeps the declared direction, no back edge.
+  const a = mk('【L·I·开发】A', { id: 't_a', status: 'doing', created: at(0, 1), deliverySeq: 32, dependsOn: ['t_b'] })
+  const b = mk('【L·I·审核】B', { id: 't_b', status: 'doing', created: at(0, 2), sourceSeq: 32 })
+  const cyc = buildWorkstreams([l, i, a, b], [], at(0, 3)).lines[0].items[0]
+  assert.deepEqual(cyc.edges.map((e) => `${e.from}>${e.to}:${e.declared}:${!!e.back}`), ['审核>开发:true:false'])
 })
 
 test('same-source tasks stay together without becoming a causal chain', () => {

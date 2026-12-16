@@ -11,7 +11,7 @@ func TestActualAuthorCannotReviewOwnWork(t *testing.T) {
 	u := e.human("alice")
 	g := u.group("team")
 	lead, dev, qa := e.agent(u, "Lead", g), e.agent(u, "Dev", g), e.agent(u, "QA", g)
-	task := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"title": "spec", "goal": "verify every row", "assigneeId": dev.id, "independentReview": true}))
+	task := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "spec", "goal": "verify every row", "assigneeId": dev.id, "independentReview": true}))
 	url := "/tasks/" + task["id"].(string)
 	update := func(a *client, p obj) obj { return taskOf(a.ok("PATCH", url, p)) }
 	deny := func(a *client, p obj) {
@@ -51,7 +51,7 @@ func TestActualAuthorCannotReviewOwnWork(t *testing.T) {
 		t.Fatal(refreshed, err)
 	}
 	deny(qa, obj{"review": "pass"})
-	plain := taskOf(dev.ok("POST", "/groups/"+g+"/tasks", obj{"title": "ordinary", "risk": "low", "assigneeId": dev.id}))
+	plain := taskOf(dev.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "ordinary", "risk": "low", "assigneeId": dev.id}))
 	dev.ok("PATCH", "/tasks/"+plain["id"].(string), obj{"status": "done"})
 }
 func TestReleaseAuthorityRequiresCurrentScopeAndBinding(t *testing.T) {
@@ -60,7 +60,7 @@ func TestReleaseAuthorityRequiresCurrentScopeAndBinding(t *testing.T) {
 	g := u.group("team")
 	lead, dev, qa := e.agent(u, "Lead", g), e.agent(u, "Dev", g), e.agent(u, "QA", g)
 	u.ok("PATCH", "/agents/"+lead.id, obj{"bridgeIdentity": "bridge:lead"})
-	task := taskOf(u.ok("POST", "/groups/"+g+"/tasks", obj{"title": "build", "goal": "ship tested version", "assigneeId": dev.id, "risk": "high", "leadId": lead.id, "reviewerId": qa.id}))
+	task := taskOf(u.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "build", "goal": "ship tested version", "assigneeId": dev.id, "risk": "high", "leadId": lead.id, "reviewerId": qa.id}))
 	id := task["id"].(string)
 	url := "/tasks/" + id
 	update := func(a *client, p obj) obj { t.Helper(); return taskOf(a.ok("PATCH", url, p)) }
@@ -134,7 +134,7 @@ func TestReviewControlsFollowHandoff(t *testing.T) {
 	g := u.group("team")
 	a, b, d := e.agent(u, "Old", g), e.agent(u, "Next", g), e.agent(u, "Dev", g)
 	u.ok("PUT", "/agents/"+a.id+"/helpers", obj{"helperIds": []string{d.id}})
-	task := taskOf(u.ok("POST", "/groups/"+g+"/tasks", obj{"title": "release", "assigneeId": d.id, "leadId": a.id}))
+	task := taskOf(u.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "release", "assigneeId": d.id, "leadId": a.id}))
 	id := task["id"].(string)
 	a.ok("PATCH", "/tasks/"+id, obj{"freezeReason": "hold"})
 	u.ok("POST", "/org/replace", obj{"from": a.id, "to": b.id})
@@ -147,7 +147,7 @@ func TestReviewControlsFollowHandoff(t *testing.T) {
 	}
 	ws := wsOf(t, u, b.id)
 	cmd := runToken(t, e, b, ws, "full")
-	s, bad := botTool(t, e, cmd.token, "delegate", obj{"helper": d.id, "task": "write complete report", "goal": "verify all changes", "independentReview": true})
+	s, bad := botTool(t, e, cmd.token, "delegate", obj{"dependsOn": []string{}, "helper": d.id, "task": "write complete report", "goal": "verify all changes", "independentReview": true})
 	if bad || !strings.Contains(s, "t_") {
 		t.Fatal(s)
 	}
@@ -162,11 +162,11 @@ func TestRevisionAfterRejection(t *testing.T) {
 	u := e.human("owner")
 	g := u.group("team")
 	lead, dev, qa := e.agent(u, "Lead", g), e.agent(u, "Dev", g), e.agent(u, "QA", g)
-	high := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"title": "important", "risk": "high", "assigneeId": dev.id}))
+	high := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "important", "risk": "high", "assigneeId": dev.id}))
 	if high["independentReview"] != true {
 		t.Fatal(high)
 	}
-	task := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"title": "spec", "assigneeId": dev.id, "reviewerId": qa.id}))
+	task := taskOf(lead.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "spec", "assigneeId": dev.id, "reviewerId": qa.id}))
 	url := "/tasks/" + task["id"].(string)
 	submit := func(text string) any {
 		seq := lead.send(g, obj{"ignoreNew": true, "text": text})["message"].(obj)["seq"]

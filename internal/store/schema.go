@@ -774,4 +774,10 @@ CREATE INDEX ix_uploads_age ON file_uploads(touched_at);
 CREATE TRIGGER close_upload AFTER UPDATE OF group_id ON files WHEN NEW.group_id IS NOT NULL AND NEW.upload_group<>'' BEGIN
  DELETE FROM file_uploads WHERE file_id=NEW.id;
 END;
+`,
+	// 49: immutable, same-group predecessors. NULL distinguishes pre-migration cards from explicit roots.
+	`
+ALTER TABLE tasks ADD COLUMN depends_on TEXT CHECK(depends_on IS NULL OR json_type(depends_on)='array');
+ALTER TABLE tasks ADD COLUMN review_of TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN rework_of TEXT NOT NULL DEFAULT '';
 `}

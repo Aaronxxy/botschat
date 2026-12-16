@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, GitBranch, LoaderCircle } from 'lucide-react'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
 import { ItemGraph, ItemProgress, ItemStatus, StepNode, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { StepGraph } from '@/components/workstream/step-graph'
 import { api, errorText } from '@/lib/api'
+import { routeGraphEdges, type GraphRect, type GraphRoute } from '@/lib/graph-route'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
 import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/tasks'
@@ -228,12 +229,12 @@ function FlowItem({ line, item, inline, ctx, onOpen }: { line: Line; item: Item;
       {item.steps.length ? (
         inline ? (
           <StepGraph key={item.name} item={item} node={(step) => (
-            <StepNode step={step} selected={false} onSelect={(s) => onOpen({ line: line.name, item: item.name, step: s.name })} ctx={ctx} />
+            <StepNode step={step} selected={false} onSelect={(s) => onOpen({ line: line.name, item: item.name, step: s.name, ...(s.key !== s.name ? { stepKey: s.key } : {}) })} ctx={ctx} />
           )} />
         ) : (
           <ul className="flex flex-wrap gap-1.5 text-[11.5px]">
             {item.steps.map((s) => (
-              <li key={s.name} className="flex min-w-0 items-center gap-1 rounded-chip border border-border px-1.5 py-0.5">
+              <li key={s.key} className="flex min-w-0 items-center gap-1 rounded-chip border border-border px-1.5 py-0.5">
                 <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[s.current.status])} aria-hidden="true" />
                 <span className="min-w-0 truncate">{s.name}</span>
                 <span className="shrink-0 text-muted-foreground">
@@ -451,7 +452,7 @@ function TaskLinkChips({ task, group, byId }: { task: Task; group: TaskGroup; by
   )
 }
 
-function PlainTaskRow({
+function TaskCard({
   task,
   group,
   byId,
@@ -469,10 +470,10 @@ function PlainTaskRow({
   const dispatch = dispatchOf(task)
   const sourceCount = task.sourceSeq ? counts.get(`${task.groupId}:${task.sourceSeq}`) ?? 0 : 0
   return (
-    <li className="flex min-w-0 flex-col gap-0.5 rounded-control border border-border/60 px-2 py-1.5 text-[12px] [content-visibility:auto]">
+    <div className="flex min-w-0 flex-col gap-0.5 rounded-control border border-border/60 bg-card px-2 py-1.5 text-[12px] [content-visibility:auto]">
       <span className="flex min-w-0 items-baseline gap-1.5">
         <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[task.status])} aria-hidden="true" />
-        <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{task.title}</span>
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground" title={task.title}>{task.title}</span>
         <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
           {task.assignee?.name ?? t('未指派')} · {dayLabel(task.updatedAt).date}
         </span>
@@ -497,7 +498,149 @@ function PlainTaskRow({
         <span className="pl-3 text-[11.5px] text-muted-foreground">{t('最近进展 · {text}', { text: progress.text })}</span>
       ) : null}
       <TaskLinkChips task={task} group={group} byId={byId} />
+    </div>
+  )
+}
+
+function PlainTaskRow(props: {
+  task: Task
+  group: TaskGroup
+  byId: Map<string, Task>
+  counts: Map<string, number>
+  onJump: (gid: string, seq: number) => void
+}) {
+  return (
+    <li className="flex min-w-0 [content-visibility:auto]">
+      <TaskCard {...props} />
     </li>
+  )
+}
+
+/** The largest ordinary group drawn as a graph; larger groups keep the compact list. */
+export const TASK_GRAPH_LIMIT = 24
+
+interface TaskPath extends GraphRoute {}
+
+/** Ordinary tasks as columns by dependency depth; unrelated tasks in one column are parallel branches. */
+function TaskGraph({
+  group,
+  byId,
+  counts,
+  onJump,
+}: {
+  group: TaskGroup
+  byId: Map<string, Task>
+  counts: Map<string, number>
+  onJump: (gid: string, seq: number) => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  const [paths, setPaths] = useState<TaskPath[]>([])
+  const [size, setSize] = useState({ w: 0, h: 0, scrollable: false })
+  const edges = group.edges.filter((e) => byId.has(e.from) && byId.has(e.to))
+  const hasEdges = edges.length > 0
+  const colOf = new Map<string, number>()
+  group.columns.forEach((col, ci) => col.forEach((task) => colOf.set(task.id, ci)))
+  const geometry = edges.map((e, i) => ({ key: `${e.from}>${e.to}#${i}`, from: e.from, to: e.to, declared: e.declared }))
+  const sig =
+    group.columns.map((col) => col.map((task) => task.id).join(',')).join('|') +
+    '#' +
+    geometry.map((g) => `${g.from}>${g.to}:${g.declared}`).join('|')
+  // With links the columns are stages: parallel nodes stack vertically so columns stay narrow and
+  // cross-column routes can go around them. Without links they remain side by side.
+  const needsBottom = geometry.some((g) => {
+    const fc = colOf.get(g.from) ?? 0
+    const tc = colOf.get(g.to) ?? 0
+    return tc <= fc || tc > fc + 1
+  })
+
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    const draw = () => {
+      const base = el.getBoundingClientRect()
+      const rect = new Map<string, GraphRect>()
+      for (const n of el.querySelectorAll<HTMLElement>('[data-task]')) {
+        const r = n.getBoundingClientRect()
+        rect.set(n.dataset.task!, { left: r.left - base.left, top: r.top - base.top, right: r.right - base.left, bottom: r.bottom - base.top })
+      }
+      const colRects: GraphRect[] = []
+      for (const n of el.querySelectorAll<HTMLElement>('[data-column]')) {
+        const ci = Number(n.dataset.column)
+        const r = n.getBoundingClientRect()
+        colRects[ci] = { left: r.left - base.left, top: r.top - base.top, right: r.right - base.left, bottom: r.bottom - base.top }
+      }
+      const routes = routeGraphEdges(geometry, rect, colOf, colRects)
+      let w = el.clientWidth
+      let h = el.clientHeight
+      for (const r of rect.values()) {
+        w = Math.max(w, r.right)
+        h = Math.max(h, r.bottom)
+      }
+      for (const r of routes) {
+        w = Math.max(w, r.maxX)
+        h = Math.max(h, r.maxY)
+      }
+      setPaths(routes)
+      setSize({ w, h, scrollable: w > base.width + 1 })
+    }
+    draw()
+    const ro = new ResizeObserver(draw)
+    ro.observe(el)
+    for (const n of el.querySelectorAll('[data-task], [data-column]')) ro.observe(n)
+    return () => ro.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sig, group])
+
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <div className="min-w-0 overflow-x-auto pt-1 pb-1">
+        <div ref={box} className={cn('relative flex min-w-full items-start gap-8', hasEdges && 'pt-4', needsBottom && 'pb-10')}>
+          <svg className="pointer-events-none absolute top-0 left-0 overflow-visible" width={size.w} height={size.h} aria-hidden="true">
+            {paths.map((p) => (
+              <g key={p.key}>
+                <path
+                  d={p.d}
+                  fill="none"
+                  className={p.declared ? 'stroke-foreground/45' : 'stroke-muted-foreground/60'}
+                  strokeWidth={1.75}
+                  strokeDasharray={p.declared ? undefined : '5 4'}
+                />
+                <path d={p.head} className={p.declared ? 'fill-foreground/45' : 'fill-muted-foreground/60'} />
+              </g>
+            ))}
+          </svg>
+          {group.columns.map((col, ci) => (
+            <div key={ci} data-column={ci} className="relative flex min-w-[190px] flex-1 shrink-0 flex-col gap-1">
+              {col.length > 1 && <span className="px-0.5 text-[10.5px] text-muted-foreground">{t('并行分支')}</span>}
+              <div className={cn('flex min-w-0 items-start gap-3', hasEdges ? 'flex-col' : 'flex-row')}>
+                {col.map((task) => (
+                  <div key={task.id} data-task={task.id} className={cn('min-w-[190px]', hasEdges ? 'w-full' : 'flex-1')}>
+                    <TaskCard task={task} group={group} byId={byId} counts={counts} onJump={onJump} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {size.scrollable && <p className="text-[11.5px] text-muted-foreground">{t('左右滑动查看后续任务')}</p>}
+      {edges.length > 0 && (
+        <span className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+          {edges.some((e) => e.declared) && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-4 border-t border-foreground/45" aria-hidden="true" />
+              {t('实线：写明的依赖')}
+            </span>
+          )}
+          {edges.some((e) => !e.declared) && (
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-4 border-t border-dashed border-muted-foreground" aria-hidden="true" />
+              {t('虚线：由交付消息推断')}
+            </span>
+          )}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -534,11 +677,15 @@ function PlainGroups({ groups, onJump }: { groups: TaskGroup[]; onJump: (gid: st
                 <span className="min-w-0 truncate">{g.groupName || g.groupId}</span>
                 <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground tabular-nums">{g.tasks.length}</span>
               </h3>
-              <ul className="flex flex-col gap-1">
-                {g.tasks.map((task) => (
-                  <PlainTaskRow key={task.id} task={task} group={g} byId={byId} counts={counts} onJump={onJump} />
-                ))}
-              </ul>
+              {g.tasks.length <= TASK_GRAPH_LIMIT || g.edges.length > 0 ? (
+                <TaskGraph group={g} byId={byId} counts={counts} onJump={onJump} />
+              ) : (
+                <ul className="flex flex-col gap-1">
+                  {g.tasks.map((task) => (
+                    <PlainTaskRow key={task.id} task={task} group={g} byId={byId} counts={counts} onJump={onJump} />
+                  ))}
+                </ul>
+              )}
             </div>
           )
         })}
@@ -727,10 +874,11 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
 
       {pickedLine && pickedItem && (
         <ItemGraph
-          key={JSON.stringify([pickedLine.name, pickedItem.name, picked?.step])}
+          key={JSON.stringify([pickedLine.name, pickedItem.name, picked?.step, picked?.stepKey])}
           line={pickedLine}
           item={pickedItem}
           initialStep={picked?.step}
+          initialStepKey={picked?.stepKey}
           events={visibleEvents}
           people={people}
           ctx={ctx}

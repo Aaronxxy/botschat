@@ -14,11 +14,11 @@ func TestTimeline(t *testing.T) {
 	alice.ok("PUT", "/agents/"+boss.id+"/org", map[string]any{"orgId": org["id"]})
 	alice.ok("PUT", "/agents/"+w.id+"/org", map[string]any{"bossId": boss.id})
 
-	task := boss.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "写接口", "assigneeId": w.id, "status": "doing"})["task"].(map[string]any)
+	task := boss.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "写接口", "assigneeId": w.id, "status": "doing"})["task"].(map[string]any)
 	tid := task["id"].(string)
 	boss.ok("PATCH", "/tasks/"+tid, map[string]any{"review": "reject", "note": "缺测试"})
 	boss.ok("PATCH", "/tasks/"+tid, map[string]any{"review": "pass"})
-	gone := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "临时"})["task"].(map[string]any)
+	gone := alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "临时"})["task"].(map[string]any)
 	alice.ok("DELETE", "/tasks/"+gone["id"].(string), nil)
 
 	tl := alice.ok("GET", "/timeline?groupId="+gid, nil)

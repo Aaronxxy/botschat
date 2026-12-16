@@ -18,7 +18,7 @@ func TestDelegationChecksAndReceipts(t *testing.T) {
 	cmd := runToken(t, e, lead, gid, "project")
 	send := func() string {
 		t.Helper()
-		r, failed := botTool(t, e, cmd.token, "delegate", obj{"helper": "Dev", "task": "Inspect issue"})
+		r, failed := botTool(t, e, cmd.token, "delegate", obj{"dependsOn": []string{}, "helper": "Dev", "task": "Inspect issue"})
 		if failed {
 			t.Fatal(r)
 		}
@@ -82,7 +82,7 @@ func TestTaskAlarmScopeAndCancellation(t *testing.T) {
 	cmd := runToken(t, e, a, gid, "project")
 	rc := runToken(t, e, a, gid, "restricted")
 	create := func() string {
-		return taskOf(alice.ok("POST", "/groups/"+gid+"/tasks", obj{"title": "x", "assigneeId": a.id}))["id"].(string)
+		return taskOf(alice.ok("POST", "/groups/"+gid+"/tasks", obj{"dependsOn": []string{}, "title": "x", "assigneeId": a.id}))["id"].(string)
 	}
 	id := create()
 	alarm := obj{"taskId": id, "inMinutes": 20, "note": "check again"}
@@ -92,7 +92,7 @@ func TestTaskAlarmScopeAndCancellation(t *testing.T) {
 	if b.do("POST", "/alarms", obj{"groupId": gid, "taskId": id, "inMinutes": 20}).status != 400 {
 		t.Fatal("unrelated agent set check")
 	}
-	other := taskOf(alice.ok("POST", "/groups/"+g2+"/tasks", obj{"title": "other"}))
+	other := taskOf(alice.ok("POST", "/groups/"+g2+"/tasks", obj{"dependsOn": []string{}, "title": "other"}))
 	if cmd.do("POST", "/alarms", obj{"taskId": other["id"], "inMinutes": 20}).status != 400 {
 		t.Fatal("cross-group check")
 	}
@@ -146,8 +146,8 @@ func TestRunContextAndRepeatedBlock(t *testing.T) {
 		t.Fatal(string(raw))
 	}
 	cmd := runToken(t, e, a, gid, "project")
-	id := taskOf(alice.ok("POST", "/groups/"+gid+"/tasks", obj{"title": "inspect", "assigneeId": a.id}))["id"].(string)
-	alice.ok("POST", "/groups/"+gid+"/tasks", obj{"title": "unrelated", "assigneeId": b.id})
+	id := taskOf(alice.ok("POST", "/groups/"+gid+"/tasks", obj{"dependsOn": []string{}, "title": "inspect", "assigneeId": a.id}))["id"].(string)
+	alice.ok("POST", "/groups/"+gid+"/tasks", obj{"dependsOn": []string{}, "title": "unrelated", "assigneeId": b.id})
 	for i := 1; i <= 2; i++ {
 		got, fail := botTool(t, e, cmd.token, "task_update", obj{"taskId": id, "status": "blocked", "blockedBy": "disk   full", "progress": "sampled"})
 		if fail || (i == 2) != strings.Contains(got, "换方法") {
@@ -164,6 +164,9 @@ func TestRunContextAndRepeatedBlock(t *testing.T) {
 		return ts[0].(obj)
 	}
 	task := snapshot()
+	if _, ok := task["dependsOn"].([]any); !ok {
+		t.Fatal("run snapshot lost root declaration", task)
+	}
 	if task["blockCount"] != float64(2) || task["nextAction"] != "next" || task["nextCheckAt"] == nil || task["blockedBy"] != "disk full" {
 		t.Fatal(task)
 	}
@@ -184,7 +187,7 @@ func TestApprovalScopeAndDenial(t *testing.T) {
 	alice, bob := e.human("alice"), e.human("bob")
 	gid := bob.group("g", alice)
 	dev := e.agent(alice, "Dev", gid)
-	create := obj{"title": "deploy", "assigneeId": dev.id, "risk": "high", "status": "done"}
+	create := obj{"dependsOn": []string{}, "title": "deploy", "assigneeId": dev.id, "risk": "high", "status": "done"}
 	if dev.do("POST", "/groups/"+gid+"/tasks", create).status != 409 {
 		t.Fatal("created closed high-risk task")
 	}

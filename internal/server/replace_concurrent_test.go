@@ -17,7 +17,7 @@ func TestDeparturePreventsLateWork(t *testing.T) {
 			boss, h := e.agent(a, "Boss", ""), e.agent(a, "Helper", "")
 			a.ok("PUT", "/agents/"+boss.id+"/helpers", obj{"helperIds": []string{h.id}})
 			ws := wsOf(t, a, boss.id)
-			a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "stay", "assigneeId": boss.id})
+			a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "stay", "assigneeId": boss.id})
 			owner := &actor{ID: a.id, Kind: "human"}
 			agent := &actor{ID: h.id, Kind: "agent", TokenKind: "agent", OwnerID: a.id}
 			body := `{"groupId":"` + ws + `","label":"job","inMinutes":60,"name":"daily","prompt":"x","at":"21:00"}`

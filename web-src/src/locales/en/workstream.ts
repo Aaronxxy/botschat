@@ -78,13 +78,13 @@ export const workstream: Record<string, string> = {
   '后台任务：{label}（排队 {d}）': 'Background job: {label} (queued {d})',
   '后台任务：{label}（已跑 {d}）': 'Background job: {label} (running {d})',
   '（在 {group}）': ' (in {group})',
-  '按时间推断': 'Inferred from timing',
+  '按时间或交付推断': 'Inferred from timing or delivery',
   '后一步已完成': 'Downstream step done',
   '前一步已完成': 'Upstream step done',
   '在等前一步': 'waiting for the step before',
   '前一步卡住了': 'the step before is stuck',
   '实线：写明的依赖': 'solid: a written dependency',
-  '虚线：按完成先后推断': 'dashed: inferred from the order things finished',
+  '虚线：按完成先后或交付消息推断': 'dashed: inferred from completion order or a delivery message',
   '累计受阻 {n} 小时': 'blocked {n} h in all',
   '前面都完成了，已等 {n} 小时没开工': 'everything before is done; not started for {n} h',
   '接在 {step} 之后（{state}）': 'after {step} ({state})',
@@ -123,4 +123,7 @@ export const workstream: Record<string, string> = {
   '任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，会按主线展示；其他任务按群并列显示。':
     'Tasks whose titles start with [line] / [line·item] / [line·item·step] are shown under workstreams; other tasks are shown side by side by group.',
   '显示其余 {n} 个事项的流程图': 'Show flowcharts for the other {n} items',
+  '并行分支': 'Parallel branches',
+  '左右滑动查看后续任务': 'Scroll horizontally to see later tasks',
+  '按交付衔接': 'Linked by delivery',
 }

@@ -38,9 +38,9 @@ func TestExceptionSchedule(t *testing.T) {
 	fire(false)
 	hidden := u.group("other")
 	c := e.agent(u, "other", hidden)
-	u.ok("POST", "/groups/"+hidden+"/tasks", obj{"title": "hidden", "assigneeId": c.id})
+	u.ok("POST", "/groups/"+hidden+"/tasks", obj{"dependsOn": []string{}, "title": "hidden", "assigneeId": c.id})
 	fire(false)
-	task := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "deploy", "assigneeId": b.id}))
+	task := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "deploy", "assigneeId": b.id}))
 	fire(true)
 	msg := lastMessage(t, u, dm)
 	if msg["meta"].(obj)["exceptionsOnly"] != true || strings.Contains(msg["text"].(string), "马上派一件") || !strings.Contains(msg["text"].(string), "保存检查记录") {
@@ -87,7 +87,7 @@ func TestFollowUpSingleOwner(t *testing.T) {
 	u := e.human("owner")
 	g := u.group("team")
 	a, b := e.agent(u, "owner1", g), e.agent(u, "dev", g)
-	task := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "deliver", "assigneeId": b.id}))
+	task := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "deliver", "assigneeId": b.id}))
 	p := obj{"groupId": g, "taskId": task["id"], "inMinutes": 60}
 	a.ok("POST", "/alarms", p)
 	a.ok("POST", "/alarms", p)

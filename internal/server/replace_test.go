@@ -31,8 +31,8 @@ func TestReplaceLead(t *testing.T) {
 	alice.ok("PUT", "/agents/"+ceo.id+"/org", map[string]any{"orgId": orgID})
 	// Open work in the workspace assigned to Lead, a finished task too (it must stay put), and a
 	// schedule of Lead's in g2.
-	alice.ok("POST", "/groups/"+ws+"/tasks", map[string]any{"title": "旧任务", "assigneeId": lead.id, "status": "done"})
-	alice.ok("POST", "/groups/"+ws+"/tasks", map[string]any{"title": "跑回测"})
+	alice.ok("POST", "/groups/"+ws+"/tasks", map[string]any{"dependsOn": []string{}, "title": "旧任务", "assigneeId": lead.id, "status": "done"})
+	alice.ok("POST", "/groups/"+ws+"/tasks", map[string]any{"dependsOn": []string{}, "title": "跑回测"})
 	{
 		// Check the assignment really happened before the replacement (an unwritten task would make
 		// the count assertions below pass for the wrong reason).
@@ -152,7 +152,7 @@ func TestReplaceLeadOptions(t *testing.T) {
 	if leadWS == "" || nextWS == "" || leadWS == nextWS {
 		t.Fatalf("workspaces: %q %q", leadWS, nextWS)
 	}
-	alice.ok("POST", "/groups/"+leadWS+"/tasks", map[string]any{"title": "跑回测"})
+	alice.ok("POST", "/groups/"+leadWS+"/tasks", map[string]any{"dependsOn": []string{}, "title": "跑回测"})
 	alice.ok("PATCH", "/tasks/"+taskIDin(t, alice, leadWS, "跑回测"), map[string]any{"assigneeId": lead.id})
 	alice.ok("POST", "/agents/"+lead.id+"/schedules", map[string]any{"groupId": gid, "name": "复盘", "prompt": "x", "at": "21:00"})
 	r := alice.ok("POST", "/org/replace", map[string]any{"from": lead.id, "to": next.id, "joinGroups": false, "moveSchedules": false, "fromFate": "report"})
@@ -242,7 +242,7 @@ func TestReplaceLeadRollback(t *testing.T) {
 	next := e.agent(alice, "Next", "")
 	alice.ok("PUT", "/agents/"+lead.id+"/org", map[string]any{"title": "负责人"})
 	// Open work of Lead's in g: replaceFinish will reassign it and log the event, which fails.
-	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "跑回测"})
+	alice.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "跑回测"})
 	alice.ok("PATCH", "/tasks/"+taskIDin(t, alice, gid, "跑回测"), map[string]any{"assigneeId": lead.id})
 	e.s.db.W.Exec(`CREATE TRIGGER rollback_probe BEFORE INSERT ON task_events BEGIN SELECT RAISE(ABORT, 'probe'); END`)
 	r := alice.do("POST", "/org/replace", map[string]any{"from": lead.id, "to": next.id})

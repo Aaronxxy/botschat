@@ -64,7 +64,7 @@ func TestTaskProgress(t *testing.T) {
 	alice := e.human("alice")
 	gid := alice.group("g")
 	a1 := e.agent(alice, "A1", gid)
-	tk := a1.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"title": "回测", "assigneeId": "me", "status": "doing"})["task"].(map[string]any)
+	tk := a1.ok("POST", "/groups/"+gid+"/tasks", map[string]any{"dependsOn": []string{}, "title": "回测", "assigneeId": "me", "status": "doing"})["task"].(map[string]any)
 	id := tk["id"].(string)
 	before := lastMessage(t, alice, gid)["seq"]
 	r := a1.ok("PATCH", "/tasks/"+id, map[string]any{"progress": "  跑完 2018–2020，\n还剩 2021–2024  "})["task"].(map[string]any)

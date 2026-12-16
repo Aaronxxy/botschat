@@ -16,7 +16,7 @@ func TestReplaceKeepsPreviousBossWork(t *testing.T) {
 			var query string
 			switch kind {
 			case "task", "unassigned":
-				work := obj{"title": "stay here"}
+				work := obj{"dependsOn": []string{}, "title": "stay here"}
 				query = `SELECT COUNT(*) FROM tasks WHERE group_id=?1 AND assignee_id IS NULL`
 				if kind == "task" {
 					work["assigneeId"] = boss.id
@@ -61,7 +61,7 @@ func TestReplaceReturnTasksToPreviousBoss(t *testing.T) {
 	a.ok("PUT", "/agents/"+boss.id+"/helpers", obj{"helperIds": []string{next.id}})
 	ws := wsOf(t, a, boss.id)
 	a.send(ws, obj{"text": "source"})
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "linked", "assigneeId": next.id, "sourceSeq": 1})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "linked", "assigneeId": next.id, "sourceSeq": 1})
 	id := taskIDin(t, a, ws, "linked")
 	req := obj{"from": old.id, "to": next.id, "returnTasksTo": old.id}
 	if r := a.do("POST", "/org/replace", req); r.status != 409 || !strings.Contains(r.raw, "Boss") || !strings.Contains(r.raw, "Next") || !strings.Contains(r.raw, "任务") {
@@ -83,7 +83,7 @@ func TestReplaceReturnRollsBackWithPersonalWork(t *testing.T) {
 	old, next, boss := e.agent(a, "Old", ""), e.agent(a, "Next", ""), e.agent(a, "Boss", "")
 	a.ok("PUT", "/agents/"+boss.id+"/helpers", obj{"helperIds": []string{next.id}})
 	ws := wsOf(t, a, boss.id)
-	a.ok("POST", "/groups/"+ws+"/tasks", obj{"title": "pending", "assigneeId": next.id})
+	a.ok("POST", "/groups/"+ws+"/tasks", obj{"dependsOn": []string{}, "title": "pending", "assigneeId": next.id})
 	next.ok("POST", "/alarms", obj{"groupId": ws, "inMinutes": 60})
 	req := obj{"from": old.id, "to": next.id, "returnTasksTo": boss.id}
 	if r := a.do("POST", "/org/replace", req); r.status != 409 || !strings.Contains(r.raw, "一次性提醒") {

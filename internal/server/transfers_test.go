@@ -123,7 +123,7 @@ func TestProjectFileVersionsAndReceipts(t *testing.T) {
 	u := e.human("owner")
 	g := u.group("project")
 	a, b := e.agent(u, "maker", g), e.agent(u, "qa", g)
-	id := u.ok("POST", "/groups/"+g+"/tasks", obj{"title": "Quarterly data", "assigneeId": a.id})["task"].(obj)["id"].(string)
+	id := u.ok("POST", "/groups/"+g+"/tasks", obj{"dependsOn": []string{}, "title": "Quarterly data", "assigneeId": a.id})["task"].(obj)["id"].(string)
 	data := []byte("raw data\r\n")
 	sum := fileHash(data)
 	upload := func(c *client, name string) string {

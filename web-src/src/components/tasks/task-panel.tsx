@@ -197,7 +197,7 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
           </div>
         )}
       </div>
-      <TaskDialog draft={draft} onClose={() => setDraft(null)} members={info.members} meId={meId} />
+      <TaskDialog draft={draft} onClose={() => setDraft(null)} members={info.members} tasks={tasks} meId={meId} />
       {dialog}
     </div>
   )

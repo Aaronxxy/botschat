@@ -122,7 +122,7 @@ function After({ item, step }: { item: Item; step: Step }) {
   return (
     <span className="flex min-w-0 flex-wrap gap-x-2 text-[11px]">
       {before.map((e) => (
-        <span key={e.from.name} className={cn('min-w-0 truncate', EDGE_STYLE[e.state].text)}>
+        <span key={e.from.key} className={cn('min-w-0 truncate', EDGE_STYLE[e.state].text)}>
           ↳ {t('接在 {step} 之后（{state}）', { step: e.from.name, state: t(EDGE_STYLE[e.state].label) })}
         </span>
       ))}
@@ -358,6 +358,7 @@ export function ItemGraph({
   line,
   item,
   initialStep,
+  initialStepKey,
   events,
   people,
   ctx,
@@ -368,6 +369,7 @@ export function ItemGraph({
   line: Line
   item: Item
   initialStep?: string
+  initialStepKey?: string
   events: TimelineEvent[]
   people: Record<string, TimelinePerson>
   ctx: WorkstreamContext
@@ -377,9 +379,9 @@ export function ItemGraph({
   onJump: (gid: string, seq: number) => void
 }) {
   // Desktop opens on the step the item is at; a phone opens on the list and shows a step when tapped.
-  const [selName, setSelName] = useState(() => initialStep ?? (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item)?.name : undefined))
-  const sel = item.steps.find((step) => step.name === selName)
-  const selectStep = (step: Step) => setSelName(step.name)
+  const [selKey, setSelKey] = useState(() => initialStepKey ?? (initialStep ? item.steps.find((s) => s.name === initialStep)?.key : undefined) ?? (globalThis.matchMedia?.('(min-width: 768px)').matches ? currentStep(item)?.key : undefined))
+  const sel = item.steps.find((step) => step.key === selKey)
+  const selectStep = (step: Step) => setSelKey(step.key)
   const milestones = useMemo(() => milestonesOf(item, events), [item, events])
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
@@ -415,7 +417,7 @@ export function ItemGraph({
           {/* Mobile: the columns as a vertical list; a selected step replaces it. */}
           {sel ? (
             <div className="md:hidden">
-              <button type="button" onClick={() => setSelName(undefined)} className="mb-2 flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
+              <button type="button" onClick={() => setSelKey(undefined)} className="mb-2 flex items-center gap-1 text-[12px] text-muted-foreground hover:text-foreground">
                 <ChevronLeft className="size-3.5" />
                 {t('返回')}
               </button>
@@ -425,12 +427,12 @@ export function ItemGraph({
             <ul className="flex flex-col gap-2 pt-1 md:hidden">
               {item.columns.map((col, ci) => (
                 <li key={ci} className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}</span>
+                  <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}{col.length > 1 ? ` · ${t('并行分支')}` : ''}</span>
                   <div className="flex flex-col gap-1.5 pl-2">
                     {col.map((s) => (
-                      <div key={s.name} className="flex flex-col gap-0.5">
+                      <div key={s.key} className="flex flex-col gap-0.5">
                         <After item={item} step={s} />
-                        <StepNode step={s} selected={selName === s.name} onSelect={selectStep} ctx={ctx} />
+                        <StepNode step={s} selected={selKey === s.key} onSelect={selectStep} ctx={ctx} />
                       </div>
                     ))}
                   </div>
@@ -440,7 +442,7 @@ export function ItemGraph({
           )}
           {/* Desktop: columns left to right, the selected step's detail on the right. */}
           <div className="hidden gap-3 md:flex">
-            <StepGraph item={item} selected={selName} node={(s) => <StepNode step={s} selected={selName === s.name} onSelect={selectStep} ctx={ctx} />} />
+            <StepGraph item={item} selected={selKey} node={(s) => <StepNode step={s} selected={selKey === s.key} onSelect={selectStep} ctx={ctx} />} />
             <div className="w-80 shrink-0">
               {sel ? (
                 <StepDetail step={sel} events={events} people={people} ctx={ctx} onJump={onJump} />

@@ -278,7 +278,7 @@ export function Tasks() {
       )}
       </>
       )}
-      <TaskDialog draft={draft} onClose={() => setDraft(null)} members={draftGid ? info[draftGid]?.members : undefined} meId={meId} />
+      <TaskDialog draft={draft} onClose={() => setDraft(null)} members={draftGid ? info[draftGid]?.members : undefined} tasks={draftGid ? tasks?.filter((x) => x.groupId === draftGid) : undefined} meId={meId} />
       {dialog}
     </Page>
   )

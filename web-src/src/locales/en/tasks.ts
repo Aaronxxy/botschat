@@ -178,4 +178,13 @@ export const tasks: Record<string, string> = {
   '这天没有任务。': 'No tasks on this day.',
   '每个任务是一条横条，从新建那天连到完成那天，没做完的连到今天；颜色是负责人。✔ 完成，⚠ 受阻，✖ 被打回的次数，右边虚线是还在进行。点日期看那天每个小时的任务，点任务看它的变化记录。':
     'Each task is a bar from the day it was created to the day it was done; unfinished ones run to today. The colour is the assignee. ✔ done, ⚠ blocked, ✖ times sent back, a dashed right edge means still in progress. Click a date to see that day by the hour, click a task to see its history.',
+  '前置任务': 'Prerequisites',
+  '（必选）': ' (required)',
+  '无前置': 'No prerequisites',
+  '明确没有前置任务': 'Explicitly has no prerequisite tasks',
+  '选择同群前置任务': 'Select prerequisite tasks from this group',
+  '可多选，只列出本群已有任务': 'Multiple allowed; only existing tasks in this group are listed',
+  '这个群还没有可选的前置任务': 'This group has no other tasks to choose from yet',
+  '请先选择：无前置，或至少一个同群前置任务': 'Choose one: no prerequisites, or at least one prerequisite task from this group',
+  '最多 32 个前置任务（审核/返工自动合并的上游也计入）': 'At most 32 prerequisites (upstream tasks auto-merged by review/rework count toward the limit)',
 }

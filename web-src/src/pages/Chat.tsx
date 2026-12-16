@@ -52,6 +52,7 @@ function sendError(e: unknown) {
 export function Chat({ gid }: { gid: string }) {
   const me = useStore((s) => s.me)
   const info = useStore((s) => s.info[gid])
+  const groupTasks = useStore((s) => s.tasks[gid])
   const chat = useStore((s) => s.chats[gid])
   const summary = useStore((s) => s.groups.find((g) => g.id === gid))
   const working = useStore((s) => s.working[gid]) ?? EMPTY_WORKING
@@ -374,7 +375,7 @@ export function Chat({ gid }: { gid: string }) {
         )}
       </div>
 
-      <TaskDialog draft={taskDraft} onClose={() => setTaskDraft(null)} members={info?.members} meId={meId} />
+      <TaskDialog draft={taskDraft} onClose={() => setTaskDraft(null)} members={info?.members} tasks={groupTasks} meId={meId} />
 
       <AlertDialog open={!!recalling} onOpenChange={(o) => !o && setRecalling(null)}>
         <AlertDialogContent size="sm">

@@ -107,6 +107,7 @@ func taskReadOnly(a *actor) bool {
 }
 
 type taskRow struct {
+	taskDependencies
 	Goal, DeliveredBy, DeliveredName, ReviewerID, ReviewedBy, LeadID, FreezeReason, ApprovalID string
 	DeliverySeq, ScopeVersion                                                                  int64
 	IndependentReview                                                                          bool
@@ -135,7 +136,7 @@ const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status
  t.goal,t.delivery_seq,coalesce(t.delivered_by,''),coalesce(pd.display_name,''),t.independent_review,
  coalesce(t.reviewer_id,''),coalesce(t.reviewed_by,''),coalesce(t.lead_id,''),t.freeze_reason,t.scope_version,
  coalesce((SELECT CASE WHEN d.task_approval='approved' AND d.status='answered' AND d.ask_to=d.answered_by THEN d.id ELSE '' END
- FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
+ FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of
  FROM tasks t JOIN groups g ON g.id=t.group_id
 	LEFT JOIN principals pd ON pd.id=t.delivered_by
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
@@ -153,10 +154,16 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 	var out []taskRow
 	for rows.Next() {
 		var t taskRow
+		var deps sql.NullString
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf); err != nil {
 			return nil, err
+		}
+		if deps.Valid {
+			if err := json.Unmarshal([]byte(deps.String), &t.DependsOn); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, t)
 	}
@@ -186,10 +193,12 @@ func (t *taskRow) json() obj {
 	if t.DoneAt.Valid {
 		done = t.DoneAt.Int64
 	}
-	return obj{"id": t.ID, "goal": t.Goal, "deliverySeq": t.DeliverySeq, "deliveredBy": t.DeliveredBy, "deliveredName": t.DeliveredName, "independentReview": t.IndependentReview, "reviewerId": t.ReviewerID, "reviewedBy": t.ReviewedBy, "leadId": t.LeadID, "freezeReason": t.FreezeReason, "scopeVersion": t.ScopeVersion, "approvalId": t.ApprovalID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
+	j := obj{"id": t.ID, "goal": t.Goal, "deliverySeq": t.DeliverySeq, "deliveredBy": t.DeliveredBy, "deliveredName": t.DeliveredName, "independentReview": t.IndependentReview, "reviewerId": t.ReviewerID, "reviewedBy": t.ReviewedBy, "leadId": t.LeadID, "freezeReason": t.FreezeReason, "scopeVersion": t.ScopeVersion, "approvalId": t.ApprovalID, "groupId": t.GroupID, "groupName": t.GroupName, "title": t.Title, "note": t.Note, "status": t.Status,
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
 		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt, "blockedBy": t.BlockedBy, "blockCount": t.BlockCount, "nextCheckAt": t.NextCheckAt}
+	t.addTo(j)
+	return j
 }
 
 // tasksJSON renders tasks for viewer: a dm's groupName is the other member's display name.
@@ -267,6 +276,7 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 }
 
 type newTask struct {
+	taskDependencies
 	Goal, ReviewerID, LeadID string
 	IndependentReview        bool
 	Title, Note, Status      string
@@ -285,6 +295,16 @@ const maxTaskProgress = 200
 func validRisk(r string) bool { return r == "" || r == "low" || r == "medium" || r == "high" }
 
 func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
+	var res obj
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var err error
+		res, err = s.createTaskTx(tx, after, a, gid, in)
+		return err
+	})
+	return res, err
+}
+
+func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string, in newTask) (obj, error) {
 	if taskReadOnly(a) {
 		return nil, errf(403, "forbidden", "这次运行只能查看任务，不能修改")
 	}
@@ -305,86 +325,84 @@ func (s *Server) createTask(a *actor, gid string, in newTask) (obj, error) {
 	if !a.isHuman() && !s.rl.allow("tool:task:"+a.ID, taskWritesPerHr, time.Hour) {
 		return nil, errf(429, "rate_limited", "改任务太频繁了：每个 agent 每小时最多 %d 次", taskWritesPerHr)
 	}
-	var res obj
-	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
-		if _, err := s.role(tx, a, gid); err != nil {
-			return err
-		}
-		if err := checkDirections(tx, a); err != nil {
-			return err
-		}
-		var assignee string
-		if in.Assignee != nil {
-			id, err := s.resolveAssignee(tx, a, gid, *in.Assignee)
-			if err != nil {
-				return err
-			}
-			assignee = id
-		}
-		status := in.Status
-		if status == "" {
-			status = "todo"
-		}
-		var src any
-		if in.SourceSeq != 0 {
-			if err := s.checkSourceSeq(tx, gid, in.SourceSeq); err != nil {
-				return err
-			}
-			src = in.SourceSeq
-		}
-		t := now()
-		var done any
-		if status == "done" {
-			done = t
-		}
-		goal, err := taskGoal(in.Goal)
+	if _, err := s.role(tx, a, gid); err != nil {
+		return nil, err
+	}
+	if err := checkDirections(tx, a); err != nil {
+		return nil, err
+	}
+	var assignee string
+	if in.Assignee != nil {
+		id, err := s.resolveAssignee(tx, a, gid, *in.Assignee)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if in.ReviewerID != "" {
-			if err := checkTaskMember(tx, gid, in.ReviewerID); err != nil {
-				return err
-			}
-			in.IndependentReview = true
+		assignee = id
+	}
+	status := in.Status
+	if status == "" {
+		status = "todo"
+	}
+	var src any
+	if in.SourceSeq != 0 {
+		if err := s.checkSourceSeq(tx, gid, in.SourceSeq); err != nil {
+			return nil, err
 		}
-		// New high-risk delegations and explicitly controlled releases need
-		// evidence even if the sender forgets the review switch.
-		if in.Risk == "high" && (a.isAgent() || in.LeadID != "" || goal != "") {
-			in.IndependentReview = true
+		src = in.SourceSeq
+	}
+	t := now()
+	var done any
+	if status == "done" {
+		done = t
+	}
+	goal, err := taskGoal(in.Goal)
+	if err != nil {
+		return nil, err
+	}
+	if in.ReviewerID != "" {
+		if err := checkTaskMember(tx, gid, in.ReviewerID); err != nil {
+			return nil, err
 		}
-		if in.IndependentReview && status == "done" {
-			return independentRequired()
+		in.IndependentReview = true
+	}
+	// New high-risk delegations and explicitly controlled releases need
+	// evidence even if the sender forgets the review switch.
+	if in.Risk == "high" && (a.isAgent() || in.LeadID != "" || goal != "") {
+		in.IndependentReview = true
+	}
+	if in.IndependentReview && status == "done" {
+		return nil, independentRequired()
+	}
+	if in.LeadID != "" {
+		if !a.isHuman() || !ownerControls(tx, a.ID, gid, assignee, a.ID, "") || !ownerAgentInGroup(tx, a.ID, gid, in.LeadID) {
+			return nil, controlDenied()
 		}
-		if in.LeadID != "" {
-			if !a.isHuman() || !ownerControls(tx, a.ID, gid, assignee, a.ID, "") || !ownerAgentInGroup(tx, a.ID, gid, in.LeadID) {
-				return controlDenied()
-			}
-		}
-		if a.isAgent() && status == "done" && in.Risk == "high" && s.highNeedsOwner(tx, assignee, a.ID) {
-			return highApprovalRequired()
-		}
-		id := store.NewID("t_")
-		if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk,goal,independent_review,reviewer_id,lead_id)
-			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID)); err != nil {
-			return err
-		}
-		row, err := s.loadTask(tx, id)
-		if err != nil {
-			return err
-		}
-		if err := recordEffect(tx, a, "created", id); err != nil {
-			return err
-		}
-		if err := logTaskEvent(tx, row, a.ID, "created", ""); err != nil {
-			return err
-		}
-		if err := s.emitTask(tx, after, row, false); err != nil {
-			return err
-		}
-		res = s.tasksJSON(tx, a.ID, []taskRow{*row})[0]
-		return nil
-	})
-	return res, err
+	}
+	if a.isAgent() && status == "done" && in.Risk == "high" && s.highNeedsOwner(tx, assignee, a.ID) {
+		return nil, highApprovalRequired()
+	}
+	if err := in.resolve(tx, gid); err != nil {
+		return nil, err
+	}
+	id := store.NewID("t_")
+	if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk,goal,independent_review,reviewer_id,lead_id,depends_on,review_of,rework_of)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID), mustJSON(in.DependsOn), in.ReviewOf, in.ReworkOf); err != nil {
+		return nil, err
+	}
+	row, err := s.loadTask(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := recordEffect(tx, a, "created", id); err != nil {
+		return nil, err
+	}
+	if err := logTaskEvent(tx, row, a.ID, "created", ""); err != nil {
+		return nil, err
+	}
+	if err := s.emitTask(tx, after, row, false); err != nil {
+		return nil, err
+	}
+	return s.tasksJSON(tx, a.ID, []taskRow{*row})[0], nil
 }
 
 type taskPatch struct {
@@ -783,9 +801,10 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 	return obj{"tasks": s.tasksJSON(s.db.R, c.a.ID, ts)}, nil
 }
 
-// POST /groups/{id}/tasks {title, note?, assigneeId?, status?, sourceSeq?}
+// POST /groups/{id}/tasks {title, dependsOn, reviewOf?, reworkOf?, note?, assigneeId?, status?, sourceSeq?}
 func (s *Server) postTask(c *ctx) (any, error) {
 	var req struct {
+		taskDependencies
 		Goal, ReviewerID, LeadID string
 		IndependentReview        bool
 		Title                    string  `json:"title"`
@@ -801,7 +820,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 	if req.AssigneeID != nil && *req.AssigneeID == "" {
 		req.AssigneeID = nil
 	}
-	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
+	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{taskDependencies: req.taskDependencies, Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
 	if err != nil {
 		return nil, err
 	}
@@ -813,6 +832,9 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	var raw map[string]json.RawMessage
 	if err := c.decode(&raw); err != nil {
 		return nil, err
+	}
+	if hasDependencyFields(raw) {
+		return nil, badRequest("任务依赖只能在创建时声明")
 	}
 	var p taskPatch
 	str := func(k string) (*string, error) {
@@ -900,6 +922,13 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		}
 		if t.CreatedBy != c.a.ID && !(c.a.isHuman() && isManager(role)) {
 			return errf(403, "forbidden", "只有群主、管理员和建任务的人能删除任务")
+		}
+		var referenced bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t, json_each(t.depends_on) d WHERE t.group_id=? AND d.value=?)`, t.GroupID, id).Scan(&referenced); err != nil {
+			return err
+		}
+		if referenced {
+			return errf(409, "task_referenced", "仍有后续任务依赖此任务，不能删除")
 		}
 		if t.Risk == "high" {
 			if err := s.watchApprovalChange(tx, after, t); err != nil {
@@ -994,7 +1023,7 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 		t.risk,substr(t.progress,1,96),t.progress_at,substr(t.blocked_by,1,64),t.block_count,
 		COALESCE(a.fire_at,0),substr(COALESCE(a.note,''),1,80),COALESCE(t.source_seq,0),
    substr(t.goal,1,100),t.delivery_seq,coalesce(t.delivered_by,''),t.independent_review,
-   coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,
+   coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,t.depends_on,t.review_of,t.rework_of,
 		COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
 		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
 		FROM tasks t LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
@@ -1008,14 +1037,22 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 	for rows.Next() {
 		var id, title, status, assignee, risk, progress, cause, action, decision string
 		var goal, author, reviewer, lead, frozen string
+		var deps sql.NullString
+		var links taskDependencies
 		var independent bool
 		var progressAt, fire, source, delivery, scope int64
 		var count int
-		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &decision); err != nil {
+		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &deps, &links.ReviewOf, &links.ReworkOf, &decision); err != nil {
 			return nil, err
 		}
 		t := obj{"id": id, "title": title, "status": status, "assigneeId": assignee, "sourceSeq": source, "risk": risk,
 			"progress": progress, "progressAt": progressAt, "decision": decision, "goal": goal, "deliverySeq": delivery, "deliveredBy": author, "independentReview": independent, "reviewerId": reviewer, "leadId": lead, "freezeReason": frozen, "scopeVersion": scope}
+		if deps.Valid {
+			if err := json.Unmarshal([]byte(deps.String), &links.DependsOn); err != nil {
+				return nil, err
+			}
+		}
+		links.addTo(t)
 		if status == "blocked" {
 			t["blockedBy"], t["blockCount"] = cause, count
 		}
@@ -1067,6 +1104,7 @@ func fmtTaskLine(lang string, b *strings.Builder, t obj) {
 		}
 	}
 	b.WriteString(i18n.T(lang, "\n%s [%s] %s｜负责人：%s", t["id"], i18n.T(lang, taskStatusName[t["status"].(string)]), t["title"], who))
+	b.WriteString(dependencyReceipt(t))
 	if goal, _ := t["goal"].(string); goal != "" {
 		b.WriteString(i18n.T(lang, "｜目标 %s", goal))
 	}
@@ -1200,7 +1238,7 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	if args.Title == nil {
 		return toolErr(s.ta(a, "任务标题 1 到 %d 字", maxTaskTitle))
 	}
-	t, err := s.createTask(a, gid, newTask{Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

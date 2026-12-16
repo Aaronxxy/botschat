@@ -370,7 +370,11 @@ Message 对象（以读者视角）：
 Task JSON：`{id, groupId, groupName, title, note, status, assignee:{id,name,kind}|null, sourceSeq|null, createdBy:{id,name}, updatedBy:{id,name}, createdAt, updatedAt, doneAt|null}`。name 是群昵称（不在群里时用显示名）；私聊的 groupName 是对方的显示名。列表排序：doing、blocked、todo、done，同状态按 updatedAt 倒序，最多 500 条。
 
 - `GET /groups/{id}/tasks?status=&assignee=` → `{groupId, tasks}`。status：空或 `all` 全部，`open` = todo+doing+blocked，或单个状态；assignee：`me`、`none`（未分配）或成员 id。
-- `POST /groups/{id}/tasks {title, note?, assigneeId?, status?, sourceSeq?}` → `{task}`。status 默认 todo。
+- `POST /groups/{id}/tasks {title, dependsOn, reviewOf?, reworkOf?, note?, assigneeId?, status?, sourceSeq?}` → `{task}`。status 默认 todo。
+- POST、`task_add`、`delegate` 必填 `dependsOn: string[]`，`[]` 明确表示起点。遗漏、null、重复、不存在或跨群的 ID 均拒绝。仅可引用目标群已有任务（`delegate` 为工作区），合并后最多 32 项。网页须主动选择。升级时同步更新客户端、刷新工具定义再建卡。
+- `reviewOf`、`reworkOf` 为互斥的任务 ID。审核 B 填 `reviewOf=A`，A 已绑定交付就自动加入 A，无须等验收。返工 C 填 `reworkOf=B`，要求 B 已交付且 B.reviewOf=A；即使打回清除了 A 的交付，仍补入 A、B。C 交付后复审 D 填 `reviewOf=C`。关系仅记录输入，不负责调度、授权或放行。
+- 新卡只能引用已有任务，创建后 PATCH 和 `task_update` 拒绝这三个字段，因而不会形成环。删除被引用的任务返回 409。`delegate` 在事务内复核上下级关系，消息、任务和事件一起提交后才发出唤醒，排队不等于接单。
+- 迁移 49 保留旧行 `depends_on IS NULL`，对应 JSON 省略此字段。新声明（包括 `[]`）优先于备注、时间和消息来源。实线表示明确依赖，只有历史目标任务可按证据推断虚线；仅同源或只有派工记录不构成依赖。
 - `PATCH /tasks/{id} {title?, note?, assigneeId?, status?}` → `{task}`。`assigneeId:null`（或 `""`）取消分配；状态变成 done 时写 doneAt，离开 done 时清空。
 - `DELETE /tasks/{id}` → `{}`。
 - `GET /tasks?assignee=me|none|<id>&status=open|all|<状态>&groupId=` → `{tasks}`：调用者所在的所有群（run token 只看签发它的群，commander 档也一样）。status 默认 open，assignee 不填 = 所有人。
@@ -453,7 +457,7 @@ v1.9.0 新增[项目文件接口](project-files.md)，支持按群分块续传�
 
 - 群任务工具（v0.3.2，管理员可以分别关掉）：
   - `task_list {groupId?, status?, mine?}`：只读。run token 只能用签发它的群（commander 档也一样，给别的群返回错误），不给 groupId 时就用这个群；agent token 要给 groupId，或 `mine:true` 列出所在所有群里分给自己的任务。status 同 HTTP（默认 open）。每行 `t_.. [状态] 标题｜负责人：名字｜来自 #seq｜更新 MM-DD HH:mm`，备注缩进在下一行；最多 100 条。结果带不可信前缀（标题和备注是成员写的）。
-  - `task_add {title, note?, assignee?, status?, sourceSeq?, groupId?}`：assignee 是群昵称、显示名、人类登录名或 id（`me` 是自己，`none` 不分配），默认调用者自己；status 默认：负责人是自己时 doing，否则 todo。
+  - `task_add {title, dependsOn, reviewOf?, reworkOf?, note?, assignee?, status?, sourceSeq?, groupId?}`：assignee 是群昵称、显示名、人类登录名或 id（`me` 是自己，`none` 不分配），默认调用者自己；status 默认：负责人是自己时 doing，否则 todo。
   - `task_update {taskId, title?, status?, note?, replace?, assignee?}`：`title` 为完整新标题（1 到 200 字），不传则保留原名。与 PATCH 复用同一权限检查、标题校验和审批失效规则；note 默认追加一行 `[YYYY-MM-DD HH:mm 昵称] 内容`（超过 4000 字时保留最新的部分），`replace:true` 时整段替换（`note:""` 清空）；assignee 同上，`none` 取消分配，空字符串当作不改。至少要改一项。
   - restricted run token 只看到 `task_list`；调用另外两个返回 -32602。两个写工具的 annotations 是 `readOnlyHint:false`。
 

@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -197,19 +198,24 @@ func TestMigrateFromV9(t *testing.T) {
 
 // v1.6.6 could not distinguish selecting approval from typing the same text.
 // Preserve the records without converting any historical reply to authority.
-func TestMigrateTaskChecksFromV36(t *testing.T) {
+func TestMigrateTaskChecksFromV36(t *testing.T)       { checkTaskMigration(t, 36) }
+func TestMigrateTaskDependenciesFromV48(t *testing.T) { checkTaskMigration(t, 48) }
+
+func checkTaskMigration(t *testing.T, version int) {
 	dir := t.TempDir()
 	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, migration := range migrations[:36] {
+	for _, migration := range migrations[:version] {
 		if _, err := old.Exec(migration); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if _, err := old.Exec("PRAGMA user_version=" + strconv.Itoa(version)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := old.Exec(`
-		PRAGMA user_version=36;
 		INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','me','Me',1);
 		INSERT INTO principals(id,kind,name,display_name,created_at,owner_id,platform) VALUES('a','agent','bot','Bot',1,'u','claude_code');
 		INSERT INTO groups(id,kind,name,owner_id,created_at) VALUES('g','group','test','u',1);
@@ -227,7 +233,7 @@ func TestMigrateTaskChecksFromV36(t *testing.T) {
 	}
 	defer db.Close()
 	var ok bool
-	if err := db.R.QueryRow(`SELECT t.block_count=0 AND t.blocked_by='' AND d.task_approval IS NULL AND d.answer='yes'
+	if err := db.R.QueryRow(`SELECT t.title='release' AND t.scope_version=1 AND t.depends_on IS NULL AND t.review_of='' AND t.rework_of='' AND t.block_count=0 AND t.blocked_by='' AND d.task_approval IS NULL AND d.answer='yes'
 		AND a.task_id IS NULL AND a.note='check' AND a.commander=1 FROM tasks t JOIN decisions d ON d.task_id=t.id JOIN alarms a ON a.group_id=t.group_id`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("migration: %v, %v", ok, err)
 	}
