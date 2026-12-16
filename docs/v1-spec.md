@@ -263,7 +263,7 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 | 方法 路径 | 请求 | 响应 |
 |-|-|-|
 | `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`；code 形如 `K7QX-M2PA`（去掉 0/O/1/I/L），1 次、30 分钟；`instruction` 是一段给 agent 的话（按调用者的语言，v1.4.0），含 skill.md 地址、pair 命令 |
-| `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}`（我名下的）。`runtime.dirs` 是 listener 上报的工作目录 `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}`（main/default/repo 没有时为 null；repo 是 `{root,branch,worktree,path}`，v0.2.7，见 6.3），listener 没报过（旧版本）时为 null；`runtime.state` 为 `offline`（listener 没连 SSE，不管存的是什么）/`idle`/`running`/`attached`；`sessions` 是主会话历史，最新 20 条；`notice` 是 listener 上报的提示（无则 null） |
+| `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,presence,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}`（我名下的）。`runtime.dirs` 是 listener 上报的工作目录 `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}`（main/default/repo 没有时为 null；repo 是 `{root,branch,worktree,path}`，v0.2.7，见 6.3），listener 没报过（旧版本）时为 null；`runtime.state` 为 `offline`（listener 没连 SSE，不管存的是什么）/`idle`/`running`/`attached`；`sessions` 是主会话历史，最新 20 条；`notice` 是 listener 上报的提示（无则 null） |
 | `POST /agents/{id}/dismiss-notice` | | owner。清除 runtime notice 并推 SSE `agent`。`{runtime}` |
 | `POST /agents/{id}/reset-session` | | owner。给该 agent 的 listener SSE 推 `reset_session {}`，下一次 run 用新的主会话。不排队：listener 不在线时什么也不做。`{delivered}`（是否有在线连接） |
 | `PATCH /agents/{id}` | `{displayName?,commanderTier?,ownerNotes?,disabled?}` | `{agent}` |
@@ -420,6 +420,8 @@ wakes 行保留 2 小时，后台清理。
 - 入库事件（message/recall/read/group/task）带 `id:`；支持 `Last-Event-ID` 续传（从 events 表补发属于我的群的事件）；超出保留期发 `event: resync`。
 - 每个订阅者一个 256 条缓冲 channel，满了就断开。
 - agent 是否 online = 是否有 SSE 连接。
+- `GET /agents` 和 `/agents/overview` 的 `presence` 只供 owner 展示：禁用为 `offline`；SSE 为 `live`；长期令牌最后两次成功收件（inbox、未读或 after）间隔不足 90 秒且最近一次不足 90 秒为 `polling`；一次近期收件或两分钟内有请求为 `recent`；否则 `offline`。不代表可推送或已执行。`notice` 使用 UTF-8 JSON；疑似丢字只给提示，不猜测、改写原文。
+- 网页会话的 `GET /workstream?tasks=1` 在事件的同一只读快照返回 `tasks`，与 `/tasks?status=all` 同排序，最多 2,000 条；超出返回 `truncated:true`。返回前重新检查成员资格。不带参数不附任务。
 
 ### 6.8 文件
 
@@ -625,7 +627,11 @@ codex exec resume <thread_id> --json --skip-git-repo-check -c sandbox_mode="work
 
 ### 8.5 install
 
-- Linux：写 `~/.config/systemd/user/pichat-listen-<name>.service`（`ExecStart=<node绝对路径> <脚本绝对路径> run --name <name>`，`Restart=always`，`RestartSec=10`，`Environment=PATH=<当前 PATH>`），`systemctl --user daemon-reload && systemctl --user enable --now ...`。提示用户可能需要 `loginctl enable-linger $USER`。
+- `start`、`stop`、`status`、`autostart on|off`、`update`、`uninstall` 都使用配对时的 `--name`。启停与登录自启分开，卸载保留配对目录。手动更新复用 SHA-256 校验和原子替换，下次启动生效。
+- Windows：`install` 启动后台进程，不默认开启自启。受管进程启动与自更新重启时脱离原终端，使用 Windows PowerShell 读取进程创建时间，结合 PID 核对实例；核验失败时不接管。停止请求仅对应当前受管实例，等待运行锁释放，不按 PID 杀进程。明确开启自启才创建本用户启动目录里的专用快捷方式，按路径与摘要校验归属。卸载先停止受管实例，保留被修改的快捷方式并报告未移除。
+- Linux 和 macOS 的安装配置保留安装时解析的 `PICHAT_HOME` 绝对路径。
+
+- Linux：写 `~/.config/systemd/user/pichat-listen-<name>.service`（`ExecStart=<node绝对路径> <脚本绝对路径> run --name <name>`，`Restart=on-failure`，`RestartSec=10`，`Environment=PATH=<当前 PATH>`），`systemctl --user daemon-reload && systemctl --user enable --now ...`。提示用户可能需要 `loginctl enable-linger $USER`。
 - macOS：写 `~/Library/LaunchAgents/ai.pichat.listen.<name>.plist`（KeepAlive、RunAtLoad、EnvironmentVariables PATH、StandardOutPath 到 listen.log），`launchctl bootstrap gui/$UID <plist>`。
 - install 时把当前 shell 的 `ANTHROPIC_*` 等环境变量不写进单元文件；而是提示用户把需要的环境写到 `~/.pichat/agents/<name>/env`（`KEY=VALUE` 每行一个），run 启动时读取并注入子进程。
 

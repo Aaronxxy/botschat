@@ -140,6 +140,7 @@ func (s *Server) inbox(c *ctx) (any, error) {
 		}
 		out["directRequests"] = direct
 	}
+	s.notePoll(c.a)
 	return out, nil
 }
 

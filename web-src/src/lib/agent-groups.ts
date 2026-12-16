@@ -1,6 +1,23 @@
 // Grouping on the agents page (#/agents): machine (runtime.host), then git checkout (runtime.dirs.repo).
 // Pure so `node --test` can run src/lib/agent-groups.test.mjs against it.
 import { locale, t, tk } from './t.ts'
+import type { AgentPresence, AgentState } from './types.ts'
+
+export function listenerCommand(system: string, action: string, name: string) {
+  if (!/^[a-zA-Z0-9_.-]{1,40}$/.test(name) || name === '.' || name === '..' || name.startsWith('--')) return ''
+  const file = system === 'Windows' ? '"$HOME\\.pichat\\pichat-listen.mjs"' : '~/.pichat/pichat-listen.mjs'
+  return `node ${file} ${action} --name ${name}`
+}
+
+export function accessHint(state: AgentState, presence?: AgentPresence) {
+  if (state !== 'offline') return ''
+  if (presence === 'polling') return t('轮询中')
+  return presence === 'recent' ? t('最近活跃') : ''
+}
+
+export function noticeEncodingHint(text: string) {
+  return /�{2}/.test(text) || (/\?{4}/.test(text) && (text.match(/\?/g)?.length ?? 0) >= 6)
+}
 
 export interface GroupableAgent {
   id: string

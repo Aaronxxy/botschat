@@ -28,7 +28,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { groupAgents, type MachineGroup, type ProjectGroup } from '@/lib/agent-groups'
+import { accessHint, listenerCommand, noticeEncodingHint, groupAgents, type MachineGroup, type ProjectGroup } from '@/lib/agent-groups'
 import { api, ApiError, getAndKeep, lastGet } from '@/lib/api'
 import { getLang, t, tk, tp } from '@/lib/t'
 import { copy, fmtTime, PLATFORM, PLATFORM_LIMITS } from '@/lib/format'
@@ -205,7 +205,7 @@ function MachineSection({
               {m.label}
             </span>
             <span className="shrink-0 text-[12.5px] text-muted-foreground tabular-nums">
-              {tp('{n} 个', m.agents.length)} · {tp('{n} 个在线', m.online)}
+              {tp('{n} 个', m.agents.length)} · {tp('{n} 个实时连接', m.online)}
             </span>
             <CollapsibleIndicator className="ml-0" />
           </CollapsibleTrigger>
@@ -387,7 +387,39 @@ function PairSection() {
         </Button>
       </div>
       {pair && <PairCodeView pair={pair} />}
+      <ListenerGuide />
     </Section>
+  )
+}
+
+function ListenerGuide() {
+  const [system, setSystem] = useState('Windows')
+  const [name, setName] = useState('')
+  const [action, setAction] = useState('status')
+  const command = listenerCommand(system, action, name)
+  const actions = [
+    ['status', t('查看监听状态')], ['run', t('前台运行（Ctrl+C 停止）')],
+    ['install', t('安装并在后台启动')], ['start', t('启动后台监听')], ['stop', t('停止后台监听')],
+    ['autostart on', t('开启登录自启')], ['autostart off', t('关闭登录自启')],
+    ['update', t('校验并更新共享脚本（下次启动生效）')], ['uninstall', t('卸载后台监听（保留配对和配置）')],
+  ]
+  return (
+    <details className="min-w-0 text-[13px]">
+      <summary className="cursor-pointer text-brand">{t('配对后管理本机 listener')}</summary>
+      <div className="mt-3 flex min-w-0 flex-col gap-2">
+        <Segmented value={system} onValueChange={setSystem} options={['Windows', 'Linux', 'macOS'].map((value) => ({ value, label: value }))} />
+        <p className="text-muted-foreground">{system === 'Windows'
+          ? t('在 PowerShell 运行。安装不改自启；开启后在当前用户的启动目录创建专用快捷方式，不接管其他启动项。')
+          : t('安装会同时开启登录自启。可单独关闭自启，不停止正在运行的服务。')}</p>
+        <p className="text-muted-foreground">{t('使用新版脚本的默认路径和配对时的 --name，不是网页昵称。停止或卸载前请先等任务结束。')}</p>
+        <Input aria-label={t('配对时的本机名称')} placeholder={t('配对时的本机名称')} value={name} maxLength={40} onChange={(e) => setName(e.target.value)} />
+        <Select value={action} onValueChange={setAction}>
+          <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+          <SelectContent>{actions.map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectContent>
+        </Select>
+        {command ? <CopyField value={command} /> : name && <p className="text-destructive">{t('请检查本机名称，仅限字母、数字和 _ . -')}</p>}
+      </div>
+    </details>
   )
 }
 
@@ -494,8 +526,8 @@ function AgentCard({ a }: { a: Agent }) {
 
   const state = agentStateOf({ online: a.online, state: a.runtime?.state }, working)
   const terminal = terminalModeOf({ online: a.online, state: a.runtime?.state })
-  const status =
-    state !== 'offline' ? '' : a.lastSeenAt ? t('最后在线 {time}', { time: fmtTime(a.lastSeenAt) }) : t('从未上线')
+  const hint = !a.disabled && accessHint(state, a.presence)
+  const status = state !== 'offline' ? t('实时连接') : a.lastSeenAt ? t('上次活跃 {time}', { time: fmtTime(a.lastSeenAt) }) : hint ? '' : t('从未上线')
 
   return (
     <Collapsible
@@ -524,7 +556,7 @@ function AgentCard({ a }: { a: Agent }) {
             {a.disabled && <span className="rounded-chip bg-destructive/10 px-1.5 py-px text-[11px] text-destructive">{t('已停用')}</span>}
           </div>
           <div className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground">
-            <AgentStateChip state={state} terminal={terminal} terminalOffline={a.terminalOffline} className="text-[12.5px]" />
+            {hint ? <span className="text-brand">{hint}</span> : <AgentStateChip state={state} terminal={terminal} terminalOffline={a.terminalOffline} className="text-[12.5px]" />}
             {status && <span>· {status}</span>}
             {state !== 'offline' && a.runtime?.host && <span className="truncate">· {a.runtime.host}</span>}
           </div>
@@ -1323,6 +1355,7 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
   const attachCmd = `node ~/.pichat/pichat-listen.mjs attach --name ${localName || t('<本地名>')}`
   const sessions = a.sessions ?? []
   const notice = rt?.notice || ''
+  const hint = !a.disabled && accessHint(state, a.presence)
 
   // The alert animates out first; the store update follows once the server cleared it.
   const dismissNotice = async () => {
@@ -1374,13 +1407,15 @@ function Runtime({ a, state }: { a: Agent; state: ReturnType<typeof agentStateOf
           <AlertIcon />
           <AlertContent className="flex min-w-0 flex-1 flex-col gap-0.5">
             <AlertDescription className="text-[12.5px] break-words">{notice}</AlertDescription>
+            {noticeEncodingHint(notice) && <p className="text-xs">{t('提示可能在上报时丢失了字符。请让发送端用 UTF-8 JSON 重新上报，问号无法还原。')}</p>}
             {rt?.noticeAt ? <span className="text-[11.5px] text-muted-foreground tabular-nums">{fmtTime(rt.noticeAt)}</span> : null}
           </AlertContent>
           <AlertClose aria-label={t('知道了，清除提示')} title={t('知道了')} onClick={dismissNotice} />
         </Alert>
       )}
       <div className="flex flex-col divide-y divide-border rounded-control border border-border px-3">
-        {kv(t('状态'), <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} terminalOffline={a.terminalOffline} className="text-[13px]" />)}
+        {kv(t('状态'), hint || <AgentStateChip state={state} terminal={terminalModeOf({ online: a.online, state: rt?.state })} terminalOffline={a.terminalOffline} className="text-[13px]" />)}
+        {hint && <p className="py-1.5 text-xs text-muted-foreground">{t('未连接实时事件。轮询表示近期多次收取消息，最近活跃仅表示有请求，均不保证收到推送。')}</p>}
         {kv(t('主机'), rt?.host || <span className="text-muted-foreground">{t('未知')}</span>)}
         {kv(t('本地名'), localName ? <span className="font-mono text-[12.5px]">{localName}</span> : <span className="text-muted-foreground">{t('未知')}</span>)}
         {kv(

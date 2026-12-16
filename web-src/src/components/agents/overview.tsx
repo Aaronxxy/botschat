@@ -7,8 +7,9 @@ import { getAndKeep, lastGet } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { getLang, t, tp } from '@/lib/t'
 import { activityText } from '@/lib/activity'
-import { useStore } from '@/lib/store'
-import type { AgentState } from '@/lib/types'
+import { setState, useStore } from '@/lib/store'
+import { accessHint } from '@/lib/agent-groups'
+import type { AgentPresence, AgentState } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 interface Run {
@@ -25,6 +26,8 @@ interface OverviewAgent {
   name: string
   platform: string
   state: AgentState
+  presence?: AgentPresence
+  lastSeenAt?: number
   model: string
   terminalOffline: boolean
   contextMax?: number
@@ -66,7 +69,8 @@ function useNow(every = 20000) {
 
 /** What the agent is doing right now, in one line. */
 function Doing({ a, now }: { a: OverviewAgent; now: number }) {
-  if (a.state === 'offline') {
+  if (accessHint(a.state, a.presence) && !a.working.length && !a.jobs.length) return <span>{a.lastSeenAt ? t('上次活跃 {time}', { time: fmtTime(a.lastSeenAt) }) : t('未连接实时事件')}</span>
+  if (a.state === 'offline' && !a.working.length && !a.jobs.length) {
     const last = a.runs.at(-1)
     return <span className="text-muted-foreground">{last ? t('listener 没有连上服务器，上次运行 {time}', { time: fmtTime(last.end) }) : t('listener 没有连上服务器')}</span>
   }
@@ -106,7 +110,7 @@ function AgentRow({ a, now }: { a: OverviewAgent; now: number }) {
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <span className="min-w-0 truncate text-[13.5px] font-medium text-foreground">{a.name}</span>
-            <AgentStateChip state={a.working.length ? 'running' : a.state} terminal={a.state === 'attached'} terminalOffline={a.terminalOffline} />
+            {(!a.working.length && accessHint(a.state, a.presence)) || <AgentStateChip state={a.working.length ? 'running' : a.state} terminal={a.state === 'attached'} terminalOffline={a.terminalOffline} />}
             {a.forward && <span className="shrink-0 rounded-chip bg-accent px-1.5 py-px text-[11px] text-foreground">{a.forward === 'orca' ? 'Orca bot' : t('外部 bot')}</span>}
             <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums max-sm:basis-full sm:ml-auto">
               {tp('今天 {n} 次', a.runs.length)}{failed ? t('，失败 {n}', { n: failed }) : ''} · {tp('{tokens} token', a.tokensToday, { tokens: num(a.tokensToday) })}
@@ -297,7 +301,7 @@ function NowSection({ o, now }: { o: Overview; now: number }) {
   const [showRest, setShowRest] = useState(false)
   const busy = o.agents.filter((a) => needsLook(a, now))
   const rest = o.agents.filter((a) => !needsLook(a, now))
-  const offline = rest.filter((a) => a.state === 'offline').length
+  const offline = rest.filter((a) => a.state === 'offline' && !accessHint(a.state, a.presence)).length
   return (
     <Section title={busy.length ? tp('现在在做什么（{n} 个在忙或要看一下）', busy.length) : t('现在在做什么')}>
       {busy.length > 0 ? (
@@ -375,6 +379,16 @@ export function AgentOverview() {
     const t = setInterval(() => getAndKeep<Overview>('/agents/overview').then(setO, () => {}), 60000)
     return () => clearInterval(t)
   }, [])
+  // Reuse the overview refresh; polling clients do not produce SSE state changes.
+  useEffect(() => {
+    if (!o) return
+    const latest = new Map(o.agents.map((a) => [a.id, a]))
+    setState((s) => ({ agents: s.agents?.map((a) => {
+      const row = latest.get(a.id)
+      if (!row?.presence || a.online || a.disabled || row.state !== 'offline' || (row.lastSeenAt ?? 0) < (a.lastSeenAt ?? 0)) return a
+      return { ...a, presence: row.presence, lastSeenAt: row.lastSeenAt }
+    }) ?? null }))
+  }, [o])
   if (err && !o) return null
   if (!o)
     return (

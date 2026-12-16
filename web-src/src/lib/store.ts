@@ -255,11 +255,12 @@ export function applyAgentEvent(e: AgentEvent) {
       }
     }
     const agents =
-      s.agents?.map((a) =>
+      s.agents?.map((a): Agent =>
         a.id === e.agentId
           ? {
               ...a,
               online: e.state !== 'offline',
+              presence: e.state === 'offline' ? 'offline' : 'live',
               runtime: {
                 ...a.runtime,
                 state: e.state,

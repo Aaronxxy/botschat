@@ -405,6 +405,10 @@ export interface Item {
   blockedBy: ItemRef[]
   /** Items whose steps wait for this one. */
   blocks: ItemRef[]
+  /** True when there is no 2-segment item task; grouped automatically from its step tasks. */
+  auto: boolean
+  /** Every task that makes up this item: the item task (if any) and all step rounds, oldest first. */
+  tasks: Task[]
 }
 
 export interface Milestone {
@@ -441,14 +445,59 @@ export interface Line {
   /** New items appeared within STALE_DAYS while the line task's note is older (approximation: task.updatedAt). */
   staleGoal: boolean
   decisions: PendingDecision[]
+  /** Every task whose prefix belongs to this line (1, 2 or 3 segments), oldest first. */
+  tasks: Task[]
+  /** True when there is no 1-segment line task; the line is grouped automatically from its items/steps. */
+  auto: boolean
+}
+
+/** A task-to-task link that can be checked from stored task fields alone. */
+export interface TaskEdge {
+  from: string
+  to: string
+  /** dependency: a written 依赖 in the note. delivery: `to` was created from `from`'s delivery message. */
+  kind: 'dependency' | 'delivery'
+  /** Written dependencies are solid; delivery-message sources are inferred and dashed. */
+  declared: boolean
+}
+
+/** Verifiable dispatch evidence: who created the task for whom (or a server-generated 派活 note). */
+export interface DispatchEvidence {
+  byId: string
+  byName: string
+  toId: string
+  toName: string
+  sourceSeq: number | null
+  evidence: 'agent'
+}
+
+/** Tasks created from the same group message. This is shared origin, not a causal link. */
+export interface SourceCluster {
+  groupId: string
+  seq: number
+  taskIds: string[]
+}
+
+/** Ordinary (unprefixed) tasks of one group, shown side by side with no cross-group merging. */
+export interface TaskGroup {
+  groupId: string
+  groupName: string
+  /** Ordered by creation time, then id. */
+  tasks: Task[]
+  /** Verifiable links between tasks of this group only. */
+  edges: TaskEdge[]
+  /** Same-source message clusters inside this group (informational only). */
+  sources: SourceCluster[]
 }
 
 export interface Workstreams {
   lines: Line[]
-  /** 2/3-segment tasks whose line has no 1-segment task. */
-  unknown: { name: string; tasks: Task[] }[]
-  /** Tasks without a valid prefix. */
+  /** Tasks without a valid workstream prefix (and standalone [tag] tasks). */
   unclassified: Task[]
+  /** Unclassified tasks grouped by group for the side-by-side ordinary task view. */
+  groups: TaskGroup[]
+  /** All verifiable task-to-task links across the visible tasks. */
+  links: TaskEdge[]
 }
 
 const taskHealth = (t: Task): Health => {
@@ -511,9 +560,12 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   }
 
   // A single square-bracket tag is often just an issue label, e.g. [WIP]. Treat it as a
-  // parent only when another title actually refers to it.
-  for (const [name, line] of lines) {
-    if (!line.items.size && line.task?.title.startsWith('[')) lines.delete(name)
+  // parent only when another title actually refers to it. Its tasks stay as ordinary tasks.
+  for (const [name, line] of [...lines]) {
+    if (!line.items.size && line.task?.title.startsWith('[')) {
+      unclassified.push(...line.tasks)
+      lines.delete(name)
+    }
   }
 
   // People (not agents) who touched the tasks: their edits are not a step's work.
@@ -703,7 +755,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     const eta = d.task ? (parseEta(d.task.progress, now) ?? undefined) : undefined
     const past = overdueHours(eta, done < total, now)
     if (past) health = worst(health, 'risk')
-    const all = [...(d.task ? [d.task] : []), ...steps.flatMap((s) => s.rounds)]
+    const all = [...(d.task ? [d.task] : []), ...steps.flatMap((s) => s.rounds)].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
     return {
       line: lineName,
       name: d.name,
@@ -719,10 +771,12 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       overdueHours: past,
       blockedBy: [],
       blocks: [],
+      auto: !d.task,
+      tasks: all,
     }
   }
 
-  const result: Workstreams = { lines: [], unknown: [], unclassified }
+  const result: Workstreams = { lines: [], unclassified, groups: [], links: [] }
   const built = [...lines.values()].map((d) => ({ d, items: [...d.items.values()].map((it) => buildItem(it, d.name)).sort((a, b) => b.updatedAt - a.updatedAt) }))
 
   // Blocking across items: a 依赖 that points at unfinished work of another item blocks this one;
@@ -778,13 +832,9 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     }
 
   for (const { d, items } of built) {
-    const all = [...d.tasks].sort((a, b) => a.createdAt - b.createdAt)
-    if (!d.task) {
-      result.unknown.push({ name: d.name, tasks: all })
-      continue
-    }
+    const all = [...d.tasks].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
     const history = all.flatMap((task) => eventOf.get(task.id) ?? [])
-    let health = d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
+    let health = d.task && d.task.status !== 'done' ? taskHealth(d.task) : 'ok'
     const itemCounts: Record<ItemState, number> = { blocked: 0, risk: 0, waiting: 0, doing: 0, todo: 0, done: 0 }
     let stalled = 0
     for (const it of items) {
@@ -794,12 +844,19 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       if (state !== 'done') health = worst(health, it.health)
     }
     // The line task's own progress may promise a time too.
-    const lineEta = parseEta(d.task.progress, now) ?? undefined
-    const linePast = overdueHours(lineEta, d.task.status !== 'done', now)
+    const lineEta = d.task ? (parseEta(d.task.progress, now) ?? undefined) : undefined
+    const linePast = lineEta && d.task ? overdueHours(lineEta, d.task.status !== 'done', now) : 0
     if (linePast) health = worst(health, 'risk')
-    const notes = parseNoteSections(d.task.note)
-    const own = parseProgress(d.task.progress)
-    const summary = own.text || firstSentence(notes.summary)
+    const notes = d.task ? parseNoteSections(d.task.note) : null
+    const own = d.task ? parseProgress(d.task.progress) : null
+    let summary = own?.text || (notes ? firstSentence(notes.summary) : '')
+    // A line without its own task gets its progress line from its newest item progress.
+    if (!summary && !d.task) {
+      summary = items
+        .map((it) => itemProgress(it))
+        .filter((x) => x.text)
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))[0]?.text ?? ''
+    }
     // Milestones: the newest ★ progress event of any task of the line; without events, the task's own.
     let lastMilestone: Milestone | undefined
     for (const t of all) {
@@ -826,28 +883,185 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
     const fresh = items.some((it) => (it.task?.createdAt ?? it.steps[0]?.start ?? 0) >= now - STALE_DAYS * DAY)
     const line: Line = {
       name: d.name,
-      task: d.task,
-      rest: parsePrefix(d.task.title)?.rest ?? '',
+      ...(d.task ? { task: d.task } : {}),
+      rest: d.task ? parsePrefix(d.task.title)?.rest ?? '' : '',
       items,
       health,
       summary,
       // The title says the goal in one line; the 说明 section is shown when the card is opened.
-      goal: parsePrefix(d.task.title)?.rest ?? '',
+      goal: d.task ? parsePrefix(d.task.title)?.rest ?? '' : '',
       ...(lastMilestone ? { lastMilestone } : {}),
       counts: { items: itemCounts, needsDecision: open3.length, stalled },
       ...(lineEta ? { eta: lineEta } : {}),
       overdueHours: linePast,
       updatedAt: Math.max(0, ...all.map((t) => t.updatedAt)),
-      staleGoal: fresh && now - d.task.updatedAt > STALE_DAYS * DAY,
+      staleGoal: Boolean(d.task && fresh && now - d.task.updatedAt > STALE_DAYS * DAY),
       decisions: open3.sort((a, b) => b.at - a.at),
+      tasks: all,
+      auto: !d.task,
     }
     result.lines.push(line)
   }
   // Pinned first: blocked, then at risk, then by the newest change.
   result.lines.sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health] || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name))
-  result.unknown.sort((a, b) => a.name.localeCompare(b.name))
   result.unclassified.sort((a, b) => b.updatedAt - a.updatedAt)
+  result.links = taskLinks(tasks)
+  result.groups = buildTaskGroups(unclassified, result.links)
   return result
+}
+
+const DISPATCH_NOTE = /^(?:派活|delegated)\s*[:：]\s*#(\d+)(?:\D|$)/i // i18n-ignore: matched input
+
+/** A matching source and delegation note suggest a handoff, not proof of the original assignee. */
+export function dispatchOf(task: Task): DispatchEvidence | null {
+  const by = task.createdBy
+  const to = task.assignee
+  if (!by || !to || by.id === to.id || !task.sourceSeq) return null
+  // GET /tasks only supplies id and name for the creator.
+  if (!(by.kind === 'agent' || (!by.kind && by.id.startsWith('a_')))) return null
+  if (Number(DISPATCH_NOTE.exec(task.note)?.[1]) !== task.sourceSeq) return null
+  return { byId: by.id, byName: by.name, toId: to.id, toName: to.name, sourceSeq: task.sourceSeq, evidence: 'agent' }
+}
+
+/** Tasks created from the same group message; shared origin only, never a causal edge. */
+export function sourceClusters(tasks: Task[]): SourceCluster[] {
+  const map = new Map<string, SourceCluster>()
+  for (const t of tasks) {
+    if (!t.sourceSeq) continue
+    const key = `${t.groupId}\u0000${t.sourceSeq}`
+    let c = map.get(key)
+    if (!c) map.set(key, (c = { groupId: t.groupId, seq: t.sourceSeq, taskIds: [] }))
+    c.taskIds.push(t.id)
+  }
+  const out = [...map.values()]
+  for (const c of out) c.taskIds.sort((a, b) => a.localeCompare(b))
+  return out.sort((a, b) => a.groupId.localeCompare(b.groupId) || a.seq - b.seq)
+}
+
+/**
+ * Task links that are verifiable from stored fields: written 依赖 (solid) and a task created from
+ * another task's delivery message (dashed follow-up). Same source messages and close times are not
+ * links.
+ */
+export function taskLinks(tasks: Task[]): TaskEdge[] {
+  const byId = new Map(tasks.map((t) => [t.id, t]))
+  const out: TaskEdge[] = []
+  const seen = new Set<string>()
+  const add = (e: TaskEdge) => {
+    const key = `${e.from}\u0000${e.to}\u0000${e.kind}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push(e)
+  }
+  for (const t of tasks) {
+    for (const dep of parseDepRefs(t.note)) {
+      if (!dep.id || dep.id === t.id || !byId.has(dep.id)) continue
+      add({ from: dep.id, to: t.id, kind: 'dependency', declared: true })
+    }
+  }
+  const deliveries = new Map<string, Task | null>()
+  for (const t of tasks) {
+    if (!t.deliverySeq) continue
+    const key = `${t.groupId}\u0000${t.deliverySeq}`
+    deliveries.set(key, deliveries.has(key) ? null : t)
+  }
+  for (const t of tasks) {
+    if (!t.sourceSeq) continue
+    const src = deliveries.get(`${t.groupId}\u0000${t.sourceSeq}`)
+    if (!src || src.id === t.id || seen.has(`${src.id}\u0000${t.id}\u0000dependency`)) continue
+    add({ from: src.id, to: t.id, kind: 'delivery', declared: false })
+  }
+  return out
+}
+
+function buildTaskGroups(plain: Task[], links: TaskEdge[]): TaskGroup[] {
+  const map = new Map<string, TaskGroup>()
+  for (const t of plain) {
+    let g = map.get(t.groupId)
+    if (!g) map.set(t.groupId, (g = { groupId: t.groupId, groupName: t.groupName, tasks: [], edges: [], sources: [] }))
+    g.tasks.push(t)
+  }
+  for (const g of map.values()) {
+    g.tasks.sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    // Keep tasks from the same source message next to each other; this is a shared origin
+    // label only, never a causal edge.
+    const bySource = new Map<string, Task[]>()
+    const order: string[] = []
+    for (const t of g.tasks) {
+      const key = t.sourceSeq ? `s:${t.sourceSeq}` : `t:${t.id}`
+      if (!bySource.has(key)) {
+        bySource.set(key, [])
+        order.push(key)
+      }
+      bySource.get(key)!.push(t)
+    }
+    g.tasks = order.flatMap((key) => bySource.get(key)!)
+    const ids = new Set(g.tasks.map((t) => t.id))
+    g.edges = links.filter((e) => ids.has(e.from) && ids.has(e.to))
+    g.sources = sourceClusters(g.tasks)
+  }
+  return [...map.values()].sort((a, b) => (a.groupName || a.groupId).localeCompare(b.groupName || b.groupId) || a.groupId.localeCompare(b.groupId))
+}
+
+/** Filter tasks to the groups the viewer still belongs to; null means membership is not loaded yet. */
+export function visibleTasksForGroups(tasks: Task[], groups: ReadonlySet<string> | null): Task[] {
+  return groups ? tasks.filter((t) => groups.has(t.groupId)) : tasks
+}
+
+/** Filter events the same way, so a retained page never mixes a left group's history in. */
+export function visibleEventsForGroups(events: TimelineEvent[], groups: ReadonlySet<string> | null): TimelineEvent[] {
+  return groups ? events.filter((e) => groups.has(e.groupId)) : events
+}
+
+/** The server caps GET /tasks at 500 rows and only marks truncation on some paths. */
+export const TASK_LIMIT = 500
+export function taskListTruncated(count: number, serverTruncated: boolean, snapshot = false): boolean {
+  return serverTruncated || (!snapshot && count >= TASK_LIMIT)
+}
+
+/** Inline flowcharts per page by default; the remaining items stay visible as summary rows. */
+export const INLINE_GRAPH_LIMIT = 24
+export function splitFlowGraphs(items: Item[], all = false, limit = INLINE_GRAPH_LIMIT): { shown: Item[]; rest: Item[] } {
+  const withSteps = items.filter((it) => it.steps.length > 0)
+  if (all || withSteps.length <= limit) return { shown: withSteps, rest: [] }
+  return { shown: withSteps.slice(0, limit), rest: withSteps.slice(limit) }
+}
+
+/** Unique assignee names of an item's own task and current step rounds, in display order. */
+export function itemOwners(item: Pick<Item, 'task' | 'steps'>): string[] {
+  const out: string[] = []
+  const add = (p?: Task['assignee']) => {
+    if (p?.name && !out.includes(p.name)) out.push(p.name)
+  }
+  add(item.task?.assignee)
+  for (const s of item.steps) add(s.current.assignee)
+  return out
+}
+
+/** Unique assignee names across a line's own task, items and steps. */
+export function lineOwners(line: Pick<Line, 'task' | 'items'>): string[] {
+  const out: string[] = []
+  const add = (p?: Task['assignee']) => {
+    if (p?.name && !out.includes(p.name)) out.push(p.name)
+  }
+  add(line.task?.assignee)
+  for (const it of line.items) for (const name of itemOwners(it)) if (!out.includes(name)) out.push(name)
+  return out
+}
+
+/** Unfinished blockers of a line, from its own task and its items (unique, in item order). */
+export function lineBlockers(line: Pick<Line, 'task' | 'items'>): string[] {
+  const out: string[] = []
+  const task = line.task
+  if (task && task.status !== 'done' && (task.status === 'blocked' || taskHealth(task) === 'blocked')) {
+    const text = task.blockedBy || parseProgress(task.progress).text
+    if (text) out.push(text)
+  }
+  for (const item of line.items) {
+    const text = itemBlocker(item)
+    if (text && !out.includes(text)) out.push(text)
+  }
+  return out
 }
 
 export function defaultGraphItem(lines: Line[]): Item | undefined {
@@ -907,13 +1121,13 @@ export function itemStatus(item: Item): ItemState {
 export function itemBlocker(item: Item): string {
   if (itemStatus(item) !== 'blocked') return ''
   if (item.task && item.task.status !== 'done' && (item.task.status === 'blocked' || taskHealth(item.task) === 'blocked')) {
-    const text = parseProgress(item.task.progress).text
+    const text = item.task.blockedBy || parseProgress(item.task.progress).text
     if (text) return text
   }
   return item.steps
     .filter(({ current }) => current.status !== 'done' && (current.status === 'blocked' || taskHealth(current) === 'blocked'))
     .sort((a, b) => b.current.progressAt - a.current.progressAt)
-    .map(({ current }) => parseProgress(current.progress).text)
+    .map(({ current }) => current.blockedBy || parseProgress(current.progress).text)
     .find(Boolean) ?? ''
 }
 

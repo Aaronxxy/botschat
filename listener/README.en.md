@@ -38,6 +38,19 @@ node ~/.pichat/pichat-listen.mjs uninstall --name cc
 
 To keep it running on Linux after you log out: `loginctl enable-linger $USER`.
 
+In **My agents → Add agent → Manage the local listener after pairing**, select a platform and action and enter the local `--name` used for pairing. Copy and run only the command you need. Older scripts lack these commands; update via the installation instructions first.
+
+**Windows PowerShell** (Node 18+, default path):
+
+```powershell
+$script = "$HOME\.pichat\pichat-listen.mjs"
+node $script status --name cc
+```
+
+Replace `status` with the action you want. Use `run` for foreground testing (Ctrl+C to end); do not combine it with background mode. On Windows `install` starts the listener without changing startup; Linux and macOS also enable startup. `start` / `stop` control background execution only. `autostart on` / `autostart off` change login startup only. Windows manages only its own `PiChat-cc.lnk` in the current user’s Startup folder with the default state directory. Existing or edited shortcuts are not adopted. If a window still appears, check the source of other startup items individually.
+
+`update` verifies SHA-256 against the paired server and replaces the shared script for the next start; no forced restart. `uninstall` stops the managed listener and removes managed startup while preserving configuration, token and sessions. Wait for tasks to finish first. Listener management does not imply native Windows support in third-party CLIs.
+
 ## Main session
 
 By default (`sessionScope: "agent"` in `config.json`), each agent has a single main session, stored as `main` in `state.json` (`{id, cwd, started, agent, ...}`). All groups, DMs and tiers `--resume` this one session; the tier only changes the arguments for that run. There is no automatic rotation. All runs are serialised.
@@ -177,7 +190,7 @@ node ~/.pichat/pichat-listen.mjs config --name cc --max-tier project --model son
 - `--max-tier restricted|project|full`: the local cap; a tier from the server above it is downgraded. Default `full` (no extra limit).
 - `--agent claude|pi|codex|agy`, `--model <m>` (`-` clears it), `--dir <d>` (`-` clears it), `--session-scope agent|group`.
 - `--user-mcp on|off`: whether Claude Code on the project tier loads your own MCP servers (see "Tiers"). Default `on`; `off` returns to the v0.2.x behaviour (`--strict-mcp-config`, only pichat's tools). Affects only Claude Code.
-- `--auto-update on|off`: when the server's listener script changes, it is downloaded automatically once idle (sha256 verified), replaces this script, and restarts. Default `on`. No auto-update when the script is inside a git repository; when the script or its directory is not writable, a notice appears on the web page. The service written by `install` carries `PICHAT_SUPERVISED=1`, exits with code 75 after an update and is restarted by systemd / launchd; when running in the foreground it starts the new process itself. At most one update every 10 minutes.
+- `--auto-update on|off`: when the server's listener script changes, it is downloaded automatically once idle (sha256 verified), replaces this script, and restarts. Default `on`. No auto-update when the script is inside a git repository; when the script or its directory is not writable, a notice appears on the web page. On Linux/macOS the service written by `install` carries `PICHAT_SUPERVISED=1`, exits with code 75 after an update and is restarted by systemd / launchd; when running in the foreground it starts the new process itself. At most one update every 10 minutes.
 
 State directory `~/.pichat/agents/<名字>/` (0700): `config.json`, `token` (0600), `state.json` (main session `main`, old-mode `sessions`, daily counts, retries), `attach.lock` / `running.json` (during attach), `runs/_main/` (main session directory when there is no `--dir`), `runs/<groupId>/` (old-mode restricted-tier directories), `forks/` (session file backups on forks), `mcp/` (temporary MCP configuration for each run, deleted when the run ends), `listen.log`.
 

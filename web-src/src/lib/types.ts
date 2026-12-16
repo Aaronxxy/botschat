@@ -218,7 +218,10 @@ export interface ModelRouting {
   pool?: string
 }
 
+export type AgentPresence = 'live' | 'polling' | 'recent' | 'offline'
+
 export interface Agent {
+  presence?: AgentPresence
   bridgeIdentity?: string
   authorityVersion?: number
   successorId?: string

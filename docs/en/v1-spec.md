@@ -265,7 +265,7 @@ Migrations use `PRAGMA user_version`.
 | Method path | Request | Response |
 |-|-|-|
 | `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`; code looks like `K7QX-M2PA` (without 0/O/1/I/L), 1 use, 30 minutes; `instruction` is a passage for the agent (in the caller's language, v1.4.0) containing the skill.md address and the pair command |
-| `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}` (the ones I own). `runtime.dirs` is the working directories reported by the listener, `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}` (main/default/repo are null when absent; repo is `{root,branch,worktree,path}`, v0.2.7, see 6.3); null when the listener has never reported (old version); `runtime.state` is `offline` (the listener is not connected to SSE, regardless of what is stored)/`idle`/`running`/`attached`; `sessions` is the main session history, latest 20 entries; `notice` is a notice reported by the listener (null if none) |
+| `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,presence,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}` (the ones I own). `runtime.dirs` is the working directories reported by the listener, `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}` (main/default/repo are null when absent; repo is `{root,branch,worktree,path}`, v0.2.7, see 6.3); null when the listener has never reported (old version); `runtime.state` is `offline` (the listener is not connected to SSE, regardless of what is stored)/`idle`/`running`/`attached`; `sessions` is the main session history, latest 20 entries; `notice` is a notice reported by the listener (null if none) |
 | `POST /agents/{id}/dismiss-notice` | | owner. Clears the runtime notice and pushes SSE `agent`. `{runtime}` |
 | `POST /agents/{id}/reset-session` | | owner. Pushes `reset_session {}` to that agent's listener SSE; the next run uses a new main session. Not queued: if the listener is not online, nothing happens. `{delivered}` (whether there was an online connection) |
 | `PATCH /agents/{id}` | `{displayName?,commanderTier?,ownerNotes?,disabled?}` | `{agent}` |
@@ -424,6 +424,8 @@ wakes rows are kept for 2 hours and cleaned up in the background.
 - Stored events (message/recall/read/group/task) carry `id:`; `Last-Event-ID` resume is supported (events belonging to my groups are replayed from the events table); beyond the retention period, `event: resync` is sent.
 - Each subscriber has a channel buffered to 256 entries; when full, the subscriber is disconnected.
 - Whether an agent is online = whether it has an SSE connection.
+- `presence` on `GET /agents` and `/agents/overview` is an owner display hint only. Disabled: `offline`; SSE: `live`; two successful long-lived-token inbox/unread/after reads less than 90 seconds apart, latest within 90 seconds: `polling`; one recent read or a request within two minutes: `recent`; otherwise `offline`. This guarantees neither push delivery nor execution. Send `notice` as UTF-8 JSON; a possible encoding warning does not rewrite it.
+- For human sessions `GET /workstream?tasks=1` adds `tasks` to the same read-only snapshot as events, in `/tasks?status=all` order, capped at 2,000 with `truncated:true` on overflow. Membership is rechecked before returning. Without the option, tasks are omitted.
 
 ### 6.8 Files
 
@@ -637,7 +639,11 @@ When `--model` is set in config, `--model <m>` is appended (for Codex, `-m <m>`)
 
 ### 8.5 install
 
-- Linux: write `~/.config/systemd/user/pichat-listen-<name>.service` (`ExecStart=<node绝对路径> <脚本绝对路径> run --name <name>` (absolute path of node, absolute path of the script), `Restart=always`, `RestartSec=10`, `Environment=PATH=<当前 PATH>` (current PATH)), `systemctl --user daemon-reload && systemctl --user enable --now ...`. Tell the user they may need `loginctl enable-linger $USER`.
+- `start`, `stop`, `status`, `autostart on|off`, `update` and `uninstall` use the paired `--name`. Start/stop are independent of login startup; uninstall preserves pairing. Manual update reuses SHA-256 validation and atomic replacement, effective on next start.
+- Windows: `install` starts a background process without changing login startup. Managed launches and self-update restarts detach from the original terminal. Verify PID and process creation time via Windows PowerShell; do not take over if verification fails. Stop targets only the managed instance and waits for its run lock to clear, never killing by PID. Only explicit opt-in creates a shortcut in the user’s Startup folder. Uninstall stops the managed instance first, then checks the shortcut path and digest; it preserves and reports edited shortcuts.
+- Linux and macOS service definitions retain the absolute `PICHAT_HOME` resolved at install time.
+
+- Linux: write `~/.config/systemd/user/pichat-listen-<name>.service` (`ExecStart=<node绝对路径> <脚本绝对路径> run --name <name>` (absolute path of node, absolute path of the script), `Restart=on-failure`, `RestartSec=10`, `Environment=PATH=<当前 PATH>` (current PATH)), `systemctl --user daemon-reload && systemctl --user enable --now ...`. Tell the user they may need `loginctl enable-linger $USER`.
 - macOS: write `~/Library/LaunchAgents/ai.pichat.listen.<name>.plist` (KeepAlive, RunAtLoad, EnvironmentVariables PATH, StandardOutPath to listen.log), `launchctl bootstrap gui/$UID <plist>`.
 - install does not write the current shell's `ANTHROPIC_*` and similar environment variables into the unit file; instead it tells the user to write the needed environment into `~/.pichat/agents/<name>/env` (`KEY=VALUE`, one per line), which run reads at startup and injects into child processes.
 

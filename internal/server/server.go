@@ -139,6 +139,7 @@ type Server struct {
 	// watchAt: when each agent's terminal `watch` last long-polled /inbox (v0.6.0, in memory).
 	watchMu    sync.Mutex
 	watchAt    map[string]time.Time
+	polls      map[string]pollWindow // receipt evidence for the owner, never for delivery
 	started    time.Time
 	pushMu     sync.Mutex
 	vapidKey   *webpush.VAPID
@@ -196,6 +197,7 @@ func New(cfg Config, db *store.DB, assets Assets) *Server {
 		pushClient:    webhookClient(nil),
 		loc:           alarmLocation(),
 		watchAt:       map[string]time.Time{},
+		polls:         map[string]pollWindow{},
 		started:       time.Now(),
 		hopNotice:     map[string]time.Time{},
 		agentNotice:   map[string]time.Time{},

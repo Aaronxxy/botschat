@@ -214,8 +214,9 @@ func (s *Server) agentJSON(id string) (obj, error) {
 	if err != nil {
 		return nil, err
 	}
+	online := s.hub.online(id)
 	out := obj{"id": id, "displayName": dn, "platform": platform, "intro": intro, "commanderTier": tier, "ownerNotes": notes,
-		"disabled": disabled != 0, "online": s.hub.online(id), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
+		"disabled": disabled != 0, "online": online, "presence": s.ownerPresence(id, online, disabled != 0, lastSeen.Int64), "lastSeenAt": ls, "wake": wake, "grants": grants, "recentRuns": runs,
 		"runtime": s.ownerJSON(s.loadRuntime(id)), "sessions": sessions, "runMaxMinutes": runMaxOf(runMax),
 		"bridgeIdentity": bridge, "successorId": successor, "authorityVersion": version, "routing": parseRouting(routing), "model": runModel.String, "effort": runEffort.String, "runAgent": runAgent.String, "clis": s.reportedClis(id),
 		"terminalOffline": s.loadRuntime(id).State == "attached" && !s.watching(id),

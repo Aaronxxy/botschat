@@ -1083,8 +1083,9 @@ function fmtInbox(inbox, lang = 'zh') {
   }).join('\n');
 }
 
-function unitInfo(name) {
-  if (process.platform === 'darwin') {
+function unitInfo(name, platform = process.platform) {
+  if (platform === 'win32') return { kind: 'windows', file: `PiChat-${name}.lnk` };
+  if (platform === 'darwin') {
     const label = `ai.pichat.listen.${name}`;
     return { kind: 'launchd', label, file: path.join(os.homedir(), 'Library', 'LaunchAgents', `${label}.plist`) };
   }
@@ -1113,11 +1114,158 @@ function sh(cmd, args, quiet) {
   catch (e) { if (!quiet) throw e; return (e.stdout || '').trim(); }
 }
 
-function cmdInstall({ opt }) {
+// Keep a receipt for the exact shortcut we created. Never adopt an existing
+// login item, even one with our name, and never remove an edited shortcut.
+function loginShortcut(dir, file, on, make) {
+  const receipt = path.join(dir, 'login-shortcut.json');
+  const saved = readJSON(receipt);
+  if (fs.lstatSync(file, { throwIfNoEntry: false })) {
+    if (!saved?.sha256 || saved.file !== file || !fs.lstatSync(file).isFile() || fileSha(file) !== saved.sha256)
+      throw Error(`不是本机创建的原始快捷方式，未改动：${file}`);
+    if (!on) { fs.unlinkSync(file); fs.unlinkSync(receipt); }
+  } else if (on) {
+    const data = make();
+    fs.writeFileSync(file, data, { flag: 'wx' });
+    writeJSON(receipt, { file, sha256: crypto.createHash('sha256').update(data).digest('hex') });
+  } else if (saved?.file === file) fs.unlinkSync(receipt);
+}
+
+function ps(command, vars = {}) {
+  return execFileSync(path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+    ['-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); ${command}`],
+    { encoding: 'utf8', windowsHide: true, timeout: 5000, env: { ...process.env, ...vars } }).trim();
+}
+
+function windowsLogin(a, on) {
+  if (HOME !== path.join(os.homedir(), '.pichat')) throw Error('登录自启仅支持默认 PICHAT_HOME');
+  const startup = ps("[Environment]::GetFolderPath('Startup')");
+  if (!path.isAbsolute(startup)) throw Error('未找到当前用户的启动目录');
+  const file = path.join(startup, unitInfo(a.name).file);
+  loginShortcut(a.dir, file, on, () => {
+    const tmp = path.join(a.dir, `login-${crypto.randomUUID()}.lnk`);
+    try {
+      // Only paths and a validated name; never embed tokens or shell text.
+      ps(`$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:PI_LINK);
+          $s.TargetPath=$env:PI_NODE; $s.Arguments=$env:PI_ARGS; $s.WindowStyle=7; $s.Save()`,
+      { PI_LINK: tmp, PI_NODE: process.execPath, PI_ARGS: `"${SCRIPT}" start --name ${a.name}` });
+      return fs.readFileSync(tmp);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  });
+  console.log(`登录自启已${on ? '开启' : '关闭'}：${file}`);
+}
+
+function releaseRunLock(dir) {
+  const lock = path.join(dir, 'run.lock');
+  if (readJSON(lock)?.pid === process.pid) fs.rmSync(lock, { force: true });
+}
+
+// Windows FILETIME exceeds Number's integer precision. Compare the exact digits;
+// a failed identity lookup must not remove a potentially live listener's lock.
+function windowsStart(pid) {
+  const start = ps('[Diagnostics.Process]::GetProcessById([int]$env:PI_PID).StartTime.ToFileTimeUtc()', { PI_PID: String(pid) });
+  if (!/^\d+$/.test(start)) throw Error('无法确认 listener 进程创建时间');
+  return start;
+}
+
+function windowsListenerAlive(l, readStart = windowsStart) {
+  if (!l || !pidAlive(l.pid)) return false;
+  let start;
+  try { start = readStart(l.pid); }
+  catch (e) { if (!pidAlive(l.pid)) return false; throw e; }
+  if (l.start) return start === l.start;
+  // Older foreground listeners recorded only when they wrote listener.json.
+  return Number.isSafeInteger(l.startedAt) && BigInt(start) / 10000n - 11644473600000n <= BigInt(l.startedAt);
+}
+
+function windowsRunBusy(dir, readStart) {
+  return lockAlive(path.join(dir, 'run.lock'), (l) => windowsListenerAlive(l, readStart)) ||
+    windowsListenerAlive(readJSON(path.join(dir, 'listener.json')), readStart);
+}
+
+function listenerSpawnOptions(managed) {
+  return { detached: true, windowsHide: !!managed, stdio: managed ? 'ignore' : 'inherit' };
+}
+
+function requestStop(dir, readStart) {
+  const l = readJSON(path.join(dir, 'listener.json'));
+  if (!windowsListenerAlive(l, readStart)) return false;
+  if (!l.managed) throw Error('不是托管的后台 listener，请在原终端用 Ctrl+C 停止');
+  writeJSON(path.join(dir, 'stop.json'), { managed: l.managed });
+  return true;
+}
+
+function stopRequested(dir, managed) {
+  return !!managed && readJSON(path.join(dir, 'stop.json'))?.managed === managed;
+}
+
+async function windowsService(a, start, readStart) {
+  const marker = path.join(a.dir, 'listener.json');
+  if (start) {
+    if (windowsRunBusy(a.dir, readStart)) throw Error('已有 listener 运行，请先检查 status');
+    const child = spawn(process.execPath, [SCRIPT, 'run', '--name', a.name, '--managed'],
+      { ...listenerSpawnOptions(true), env: { ...process.env, PICHAT_HOME: HOME }, cwd: os.homedir() });
+    await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
+    child.unref();
+    for (let i = 0; i < 50; i++) {
+      const l = readJSON(marker);
+      if (l?.pid === child.pid && l.managed && windowsListenerAlive(l, readStart)) return console.log(`后台 listener 已启动（pid ${child.pid}）`);
+      if (child.exitCode !== null) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    throw Error('未确认后台启动，请检查 status 和 listen.log');
+  }
+  if (!requestStop(a.dir, readStart) && !windowsRunBusy(a.dir, readStart)) return console.log('后台 listener 未运行');
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 100));
+    if (!windowsRunBusy(a.dir, readStart)) return console.log('后台 listener 已停止');
+  }
+  throw Error('未确认停止，请检查 status；未强杀进程');
+}
+
+async function cmdService({ pos, opt }) {
+  const a = loadAgent(opt.name);
+  const u = unitInfo(a.name);
+  const action = pos[0], auto = action === 'autostart', on = pos[1] === 'on';
+  if (auto && !['on', 'off'].includes(pos[1])) throw Error('autostart on|off --name <名字>');
+  if (u.kind === 'windows') return auto ? windowsLogin(a, on) : windowsService(a, action === 'start');
+  const manual = path.join(a.dir, 'manual.plist');
+  if (!fs.existsSync(u.file) && !(u.kind === 'launchd' && fs.existsSync(manual))) throw Error('请先 install');
+  if (u.kind === 'systemd') {
+    sh('systemctl', ['--user', auto ? (on ? 'enable' : 'disable') : action, u.unit]);
+  } else {
+    const domain = `gui/${process.getuid()}`, job = `${domain}/${u.label}`;
+    // Keep the job loaded, but only leave a plist in LaunchAgents when opted in.
+    if (auto) {
+      const [from, to] = on ? [manual, u.file] : [u.file, manual];
+      if (fs.existsSync(from)) {
+        fs.copyFileSync(from, to, fs.constants.COPYFILE_EXCL);
+        fs.unlinkSync(from);
+      }
+    } else if (action === 'stop') {
+      try { sh('launchctl', ['print', job]); }
+      catch (e) {
+        if (e.status === 113) return console.log(`${a.name}: 已停止`);
+        throw e;
+      }
+      sh('launchctl', ['bootout', job]);
+    } else if (sh('launchctl', ['print', job], true)) sh('launchctl', ['kickstart', job]);
+    else sh('launchctl', ['bootstrap', domain, fs.existsSync(u.file) ? u.file : manual]);
+  }
+  console.log(`${a.name}: ${pos.join(' ')}`);
+}
+
+async function cmdInstall({ opt }) {
   const a = loadAgent(opt.name);
   const u = unitInfo(a.name);
   const log = path.join(a.dir, 'listen.log');
-  fs.mkdirSync(path.dirname(u.file), { recursive: true });
+  if (u.kind === 'windows') {
+    await windowsService(a, true);
+    console.log('未更改登录自启；需要时单独执行 autostart on');
+  } else {
+    if (u.kind === 'launchd' && fs.existsSync(path.join(a.dir, 'manual.plist'))) throw Error('已安装，登录自启已关闭；请用 start 或 autostart on');
+    fs.mkdirSync(path.dirname(u.file), { recursive: true });
+  }
   if (u.kind === 'systemd') {
     fs.writeFileSync(u.file, `[Unit]
 Description=pichat listener (${a.name})
@@ -1129,6 +1277,7 @@ ExecStart=${sdq(process.execPath)} ${sdq(SCRIPT)} run --name ${a.name}
 Restart=on-failure
 RestartSec=10
 Environment=${sdq('PATH=' + process.env.PATH)}
+Environment=${sdq('PICHAT_HOME=' + HOME)}
 Environment=PICHAT_SUPERVISED=1
 
 [Install]
@@ -1138,7 +1287,7 @@ WantedBy=default.target
     sh('systemctl', ['--user', 'enable', '--now', u.unit]);
     console.log(`已安装并启动 ${u.unit}（${u.file}）`);
     console.log(`如果希望退出登录后仍然运行：loginctl enable-linger ${os.userInfo().username}`);
-  } else {
+  } else if (u.kind === 'launchd') {
     fs.writeFileSync(u.file, `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -1150,7 +1299,7 @@ WantedBy=default.target
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH)}</string><key>PICHAT_SUPERVISED</key><string>1</string></dict>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(process.env.PATH)}</string><key>PICHAT_HOME</key><string>${xml(HOME)}</string><key>PICHAT_SUPERVISED</key><string>1</string></dict>
   <key>StandardOutPath</key><string>${xml(log)}</string>
   <key>StandardErrorPath</key><string>${xml(log)}</string>
 </dict></plist>
@@ -1171,19 +1320,55 @@ WantedBy=default.target
 日志：${log}`);
 }
 
-function cmdUninstall({ opt }) {
+async function cmdUninstall({ opt }) {
   const name = opt.name;
-  agentDir(name);
+  const dir = agentDir(name);
   const u = unitInfo(name);
+  if (u.kind === 'windows') {
+    await windowsService({ dir, name }, false);
+    if (readJSON(path.join(dir, 'login-shortcut.json'))) windowsLogin({ dir, name }, false);
+    return;
+  }
   if (u.kind === 'systemd') {
     sh('systemctl', ['--user', 'disable', '--now', u.unit], true);
     fs.rmSync(u.file, { force: true });
     sh('systemctl', ['--user', 'daemon-reload'], true);
   } else {
     sh('launchctl', ['bootout', `gui/${process.getuid()}/${u.label}`], true);
+    fs.rmSync(path.join(dir, 'manual.plist'), { force: true });
     fs.rmSync(u.file, { force: true });
   }
   console.log(`已停止并删除 ${u.file}（状态目录 ${path.join(ROOT, name)} 保留）`);
+}
+
+async function replaceScript(server, sha256) {
+  const res = await fetch(server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
+  if (!res.ok) throw new Error(`/pichat-listen.mjs -> ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const got = crypto.createHash('sha256').update(buf).digest('hex');
+  if (got !== sha256) throw new Error(`下载的脚本 sha256 是 ${got.slice(0, 12)}，应为 ${sha256.slice(0, 12)}（服务端可能刚更新，下次连接时重试）`);
+  const onDisk = fileSha(SELF.path);
+  if (onDisk !== sha256) {
+    const mode = fs.statSync(SELF.path).mode & 0o777;
+    const tmp = path.join(path.dirname(SELF.path), `.${path.basename(SELF.path)}.${process.pid}.tmp`);
+    try {
+      fs.writeFileSync(tmp, buf, { mode });
+      fs.chmodSync(tmp, mode);
+      fs.renameSync(tmp, SELF.path);
+    } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
+  }
+}
+
+async function cmdUpdate({ opt }) {
+  const { config } = loadAgent(opt.name);
+  if (inGitTree(SELF.path)) throw Error('开发目录中的脚本请用 Git 更新');
+  const remote = await api(config.server, null, 'GET', '/api/v1');
+  const sha256 = String(remote.listenerSha256).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(sha256)) throw Error('服务端没有有效的 listener sha256');
+  if (sha256 === SELF.sha256) return console.log('已是当前版本');
+  await replaceScript(config.server, sha256);
+  writeJSON(VERSION_FILE, { sha256, version: cleanVersion(remote.version) });
+  console.log('已更新共享脚本，下次启动生效，未停止任何 listener');
 }
 
 function cmdStatus({ opt }) {
@@ -1191,7 +1376,11 @@ function cmdStatus({ opt }) {
   const u = unitInfo(a.name);
   const st = readJSON(path.join(a.dir, 'state.json'), {});
   let svc = '未安装';
-  if (fs.existsSync(u.file)) {
+  if (u.kind === 'windows') {
+    const l = readJSON(path.join(a.dir, 'listener.json'));
+    const receipt = readJSON(path.join(a.dir, 'login-shortcut.json'));
+    svc = `${windowsListenerAlive(l) ? (l.managed ? '后台运行' : '前台运行') : '未运行'}，登录自启：${receipt?.sha256 && fileSha(receipt.file) === receipt.sha256 ? '开' : '未登记或已变更'}`;
+  } else if (fs.existsSync(u.file) || (u.kind === 'launchd' && fs.existsSync(path.join(a.dir, 'manual.plist')))) {
     svc = u.kind === 'systemd'
       ? sh('systemctl', ['--user', 'is-active', u.unit], true) || 'unknown'
       : (sh('launchctl', ['print', `gui/${process.getuid()}/${u.label}`], true).match(/state = (\S+)/)?.[1] || 'not loaded');
@@ -1894,21 +2083,7 @@ class Listener {
     if (wait > 0) return; // the poll timer retries
     this.updating = true;
     try {
-      const res = await fetch(this.config.server + '/pichat-listen.mjs', { signal: AbortSignal.timeout(60e3) });
-      if (!res.ok) throw new Error(`/pichat-listen.mjs -> ${res.status}`);
-      const buf = Buffer.from(await res.arrayBuffer());
-      const got = crypto.createHash('sha256').update(buf).digest('hex');
-      if (got !== t.sha256) throw new Error(`下载的脚本 sha256 是 ${got.slice(0, 12)}，应为 ${t.sha256.slice(0, 12)}（服务端可能刚更新，下次连接时重试）`);
-      const onDisk = fileSha(SELF.path);
-      if (onDisk !== t.sha256) {
-        const mode = fs.statSync(SELF.path).mode & 0o777;
-        const tmp = path.join(path.dirname(SELF.path), `.${path.basename(SELF.path)}.${process.pid}.tmp`);
-        try {
-          fs.writeFileSync(tmp, buf, { mode });
-          fs.chmodSync(tmp, mode);
-          fs.renameSync(tmp, SELF.path);
-        } catch (e) { fs.rmSync(tmp, { force: true }); throw e; }
-      }
+      await replaceScript(this.config.server, t.sha256);
       // Recorded only once the script is replaced: the loop guard in selfUpdateCheck relies on it.
       this.state.selfUpdate = { at: Date.now(), from: SELF.sha256, target: t.sha256 };
       this.saveState();
@@ -1931,16 +2106,17 @@ class Listener {
     clearInterval(this.updateTimer);
     this.clearRunning();
     if (readJSON(path.join(this.dir, 'listener.json'))?.pid === process.pid) fs.rmSync(path.join(this.dir, 'listener.json'), { force: true });
+    if (process.platform === 'win32') releaseRunLock(this.dir);
     // Units written by `install` set PICHAT_SUPERVISED; older ones are recognised by running in this
     // listener's own systemd unit (cgroup) or launchd label. Both restart on a non-zero exit
     // (Restart=on-failure / KeepAlive SuccessfulExit=false), also for units installed before this version.
     // INVOCATION_ID alone is not enough: every child of any systemd service (terminals, tmux ...) inherits it.
-    if (supervisedBy(this.name)) {
+    if (process.platform !== 'win32' && supervisedBy(this.name)) {
       this.log(`由服务管理器重启（exit ${RESTART_EXIT}）`);
       process.exit(RESTART_EXIT);
     }
     const child = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)],
-      { detached: true, stdio: 'inherit', env: process.env, cwd: process.cwd() });
+      { ...listenerSpawnOptions(this.managed), env: process.env, cwd: process.cwd() });
     child.unref();
     this.log(`已启动新进程 ${child.pid}，本进程退出`);
     process.exit(0);
@@ -1955,7 +2131,10 @@ class Listener {
     this.clearRunning();
     this.cleanMcpFiles();
     // Tells `attach` that this listener honours attach.lock / running.json.
-    writeJSON(path.join(this.dir, 'listener.json'), { ...procId(process.pid), protocol: LISTENER_PROTOCOL, startedAt: Date.now() });
+    writeJSON(path.join(this.dir, 'listener.json'), { ...(this.runIdentity || procId(process.pid)), protocol: LISTENER_PROTOCOL, startedAt: Date.now(), managed: this.managed });
+    if (this.managed) setInterval(() => {
+      if (stopRequested(this.dir, this.managed)) this.shutdown('后台停止请求', 0);
+    }, 500).unref();
     for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => this.shutdown(`收到 ${sig}`, 0));
     setInterval(() => this.pollInbox('定时'), INBOX_EVERY).unref();
     setInterval(() => this.flushOutbox(), 60e3).unref();
@@ -4179,23 +4358,23 @@ function removeStale(file, staleRaw) {
 
 // A lock file counts only while its process lives; stale locks are removed. An unparsable
 // lock (crash between create and write) is stale once it is a few seconds old.
-function lockAlive(file) {
+function lockAlive(file, alive = holderAlive) {
   let raw;
   try { raw = fs.readFileSync(file, 'utf8'); } catch { return false; }
   let l = null;
   try { l = JSON.parse(raw); } catch {}
-  if (l && holderAlive(l)) return true;
+  if (l && alive(l)) return true;
   if (!l) {
     const age = Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs || 0);
     if (age < 5000) return true;
   }
   removeStale(file, raw);
-  return lockAliveAfterRemove(file);
+  return lockAliveAfterRemove(file, alive);
 }
 // After removing a stale lock someone may already hold a fresh one.
-function lockAliveAfterRemove(file) {
+function lockAliveAfterRemove(file, alive) {
   const l = readJSON(file);
-  return !!l && holderAlive(l);
+  return !!l && alive(l);
 }
 
 // ---------- session files, forks, external users ----------
@@ -5326,7 +5505,10 @@ const HELP = `pichat listener
 
   pair <配对码> --server <url> --name <名字> --agent claude|pi|codex|agy [--dir <项目目录>] [--display <显示名>]
   run --name <名字>                  前台运行
-  install --name <名字>              安装为 systemd --user 服务（Linux）或 launchd（macOS）并启动
+  install --name <名字>              后台启动；Linux / macOS 同时开启自启，Windows 不改变自启
+  start|stop --name <名字>           启停后台 listener，不改变自启
+  autostart on|off --name <名字>     登录自启，不改变当前运行状态
+  update --name <名字>               校验并更新共享脚本，下次启动生效
   uninstall --name <名字>
   status --name <名字>
   bind --name <名字> <groupId> <目录>  群绑定项目目录（目录写 - 解除）
@@ -5352,6 +5534,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
+export { unitInfo, loginShortcut, requestStop, stopRequested, releaseRunLock, windowsService, windowsRunBusy };
 export { startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
@@ -5359,9 +5542,21 @@ if (isMain()) {
   const cmds = {
     pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun,
     install: cmdInstall, uninstall: cmdUninstall, status: cmdStatus,
-    run: ({ opt }) => new Listener(loadAgent(opt.name)).start(),
+    start: cmdService, stop: cmdService, autostart: cmdService, update: cmdUpdate,
+    run: ({ opt }) => {
+      const a = loadAgent(opt.name);
+      if (process.platform === 'win32') {
+        const lock = path.join(a.dir, 'run.lock');
+        if (windowsRunBusy(a.dir)) die('已有 listener 运行');
+        a.runIdentity = { pid: process.pid, start: windowsStart(process.pid) };
+        fs.writeFileSync(lock, JSON.stringify(a.runIdentity), { flag: 'wx' });
+        process.on('exit', () => releaseRunLock(a.dir));
+        if (opt.managed) a.managed = crypto.randomUUID();
+      }
+      return new Listener(a).start();
+    },
   };
   const fn = cmds[argv.pos[0]];
   if (!fn) { console.log(HELP); process.exit(argv.pos[0] && argv.pos[0] !== 'help' ? 1 : 0); }
-  Promise.resolve(fn(argv)).catch((e) => die(e.message));
+  Promise.resolve().then(() => fn(argv)).catch((e) => die(e.message));
 }

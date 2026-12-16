@@ -92,4 +92,35 @@ export const workstream: Record<string, string> = {
   '{step} 可开工，已等 {n} 小时': '{step} could start, waiting {n} h',
   '返工': 'rework',
   '累计受阻 {d}': 'blocked {d} in all',
+  // missing-parent auto grouping, global flow and ordinary tasks
+  '自动分组': 'Auto-grouped',
+  '{names} 等 {n} 个': '{names} and others ({n} tasks in all)',
+  '自动分组：缺少主线任务，由 {n} 个已有任务按标题前缀归组 · 来源：{titles}':
+    'Auto-grouped: no line task; grouped from {n} existing tasks by title prefix · source: {titles}',
+  '自动分组：缺少事项任务，由 {n} 个步骤任务归组 · 来源：{titles}':
+    'Auto-grouped: no item task; grouped from {n} step tasks · source: {titles}',
+  '缺少事项任务，按步骤自动归组': 'No item task; grouped automatically from its steps',
+  '缺少主线任务，按已有事项或步骤自动归组': 'No line task; grouped automatically from its items or steps',
+  '负责人：{names}': 'Owner: {names}',
+  '卡点：{text}': 'Blocker: {text}',
+  '最近进展 · {text}': 'Latest progress · {text}',
+  '还没有主线事项。': 'No workstream items yet.',
+  '还没有主线事件。': 'No workstream events yet.',
+  '依赖：{title}': 'Depends on: {title}',
+  '被 {title} 依赖': 'Required by {title}',
+  '来自 {title} 的交付消息（推断）': 'From the delivery message of {title} (inferred)',
+  '交付后产生 {title}（推断）': 'Follow-up task {title} after delivery (inferred)',
+  '虚线：由交付消息推断': 'dashed: inferred from a delivery message',
+  '来源 #{seq}': 'Source #{seq}',
+  '同一消息来源，不是因果': 'Same source message; not a causal link',
+  '同源 {n} 项': 'Same source: {n} tasks',
+  '来源与派活备注一致，显示创建者和当前负责人': 'Source matches the delegation note; showing creator and current assignee',
+  '派工线索：{from} → {to}': 'Possible handoff: {from} → {to}',
+  '普通任务（按群并列）': 'Ordinary tasks (side by side by group)',
+  '只按明确依赖和交付消息来源关联，同源或时间接近不算因果。':
+    'Linked only by written dependencies and delivery-message sources; shared source or close timing is not treated as causality.',
+  '还没有任务': 'No tasks yet',
+  '任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，会按主线展示；其他任务按群并列显示。':
+    'Tasks whose titles start with [line] / [line·item] / [line·item·step] are shown under workstreams; other tasks are shown side by side by group.',
+  '显示其余 {n} 个事项的流程图': 'Show flowcharts for the other {n} items',
 }

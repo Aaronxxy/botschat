@@ -329,6 +329,9 @@ func (s *Server) getMessages(c *ctx) (any, error) {
 			return nil, err
 		}
 		markNew(ms, lastRead)
+		if hasAfter && !hasBefore {
+			s.notePoll(c.a)
+		}
 		return obj{"messages": nonNil(ms), "lastSeq": lastSeq, "skipped": 0}, nil
 	}
 	var res obj
@@ -372,6 +375,9 @@ func (s *Server) getMessages(c *ctx) (any, error) {
 		res = obj{"messages": nonNil(append(ctxMsgs, unread...)), "lastSeq": lastSeq, "skipped": skipped}
 		return nil
 	})
+	if err == nil {
+		s.notePoll(c.a)
+	}
 	return res, err
 }
 

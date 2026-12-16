@@ -26,6 +26,15 @@ import {
   visibleWorking,
   stepRun,
   peopleNow,
+  dispatchOf,
+  sourceClusters,
+  taskLinks,
+  visibleTasksForGroups,
+  taskListTruncated,
+  splitFlowGraphs,
+  itemOwners,
+  lineOwners,
+  lineBlockers,
 } from './workstream.ts'
 
 const DAY = 86_400_000
@@ -36,20 +45,26 @@ let n = 0
 const mk = (title, o = {}) => {
   const created = o.created ?? at(2, 8, 0)
   const updated = o.updated ?? o.done ?? created
+  const who = o.who ?? 'a1'
+  const groupId = o.groupId ?? 'g1'
   return normalizeTask({
     id: o.id ?? `t_${++n}`,
-    groupId: 'g1',
-    groupName: '研发',
+    groupId,
+    groupName: o.groupName ?? (groupId === 'g1' ? '研发' : groupId),
     title,
     note: o.note ?? '',
     status: o.status ?? 'todo',
-    assignee: { id: o.who ?? 'a1', name: (o.who ?? 'a1').toUpperCase(), kind: 'agent' },
+    assignee: o.assignee !== undefined ? o.assignee : { id: who, name: who.toUpperCase(), kind: o.whoKind ?? 'agent' },
+    createdBy: o.createdBy ?? { id: 'u1', name: 'U1', kind: 'human' },
+    sourceSeq: o.sourceSeq ?? null,
+    deliverySeq: o.deliverySeq ?? 0,
     createdAt: created,
     updatedAt: updated,
     doneAt: o.done ?? null,
     reviewRounds: o.reviewRounds ?? 0,
     progress: o.progress ?? '',
     progressAt: o.progress ? updated : 0,
+    blockedBy: o.blockedBy,
   })
 }
 
@@ -201,13 +216,30 @@ test('picks milestones and open decisions out of the events', () => {
   assert.equal(ws3.lines[0].lastMilestone?.text, '第一步')
 })
 
-test('separates unknown lines from unclassified tasks', () => {
-  assert.deepEqual(ws.unknown.map((u) => u.name).sort(), ['国际化', '主干合入'].sort())
-  const bench = ws.unknown.find((u) => u.name === '国际化')
+test('auto-groups lines that have no 1-segment task and keeps ordinary tasks separate', () => {
+  // No 【国际化】 or 【主干合入】 parent line task: the line and item come from the step tasks.
+  const bench = line('国际化')
+  assert.ok(bench)
+  assert.equal(bench.auto, true)
+  assert.equal(bench.task, undefined)
   assert.equal(bench.tasks.length, 2)
+  assert.equal(bench.items.length, 1)
+  assert.equal(bench.items[0].name, '移动端')
+  assert.equal(bench.items[0].auto, true)
+  assert.equal(bench.items[0].task, undefined)
+  assert.equal(bench.items[0].steps.length, 1)
+  assert.equal(bench.items[0].steps[0].round, 2)
+  const trunk = line('主干合入')
+  assert.ok(trunk)
+  assert.equal(trunk.auto, true)
+  assert.equal(trunk.items[0].auto, true)
+  assert.equal(trunk.items[0].steps[0].name, 'x')
   assert.deepEqual(ws.unclassified.map((t) => t.id), [loose.id])
-  assert.ok(!ws.lines.some((l) => l.name === '国际化' || l.name === '主干合入'))
-  // A line with only a 1-segment task is a line, with no items yet.
+  assert.equal(ws.groups.length, 1)
+  assert.equal(ws.groups[0].groupId, 'g1')
+  assert.deepEqual(ws.groups[0].tasks.map((t) => t.id), [loose.id])
+  // A line with a 1-segment task stays a formal line.
+  assert.equal(line('Perf').auto, false)
   assert.deepEqual(line('Perf').items.map((i) => i.name), ['cache-fix'])
 })
 
@@ -620,9 +652,159 @@ test('a late heartbeat or snapshot from a former group never supplies activity f
   assert.deepEqual(peopleNow(item, working, [])[0].run, { groupId: 'keep', activity: 'public' })
 })
 
-test('standalone issue tags are not workstreams', () => {
+test('standalone issue tags are not workstreams but remain ordinary tasks', () => {
   const old = [mk('[WIP] Fix login'), mk('[P0] Fix navigation')]
   const ws = buildWorkstreams([...old, perfLine, perfStep], [])
   assert.deepEqual(ws.lines.map((l) => l.name), ['Perf'])
-  assert.equal(ws.unclassified.length, 0)
+  assert.equal(ws.unclassified.length, 2)
+  assert.equal(ws.groups.length, 1)
+  assert.equal(ws.groups[0].tasks.length, 2)
+})
+
+test('missing parent tasks are auto-grouped with provenance, keeping formal lines and explicit edges', () => {
+  const steps = []
+  for (let i = 1; i <= 5; i++) {
+    steps.push(mk(`【策略·事项${i}·开发】d${i}`, { status: 'done', created: at(0, 8 + i), done: at(0, 9 + i) }))
+    steps.push(mk(`【策略·事项${i}·验收】v${i}`, { status: 'todo', created: at(0, 12 + i), note: `依赖：【策略·事项${i}·开发】` }))
+  }
+  const formalLine = mk('【正式】主线目标', { status: 'doing', created: at(0, 0) })
+  const formalItem = mk('【正式·事项】目标', { status: 'doing', created: at(0, 1) })
+  const formalStep = mk('【正式·事项·开发】d', { status: 'doing', created: at(0, 2) })
+  const ws = buildWorkstreams([...steps, formalLine, formalItem, formalStep], [], at(0, 20))
+  const auto = ws.lines.find((l) => l.name === '策略')
+  assert.ok(auto, 'line without a 1-segment parent task is shown')
+  assert.equal(auto.auto, true)
+  assert.equal(auto.task, undefined)
+  assert.equal(auto.tasks.length, 10)
+  assert.equal(auto.items.length, 5)
+  for (const it of auto.items) {
+    assert.equal(it.auto, true)
+    assert.equal(it.steps.length, 2)
+    assert.equal(it.tasks.length, 2)
+    // The written 依赖 stays a solid edge even when the parents are missing.
+    assert.deepEqual(it.edges, [{ from: '开发', to: '验收', declared: true }])
+    assert.deepEqual(itemOwners(it), ['A1'])
+  }
+  assert.deepEqual(lineOwners(auto), ['A1'])
+  const formal = ws.lines.find((l) => l.name === '正式')
+  assert.equal(formal.auto, false)
+  assert.equal(formal.task.id, formalLine.id)
+  assert.equal(formal.items[0].task.id, formalItem.id)
+  assert.equal(formal.items[0].auto, false)
+  assert.equal(formal.items[0].tasks.length, 2)
+})
+
+test('ordinary tasks are grouped side by side per group and links only use verifiable evidence', () => {
+  const delivered = mk('交付任务', { id: 't_delivered', groupId: 'g1', groupName: '研发', status: 'done', created: at(0, 1), done: at(0, 2), deliverySeq: 10 })
+  const follow = mk('后续任务', { id: 't_follow', groupId: 'g1', groupName: '研发', sourceSeq: 10, created: at(0, 3) })
+  const crossGroup = mk('别群同序号', { id: 't_cross', groupId: 'g2', groupName: '市场', sourceSeq: 10, created: at(0, 3) })
+  const sameSourceA = mk('同源任务 A', { id: 't_same_a', groupId: 'g1', groupName: '研发', sourceSeq: 7, created: at(0, 4) })
+  const sameSourceB = mk('同源任务 B', { id: 't_same_b', groupId: 'g1', groupName: '研发', sourceSeq: 7, created: at(0, 4, 1) })
+  const nearTime = mk('时间很近的任务', { id: 't_near', groupId: 'g1', groupName: '研发', created: at(0, 4, 2) })
+  const depends = mk('依赖任务', { id: 't_depends', groupId: 'g1', groupName: '研发', created: at(0, 5), note: '依赖：t_follow' })
+  const sameTitleOtherGroup = mk('同名的任务', { id: 't_title_g2', groupId: 'g2', groupName: '市场', risk: 'high', created: at(0, 6) })
+  const sameTitle = mk('同名的任务', { id: 't_title_g1', groupId: 'g1', groupName: '研发', risk: 'high', created: at(0, 6) })
+  const tasks = [delivered, follow, crossGroup, sameSourceA, sameSourceB, nearTime, depends, sameTitleOtherGroup, sameTitle]
+  const ws = buildWorkstreams(tasks, [], at(1))
+  assert.deepEqual(ws.lines, [])
+  assert.equal(ws.groups.length, 2)
+  const g1 = ws.groups.find((g) => g.groupId === 'g1')
+  const g2 = ws.groups.find((g) => g.groupId === 'g2')
+  assert.equal(g1.tasks.length, 7)
+  assert.equal(g2.tasks.length, 2)
+  assert.deepEqual(g1.edges, [
+    { from: 't_follow', to: 't_depends', kind: 'dependency', declared: true },
+    { from: 't_delivered', to: 't_follow', kind: 'delivery', declared: false },
+  ])
+  // Same source message is recorded as a cluster, not turned into a causal edge.
+  assert.deepEqual(sourceClusters(tasks).find((c) => c.seq === 7), { groupId: 'g1', seq: 7, taskIds: ['t_same_a', 't_same_b'] })
+  assert.deepEqual(g1.edges.filter((e) => e.kind === 'dependency'), [{ from: 't_follow', to: 't_depends', kind: 'dependency', declared: true }])
+  // Close creation times and equal titles/risk never create a link.
+  assert.ok(!ws.links.some((e) => [e.from, e.to].includes('t_near')))
+  assert.ok(!ws.links.some((e) => [e.from, e.to].includes('t_title_g1')))
+  assert.ok(!ws.links.some((e) => e.from === 't_delivered' && e.to === 't_cross'))
+  assert.equal(taskLinks(tasks).length, 2)
+  // A note alone cannot establish who assigned a task.
+  const agent = mk('派工任务', { id: 't_dispatch', createdBy: { id: 'a_lead', name: 'Lead', kind: 'agent' }, assignee: { id: 'a_dev', name: 'Dev', kind: 'agent' }, sourceSeq: 3, note: '派活：#3' })
+  assert.deepEqual(dispatchOf(agent), { byId: 'a_lead', byName: 'Lead', toId: 'a_dev', toName: 'Dev', sourceSeq: 3, evidence: 'agent' })
+  const noteOnly = mk('派工任务 2', { id: 't_dispatch2', createdBy: { id: 'u1', name: 'U1', kind: 'human' }, assignee: { id: 'a_dev', name: 'Dev', kind: 'agent' }, note: '派活：#4' })
+  assert.equal(dispatchOf(noteOnly), null)
+  assert.equal(dispatchOf(mk('A', { createdBy: { id: 'a_lead', name: 'Lead' }, sourceSeq: 3, note: 'Delegated: #3' }))?.byId, 'a_lead')
+  assert.equal(dispatchOf({ ...agent, sourceSeq: 5 }), null)
+  assert.equal(dispatchOf(mk('普通任务', { id: 't_plain' })), null)
+  assert.deepEqual(lineBlockers({ items: [] }), [])
+})
+
+test('shared delivery receipts do not create an ambiguous fan-out', () => {
+  const t = [mk('A', { deliverySeq: 7 }), mk('B', { deliverySeq: 7 }), mk('C', { sourceSeq: 7 })]
+  assert.deepEqual(taskLinks(t), [])
+})
+
+test('structured blocker is visible when the last progress line is stale', () => {
+  const t = mk('【A·B·C】', { status: 'blocked', progress: '开始整理', blockedBy: '等权限' })
+  assert.deepEqual(lineBlockers(buildWorkstreams([t], [], at(3)).lines[0]), ['等权限'])
+})
+
+test('same-source tasks stay together without becoming a causal chain', () => {
+  const a = mk('A', { id: 't_a', sourceSeq: 9, created: at(0, 1) })
+  const mid = mk('mid', { id: 't_mid', created: at(0, 2) })
+  const b = mk('B', { id: 't_b', sourceSeq: 9, created: at(0, 3) })
+  const ws = buildWorkstreams([a, mid, b], [], at(1))
+  assert.deepEqual(ws.groups[0].tasks.map((t) => t.id), ['t_a', 't_b', 't_mid'])
+  assert.deepEqual(ws.groups[0].edges, [])
+  assert.deepEqual(sourceClusters(ws.groups[0].tasks).find((c) => c.seq === 9), { groupId: 'g1', seq: 9, taskIds: ['t_a', 't_b'] })
+})
+
+test('stock-like data stays usable: 5 same-line tasks and 107 ordinary tasks are all accounted for', () => {
+  const lineTasks = Array.from({ length: 5 }, (_, i) => mk(`【主线】任务${i}`, { groupId: 'g_stock', groupName: 'stock', status: i ? 'todo' : 'doing', created: at(0, i) }))
+  const plain = Array.from({ length: 107 }, (_, i) => mk(`普通任务 ${i}`, { groupId: 'g_stock', groupName: 'stock', created: at(0, 0) + (i + 10) * 60_000 }))
+  const ws = buildWorkstreams([...lineTasks, ...plain], [], at(1))
+  assert.equal(ws.lines.length, 1)
+  assert.equal(ws.lines[0].name, '主线')
+  assert.equal(ws.lines[0].auto, false)
+  assert.equal(ws.lines[0].items.length, 0)
+  assert.equal(ws.lines[0].tasks.length, 5)
+  assert.equal(ws.groups.length, 1)
+  assert.equal(ws.groups[0].tasks.length, 107)
+  assert.equal(ws.groups[0].edges.length, 0)
+  assert.equal(ws.lines[0].tasks.length + ws.groups[0].tasks.length, 112)
+})
+
+test('line headers expose blockers and owners from their tasks and items', () => {
+  const l = mk('【L】line', { status: 'doing' })
+  const a = mk('【L·A】item', { status: 'doing' })
+  const s = mk('【L·A·S】step', { status: 'blocked', progress: '【卡住】等外部放行' })
+  const line = buildWorkstreams([l, a, s], [], at(0, 6)).lines[0]
+  assert.deepEqual(lineBlockers(line), ['等外部放行'])
+  assert.deepEqual(lineOwners(line), ['A1'])
+})
+
+test('membership filtering, truncation and render budgets keep large or stale responses in check', () => {
+  const tasks = [mk('a', { groupId: 'g1' }), mk('b', { groupId: 'g2' })]
+  assert.deepEqual(visibleTasksForGroups(tasks, new Set(['g1'])).map((t) => t.groupId), ['g1'])
+  assert.equal(visibleTasksForGroups(tasks, null).length, 2)
+  assert.equal(taskListTruncated(499, false), false)
+  assert.equal(taskListTruncated(500, false), true)
+  assert.equal(taskListTruncated(3, true), true)
+  assert.equal(taskListTruncated(977, false, true), false)
+  assert.equal(taskListTruncated(2000, true, true), true)
+  const empty = buildWorkstreams([], [], 0)
+  assert.deepEqual(empty.lines, [])
+  assert.deepEqual(empty.groups, [])
+  assert.deepEqual(empty.unclassified, [])
+
+  const big = Array.from({ length: 1200 }, (_, i) => mk(`任务${i}`, { groupId: `g${i % 4}`, groupName: `G${i % 4}`, created: at(0, 0) + i * 60_000 }))
+  const ws = buildWorkstreams(big, [], at(2))
+  assert.equal(ws.groups.reduce((sum, g) => sum + g.tasks.length, 0), 1200)
+  assert.equal(ws.links.length, 0)
+
+  const many = Array.from({ length: 30 }, (_, i) => mk(`【L·I${i}·S】s`, { created: at(0, 1) + i * 60_000 }))
+  const withLine = buildWorkstreams([mk('【L】主线'), ...many], [], at(1))
+  const items = withLine.lines[0].items
+  assert.equal(items.length, 30)
+  const split = splitFlowGraphs(items, false, 24)
+  assert.equal(split.shown.length, 24)
+  assert.equal(split.rest.length, 6)
+  assert.equal(splitFlowGraphs(items, true, 24).shown.length, 30)
+  assert.equal(splitFlowGraphs(items, true, 24).rest.length, 0)
 })

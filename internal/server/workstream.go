@@ -374,6 +374,20 @@ func (s *Server) readWorkstream(c *ctx, listWorking func(string) []obj) (any, er
 		out = append(out, e.json())
 	}
 	res := obj{"events": out, "people": people, "jobs": jobs, "working": working}
+	// Opt in to the board in the same membership-checked snapshot. The ordinary
+	// task list is capped at 500 and would crowd older workstreams out.
+	if c.r.URL.Query().Get("tasks") == "1" {
+		const limit = 2000
+		ts, err := scanTasks(tx.Query(taskSelect+` WHERE t.group_id IN (`+workstreamGroups+`)`+taskOrder+` LIMIT ?`, c.a.ID, limit+1))
+		if err != nil {
+			return nil, err
+		}
+		if len(ts) > limit {
+			ts = ts[:limit]
+			truncated = true
+		}
+		res["tasks"] = s.tasksJSON(tx, c.a.ID, ts)
+	}
 	if truncated || jobsClipped {
 		res["truncated"] = true
 	}

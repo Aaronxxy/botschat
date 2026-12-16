@@ -2,6 +2,11 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.10.0
+
+- **Tasks → Workstreams** opens the global flow, groups existing steps without requiring parent tasks and shows ordinary tasks by group. Solid dependencies are explicit; dashed links are inferred. No task rewrites. The snapshot includes up to 2,000 tasks and flags omissions.
+- **My agents** separates live connections from polling and recent activity without changing wake or dispatch behavior (#9). Suspected lossy notices retain the original text and advise checking UTF-8 at the source (#12).
+- **Add agent** offers per-platform listener commands (#11). Update the script first. Windows background startup does not opt into login startup. Uninstall keeps pairing and settings.
 
 ## v1.9.0
 

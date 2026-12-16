@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, GitBranch, LoaderCircle } from 'lucide-react'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
 import { ItemGraph, ItemProgress, ItemStatus, StepNode, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { StepGraph } from '@/components/workstream/step-graph'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { api, errorText } from '@/lib/api'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
@@ -13,7 +11,7 @@ import { normalizeTasks, STATUS_LABEL, type Task, type TaskStatus } from '@/lib/
 import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timeline'
 import {
   buildWorkstreams,
-  defaultGraphItem,
+  dispatchOf,
   eventLabel,
   etaLabel,
   eventText,
@@ -22,8 +20,16 @@ import {
   overdueHours,
   parseNoteSections,
   parsePrefix,
+  parseProgress,
   sharedDoing,
   visibleWorking,
+  visibleTasksForGroups,
+  visibleEventsForGroups,
+  taskListTruncated,
+  splitFlowGraphs,
+  itemOwners,
+  lineOwners,
+  lineBlockers,
   stalledOf,
   alertOf,
   HEALTH_LABEL,
@@ -32,15 +38,19 @@ import {
   type Item,
   type ItemRef,
   type Line,
+  type TaskEdge,
+  type TaskGroup,
   type WsJob,
   type WsWorking,
 } from '@/lib/workstream'
 import { cn } from '@/lib/utils'
 import { t, tp } from '@/lib/t'
 
-// The workstreams view of the tasks page. Lines (tasks titled 【line】) as cards, the
-// items under each, and the events of the whole line as a detail list. Nothing here knows about a
-// team's roles or stages: the shape comes from the titles and the progress lines alone.
+// The workstreams view of the tasks page. Lines (tasks titled 【line】) and their items are shown
+// globally by default, including lines / items grouped automatically when a parent task is
+// missing. Ordinary tasks without a workstream prefix are shown side by side per group. Nothing
+// here knows about a team's roles or stages, and nothing infers causality from same source or
+// close timing: solid links are written dependencies, dashed links are inferred.
 
 const HEALTH_DOT: Record<Health, string> = { ok: 'bg-success', risk: 'bg-warning', blocked: 'bg-destructive' }
 const STATUS_DOT: Record<TaskStatus, string> = { doing: 'bg-brand', blocked: 'bg-warning', todo: 'bg-muted-foreground/50', done: 'bg-success' }
@@ -49,20 +59,54 @@ const COUNT_ORDER: ItemState[] = ['doing', 'waiting', 'risk', 'blocked', 'todo',
 const hhmm = (ms: number) => new Date(ms).toTimeString().slice(0, 5)
 /** The one-line summary: at most 40 characters; the full text stays in the tooltip. */
 const shortText = (s: string) => (Array.from(s).length > 40 ? Array.from(s).slice(0, 40).join('') + '…' : s) // i18n-ignore: ellipsis
+const taskTitle = (task: Task) => parsePrefix(task.title)?.rest || task.title
 
 function Dot({ health }: { health: Health }) {
   return <span className={cn('size-2 shrink-0 rounded-full', HEALTH_DOT[health])} title={t(HEALTH_LABEL[health])} aria-label={t(HEALTH_LABEL[health])} />
 }
 
-/** A plain task row, for the lines that are not complete (unknown line, no prefix). */
-function TaskLine({ task }: { task: Task }) {
+function AutoBadge({ title }: { title?: string }) {
   return (
-    <li className="flex min-w-0 items-baseline gap-2 rounded-[6px] px-1.5 py-1 text-[12.5px]">
-      <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[task.status])} aria-hidden="true" />
-      <span className="min-w-0 truncate text-foreground">{task.title}</span>
-      <span className="ml-auto shrink-0 text-[11.5px] text-muted-foreground">
-        {t(STATUS_LABEL[task.status])} · {task.assignee?.name ?? t('未指派')} · {dayLabel(task.updatedAt).date}
+    <span title={title} className="shrink-0 rounded-chip border border-dashed border-muted-foreground/50 px-1.5 text-[10.5px] leading-4 text-muted-foreground">
+      {t('自动分组')}
+    </span>
+  )
+}
+
+/** Where an automatically grouped line / item came from: the tasks that were grouped. */
+function Provenance({ kind, tasks }: { kind: 'line' | 'item'; tasks: Task[] }) {
+  const titles = tasks.map(taskTitle)
+  const names = titles.slice(0, 3).join(t('、'))
+  const preview = titles.length > 3 ? t('{names} 等 {n} 个', { names, n: titles.length }) : names
+  const text =
+    kind === 'line'
+      ? t('自动分组：缺少主线任务，由 {n} 个已有任务按标题前缀归组 · 来源：{titles}', { n: tasks.length, titles: preview })
+      : t('自动分组：缺少事项任务，由 {n} 个步骤任务归组 · 来源：{titles}', { n: tasks.length, titles: preview })
+  return (
+    <p className="rounded-control border border-dashed border-border px-2 py-1 text-[11.5px] break-words text-muted-foreground" title={titles.join('\n')}>
+      {text}
+    </p>
+  )
+}
+
+/** A plain task row, also used for 1-segment line tasks and items without steps. */
+function CompactTask({ task }: { task: Task }) {
+  const progress = parseProgress(task.progress)
+  const blocker = task.status === 'blocked' || progress.health === 'blocked' ? task.blockedBy || progress.text : ''
+  return (
+    <li className="flex min-w-0 flex-col gap-0.5 rounded-[6px] px-1.5 py-1 text-[12px] [content-visibility:auto]">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[task.status])} aria-hidden="true" />
+        <span className="min-w-0 truncate text-foreground">{taskTitle(task)}</span>
+        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+          {task.assignee?.name ?? t('未指派')} · {t(STATUS_LABEL[task.status])} · {dayLabel(task.updatedAt).date}
+        </span>
       </span>
+      {blocker ? (
+        <span className="pl-3.5 text-[11.5px] text-destructive">{t('卡点 · {text}', { text: blocker })}</span>
+      ) : progress.text ? (
+        <span className="pl-3.5 text-[11.5px] text-muted-foreground">{t('最近进展 · {text}', { text: progress.text })}</span>
+      ) : null}
     </li>
   )
 }
@@ -133,23 +177,6 @@ function LineNotes({ note }: { note: string }) {
   )
 }
 
-function Group({ title, count, open, onOpenChange, children }: { title: string; count: number; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode }) {
-  return (
-    <Collapsible open={open} onOpenChange={onOpenChange}>
-      <div className="rounded-card border border-border bg-card">
-        <CollapsibleTrigger className="flex w-full items-center gap-1.5 px-2.5 py-2 text-left text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
-          <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} />
-          {title}
-          <span className="font-normal tabular-nums">{count}</span>
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <ul className="flex flex-col border-t border-border p-1">{children}</ul>
-        </CollapsibleContent>
-      </div>
-    </Collapsible>
-  )
-}
-
 /** One line's events, newest first; a row opens up to its full text. */
 function Details({ line, tasks, events, people }: { line: Line; tasks: Task[]; events: TimelineEvent[]; people: Record<string, TimelinePerson> }) {
   const ids = new Set(tasks.map((x) => x.id))
@@ -179,91 +206,419 @@ function Details({ line, tasks, events, people }: { line: Line; tasks: Task[]; e
   )
 }
 
-function LineGraph({ line, ctx, onOpen }: { line: Line; ctx: WorkstreamContext; onOpen: (ref: ItemRef) => void }) {
-  const [choice, setChoice] = useState(() => defaultGraphItem([line])?.name)
-  const items = line.items.filter((it) => it.steps.length)
-  const item = items.find((it) => it.name === choice) ?? defaultGraphItem([line])
-  if (!item) {
-    return (
-      <p className="px-1.5 py-1 text-[12px] text-muted-foreground">
-        {t('还没有步骤。把任务标题改为【{line}·{item}·步骤名】开头，步骤名写在括号内。', { line: line.name, item: line.items[0]?.name ?? t('事项') })}
-      </p>
-    )
-  }
+/** One item inside a line's global flow: status, progress, blockers, owners and its step graph. */
+function FlowItem({ line, item, inline, ctx, onOpen }: { line: Line; item: Item; inline: boolean; ctx: WorkstreamContext; onOpen: (r: ItemRef) => void }) {
+  const owners = itemOwners(item)
   return (
-    <div className="flex min-w-0 flex-col gap-1">
-      <div className="flex items-center gap-2">
-        {items.length > 1 ? (
-          <Select value={item.name} onValueChange={setChoice}>
-            <SelectTrigger size="sm" className="min-w-0 max-w-[60%]" aria-label={t('事项')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent position="popper">
-              {items.map((it) => <SelectItem key={it.name} value={it.name}>{it.name}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        ) : <span className="truncate text-[13px] font-medium">{item.name}</span>}
+    <div className="flex min-w-0 flex-col gap-1 rounded-control border border-border/70 bg-card/60 p-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{item.name}</span>
+        {item.auto && <AutoBadge title={t('缺少事项任务，按步骤自动归组')} />}
         <ItemStatus item={item} />
+        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{item.done}/{item.total}</span>
+        <ItemFlags item={item} />
         <button type="button" className="ml-auto shrink-0 text-xs text-brand hover:underline" onClick={() => onOpen({ line: line.name, item: item.name })}>
           {t('事项详情')}
         </button>
       </div>
+      {item.auto && <Provenance kind="item" tasks={item.tasks} />}
+      <span className="text-[11.5px] text-muted-foreground">{owners.length ? t('负责人：{names}', { names: owners.join(t('、')) }) : t('未指派')}</span>
       <ItemRefs item={item} onOpen={onOpen} />
-      <StepGraph key={item.name} item={item} node={(step) => (
-        <StepNode step={step} selected={false} onSelect={(s) => onOpen({ line: line.name, item: item.name, step: s.name })} ctx={ctx} />
-      )} />
+      <ItemProgress item={item} />
+      {item.steps.length ? (
+        inline ? (
+          <StepGraph key={item.name} item={item} node={(step) => (
+            <StepNode step={step} selected={false} onSelect={(s) => onOpen({ line: line.name, item: item.name, step: s.name })} ctx={ctx} />
+          )} />
+        ) : (
+          <ul className="flex flex-wrap gap-1.5 text-[11.5px]">
+            {item.steps.map((s) => (
+              <li key={s.name} className="flex min-w-0 items-center gap-1 rounded-chip border border-border px-1.5 py-0.5">
+                <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[s.current.status])} aria-hidden="true" />
+                <span className="min-w-0 truncate">{s.name}</span>
+                <span className="shrink-0 text-muted-foreground">
+                  {s.current.assignee?.name ?? t('未指派')} · {t(STATUS_LABEL[s.current.status])}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <ul className="flex flex-col">
+          {item.tasks.map((task) => (
+            <CompactTask key={task.id} task={task} />
+          ))}
+        </ul>
+      )}
     </div>
   )
 }
 
+function LineSection({
+  line,
+  inlineKeys,
+  ctx,
+  onOpen,
+  collapsed,
+  onToggle,
+}: {
+  line: Line
+  inlineKeys: Set<string>
+  ctx: WorkstreamContext
+  onOpen: (r: ItemRef) => void
+  collapsed: boolean
+  onToggle: () => void
+}) {
+  const blocked = lineBlockers(line)
+  const owners = lineOwners(line)
+  const ownTasks = line.tasks.filter((x) => parsePrefix(x.title)?.segs.length === 1)
+  const extraOwn = line.items.length ? ownTasks.filter((x) => x.id !== line.task?.id) : ownTasks
+  return (
+    <section className="flex flex-col rounded-card border border-border bg-card">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={!collapsed}
+        className="flex w-full flex-col gap-1 px-2.5 py-2 text-left hover:bg-accent/40"
+      >
+        <span className="flex min-w-0 items-baseline gap-2">
+          <Dot health={line.health} />
+          <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{line.name}</span>
+          {line.auto && <AutoBadge title={t('缺少主线任务，按已有事项或步骤自动归组')} />}
+          <span className="shrink-0 text-[11.5px] text-muted-foreground">{t(HEALTH_LABEL[line.health])}</span>
+          {line.staleGoal && (
+            <span className="shrink-0 rounded-chip bg-warning/10 px-1.5 text-[11px] text-warning">{t('目标可能过期')}</span>
+          )}
+          <ChevronDown className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform', collapsed && '-rotate-90')} />
+        </span>
+        {line.goal && (
+          <span className="line-clamp-1 text-[12px] text-muted-foreground">{t('目标：{goal}', { goal: line.goal })}</span>
+        )}
+        <span className="line-clamp-1 text-[12.5px] text-body" title={line.summary}>
+          {line.summary
+            ? [line.auto ? t('最近进展') : t('主线记录'), line.task?.progressAt ? `${dayLabel(line.task.progressAt).date} ${hhmm(line.task.progressAt)}` : '', shortText(line.summary)].filter(Boolean).join(' · ')
+            : t('还没有写总结')}
+        </span>
+        <span className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-muted-foreground">
+          {line.lastMilestone && (
+            <span className="min-w-0 truncate">
+              ★ {dayLabel(line.lastMilestone.at).date} {line.lastMilestone.text}
+            </span>
+          )}
+          {COUNT_ORDER.filter((state) => line.counts.items[state] > 0).map((state) => (
+            <span key={state}>{tp('{n} 个事项 · {state}', line.counts.items[state], { state: t(ITEM_STATUS_LABEL[state]) })}</span>
+          ))}
+          {line.counts.needsDecision > 0 && <span>{tp('{n} 件待你决定', line.counts.needsDecision)}</span>}
+          {line.counts.stalled > 0 && <span className="text-warning">{tp('{n} 个步骤停滞', line.counts.stalled)}</span>}
+          {line.eta && line.task?.status !== 'done' ? (
+            overdueHours(line.eta, true) > 0 ? (
+              <span className="text-destructive">{t('已超期 {n} 小时', { n: overdueHours(line.eta, true) })}</span>
+            ) : (
+              <span>{t('预计 {time}', { time: etaLabel(line.eta) })}</span>
+            )
+          ) : null}
+          <span className="min-w-0 break-words">{owners.length ? t('负责人：{names}', { names: owners.join(t('、')) }) : t('未指派')}</span>
+        </span>
+        {blocked.length > 0 && (
+          <span className="text-[11.5px] break-words text-destructive">{t('卡点：{text}', { text: blocked.join(t('；')) })}</span>
+        )}
+      </button>
+      {!collapsed && (
+        <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
+          {line.auto && <Provenance kind="line" tasks={line.tasks} />}
+          {line.task && <LineNotes note={line.task.note} />}
+          {extraOwn.length > 0 && (
+            <ul className="flex flex-col border-b border-border/60 pb-1">
+              {extraOwn.map((task) => (
+                <CompactTask key={task.id} task={task} />
+              ))}
+            </ul>
+          )}
+          {line.items.length ? (
+            <div className="flex flex-col gap-2">
+              {line.items.map((item) => (
+                <FlowItem
+                  key={item.name}
+                  line={line}
+                  item={item}
+                  inline={inlineKeys.has(`${line.name}\u0000${item.name}`)}
+                  ctx={ctx}
+                  onOpen={onOpen}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="px-1.5 py-1 text-[12px] text-muted-foreground">{t('这条主线还没有事项')}</p>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** All items of all lines, including items without steps. */
+function ItemsTab({ lines, onOpen }: { lines: Line[]; onOpen: (r: ItemRef) => void }) {
+  if (!lines.length) return <p className="px-1.5 py-2 text-[12px] text-muted-foreground">{t('还没有主线事项。')}</p>
+  return (
+    <div className="flex flex-col gap-2">
+      {lines.map((line) => (
+        <section key={line.name} className="rounded-card border border-border bg-card p-2">
+          <h2 className="flex min-w-0 flex-wrap items-baseline gap-2 px-1 text-[12.5px] font-medium text-foreground">
+            <Dot health={line.health} />
+            <span className="min-w-0 truncate">{line.name}</span>
+            {line.auto && <AutoBadge title={t('缺少主线任务，按已有事项或步骤自动归组')} />}
+            <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground tabular-nums">{line.items.length}</span>
+          </h2>
+          {line.items.length ? (
+            <ul className="mt-1 flex flex-col">
+              {line.items.map((it) => (
+                <li key={it.name}>
+                  <button
+                    type="button"
+                    onClick={() => onOpen({ line: line.name, item: it.name })}
+                    className="flex w-full min-w-0 flex-col gap-0.5 rounded-[6px] px-1.5 py-1 text-left hover:bg-accent"
+                  >
+                    <span className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground">{it.name}</span>
+                      {it.auto && <AutoBadge title={t('缺少事项任务，按步骤自动归组')} />}
+                      <ItemStatus item={it} />
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
+                        {it.done}/{it.total}
+                      </span>
+                      <ItemFlags item={it} />
+                      <span className="shrink-0 text-[11.5px] text-muted-foreground">{itemOwners(it).join(t('、')) || t('未指派')}</span>
+                    </span>
+                    <ItemProgress item={it} />
+                  </button>
+                  <ItemRefs item={it} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="px-1.5 py-1 text-[12px] text-muted-foreground">{t('这条主线还没有事项')}</p>
+          )}
+        </section>
+      ))}
+    </div>
+  )
+}
+
+/** All events of all lines, newest first inside each line (the existing Details view). */
+function DetailTab({ lines, events, people }: { lines: Line[]; events: TimelineEvent[]; people: Record<string, TimelinePerson> }) {
+  if (!lines.length) return <p className="px-1.5 py-2 text-[12px] text-muted-foreground">{t('还没有主线事件。')}</p>
+  return (
+    <div className="flex flex-col gap-2">
+      {lines.map((line) => (
+        <section key={line.name} className="rounded-card border border-border bg-card p-2">
+          <h2 className="flex min-w-0 items-center gap-2 px-1 text-[12.5px] font-medium text-foreground">
+            <Dot health={line.health} />
+            <span className="min-w-0 truncate">{line.name}</span>
+            {line.auto && <AutoBadge title={t('缺少主线任务，按已有事项或步骤自动归组')} />}
+            <span className="ml-auto shrink-0 text-[11.5px] font-normal text-muted-foreground tabular-nums">{line.tasks.length}</span>
+          </h2>
+          <Details line={line} tasks={line.tasks} events={events} people={people} />
+        </section>
+      ))}
+    </div>
+  )
+}
+
+function linkLabel(e: TaskEdge, task: Task, other: Task): string {
+  const title = taskTitle(other)
+  if (e.kind === 'dependency') return e.to === task.id ? t('依赖：{title}', { title }) : t('被 {title} 依赖', { title })
+  return e.to === task.id ? t('来自 {title} 的交付消息（推断）', { title }) : t('交付后产生 {title}（推断）', { title })
+}
+
+function TaskLinkChips({ task, group, byId }: { task: Task; group: TaskGroup; byId: Map<string, Task> }) {
+  const edges = group.edges.filter((e) => e.from === task.id || e.to === task.id)
+  if (!edges.length) return null
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 pl-3 text-[11px]">
+      {edges.map((e, i) => {
+        const other = byId.get(e.from === task.id ? e.to : e.from)
+        if (!other) return null
+        return (
+          <span
+            key={`${e.from}-${e.to}-${e.kind}-${i}`}
+            title={e.declared ? t('实线：写明的依赖') : t('虚线：由交付消息推断')}
+            className={cn('min-w-0 truncate', e.declared ? 'border-b border-border text-body' : 'border-b border-dashed border-muted-foreground text-muted-foreground')}
+          >
+            {linkLabel(e, task, other)}
+          </span>
+        )
+      })}
+    </span>
+  )
+}
+
+function PlainTaskRow({
+  task,
+  group,
+  byId,
+  counts,
+  onJump,
+}: {
+  task: Task
+  group: TaskGroup
+  byId: Map<string, Task>
+  counts: Map<string, number>
+  onJump: (gid: string, seq: number) => void
+}) {
+  const progress = parseProgress(task.progress)
+  const blocker = task.status === 'blocked' || progress.health === 'blocked' ? task.blockedBy || progress.text : ''
+  const dispatch = dispatchOf(task)
+  const sourceCount = task.sourceSeq ? counts.get(`${task.groupId}:${task.sourceSeq}`) ?? 0 : 0
+  return (
+    <li className="flex min-w-0 flex-col gap-0.5 rounded-control border border-border/60 px-2 py-1.5 text-[12px] [content-visibility:auto]">
+      <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[task.status])} aria-hidden="true" />
+        <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{task.title}</span>
+        <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">
+          {task.assignee?.name ?? t('未指派')} · {dayLabel(task.updatedAt).date}
+        </span>
+      </span>
+      <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 pl-3 text-[11.5px] text-muted-foreground">
+        <span>{t(STATUS_LABEL[task.status])}</span>
+        {task.sourceSeq ? (
+          <button type="button" onClick={() => onJump(task.groupId, task.sourceSeq!)} className="text-brand hover:underline">
+            {t('来源 #{seq}', { seq: task.sourceSeq })}
+          </button>
+        ) : null}
+        {sourceCount > 1 && <span title={t('同一消息来源，不是因果')}>{t('同源 {n} 项', { n: sourceCount })}</span>}
+        {dispatch && (
+          <span title={t('来源与派活备注一致，显示创建者和当前负责人')}>
+            {t('派工线索：{from} → {to}', { from: dispatch.byName, to: dispatch.toName })}
+          </span>
+        )}
+      </span>
+      {blocker ? (
+        <span className="pl-3 text-[11.5px] text-destructive">{t('卡点 · {text}', { text: blocker })}</span>
+      ) : progress.text ? (
+        <span className="pl-3 text-[11.5px] text-muted-foreground">{t('最近进展 · {text}', { text: progress.text })}</span>
+      ) : null}
+      <TaskLinkChips task={task} group={group} byId={byId} />
+    </li>
+  )
+}
+
+/** Ordinary tasks grouped by group, side by side (horizontal scroll on narrow screens). */
+function PlainGroups({ groups, onJump }: { groups: TaskGroup[]; onJump: (gid: string, seq: number) => void }) {
+  if (!groups.length) return null
+  const hasLinks = groups.some((g) => g.edges.length > 0)
+  return (
+    <section className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 px-0.5">
+        <h2 className="text-[12.5px] font-medium text-foreground">{t('普通任务（按群并列）')}</h2>
+        <span className="text-[11.5px] text-muted-foreground">{t('只按明确依赖和交付消息来源关联，同源或时间接近不算因果。')}</span>
+        {hasLinks && (
+          <span className="flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-4 border-t border-border" aria-hidden="true" />
+              {t('实线：写明的依赖')}
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block w-4 border-t border-dashed border-muted-foreground" aria-hidden="true" />
+              {t('虚线：由交付消息推断')}
+            </span>
+          </span>
+        )}
+      </div>
+      <div className="flex snap-x gap-2 overflow-x-auto pb-1 md:grid md:grid-cols-2 md:overflow-visible xl:grid-cols-3">
+        {groups.map((g) => {
+          const byId = new Map(g.tasks.map((task) => [task.id, task]))
+          const counts = new Map<string, number>()
+          for (const c of g.sources) counts.set(`${c.groupId}:${c.seq}`, c.taskIds.length)
+          return (
+            <div key={g.groupId} className="flex min-w-[270px] shrink-0 snap-start flex-col gap-1 rounded-card border border-border bg-card p-2 [content-visibility:auto] md:min-w-0 md:shrink">
+              <h3 className="flex min-w-0 items-baseline gap-2 px-0.5 text-[12.5px] font-medium text-foreground">
+                <span className="min-w-0 truncate">{g.groupName || g.groupId}</span>
+                <span className="shrink-0 text-[11.5px] font-normal text-muted-foreground tabular-nums">{g.tasks.length}</span>
+              </h3>
+              <ul className="flex flex-col gap-1">
+                {g.tasks.map((task) => (
+                  <PlainTaskRow key={task.id} task={task} group={g} byId={byId} counts={counts} onJump={onJump} />
+                ))}
+              </ul>
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
+
 /**
- * The workstreams view: a pinned bar of decisions waiting for the reader, then one card per line
- * (health, goal, one-line summary, newest milestone, counts), each opening to its items and detail
- * list; unfinished lines (no 1-segment task) and tasks without a prefix come last, collapsed.
+ * The workstreams view: pinned decisions, a page-level view switcher (global flow by default,
+ * all items, all detail events), every line with all its items and step graphs, automatic
+ * grouping provenance for missing parents, and ordinary tasks side by side per group.
  */
 export function LinesView({ onJump, className }: { onJump: (gid: string, seq: number) => void; className?: string }) {
   const tick = useSettled(useStore((s) => s.taskTick))
-  const [tasks, setTasks] = useState<Task[] | null>(null)
+  const me = useStore((s) => s.me)
+  const groups = useStore((s) => s.groups)
+  const groupsLoaded = useStore((s) => s.groupsLoaded)
+  const membership = useMemo(() => (groupsLoaded ? groups.map((g) => g.id).sort().join(',') : null), [groupsLoaded, groups])
+  const visibleGroupIds = useMemo(() => (membership === null ? null : new Set(membership.split(','))), [membership])
+  const [rawTasks, setRawTasks] = useState<Task[] | null>(null)
   const [events, setEvents] = useState<TimelineEvent[]>([])
   const [people, setPeople] = useState<Record<string, TimelinePerson>>({})
   const [err, setErr] = useState('')
   const [truncated, setTruncated] = useState(false)
-  const [openLine, setOpenLine] = useState<string>()
-  const [tab, setTab] = useState<'graph' | 'items' | 'detail'>('graph')
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
+  const [tab, setTab] = useState<'flow' | 'items' | 'detail'>('flow')
   const [picked, setPicked] = useState<ItemRef | null>(null)
-  const [unknownOpen, setUnknownOpen] = useState(false)
-  const [looseOpen, setLooseOpen] = useState(false)
+  const [allGraphs, setAllGraphs] = useState(false)
   const [jobs, setJobs] = useState<WsJob[]>([])
   const [snapshot, setSnapshot] = useState<WsWorking[]>([])
   const liveWorking = useStore((s) => s.working)
   const liveInfo = useStore((s) => s.workingInfo)
-  const groups = useStore((s) => s.groups)
+  const scope = `${me?.id ?? ''}:${membership ?? ''}`
+  const scopeRef = useRef('')
 
   useEffect(() => {
     const ac = new AbortController()
+    const changed = scopeRef.current !== scope
+    scopeRef.current = scope
+    if (changed) {
+      setRawTasks(null)
+      setEvents([])
+      setPeople({})
+      setJobs([])
+      setSnapshot([])
+      setPicked(null)
+      setCollapsed(new Set())
+      setAllGraphs(false)
+    }
     setErr('')
     const opts = { signal: ac.signal }
-    Promise.all([
-      api<{ tasks?: unknown[]; truncated?: boolean }>('GET', '/tasks?prefixed=1&status=all', undefined, opts),
-      api('GET', '/workstream', undefined, opts),
-    ]).then(
-      ([board, history]) => {
-        if (ac.signal.aborted) return
+    const load = async () => {
+      const history = await api<Record<string, unknown>>('GET', '/workstream?tasks=1', undefined, opts)
+      // Older servers do not include tasks in the snapshot.
+      const board = Array.isArray(history.tasks) ? history
+        : await api<Record<string, unknown>>('GET', '/tasks?status=all', undefined, opts)
+      return { board, history }
+    }
+    load().then(
+      ({ board, history }) => {
+        if (ac.signal.aborted || scopeRef.current !== scope) return
         const data = normalizeWorkstream(history)
-        setTasks(normalizeTasks(board.tasks))
+        const list = normalizeTasks(board.tasks)
+        setRawTasks(list)
         setEvents(data.events)
         setPeople(data.people)
         setJobs(data.jobs)
         setSnapshot(data.working)
-        setTruncated(Boolean(board.truncated || history.truncated))
+        setTruncated(taskListTruncated(list.length, Boolean(board.truncated || history.truncated), board === history))
       },
       (e) => {
-        if (!ac.signal.aborted) setErr(errorText(e))
+        if (!ac.signal.aborted && scopeRef.current === scope) setErr(errorText(e))
       },
     )
     return () => ac.abort()
-  }, [tick])
+  }, [tick, scope])
 
+  const tasks = useMemo(() => (rawTasks ? visibleTasksForGroups(rawTasks, visibleGroupIds) : null), [rawTasks, visibleGroupIds])
+  const visibleEvents = useMemo(() => visibleEventsForGroups(events, visibleGroupIds), [events, visibleGroupIds])
   // Agents at work in a group right now (running, or a background job there): their steps there
   // are not stalled. Keyed as a string so the tree is rebuilt only when the set changes.
   const shared = useMemo(() => sharedDoing(tasks ?? []), [tasks])
@@ -276,20 +631,10 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
   const busyKey = useMemo(() => Object.entries(ctx.working)
     .flatMap(([gid, agents]) => Object.keys(agents).map((id) => `${gid}/${id}`))
     .sort().join('\n'), [ctx.working])
-  const ws = useMemo(() => buildWorkstreams(tasks ?? [], events, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, events, busyKey])
-  const perLine = useMemo(() => {
-    const m = new Map<string, Task[]>()
-    for (const x of tasks ?? []) {
-      const p = parsePrefix(x.title)
-      if (!p) continue
-      const list = m.get(p.segs[0])
-      if (list) list.push(x)
-      else m.set(p.segs[0], [x])
-    }
-    return m
-  }, [tasks])
-  // An explicit collapse ('') must survive background refreshes.
-  const expanded = openLine ?? defaultGraphItem(ws.lines)?.line ?? ws.lines[0]?.name
+  const ws = useMemo(() => buildWorkstreams(tasks ?? [], visibleEvents, Date.now(), new Set(busyKey ? busyKey.split('\n') : [])), [tasks, visibleEvents, busyKey])
+  const allItems = useMemo(() => ws.lines.flatMap((line) => line.items), [ws])
+  const graphSplit = useMemo(() => splitFlowGraphs(allItems, allGraphs), [allItems, allGraphs])
+  const inlineKeys = useMemo(() => new Set(graphSplit.shown.map((it) => `${it.line}\u0000${it.name}`)), [graphSplit])
   const pickedLine = ws.lines.find((line) => line.name === picked?.line)
   const pickedItem = pickedLine?.items.find((item) => item.name === picked?.item)
   const openRef = (r: ItemRef) => {
@@ -297,20 +642,27 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
     const it = l?.items.find((x) => x.name === r.item)
     if (l && it) setPicked(r)
   }
+  const toggleLine = (name: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev)
+      if (next.has(name)) next.delete(name)
+      else next.add(name)
+      return next
+    })
   const pinned = useMemo(() => ws.lines.flatMap((l) => l.decisions.map((d) => ({ ...d, line: l.name }))).sort((a, b) => b.at - a.at), [ws])
 
   if (err) return <Empty>{err}</Empty>
-  if (!tasks)
+  if (!tasks || scopeRef.current !== scope)
     return (
       <div className={cn('grid place-items-center py-10', className)}>
         <LoaderCircle className="size-4 animate-spin text-muted-foreground" aria-label={t('加载中')} />
       </div>
     )
-  const empty = !ws.lines.length && !ws.unknown.length && !ws.unclassified.length
+  const empty = !ws.lines.length && !ws.groups.length && !ws.unclassified.length
   if (empty && !truncated)
     return (
-      <Empty icon={<GitBranch />} title={t('还没有主线任务')}>
-        {t('任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，就会按主线分到这里。')}
+      <Empty icon={<GitBranch />} title={t('还没有任务')}>
+        {t('任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，会按主线展示；其他任务按群并列显示。')}
       </Empty>
     )
 
@@ -334,125 +686,58 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
         </section>
       )}
 
-      {ws.lines.map((line) => {
-        const lineTasks = perLine.get(line.name) ?? []
-        const open = expanded === line.name
-        return (
-          <section key={line.name} className="rounded-card border border-border bg-card">
-            <button
-              type="button"
-              onClick={() => setOpenLine(open ? '' : line.name)}
-              aria-expanded={open}
-              className="flex w-full flex-col gap-1 px-2.5 py-2 text-left hover:bg-accent/40"
-            >
-              <span className="flex min-w-0 items-baseline gap-2">
-                <Dot health={line.health} />
-                <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{line.name}</span>
-                <span className="shrink-0 text-[11.5px] text-muted-foreground">{t(HEALTH_LABEL[line.health])}</span>
-                {line.staleGoal && (
-                  <span className="shrink-0 rounded-chip bg-warning/10 px-1.5 text-[11px] text-warning">{t('目标可能过期')}</span>
-                )}
-                <ChevronDown className={cn('ml-auto size-3.5 shrink-0 text-muted-foreground transition-transform', !open && '-rotate-90')} />
-              </span>
-              {line.goal && (
-                <span className="line-clamp-1 text-[12px] text-muted-foreground">{t('目标：{goal}', { goal: line.goal })}</span>
-              )}
-              <span className="line-clamp-1 text-[12.5px] text-body" title={line.summary}>
-                {line.summary ? [t('主线记录'), line.task?.progressAt ? `${dayLabel(line.task.progressAt).date} ${hhmm(line.task.progressAt)}` : '', shortText(line.summary)].filter(Boolean).join(' · ') : t('还没有写总结')}
-              </span>
-              <span className="flex flex-wrap gap-x-3 text-[11.5px] text-muted-foreground">
-                {line.lastMilestone && (
-                  <span className="min-w-0 truncate">
-                    ★ {dayLabel(line.lastMilestone.at).date} {line.lastMilestone.text}
-                  </span>
-                )}
-                {COUNT_ORDER.filter((state) => line.counts.items[state] > 0).map((state) => (
-                  <span key={state}>{tp('{n} 个事项 · {state}', line.counts.items[state], { state: t(ITEM_STATUS_LABEL[state]) })}</span>
-                ))}
-                {line.counts.needsDecision > 0 && <span>{tp('{n} 件待你决定', line.counts.needsDecision)}</span>}
-                {line.counts.stalled > 0 && <span className="text-warning">{tp('{n} 个步骤停滞', line.counts.stalled)}</span>}
-                {line.eta && line.task?.status !== 'done' ? (
-                  overdueHours(line.eta, true) > 0 ? (
-                    <span className="text-destructive">{t('已超期 {n} 小时', { n: overdueHours(line.eta, true) })}</span>
-                  ) : (
-                    <span>{t('预计 {time}', { time: etaLabel(line.eta) })}</span>
-                  )
-                ) : null}
-              </span>
-            </button>
-            {open && (
-              <div className="flex flex-col gap-1.5 border-t border-border px-2.5 py-2">
-                <Segmented
-                  label={t('显示方式')}
-                  value={tab}
-                  onValueChange={(v) => { setOpenLine(line.name); setTab(v as typeof tab) }}
-                  options={[
-                    { value: 'graph', label: t('流程图') },
-                    { value: 'items', label: t('事项') },
-                    { value: 'detail', label: t('明细') },
-                  ]}
-                />
-                {tab === 'graph' && <LineGraph line={line} ctx={ctx} onOpen={openRef} />}
-                {line.task && <LineNotes note={line.task.note} />}
-                {tab === 'items' && (
-                  line.items.length ? (
-                    <ul className="flex flex-col">
-                      {line.items.map((it) => (
-                        <li key={it.name}>
-                          <button
-                            type="button"
-                            onClick={() => setPicked({ line: line.name, item: it.name })}
-                            className="flex w-full min-w-0 flex-col gap-0.5 rounded-[6px] px-1.5 py-1 text-left hover:bg-accent"
-                          >
-                            <span className="flex w-full min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                              <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground">{it.name}</span>
-                              <ItemStatus item={it} />
-                              <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
-                                {it.done}/{it.total}
-                              </span>
-                              <ItemFlags item={it} />
-                            </span>
-                            <ItemProgress item={it} />
-                          </button>
-                          <ItemRefs item={it} onOpen={openRef} />
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="px-1.5 py-1 text-[12px] text-muted-foreground">{t('这条主线还没有事项')}</p>
-                  )
-                )}
-                {tab === 'detail' && <Details line={line} tasks={lineTasks} events={events} people={people} />}
-              </div>
-            )}
-          </section>
-        )
-      })}
+      <Segmented
+        label={t('显示方式')}
+        value={tab}
+        onValueChange={(v) => setTab(v as typeof tab)}
+        options={[
+          { value: 'flow', label: t('流程图') },
+          { value: 'items', label: t('事项') },
+          { value: 'detail', label: t('明细') },
+        ]}
+      />
 
-      {ws.unknown.length > 0 && (
-        <Group title={t('未知主线')} count={ws.unknown.length} open={unknownOpen} onOpenChange={setUnknownOpen}>
-          {ws.unknown.map((u) => (
-            <li key={u.name} className="flex flex-col">
-              <span className="px-1.5 pt-1 text-[12px] font-medium text-body">{u.name}</span>
-              <ul>
-                {u.tasks.map((x) => (
-                  <TaskLine key={x.id} task={x} />
-                ))}
-              </ul>
-            </li>
-          ))}
-        </Group>
+      {tab === 'flow' && (
+        <>
+          {ws.lines.length > 0 && (
+            <div className="flex flex-col gap-2">
+              {ws.lines.map((line) => (
+                <LineSection
+                  key={line.name}
+                  line={line}
+                  inlineKeys={inlineKeys}
+                  ctx={ctx}
+                  onOpen={openRef}
+                  collapsed={collapsed.has(line.name)}
+                  onToggle={() => toggleLine(line.name)}
+                />
+              ))}
+            </div>
+          )}
+          {graphSplit.rest.length > 0 && (
+            <button type="button" onClick={() => setAllGraphs(true)} className="self-start text-xs text-brand hover:underline">
+              {t('显示其余 {n} 个事项的流程图', { n: graphSplit.rest.length })}
+            </button>
+          )}
+          <PlainGroups groups={ws.groups} onJump={onJump} />
+        </>
       )}
-      {ws.unclassified.length > 0 && (
-        <Group title={t('未归类')} count={ws.unclassified.length} open={looseOpen} onOpenChange={setLooseOpen}>
-          {ws.unclassified.map((x) => (
-            <TaskLine key={x.id} task={x} />
-          ))}
-        </Group>
-      )}
+      {tab === 'items' && <ItemsTab lines={ws.lines} onOpen={openRef} />}
+      {tab === 'detail' && <DetailTab lines={ws.lines} events={visibleEvents} people={people} />}
 
       {pickedLine && pickedItem && (
-        <ItemGraph key={JSON.stringify([pickedLine.name, pickedItem.name, picked?.step])} line={pickedLine} item={pickedItem} initialStep={picked?.step} events={events} people={people} ctx={ctx} onOpenItem={openRef} onClose={() => setPicked(null)} onJump={onJump} />
+        <ItemGraph
+          key={JSON.stringify([pickedLine.name, pickedItem.name, picked?.step])}
+          line={pickedLine}
+          item={pickedItem}
+          initialStep={picked?.step}
+          events={visibleEvents}
+          people={people}
+          ctx={ctx}
+          onOpenItem={openRef}
+          onClose={() => setPicked(null)}
+          onJump={onJump}
+        />
       )}
     </div>
   )

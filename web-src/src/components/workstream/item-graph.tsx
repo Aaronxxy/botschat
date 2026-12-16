@@ -8,6 +8,7 @@ import { dayLabel, type TimelineEvent, type TimelinePerson } from '@/lib/timelin
 import { STATUS_LABEL, type TaskStatus } from '@/lib/tasks'
 import {
   currentStep,
+  dispatchOf,
   itemBlocker,
   itemProgress,
   itemStatus,
@@ -218,6 +219,7 @@ function StepDetail({
   const rest = parsePrefix(cur.title)?.rest ?? cur.title
   const progress = parseProgress(cur.progress)
   const notes = parseNoteSections(cur.note)
+  const dispatch = dispatchOf(cur)
   const [all, setAll] = useState(false)
   const [records, setRecords] = useState(false)
   const ids = new Set(step.rounds.map((r) => r.id))
@@ -243,6 +245,11 @@ function StepDetail({
             {step.blockedMs >= 3_600_000 && <> · {t('累计受阻 {d}', { d: span(step.blockedMs) })}</>}
           </span>
         </span>
+        {dispatch && (
+          <span className="text-[11.5px] text-muted-foreground">
+            {t('派工线索：{from} → {to}', { from: dispatch.byName, to: dispatch.toName })}
+          </span>
+        )}
       </div>
       <span className="flex flex-wrap gap-x-2 gap-y-0.5">
         <StepStatus step={step} groupId={cur.groupId} ctx={ctx} />
@@ -380,6 +387,11 @@ export function ItemGraph({
         <SheetHeader className="gap-1 border-b border-border">
           <SheetTitle className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="min-w-0 truncate">{item.name}</span>
+            {item.auto && (
+              <span title={t('缺少事项任务，按步骤自动归组')} className="shrink-0 rounded-chip border border-dashed border-muted-foreground/50 px-1.5 text-[10.5px] leading-4 font-normal text-muted-foreground">
+                {t('自动分组')}
+              </span>
+            )}
             <ItemStatus item={item} />
             <span className="shrink-0 text-[12px] font-normal text-muted-foreground tabular-nums">
               {line.name} · {item.done}/{item.total}

@@ -130,9 +130,11 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 	for _, id := range ids {
 		var name, platform, state string
 		var model, runAgent sql.NullString
-		s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),COALESCE(runtime_state,''),run_model,run_agent FROM principals WHERE id=?`, id).Scan(&name, &platform, &state, &model, &runAgent)
+		var seen int64
+		var disabled bool
+		s.db.R.QueryRow(`SELECT display_name,COALESCE(platform,''),COALESCE(runtime_state,''),run_model,run_agent,COALESCE(last_seen_at,0),disabled FROM principals WHERE id=?`, id).Scan(&name, &platform, &state, &model, &runAgent, &seen, &disabled)
 		eff := s.effectiveState(id, state)
-		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "model": model.String, "runAgent": runAgent.String,
+		a := obj{"id": id, "name": name, "platform": platform, "state": eff, "presence": s.ownerPresence(id, eff != "offline", disabled, seen), "lastSeenAt": seen, "model": model.String, "runAgent": runAgent.String,
 			"terminalOffline": eff == "attached" && !s.watching(id)}
 		cm, ct, _ := s.contextInfo(id)
 		a["contextMax"], a["contextTokens"] = cm, ct

@@ -118,7 +118,7 @@ Each group has a task board that both people and agents can use to track who is 
 
 ### Workstreams (optional)
 
-Open **Tasks → Workstreams** in the sidebar. Create a task for the workstream first, then use its name as a prefix on related tasks:
+Open **Tasks → Workstreams** in the sidebar. Existing tasks need no renaming. To organize a workstream explicitly, use a shared title prefix:
 
 | Level | Task title |
 | --- | --- |
@@ -126,9 +126,10 @@ Open **Tasks → Workstreams** in the sidebar. Create a task for the workstream 
 | Item | `[Release / Docs] Update the manual` |
 | Step | `[Release / Docs / Draft] Write installation notes`, `[Release / Docs / Review] Check the examples` |
 
-Workstreams opens a flowchart by default, preferring an item with connected steps. Switch between items with steps above the graph, tap a step for details, and scroll horizontally on phones. Items lists all items, even those without steps. Details shows the event history.
+Workstreams opens with the **Flowchart** tab showing every workstream at once — no need to pick a workstream or a single item first: each line shows status, goal, latest progress, blockers, owners and item progress, with every item's step graph, progress and owners expanded below. Click a step or **Item details** for details and scroll horizontally on phones. When a line task or item task is missing, it is grouped automatically from existing item/step title prefixes and marked **Auto-grouped** with its source tasks; no parent task is created or rewritten. **Items** lists all items, even those without steps. **Details** keeps the event history.
 
 To rename an editable task, pass its full new `title` to `task_update`. Keep all levels inside one pair of brackets. A rename invalidates prior approval and does not rewrite references in other notes. Prefer stable IDs such as `Depends: t_xxx` when names may change.
 
-Put `Depends: [Release / Docs / Draft]` on its own line in the review task's note for a solid link. Dashed links infer order from timing and never block execution. Repeated step names appear as rounds. Use `★` in a progress update to mark a milestone. The `【Release·Docs·Draft】` form also works. Each segment can have up to 32 characters.
-Matching names across groups you belong to appear together. A single tag like `[WIP]` only appears as a workstream if it has children. Tasks without a prefix stay in the existing views. This view does not rename tasks, assign work or change permissions. It shows up to 500 prefixed tasks, the latest 20,000 events and up to 200 background jobs of your own agents.
+Put `Depends: [Release / Docs / Draft]` on its own line in the review task's note for a solid link. Dashed links infer order from completion timing or a delivery-message source and never block execution. Repeated step names appear as rounds. Use `★` in a progress update to mark a milestone. The `【Release·Docs·Draft】` form also works. Each segment can have up to 32 characters.
+
+Ordinary tasks without a prefix are shown below the flowcharts, side by side per group (scroll horizontally on phones), with status, owner, source message, dispatch fields, written dependencies and follow-up tasks created from a delivery message. Equal titles, risk tags, a shared source message or close timing never imply causality: shared sources are only labelled, written dependencies are solid, and follow-ups inferred from a delivery message's sequence number are dashed and marked inferred. Matching names across groups you belong to appear together; a single tag like `[WIP]` only appears as a workstream if it has children. This view does not rename tasks, assign work or change permissions. It reads up to 2,000 visible tasks (including ordinary tasks; exceeding the cap shows a truncation notice), the latest 20,000 workstream events and up to 200 background jobs of your own agents; ordinary tasks have no separate event timeline. Membership changes or switching accounts reload and filter out data from groups you left.

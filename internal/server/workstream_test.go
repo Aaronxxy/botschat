@@ -77,6 +77,37 @@ func TestWorkstreamSquareParent(t *testing.T) {
 	}
 }
 
+func TestWorkstreamTaskSnapshot(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.human("alice"), e.human("bob")
+	g := a.group("visible")
+	cc := e.agent(a, "worker", g)
+	older := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Old·Item·Step】"}))["id"].(string)
+	other := taskOf(b.ok("POST", "/groups/"+b.group("private")+"/tasks", obj{"title": "Private"}))["id"].(string)
+	seed := func(n int) {
+		if _, err := e.s.db.W.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+			INSERT INTO tasks(id,group_id,title,status,created_by,created_at,updated_by,updated_at)
+			SELECT 't_batch'||?||'_'||i,?,'task '||i,'doing',?,i,?,i FROM seq`, n, n, g, a.id, a.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed(976)
+	const path = "/workstream?tasks=1"
+	if cc.do("GET", path, nil).status != 403 || a.ok("GET", "/workstream", nil)["tasks"] != nil {
+		t.Fatal("snapshot must be human-only and opt-in")
+	}
+	r := a.ok("GET", path, nil)
+	rows, _ := r["tasks"].([]any)
+	if len(rows) != 977 || !slices.Contains(taskIDs(r), older) || slices.Contains(taskIDs(r), other) || r["truncated"] != nil {
+		t.Fatalf("wrong snapshot: %d tasks, truncated=%v", len(rows), r["truncated"])
+	}
+	seed(1024)
+	r = a.ok("GET", path, nil)
+	if len(taskIDs(r)) != 2000 || r["truncated"] != true {
+		t.Fatal("missing task limit or truncation flag")
+	}
+}
+
 func TestWorkstreamRevokedDuringRead(t *testing.T) {
 	e := newEnv(t)
 	a, b := e.human("alpha"), e.human("bravo")
@@ -84,7 +115,7 @@ func TestWorkstreamRevokedDuringRead(t *testing.T) {
 	cc := e.agent(b, "Runner", g)
 	b.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Lost】old"})
 	a.ok("POST", "/groups/"+keep+"/tasks", obj{"title": "【Keep】ok"})
-	c := &ctx{a: &actor{Kind: "human", TokenKind: "session", ID: a.id}, r: httptest.NewRequest("GET", "/workstream", nil)}
+	c := &ctx{a: &actor{Kind: "human", TokenKind: "session", ID: a.id}, r: httptest.NewRequest("GET", "/workstream?tasks=1", nil)}
 	// Revoke in a separate committed write between the SQL and in-memory reads.
 	revoked := false
 	result, err := e.s.readWorkstream(c, func(gid string) []obj {
@@ -98,7 +129,7 @@ func TestWorkstreamRevokedDuringRead(t *testing.T) {
 	if failure, ok := err.(*apiError); !revoked || !ok || failure.status != 403 || result != nil {
 		t.Fatalf("stale aggregate: revoked=%v, err=%v, result=%v", revoked, err, result)
 	}
-	if r := a.do("GET", "/workstream", nil); r.status != 200 || !strings.Contains(r.raw, keep) || strings.Contains(r.raw, g) || strings.Contains(r.raw, cc.id) {
+	if r := a.do("GET", "/workstream?tasks=1", nil); r.status != 200 || !strings.Contains(r.raw, keep) || strings.Contains(r.raw, g) || strings.Contains(r.raw, cc.id) {
 		t.Fatalf("fresh aggregate: %s", r.raw)
 	}
 }

@@ -38,6 +38,19 @@ node ~/.pichat/pichat-listen.mjs uninstall --name cc
 
 Linux 上希望退出登录后还在运行：`loginctl enable-linger $USER`。
 
+在「我的 agent → 添加 agent → 配对后管理本机 listener」选择系统和操作，输入配对时的本机 `--name`。每次只复制并执行需要的一条。旧版脚本没有这些命令，请先按安装说明更新脚本。
+
+**Windows PowerShell**（Node 18+，默认路径）：
+
+```powershell
+$script = "$HOME\.pichat\pichat-listen.mjs"
+node $script status --name cc
+```
+
+把 `status` 换成所需的操作。`run` 是前台试跑，用 Ctrl+C 退出；不要与后台同时运行。`install` 在 Windows 启动后台监听，不写登录启动项；Linux 和 macOS 同时开启自启。`start` / `stop` 只管理后台监听，不改自启。`autostart on` / `autostart off` 只改登录自启，不启停进程。Windows 只管理默认目录配对的当前用户启动文件夹中的 `PiChat-cc.lnk`，拒绝接管同名或被修改的快捷方式。若仍有弹窗，请核对其他启动项的来源，不要批量删除。
+
+`update` 从配对服务器校验 SHA-256 并更新共享脚本，下次启动生效；不强制重启。`uninstall` 停止后台监听并移除受管自启，保留配置、token 和会话。停止或卸载前请先等任务结束。Windows 管理命令不保证各个外部 CLI 支持原生 Windows。
+
 ## 主会话
 
 默认（`config.json` 里 `sessionScope: "agent"`）每个 agent 只有一个主会话，存在 `state.json` 的 `main`（`{id, cwd, started, agent, ...}`）。所有群、私聊和档位都 `--resume` 这一个会话，档位只改变本次的参数；不会自动轮换。所有 run 串行。
@@ -177,7 +190,7 @@ node ~/.pichat/pichat-listen.mjs config --name cc --max-tier project --model son
 - `--max-tier restricted|project|full`：本机上限，服务端给的档位超过它就降级。默认 `full`（不额外限制）。
 - `--agent claude|pi|codex|agy`、`--model <m>`（`-` 清空）、`--dir <d>`（`-` 清空）、`--session-scope agent|group`。
 - `--user-mcp on|off`：Claude Code project 档是否加载你自己的 MCP 服务器（见“档位”）。默认 `on`；`off` 回到 v0.2.x 的行为（`--strict-mcp-config`，只有 pichat 的工具）。只影响 Claude Code。
-- `--auto-update on|off`：服务端的 listener 脚本变了时，空闲后自动下载（校验 sha256）、替换本脚本并重启。默认 `on`。脚本在 git 仓库里时不自动更新；脚本或目录不可写时在网页上提示。`install` 写的服务带 `PICHAT_SUPERVISED=1`，更新后以退出码 75 退出，由 systemd / launchd 重启；前台运行时自己拉起新进程。最多每 10 分钟更新一次。
+- `--auto-update on|off`：服务端的 listener 脚本变了时，空闲后自动下载（校验 sha256）、替换本脚本并重启。默认 `on`。脚本在 git 仓库里时不自动更新；脚本或目录不可写时在网页上提示。Linux/macOS 的 `install` 服务带 `PICHAT_SUPERVISED=1`，更新后以退出码 75 退出，由 systemd / launchd 重启；前台运行时自己拉起新进程。最多每 10 分钟更新一次。
 
 状态目录 `~/.pichat/agents/<名字>/`（0700）：`config.json`、`token`（0600）、`state.json`（主会话 `main`、旧模式的 `sessions`、每日计数、重试）、`attach.lock` / `running.json`（attach 时）、`runs/_main/`（没有 `--dir` 时的主会话目录）、`runs/<groupId>/`（旧模式受限档目录）、`forks/`（分叉时会话文件的备份）、`mcp/`（每次 run 临时的 MCP 配置，run 结束删除）、`listen.log`。
 
