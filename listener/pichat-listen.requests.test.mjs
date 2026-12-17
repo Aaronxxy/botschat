@@ -4,7 +4,7 @@ import { Listener, pickTrigger } from './pichat-listen.mjs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 
-const me = 'lead', gid = 'dm', group = { kind: 'dm', id: gid };
+const me = 'lead', gid = 'dm', group = { kind: 'dm', id: gid, members: [{ id: me, lastReadSeq: 580 }] };
 const human = (seq) => ({ seq, new: true, kind: 'text', text: 'question', author: { kind: 'human', id: 'owner', canCommandYou: true },
   requests: [{ agentId: me, groupId: gid, seq }] });
 const alarm = { seq: 584, new: true, author: null, kind: 'system', mentions: [me], meta: { agentId: me, type: 'alarm', commander: true } };
@@ -16,7 +16,7 @@ function fixture() {
       log.push({ method, p, body });
       if (p === '/run-tokens') return { tier: 'full', commander: true };
       if (p === '/groups/dm') return {group};
-      if (p.includes('/messages?until=')) return {messages: [human(583), alarm]};
+      if (p.includes('/messages?until=') || p.includes('/messages?before=')) return {messages: [human(583), alarm]};
       return {messages: queued};
     },
   });
@@ -46,7 +46,7 @@ test('do not consume a newer wake arriving during merge or borrow its tier', asy
   l.enqueue(gid,{lastSeq:584});
   const saved=l.call;
   l.call=async (method,p,...rest)=>{
-    if (p.includes('/messages?until=')) l.enqueue(gid,{lastSeq:586,wake:{wakeId:'late',commander:true},direct:true});
+    if (p.includes('/messages?until=') || p.includes('/messages?before=')) l.enqueue(gid,{lastSeq:586,wake:{wakeId:'late',commander:true},direct:true});
     return saved(method,p,...rest);
   };
   assert.deepEqual(await l.takeQueued('work','full',me),[]);

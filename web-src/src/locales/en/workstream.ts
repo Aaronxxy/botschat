@@ -140,4 +140,9 @@ export const workstream: Record<string, string> = {
   '上游任务 → 当前任务': 'Prerequisite → Current task',
   '左右滑动查看后续任务': 'Scroll horizontally to see later tasks',
   '按交付衔接': 'Linked by delivery',
+  '，已 {n} 小时未更新': ', no update for {n} h',
+  '状态与进展标记不符': 'Status and progress tag disagree',
+  '步骤已全部完成，事项仍进行中': 'All steps done, item still in progress',
+  '未拆步骤': 'No steps',
+  '，期间没有更新': ', no update since',
 }
