@@ -154,7 +154,7 @@ const ACTION_WORDS: Record<string, ActionKind> = {
 export function parseAction(s: string): { action: ActionKind | null; label: string; text: string } {
   const m = s.match(/^([^\s:：]{1,12})\s*[:：]\s*([\s\S]*)$/)
   // "14:40 …" or "20:01:17 …" starts with a clock time, not an action word.
-  if (!m || /^\d{1,2}$/.test(m[1])) return { action: null, label: '', text: s }
+  if (!m || /^[\d０-９]{1,2}$/.test(m[1])) return { action: null, label: '', text: s }
   const key = m[1].toLowerCase()
   return { action: ACTION_WORDS[key] ?? ACTION_WORDS[m[1]] ?? null, label: m[1], text: m[2].trim() }
 }
@@ -690,7 +690,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       const st = s.current.status
       if (st === 'blocked') {
         const h = Math.floor(s.blockedMs / 3_600_000)
-        const quiet = Math.floor((now - s.lastActivity) / 3_600_000)
+        // Any update counts here, a person's too (lastActivity leaves those out for stall checks).
+        const quiet = Math.floor((now - Math.max(s.lastActivity, s.current.progressAt || 0, s.current.updatedAt || 0)) / 3_600_000)
         if (h >= BLOCKED_WARN_HOURS) s.alert = { level: h >= BLOCKED_BAD_HOURS ? 'bad' : 'warn', kind: 'blocked', hours: h, ...(quiet >= BLOCKED_BAD_HOURS ? { quietHours: quiet } : {}) }
       } else if (st === 'todo' && !waitingItem && !waitingSteps.has(s)) {
         const before = item.edges.filter((e) => e.declared && e.to === s.name).map((e) => byName.get(e.from))

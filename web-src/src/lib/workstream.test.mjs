@@ -632,6 +632,7 @@ test('standalone issue tags are not workstreams', () => {
 test('a progress line that starts with a clock time is not read as an action', () => {
   assert.deepEqual(parseProgress('14:40 PM #1886：k8run.sh 加逐点清理'), { health: null, milestone: false, goalChange: false, action: null, label: '', text: '14:40 PM #1886：k8run.sh 加逐点清理' })
   assert.equal(parseProgress('20:01:17 同点无通知复检').text, '20:01:17 同点无通知复检')
+  assert.equal(parseProgress('１４：４０ 进展').text, '１４：４０ 进展')
   // An ordinary action still parses.
   assert.equal(parseProgress('提交：第一步').action, 'submit')
 })
@@ -685,6 +686,10 @@ test('a blocked step that has not been updated for a day carries its quiet time'
   // Blocked 12 h, last update 11 h ago: under the threshold, so no separate quiet time.
   assert.equal(justNow.hours, 12)
   assert.equal(justNow.quietHours, undefined)
+  // A person's recent edit counts as an update.
+  const edited = mk('[Release / Docs / Draft] Write', { status: 'blocked', created: at(0, 8), updated: at(1, 10), progress: '【卡住】stuck' })
+  edited.updatedBy = { id: 'u1', name: 'Owner', kind: 'human' }
+  assert.equal(buildWorkstreams([line, item, edited], [], at(1, 12)).lines[0].items[0].steps[0].alert.quietHours, undefined)
   // Under the bad threshold, a short quiet gap is not shown separately.
   const stillFresh = buildWorkstreams([line, item, mk('[Release / Docs / Draft] Write', { status: 'blocked', created: at(0, 8), updated: at(0, 15), progress: '【卡住】stuck' })], [], at(0, 20)).lines[0].items[0].steps[0].alert
   assert.equal(stillFresh.quietHours, undefined)

@@ -389,3 +389,25 @@ func TestWorkstreamFinishedStepsPaged(t *testing.T) {
 		t.Errorf("finished steps not kept newest first")
 	}
 }
+
+// Fork-local: over the structural cap the answer says truncated instead of growing without bound.
+func TestWorkstreamStructuralCap(t *testing.T) {
+	e := newEnv(t)
+	a := e.human("alpha")
+	g := a.group("g")
+	defer func(n int) { maxWorkstreamStructural = n }(maxWorkstreamStructural)
+	maxWorkstreamStructural = 3
+	a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【L】line"})
+	a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【L·Done】item", "status": "done"})
+	// A finished step of an item that still has an open step is kept with the open work.
+	kept := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【L·Done·a】x", "status": "done"}))["id"].(string)
+	a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【L·Done·b】y", "status": "doing"})
+	page := a.ok("GET", "/tasks?prefixed=1&status=all", nil)
+	if n := len(taskIDs(page)); n != 3 || page["truncated"] != true {
+		t.Fatalf("cap: %d tasks, truncated=%v", n, page["truncated"])
+	}
+	maxWorkstreamStructural = 10
+	if ids := taskIDs(a.ok("GET", "/tasks?prefixed=1&status=all", nil)); len(ids) != 4 || !slices.Contains(ids, kept) {
+		t.Fatalf("open item lost a finished step: %v", ids)
+	}
+}
