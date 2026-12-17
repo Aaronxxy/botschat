@@ -26,6 +26,9 @@ import {
   visibleWorking,
   stalledOf,
   alertOf,
+  statusMismatch,
+  stepsDoneItemOpen,
+  quietText,
   HEALTH_LABEL,
   type Health,
   type ItemState,
@@ -72,6 +75,8 @@ function ItemFlags({ item }: { item: Item }) {
   const stalled = stalledOf(item)
   const held = alertOf(item)
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
+  const mismatch = [item.task, ...item.steps.map((s) => s.current)].some((x) => x && statusMismatch(x))
+  const stepsDone = stepsDoneItemOpen(item)
   return (
     <>
       {stalled > 0 && <span className="shrink-0 text-[11.5px] text-warning">{t('停滞 {n} 小时', { n: stalled })}</span>}
@@ -80,8 +85,11 @@ function ItemFlags({ item }: { item: Item }) {
           {held.alert.kind === 'blocked'
             ? t('{step} 累计受阻 {n} 小时', { step: held.step.name, n: held.alert.hours })
             : t('{step} 可开工，已等 {n} 小时', { step: held.step.name, n: held.alert.hours })}
+          {quietText(held.alert)}
         </span>
       )}
+      {mismatch && <span className="shrink-0 rounded-chip bg-warning/10 px-1.5 text-[11px] text-warning">{t('状态与进展标记不符')}</span>}
+      {stepsDone && <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('步骤已全部完成，事项仍进行中')}</span>}
       {late > 0 ? (
         <span className="shrink-0 text-[11.5px] text-destructive">{t('已超期 {n} 小时', { n: late })}</span>
       ) : item.eta && item.done < item.total ? (
@@ -133,7 +141,7 @@ function LineNotes({ note }: { note: string }) {
   )
 }
 
-function Group({ title, count, open, onOpenChange, children }: { title: string; count: number; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode }) {
+function Group({ title, count, note, open, onOpenChange, children }: { title: string; count: number; note?: string; open: boolean; onOpenChange: (v: boolean) => void; children: ReactNode }) {
   return (
     <Collapsible open={open} onOpenChange={onOpenChange}>
       <div className="rounded-card border border-border bg-card">
@@ -141,6 +149,7 @@ function Group({ title, count, open, onOpenChange, children }: { title: string; 
           <ChevronDown className={cn('size-3.5 transition-transform', !open && '-rotate-90')} />
           {title}
           <span className="font-normal tabular-nums">{count}</span>
+          {note && <span className="font-normal text-warning">{note}</span>}
         </CollapsibleTrigger>
         <CollapsibleContent>
           <ul className="flex flex-col border-t border-border p-1">{children}</ul>
@@ -232,10 +241,12 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
   const [people, setPeople] = useState<Record<string, TimelinePerson>>({})
   const [err, setErr] = useState('')
   const [truncated, setTruncated] = useState(false)
+  const [omittedSteps, setOmittedSteps] = useState(0)
   const [openLine, setOpenLine] = useState<string>()
   const [tab, setTab] = useState<'graph' | 'items' | 'detail'>('graph')
   const [picked, setPicked] = useState<ItemRef | null>(null)
   const [unknownOpen, setUnknownOpen] = useState(false)
+  const [unknownTouched, setUnknownTouched] = useState(false)
   const [looseOpen, setLooseOpen] = useState(false)
   const [jobs, setJobs] = useState<WsJob[]>([])
   const [snapshot, setSnapshot] = useState<WsWorking[]>([])
@@ -250,7 +261,7 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
     // once and share an in-flight prefetch of the same task revision instead of asking again.
     const TASKS = '/tasks?prefixed=1&status=all'
     const HISTORY = '/workstream'
-    type Board = { tasks?: unknown[]; truncated?: boolean }
+    type Board = { tasks?: unknown[]; truncated?: boolean; omittedSteps?: number }
     const show = (board: Board, history: Record<string, unknown>) => {
       const data = normalizeWorkstream(history)
       setTasks(normalizeTasks(board.tasks))
@@ -259,6 +270,7 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
       setJobs(data.jobs)
       setSnapshot(data.working)
       setTruncated(Boolean(board.truncated || history.truncated))
+      setOmittedSteps(Number(board.omittedSteps) || 0)
     }
     // A different user: logout cleared the kept answers, and what is kept now is this user's.
     const sameUser = keptScope?.split(':')[0] === scope.split(':')[0]
@@ -324,6 +336,9 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
       </div>
     )
   const empty = !ws.lines.length && !ws.unknown.length && !ws.unclassified.length
+  // An unknown line with unfinished work opens on its own (until the reader collapses it).
+  const unknownHasOpen = ws.unknown.some((u) => u.tasks.some((x) => x.status !== 'done'))
+  const unknownExpanded = unknownTouched ? unknownOpen : unknownHasOpen
   if (empty && !truncated)
     return (
       <Empty icon={<GitBranch />} title={t('还没有主线任务')}>
@@ -334,6 +349,7 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       {truncated && <p role="status" className="text-xs text-warning">{t('仅显示最近的记录，较早的任务或进展可能缺失。')}</p>}
+      {omittedSteps > 0 && <p role="status" className="text-xs text-muted-foreground">{t('较早的 {n} 个已完成步骤未显示。', { n: omittedSteps })}</p>}
       {pinned.length > 0 && (
         <section className="flex flex-col gap-1 rounded-card border border-border bg-card p-2">
           <h2 className="px-0.5 text-[12.5px] font-medium text-foreground">{t('待你决定')}</h2>
@@ -425,7 +441,7 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
                               <span className="min-w-0 shrink truncate text-[12.5px] font-medium text-foreground">{it.name}</span>
                               <ItemStatus item={it} />
                               <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
-                                {it.done}/{it.total}
+                                {it.steps.length ? `${it.done}/${it.total}` : t('未拆步骤')}
                               </span>
                               <ItemFlags item={it} />
                             </span>
@@ -447,7 +463,13 @@ export function LinesView({ onJump, className, scope = '' }: { onJump: (gid: str
       })}
 
       {ws.unknown.length > 0 && (
-        <Group title={t('未知主线')} count={ws.unknown.length} open={unknownOpen} onOpenChange={setUnknownOpen}>
+        <Group
+          title={t('未知主线')}
+          count={ws.unknown.length}
+          {...(unknownHasOpen ? { note: t('{n} 组有未完成的任务', { n: ws.unknown.filter((u) => u.tasks.some((x) => x.status !== 'done')).length }) } : {})}
+          open={unknownExpanded}
+          onOpenChange={(v) => { setUnknownTouched(true); setUnknownOpen(v) }}
+        >
           {ws.unknown.map((u) => (
             <li key={u.name} className="flex flex-col">
               <span className="px-1.5 pt-1 text-[12px] font-medium text-body">{u.name}</span>

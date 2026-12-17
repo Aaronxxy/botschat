@@ -354,3 +354,38 @@ func TestWorkstreamEndpoint(t *testing.T) {
 		prev = at
 	}
 }
+
+// Fork-local: finished steps are paged on their own, so lines, items and unfinished work never
+// drop out of the board however many finished steps a team piles up.
+func TestWorkstreamFinishedStepsPaged(t *testing.T) {
+	e := newEnv(t)
+	a := e.human("alpha")
+	g := a.group("g")
+	old := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Old】first line", "status": "done"}))["id"].(string)
+	oldItem := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【Old·Item】done item", "status": "done"}))["id"].(string)
+	openItem := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【New·Live】open item", "status": "doing"}))["id"].(string)
+	// One finished step of an item still in progress: kept with its item.
+	liveStep := taskOf(a.ok("POST", "/groups/"+g+"/tasks", obj{"title": "【New·Live·draft】x", "status": "done"}))["id"].(string)
+	if _, err := e.s.db.W.Exec(`UPDATE tasks SET updated_at=1 WHERE id IN (?,?,?,?)`, old, oldItem, openItem, liveStep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.db.W.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<?)
+		INSERT INTO tasks(id,group_id,title,status,created_by,created_at,updated_by,updated_at,done_at)
+		SELECT 't_step'||i,?,'【Busy·Batch·step '||i||'】x','done',?,1000+i,?,1000+i,1000+i FROM seq`, maxTaskList+7, g, a.id, a.id); err != nil {
+		t.Fatal(err)
+	}
+	page := a.ok("GET", "/tasks?prefixed=1&status=all", nil)
+	ids := taskIDs(page)
+	for _, want := range []string{old, oldItem, openItem, liveStep} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("%s dropped behind finished steps", want)
+		}
+	}
+	if len(ids) != 4+maxTaskList || page["truncated"] != nil || page["omittedSteps"] != float64(7) {
+		t.Errorf("got %d tasks, truncated=%v, omittedSteps=%v", len(ids), page["truncated"], page["omittedSteps"])
+	}
+	// The oldest finished steps are the ones left out.
+	if slices.Contains(ids, "t_step1") || !slices.Contains(ids, fmt.Sprintf("t_step%d", maxTaskList+7)) {
+		t.Errorf("finished steps not kept newest first")
+	}
+}

@@ -92,4 +92,11 @@ export const workstream: Record<string, string> = {
   '{step} 可开工，已等 {n} 小时': '{step} could start, waiting {n} h',
   '返工': 'rework',
   '累计受阻 {d}': 'blocked {d} in all',
+  '较早的 {n} 个已完成步骤未显示。': '{n} older finished steps are not shown.',
+  '{n} 组有未完成的任务': '{n} with unfinished tasks',
+  '，已 {n} 小时未更新': ', no update for {n} h',
+  '状态与进展标记不符': 'Status and progress tag disagree',
+  '步骤已全部完成，事项仍进行中': 'All steps done, item still in progress',
+  '未拆步骤': 'No steps',
+  '，期间没有更新': ', no update since',
 }

@@ -22,6 +22,8 @@ import {
   parsePrefix,
   parseEta,
   parseProgress,
+  statusMismatch,
+  stepsDoneItemOpen,
   sharedDoing,
   visibleWorking,
   stepRun,
@@ -625,4 +627,65 @@ test('standalone issue tags are not workstreams', () => {
   const ws = buildWorkstreams([...old, perfLine, perfStep], [])
   assert.deepEqual(ws.lines.map((l) => l.name), ['Perf'])
   assert.equal(ws.unclassified.length, 0)
+})
+
+test('a progress line that starts with a clock time is not read as an action', () => {
+  assert.deepEqual(parseProgress('14:40 PM #1886：k8run.sh 加逐点清理'), { health: null, milestone: false, goalChange: false, action: null, label: '', text: '14:40 PM #1886：k8run.sh 加逐点清理' })
+  assert.equal(parseProgress('20:01:17 同点无通知复检').text, '20:01:17 同点无通知复检')
+  // An ordinary action still parses.
+  assert.equal(parseProgress('提交：第一步').action, 'submit')
+})
+
+test('【完成】 and [Done] read as done on track, without hiding a written action', () => {
+  assert.deepEqual(parseProgress('【完成】已验收，冻结 f67adba1d'), { health: 'ok', milestone: false, goalChange: false, action: 'done', label: '', text: '已验收，冻结 f67adba1d' })
+  assert.equal(parseProgress('[Done] accepted').action, 'done')
+  assert.equal(parseProgress('【完成】审核：通过').action, 'review')
+  assert.equal(parseProgress('【正常】完成：收尾').action, 'done')
+})
+
+test('status and progress tag disagreement is flagged, but only for open tasks', () => {
+  const mkT = (o) => mk('[Release / Docs / Review] Check', { status: 'blocked', progress: '【正常】passed review', ...o })
+  assert.equal(statusMismatch(mkT({})), true)
+  assert.equal(statusMismatch(mkT({ status: 'done' })), false)
+  assert.equal(statusMismatch(mkT({ progress: '【卡住】waiting' })), false)
+  assert.equal(statusMismatch(mkT({ status: 'doing', progress: '【卡住】waiting' })), true)
+  assert.equal(statusMismatch(mkT({ status: 'doing', progress: '' })), false)
+})
+
+test('an item with its steps done but its own task open says so; one without steps says no steps', () => {
+  const line = mk('[Release] Ship')
+  const item = mk('[Release / Docs] Update')
+  const step = mk('[Release / Docs / Draft] Write', { status: 'done', created: at(1, 9), done: at(1, 10) })
+  const l = buildWorkstreams([line, item, step], [])
+  assert.equal(l.lines[0].items[0].steps.length, 1)
+  assert.equal(stepsDoneItemOpen(l.lines[0].items[0]), true)
+  const bare = buildWorkstreams([line, mk('[Release / Ops] Run', { status: 'doing' })], [])
+  assert.equal(bare.lines[0].items[0].steps.length, 0)
+  assert.equal(stepsDoneItemOpen(bare.lines[0].items[0]), false)
+})
+
+test('unfinished items are listed first, blocked before the rest', () => {
+  const line = mk('[Release] Ship', { updated: at(1) })
+  const done = mk('[Release / Old] Done', { status: 'done', updated: at(2, 12), done: at(2, 12) })
+  const doing = mk('[Release / Work] Doing', { status: 'doing', updated: at(1, 12) })
+  const blocked = mk('[Release / Stuck] Blocked', { status: 'blocked', updated: at(1, 8) })
+  const items = buildWorkstreams([line, done, doing, blocked], []).lines[0].items
+  assert.deepEqual(items.map((i) => i.name), ['Stuck', 'Work', 'Old'])
+})
+
+test('a blocked step that has not been updated for a day carries its quiet time', () => {
+  const line = mk('[Release] Ship')
+  const item = mk('[Release / Docs] Update')
+  const step = mk('[Release / Docs / Draft] Write', { status: 'blocked', created: at(0, 8), updated: at(0, 9), progress: '【卡住】stuck' })
+  const fresh = buildWorkstreams([line, item, step], [], at(1, 12)).lines[0].items[0].steps[0].alert
+  assert.equal(fresh.kind, 'blocked')
+  assert.equal(fresh.hours, 28)
+  assert.equal(fresh.quietHours, 27)
+  const justNow = buildWorkstreams([line, item, mk('[Release / Docs / Draft] Write', { status: 'blocked', created: at(0, 8), updated: at(0, 9), progress: '【卡住】stuck' })], [], at(0, 20)).lines[0].items[0].steps[0].alert
+  // Blocked 12 h, last update 11 h ago: under the threshold, so no separate quiet time.
+  assert.equal(justNow.hours, 12)
+  assert.equal(justNow.quietHours, undefined)
+  // Under the bad threshold, a short quiet gap is not shown separately.
+  const stillFresh = buildWorkstreams([line, item, mk('[Release / Docs / Draft] Write', { status: 'blocked', created: at(0, 8), updated: at(0, 15), progress: '【卡住】stuck' })], [], at(0, 20)).lines[0].items[0].steps[0].alert
+  assert.equal(stillFresh.quietHours, undefined)
 })

@@ -24,6 +24,9 @@ import {
   parseProgress,
   peopleNow,
   stepRun,
+  statusMismatch,
+  stepsDoneItemOpen,
+  quietText,
   type Item,
   type ItemRef,
   type ItemState,
@@ -78,8 +81,10 @@ function StepStatus({ step, groupId, ctx }: { step: Step; groupId: string; ctx: 
       {a && (
         <span className={cn('min-w-0 truncate text-[11px] font-medium', a.level === 'bad' ? 'text-destructive' : 'text-warning')}>
           {a.kind === 'blocked' ? t('累计受阻 {n} 小时', { n: a.hours }) : t('前面都完成了，已等 {n} 小时没开工', { n: a.hours })}
+          {quietText(a)}
         </span>
       )}
+      {statusMismatch(step.current) && <span className="min-w-0 truncate text-[11px] text-warning">{t('状态与进展标记不符')}</span>}
       {step.stalledHours > 0 && <span className="min-w-0 truncate text-[11px] text-warning">{t('停滞 {n} 小时', { n: step.stalledHours })}</span>}
       {step.overdueHours > 0 ? (
         <span className="min-w-0 truncate text-[11px] text-destructive">{t('已超期 {n} 小时', { n: step.overdueHours })}</span>
@@ -192,6 +197,7 @@ export function StepNode({ step, selected, onSelect, ctx }: { step: Step; select
         <span className="truncate">{step.current.assignee?.name ?? t('未指派')}</span>
         <span>· {t(STATUS_LABEL[status])}</span>
         <span className="tabular-nums">· {(({ key, d }) => t(key, { d }))(stepAge(step))}</span>
+        {statusMismatch(step.current) && <span className="text-warning">· {t('状态与进展标记不符')}</span>}
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
         <StepStatus step={step} groupId={step.current.groupId} ctx={ctx} />
@@ -252,6 +258,7 @@ function StepDetail({
       {!!cur.deliverySeq && <button type="button" className="text-left text-xs text-brand hover:underline" onClick={() => onJump(cur.groupId, cur.deliverySeq!)}>
         {t('交付 #{n} · {name}', { n: cur.deliverySeq, name: cur.deliveredName || cur.deliveredBy || '' })}
       </button>}
+      {statusMismatch(cur) && <p className="text-xs text-warning">{t('状态与进展标记不符')}</p>}
       <p className="text-[12.5px] whitespace-pre-wrap text-body">
         {progress.health && <span className="mr-1 text-muted-foreground">{t(HEALTH_LABEL[progress.health])}</span>}
         {progress.text || t('没有写进展')}
@@ -382,7 +389,8 @@ export function ItemGraph({
             <span className="min-w-0 truncate">{item.name}</span>
             <ItemStatus item={item} />
             <span className="shrink-0 text-[12px] font-normal text-muted-foreground tabular-nums">
-              {line.name} · {item.done}/{item.total}
+              {line.name} · {item.steps.length ? `${item.done}/${item.total}` : t('未拆步骤')}
+              {stepsDoneItemOpen(item) && <> · {t('步骤已全部完成，事项仍进行中')}</>}
             </span>
           </SheetTitle>
           <ItemProgress item={item} />
