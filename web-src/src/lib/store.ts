@@ -662,7 +662,7 @@ export async function createTask(
 export async function updateTask(
   t: Pick<Task, 'id' | 'groupId' | 'scopeVersion'>,
   patch: { title?: string; note?: string; assigneeId?: string | null; status?: string; risk?: Task['risk']; review?: 'pass' | 'reject' }
-    & Pick<Task, 'goal' | 'independentReview' | 'reviewerId' | 'leadId' | 'deliverySeq' | 'freezeReason'>,
+    & Pick<Task, 'goal' | 'independentReview' | 'reviewerId' | 'leadId' | 'deliverySeq' | 'freezeReason' | 'dependsOn'>,
 ): Promise<Task | null> {
   const r = await api<{ task?: unknown }>('PATCH', `/tasks/${encodeURIComponent(t.id)}`, { ...patch, scopeVersion: t.scopeVersion || undefined })
   const next = taskOf(r)

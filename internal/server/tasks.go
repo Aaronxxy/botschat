@@ -406,6 +406,7 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 }
 
 type taskPatch struct {
+	DependsOn                              []string
 	Goal, ReviewerID, LeadID, FreezeReason *string
 	DeliverySeq, ScopeVersion              *int64
 	IndependentReview                      *bool
@@ -533,7 +534,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
-		if p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
+		if p.DependsOn != nil || p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
 			if err := checkDirections(tx, a); err != nil {
 				return err
 			}
@@ -543,7 +544,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if !canEditTask(a, t) && !reviewer {
 			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务（上级可以审核直接下属的任务）")
 		}
-		if reviewer && !canEditTask(a, t) && (p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil || p.changesEvidence()) {
+		if reviewer && !canEditTask(a, t) && (p.DependsOn != nil || p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil || p.changesEvidence()) {
 			return errf(403, "forbidden", "审核下属的任务时只能给结论和备注")
 		}
 		sets, args, err := s.evidenceChanges(tx, after, a, t, p)
@@ -654,11 +655,16 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			kind := "updated"
 			if p.Review != "" {
 				kind = "review_" + p.Review
-			} else if t.Status == "done" {
+			} else if t.Status == "done" && p.DependsOn == nil {
 				kind = "done"
 			}
 			if err := recordEffect(tx, a, kind, id); err != nil {
 				return err
+			}
+			if p.DependsOn != nil {
+				if err := logTaskEvent(tx, t, a.ID, "dependencies", mustJSON(t.DependsOn)); err != nil {
+					return err
+				}
 			}
 			if err := logEvidenceChanges(tx, &before, t, a.ID); err != nil {
 				return err
@@ -833,10 +839,11 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	if err := c.decode(&raw); err != nil {
 		return nil, err
 	}
-	if hasDependencyFields(raw) {
-		return nil, badRequest("任务依赖只能在创建时声明")
+	ids, depErr := dependencyPatch(raw, false)
+	if depErr != nil {
+		return nil, depErr
 	}
-	var p taskPatch
+	p := taskPatch{DependsOn: ids}
 	str := func(k string) (*string, error) {
 		b, ok := raw[k]
 		if !ok || string(b) == "null" {
@@ -982,8 +989,12 @@ func (s *Server) unassignTasks(tx *sql.Tx, after *[]func(), gid, pid string) err
 // logTaskEvent records one change of a task for the timelines (v1.1.0), with the task's title,
 // status and assignee at that moment, so a deleted task still shows.
 func logTaskEvent(tx *sql.Tx, t *taskRow, actor, kind, detail string) error {
+	// Dependency details are already bounded to 32 IDs. Keep the JSON intact.
+	if kind != "dependencies" {
+		detail = truncRunes(detail, 300)
+	}
 	_, err := tx.Exec(`INSERT INTO task_events(task_id,group_id,at,actor_id,kind,status,assignee_id,title,detail) VALUES(?,?,?,?,?,?,?,?,?)`,
-		t.ID, t.GroupID, now(), actor, kind, t.Status, t.AssigneeID, t.Title, truncRunes(detail, 300))
+		t.ID, t.GroupID, now(), actor, kind, t.Status, t.AssigneeID, t.Title, detail)
 	return err
 }
 
@@ -1253,7 +1264,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
+	p := taskPatch{DependsOn: args.DependsOn, Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}
@@ -1281,8 +1292,8 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		pr := cleanProgress(*args.Progress)
 		p.Progress = &pr
 	}
-	if p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil && !p.changesEvidence() {
-		return toolErr(s.ta(a, "没有要改的内容：给 title、status、note、assignee、risk、review、blockedBy 或 progress"))
+	if p.DependsOn == nil && p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil && !p.changesEvidence() {
+		return toolErr(s.ta(a, "没有要改的内容：给 dependsOn、title、status、note、assignee、risk、review、blockedBy 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
 	t, err := s.updateTask(a, id, p)

@@ -98,11 +98,25 @@ func TestReleaseAuthorityRequiresCurrentScopeAndBinding(t *testing.T) {
 	if r := qa.do("PATCH", url, obj{"review": "pass"}); r.status != 409 {
 		t.Fatal(r)
 	}
-	approved = approve()
+	approved = apply()
+	input := taskOf(u.ok("POST", "/groups/"+g+"/tasks", obj{"title": "input", "dependsOn": []string{}}))
+	update(lead, obj{"dependsOn": []any{input["id"]}, "scopeVersion": updated["scopeVersion"]})
+	u.ok("POST", "/decisions/"+approved+"/answer", obj{"option": 0})
 	task = update(qa, obj{"review": "pass"})
 	if task["approvalId"] != approved || task["reviewedBy"] != qa.id {
 		t.Fatal(task)
 	}
+	links := obj{"dependsOn": []string{}, "scopeVersion": task["scopeVersion"]}
+	if dev.do("PATCH", url, links).status != 403 || qa.do("PATCH", url, links).status != 403 {
+		t.Fatal("assignee or reviewer bypassed lead control")
+	}
+	linked := update(lead, links)
+	for _, k := range []string{"approvalId", "reviewedBy", "status", "doneAt", "deliverySeq", "deliveredBy", "goal", "title", "risk"} {
+		if linked[k] != task[k] {
+			t.Fatalf("dependency edit changed %s: %v", k, linked)
+		}
+	}
+	task = linked
 	data := obj{"agentId": lead.id, "groupId": g, "authorityVersion": lead.ok("GET", "/me", nil)["authorityVersion"], "scopeVersion": task["scopeVersion"], "bridgeIdentity": "bridge:lead", "operation": "release", "approvalId": approved, "goal": task["goal"]}
 	check := func(a *client) bool { return a.do("POST", url+"/authority", data).status == 200 }
 	if v := lead.ok("POST", url+"/authority", data); v["allowed"] != true {

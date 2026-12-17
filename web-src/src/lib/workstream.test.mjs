@@ -264,6 +264,7 @@ test('a step name used twice is another round', () => {
   assert.equal(step.rounds.length, 2)
   assert.equal(step.rejects, 1)
   assert.equal(step.current.id, r2.id)
+  assert.equal(eventLabel({ kind: 'dependencies', status: 'done' }), '更新前置依赖')
   assert.equal(eventLabel({ kind: 'rejected' }, 2), '打回第 2 轮')
   assert.equal(elapsed(step, at(1, 17)), '7h') // from the first round's start
 })
@@ -782,6 +783,30 @@ test('explicit task dependencies drive the mainline graph with solid id edges', 
   assert.ok(item.edges.every((e) => e.declared))
 })
 
+test('outside prerequisites remain visible after completion without creating blockers or extra steps', () => {
+  const a = mk('【L·A·发布】released', { id: 't_a', groupId: 'g1', status: 'done', done: at(0, 1) })
+  const b = mk('【Other·B·网页】done', { id: 't_b', groupId: 'g1', status: 'done', done: at(0, 2) })
+  const c = mk('【L·C·开发】develop', { id: 't_c', groupId: 'g1', dependsOn: ['t_a', 't_b'] })
+  const d = mk('【L·C·验收】accept', { id: 't_d', groupId: 'g1', dependsOn: ['t_c'] })
+  const item = (...tasks) => buildWorkstreams([...tasks, c, d], [], at(0, 5)).lines.find(l => l.name === 'L').items.find(i => i.name === 'C')
+  const current = item(a, b)
+  assert.deepEqual(current.externalInputs.map(({ from, to }) => [from.id, to.id]), [['t_a', 't_c'], ['t_b', 't_c']])
+  assert.deepEqual(current.blockedBy, [])
+  assert.equal(current.total, 2)
+  assert.equal(current.edges.length, 1)
+  assert.deepEqual(item({ ...a, groupId: 'g2' }).externalInputs, [])
+})
+
+test('backfilling an older task places its later input first and clearing removes the line', () => {
+  const old = mk('【L·I·报告】old', { id: 't_old', created: at(0, 1) })
+  const input = mk('【L·I·数据】new', { id: 't_input', status: 'done', created: at(0, 2), done: at(0, 3) })
+  const graph = (dependsOn) => buildWorkstreams([mk('【L】line'), mk('【L·I】item'), { ...old, dependsOn }, input], [], at(0, 4)).lines[0].items[0]
+  const linked = graph(['t_input'])
+  assert.deepEqual(linked.columns.map(c => c.map(s => s.name)), [['数据'], ['报告']])
+  assert.deepEqual(linked.edges.map(e => [e.from, e.to, e.declared]), [['数据', '报告', true]])
+  assert.deepEqual(graph([]).edges, [])
+})
+
 test('explicit dependency choices override timing inference and legacy delivery guesses', () => {
   const l = mk('【L】line')
   const i = mk('【L·I】item')
@@ -1014,4 +1039,47 @@ test('membership filtering, truncation and render budgets keep large or stale re
   assert.equal(split.rest.length, 6)
   assert.equal(splitFlowGraphs(items, true, 24).shown.length, 30)
   assert.equal(splitFlowGraphs(items, true, 24).rest.length, 0)
+})
+
+test('same-named workstreams and their named dependencies stay in the source group', () => {
+  const cards = ['g1', 'g2'].flatMap(groupId => [
+    mk('【L·A·取数】', { groupId, status: groupId === 'g1' ? 'done' : 'doing' }),
+    mk('【L·B·出报】', { groupId, note: '依赖：【L·A·取数】' }),
+  ])
+  const { lines } = buildWorkstreams(cards, [])
+  assert.equal(lines.length, 2)
+  assert.equal(new Set(lines.map(l => l.key)).size, 2)
+  for (const l of lines) {
+    assert.ok(l.tasks.every(t => t.groupId === l.groupId))
+    assert.equal(l.items.find(i => i.name === 'B').blockedBy.length, l.groupId === 'g1' ? 0 : 1)
+  }
+})
+
+test('ordinary downstream retains completed structured inputs outside its own graph', () => {
+  const a = mk('【L·I·发布】', { id: 't_a', status: 'done' })
+  const b = mk('记录', { id: 't_b', dependsOn: ['t_a'] })
+  const c = mk('复盘', { id: 't_c', dependsOn: ['t_b'] })
+  const group = (input) => buildWorkstreams([input, b, c], []).groups[0]
+  assert.deepEqual(group(a).externalInputs.get(b.id), [{ from: a, to: b }])
+  assert.equal(group(a).externalInputs.has(c.id), false)
+  assert.equal(group(a).edges.length, 1)
+  assert.equal(group({ ...a, groupId: 'g2' }).externalInputs.size, 0)
+})
+
+test('overview identifies completed work and a real next action rather than assuming task order', async () => {
+  const { lineFocus } = await import('./workstream.ts')
+  const a = mk('【L·A·整理】', { id: 't_a', status: 'done', done: at(1, 1) })
+  const b = mk('【L·B·提交】', { id: 't_b', status: 'blocked', blockedBy: '等待验收', deliverySeq: 4, dependsOn: ['t_a'] })
+  const c = mk('【L·C·上线】', { id: 't_c', dependsOn: ['t_b'] })
+  const pick = (...tasks) => lineFocus(buildWorkstreams(tasks, [], at(2)).lines[0], new Map(tasks.map(t => [t.id, t])))
+  const review = { ...b, independentReview: true, reviewerId: 'qa' }
+  const focus = pick(a, review, c)
+  assert.equal(focus.completed.id, a.id)
+  assert.equal(focus.current.id, b.id)
+  assert.equal(focus.action, 'review')
+  assert.equal(pick(a, { ...review, freezeReason: 'hold' }).action, 'frozen')
+  assert.equal(pick(a, c).action, 'waiting')
+  assert.equal(pick(a, { ...c, dependsOn: ['t_a'] }).action, 'ready')
+  assert.equal(pick(a, { ...c, dependsOn: undefined }).action, 'check')
+  assert.equal(pick(a).action, 'done')
 })

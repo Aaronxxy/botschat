@@ -126,7 +126,7 @@ export function StepGraph({ item, selected, node }: { item: Item; selected?: str
           </svg>
           {item.columns.map((col, ci) => (
             <div key={ci} data-column={ci} className="relative flex min-w-[150px] flex-1 shrink-0 flex-col gap-1">
-              {col.length > 1 && <span className="px-0.5 text-[10.5px] text-muted-foreground">{t('并行分支')}</span>}
+              {col.length > 1 && <span className="px-0.5 text-[10.5px] text-muted-foreground">{t('同列展示')}</span>}
               <div className={cn('flex min-w-0 items-start gap-3', hasEdges ? 'flex-col' : 'flex-row')}>
                 {col.map((s) => (
                   <div key={s.key} data-step={s.key} className={cn('min-w-[150px]', hasEdges ? 'w-full' : 'flex-1')}>

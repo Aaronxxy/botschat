@@ -2,6 +2,14 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.11.1
+
+- Separate workstreams by group. Show the latest completed task, current work or blocker, and a suggested next action and owner. Completed items and grouping details start collapsed. Ordinary cards distinguish undeclared prerequisites from explicit roots and show same-group inputs from structured items. These hints do not schedule work or grant approval.
+- The downstream item shows same-group prerequisites from other items or workstreams with solid arrows, even after completion. Both tasks must be visible in the snapshot. External inputs do not increase local step counts.
+- Edit predecessors on ordinary existing cards in the web app or via an agent, even after completion. IDs, status, deliveries, reviews and approvals stay intact. Declared links are solid. Use `[]` for confirmed roots only; leave uncertain history undeclared.
+- Send only `taskId`, current `scopeVersion` and the full `dependsOn` list to `task_update`. Up to 32 distinct same-group predecessors; cycles and stale edits are rejected. Frozen cards and structured review and rework cards are locked.
+- No new migration or automatic backfill. Update the web app and Listener and refresh MCP tool definitions.
+
 ## v1.11.0
 
 - **Creation contract change:** update web clients and Listener, refresh MCP tools and send `dependsOn` on task creation and delegation (`[]` for roots). Old requests that omit it are rejected. Migration 49 does not infer or backfill historical links.

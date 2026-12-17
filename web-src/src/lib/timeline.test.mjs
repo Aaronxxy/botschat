@@ -1,7 +1,12 @@
 // Run: node --test src/lib/timeline.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { colorMap, dayBlocks, hourRange, layoutBars, MIN_BLOCK_MIN, orgSections } from './timeline.ts'
+import { KIND_LABEL, isDone, colorMap, dayBlocks, hourRange, layoutBars, MIN_BLOCK_MIN, orgSections } from './timeline.ts'
+
+test('editing dependencies on a completed card is not another completion', () => {
+  assert.equal(KIND_LABEL.dependencies, '更新前置依赖')
+  assert.equal(isDone({ kind: 'dependencies', status: 'done' }), false)
+})
 
 const H = 3_600_000
 const D = 24 * H

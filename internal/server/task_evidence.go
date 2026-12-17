@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -66,13 +67,16 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 	var args []any
 	add := func(col string, v any) { sets = append(sets, col+"=?"); args = append(args, v) }
 	if p.ScopeVersion != nil && *p.ScopeVersion != t.ScopeVersion {
+		if p.DependsOn != nil {
+			return nil, nil, errf(409, "task_changed", "任务已更新，请重新读取并核对前置依赖")
+		}
 		return nil, nil, authorityChanged()
 	}
 	closing := p.Status != nil && *p.Status == "done"
 	owner := func() bool {
 		return a.isHuman() && ownerControls(tx, a.ID, t.GroupID, t.AssigneeID, t.CreatedBy, t.LeadID)
 	}
-	if t.LeadID != "" && a.ID != t.LeadID && !owner() && (p.Risk != nil || p.Title != nil || p.Goal != nil || p.SetAssignee || p.IndependentReview != nil) {
+	if t.LeadID != "" && a.ID != t.LeadID && !owner() && (p.DependsOn != nil || p.Risk != nil || p.Title != nil || p.Goal != nil || p.SetAssignee || p.IndependentReview != nil) {
 		return nil, nil, controlDenied()
 	}
 	if p.FreezeReason != nil {
@@ -87,8 +91,24 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 			return nil, nil, badRequest("请单独设置冻结状态")
 		}
 		add("freeze_reason", reason)
-	} else if t.FreezeReason != "" && (p.changesEvidence() || p.SetAssignee || p.Review != "" || p.Status != nil || p.Title != nil || p.Risk != nil) {
+	} else if t.FreezeReason != "" && (p.DependsOn != nil || p.changesEvidence() || p.SetAssignee || p.Review != "" || p.Status != nil || p.Title != nil || p.Risk != nil) {
 		return nil, nil, errf(409, "frozen", "任务已冻结，先由 owner 核对授权并解除冻结")
+	}
+	if p.DependsOn != nil {
+		if p.ScopeVersion == nil {
+			return nil, nil, badRequest("请单独更新 dependsOn 并提供当前 scopeVersion")
+		}
+		if err := validateDependencyEdit(tx, t, p.DependsOn); err != nil {
+			return nil, nil, err
+		}
+		// Links describe inputs, not approval scope. Advance the edit version
+		// without firing the evidence trigger or reopening an accepted card.
+		if t.DependsOn == nil || !slices.Equal(t.DependsOn, p.DependsOn) {
+			add("depends_on", mustJSON(p.DependsOn))
+			add("scope_version", t.ScopeVersion+1)
+		}
+		// A standalone link edit must not recalculate review policy on legacy cards.
+		return sets, args, nil
 	}
 	if t.Status == "done" && p.FreezeReason == nil && (p.changesEvidence() || ((t.IndependentReview || t.LeadID != "") && (p.SetAssignee || p.Title != nil || p.Risk != nil))) && (p.Status == nil || closing) {
 		return nil, nil, errf(409, "conflict", "先重新打开任务，再改动已验收的范围或交付")

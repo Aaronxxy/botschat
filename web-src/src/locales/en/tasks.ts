@@ -66,6 +66,7 @@ export const tasks: Record<string, string> = {
   '已冻结': 'Frozen',
   '解除冻结': 'Freeze lifted',
   '调整任务范围': 'Scope changed',
+  '更新前置依赖': 'Predecessors updated',
   '受阻 {n} 次 · {reason}': 'Blocked ×{n} · {reason}',
   '下次检查 {time}': 'Next check {time}',
   // Common
@@ -179,6 +180,11 @@ export const tasks: Record<string, string> = {
   '每个任务是一条横条，从新建那天连到完成那天，没做完的连到今天；颜色是负责人。✔ 完成，⚠ 受阻，✖ 被打回的次数，右边虚线是还在进行。点日期看那天每个小时的任务，点任务看它的变化记录。':
     'Each task is a bar from the day it was created to the day it was done; unfinished ones run to today. The colour is the assignee. ✔ done, ⚠ blocked, ✖ times sent back, a dashed right edge means still in progress. Click a date to see that day by the hour, click a task to see its history.',
   '前置任务': 'Prerequisites',
+  '编辑前置任务': 'Edit prerequisites',
+  '尚未声明前置任务': 'Prerequisites not declared',
+  '已选 {n} 个前置任务': 'Selected prerequisites: {n}',
+  '前置任务需单独编辑，请先保存或撤销其他改动。': 'Edit prerequisites separately. Save or undo other changes first.',
+  '任务已更新或前置不完整，请刷新后重新核对。': 'The task changed or prerequisites are missing. Refresh and check again.',
   '（必选）': ' (required)',
   '无前置': 'No prerequisites',
   '明确没有前置任务': 'Explicitly has no prerequisite tasks',

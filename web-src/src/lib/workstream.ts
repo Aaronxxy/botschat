@@ -411,6 +411,8 @@ export interface Item {
   /** The item task's own ETA, from its progress line. */
   eta?: number
   overdueHours: number
+  /** Explicit inputs outside this item, including completed work. Not necessarily blockers. */
+  externalInputs: { from: Task; to: Task }[]
   /** Items whose steps this item waits for (unfinished work elsewhere). */
   blockedBy: ItemRef[]
   /** Items whose steps wait for this one. */
@@ -438,6 +440,8 @@ export interface PendingDecision {
 }
 
 export interface Line {
+  key: string
+  groupId: string
   name: string
   task?: Task
   /** The 1-segment title without its prefix. */
@@ -496,6 +500,7 @@ export interface TaskGroup {
   tasks: Task[]
   /** Verifiable links between tasks of this group only. */
   edges: TaskEdge[]
+  externalInputs: Map<string, Item['externalInputs']>
   /** Tasks laid out by dependency depth: unrelated tasks in one column are parallel branches. */
   columns: Task[][]
   /** Same-source message clusters inside this group (informational only). */
@@ -526,6 +531,8 @@ interface ItemDraft {
 }
 
 interface LineDraft {
+  key: string
+  groupId: string
   name: string
   task?: Task
   items: Map<string, ItemDraft>
@@ -585,9 +592,10 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   }
   const lines = new Map<string, LineDraft>()
   const unclassified: Task[] = []
-  const lineOf = (name: string) => {
-    let l = lines.get(name)
-    if (!l) lines.set(name, (l = { name, items: new Map(), tasks: [] }))
+  const lineOf = (groupId: string, name: string) => {
+    const key = `${groupId}\u0000${name}`
+    let l = lines.get(key)
+    if (!l) lines.set(key, (l = { key, groupId, name, items: new Map(), tasks: [] }))
     return l
   }
   for (const t of tasks) {
@@ -596,7 +604,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       unclassified.push(t)
       continue
     }
-    const l = lineOf(p.segs[0])
+    const l = lineOf(t.groupId, p.segs[0])
     l.tasks.push(t)
     if (p.segs.length === 1) {
       l.task = newer(l.task, t) ?? t
@@ -856,6 +864,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       updatedAt: Math.max(0, ...all.map((t) => t.updatedAt)),
       ...(eta ? { eta } : {}),
       overdueHours: past,
+      externalInputs: [],
       blockedBy: [],
       blocks: [],
       auto: !d.task,
@@ -873,7 +882,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   const itemTaskOwner = new Map<string, Item>()
   for (const b of built)
     for (const it of b.items) {
-      byName.set(`${it.line}\u0000${it.name}`, it)
+      byName.set(`${b.d.groupId}\u0000${it.line}\u0000${it.name}`, it)
       if (it.task) itemTaskOwner.set(it.task.id, it)
       for (const st of it.steps) for (const r of st.rounds) stepOwner.set(r.id, { item: it, step: st })
     }
@@ -881,6 +890,9 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   const unfinished = (it: Item) => it.done < it.total || (it.task ? it.task.status !== 'done' : false)
   for (const b of built)
     for (const it of b.items) {
+      // Draw only visible same-group inputs; never add them to local step counts or blocker logic.
+      const local = new Set(it.tasks.map(t => t.id))
+      for (const to of it.tasks) it.externalInputs.push(...outsideInputs(to, local, taskById))
       // A dependency may be written on the item task itself; its steps' notes count as well.
       const refs: { dep: Dep; source?: Step; relaxed?: boolean }[] = it.task && it.task.status !== 'done'
         ? taskDependencyRefs(it.task).map((dep) => ({ dep, relaxed: !!dep.id && deliveryLinkedSources(it.task!, taskById).has(dep.id) })) : []
@@ -896,12 +908,13 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
         if (relaxed) continue // review/rework waits for a delivery, never for the source to be done
         let target: { item: Item; step?: Step } | undefined
         if (dep.id) {
+          if (taskById.get(dep.id)?.groupId !== b.d.groupId) continue
           const own = stepOwner.get(dep.id)
           const item = itemTaskOwner.get(dep.id)
           if (own) target = own
           else if (item) target = { item }
         } else if (dep.segs && dep.segs.length >= 2) {
-          const item = byName.get(`${dep.segs[0]}\u0000${dep.segs[1]}`)
+          const item = byName.get(`${b.d.groupId}\u0000${dep.segs[0]}\u0000${dep.segs[1]}`)
           const step = dep.segs[2] ? item?.steps.find((x) => x.name === dep.segs![2]) : undefined
           if (item && (!dep.segs[2] || step)) target = { item, step }
         }
@@ -973,6 +986,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       .map((e) => ({ groupId: e.groupId, seq: e.seq ?? 0, at: e.at, title: e.title, actorId: e.actorId, taskId: e.taskId as string }))
     const fresh = items.some((it) => (it.task?.createdAt ?? it.steps[0]?.start ?? 0) >= now - STALE_DAYS * DAY)
     const line: Line = {
+      key: d.key,
+      groupId: d.groupId,
       name: d.name,
       ...(d.task ? { task: d.task } : {}),
       rest: d.task ? parsePrefix(d.task.title)?.rest ?? '' : '',
@@ -997,7 +1012,7 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
   result.lines.sort((a, b) => HEALTH_RANK[b.health] - HEALTH_RANK[a.health] || b.updatedAt - a.updatedAt || a.name.localeCompare(b.name))
   result.unclassified.sort((a, b) => b.updatedAt - a.updatedAt)
   result.links = taskLinks(tasks)
-  result.groups = buildTaskGroups(unclassified, result.links)
+  result.groups = buildTaskGroups(unclassified, result.links, taskById)
   return result
 }
 
@@ -1123,11 +1138,18 @@ export function layoutTaskColumns(tasks: Task[], edges: Pick<TaskEdge, 'from' | 
   return cols.filter(Boolean)
 }
 
-function buildTaskGroups(plain: Task[], links: TaskEdge[]): TaskGroup[] {
+function outsideInputs(to: Task, local: Set<string>, byId: ReadonlyMap<string, Task>): Item['externalInputs'] {
+  return (to.dependsOn ?? []).flatMap((id) => {
+    const from = byId.get(id)
+    return from && from.groupId === to.groupId && !local.has(id) ? [{ from, to }] : []
+  })
+}
+
+function buildTaskGroups(plain: Task[], links: TaskEdge[], byId: ReadonlyMap<string, Task>): TaskGroup[] {
   const map = new Map<string, TaskGroup>()
   for (const t of plain) {
     let g = map.get(t.groupId)
-    if (!g) map.set(t.groupId, (g = { groupId: t.groupId, groupName: t.groupName, tasks: [], edges: [], columns: [], sources: [] }))
+    if (!g) map.set(t.groupId, (g = { groupId: t.groupId, groupName: t.groupName, tasks: [], edges: [], columns: [], sources: [], externalInputs: new Map() }))
     g.tasks.push(t)
   }
   for (const g of map.values()) {
@@ -1146,6 +1168,10 @@ function buildTaskGroups(plain: Task[], links: TaskEdge[]): TaskGroup[] {
     }
     g.tasks = order.flatMap((key) => bySource.get(key)!)
     const ids = new Set(g.tasks.map((t) => t.id))
+    for (const to of g.tasks) {
+      const inputs = outsideInputs(to, ids, byId)
+      if (inputs.length) g.externalInputs.set(to.id, inputs)
+    }
     g.edges = links.filter((e) => ids.has(e.from) && ids.has(e.to))
     g.columns = layoutTaskColumns(g.tasks, g.edges)
     g.sources = sourceClusters(g.tasks)
@@ -1212,6 +1238,33 @@ export function lineBlockers(line: Pick<Line, 'task' | 'items'>): string[] {
     if (text && !out.includes(text)) out.push(text)
   }
   return out
+}
+
+/** Summarise current rounds only. A missing input is not evidence that work can start. */
+export function lineFocus(line: Line, byId: ReadonlyMap<string, Task>) {
+  const tasks = line.items.flatMap((item) => [
+    ...item.steps.map((step) => step.current),
+    ...(item.task ? [item.task] : []),
+  ])
+  tasks.push(...line.tasks.filter((task) => parsePrefix(task.title)?.segs.length === 1))
+  const completed = tasks.filter((task) => task.status === 'done')
+    .sort((a, b) => (b.doneAt ?? b.updatedAt) - (a.doneAt ?? a.updatedAt))[0]
+  const open = tasks.filter((task) => task.status !== 'done')
+  const waiting = (task: Task) => {
+    const relaxed = deliveryLinkedSources(task, byId)
+    return task.dependsOn?.some((id) => !relaxed.has(id) && byId.get(id)?.status !== 'done')
+  }
+  const current = open.find((task) => task.freezeReason || taskHealth(task) === 'blocked')
+    ?? open.find((task) => task.status === 'doing')
+    ?? open.find((task) => task.dependsOn && !waiting(task)) ?? open[0]
+  if (!current) return { completed, action: 'done' as const }
+  const action = current.freezeReason ? 'frozen'
+    : current.deliverySeq && current.independentReview && !current.reviewedBy ? 'review'
+    : taskHealth(current) === 'blocked' ? 'unblock'
+    : current.status === 'doing' ? 'continue'
+    : waiting(current) ? 'waiting'
+    : current.dependsOn === undefined ? 'check' : 'ready'
+  return { completed, current, action } as const
 }
 
 export function defaultGraphItem(lines: Line[]): Item | undefined {
@@ -1329,6 +1382,7 @@ export function eventLabel(e: TimelineEvent, rejects = 0): string {
     case 'frozen': return t('已冻结')
     case 'unfrozen': return t('解除冻结')
     case 'scope': return t('调整任务范围')
+    case 'dependencies': return t('更新前置依赖')
     case 'created':
       return t('新建')
     case 'status':

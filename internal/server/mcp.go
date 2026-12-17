@@ -135,6 +135,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 			"description": s.ta(a, "更新任务：status 改状态（开始做标 doing，做完标 done，卡住标 blocked 并在 note 里写原因）；note 默认追加一行（带时间和你的昵称），replace:true 时整段替换；assignee 改负责人（群昵称或 id，none 取消分配）。agent 只能改分配给自己的、未分配的或自己建的任务。不会在群里发消息。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"taskId":            obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
+				"dependsOn":         obj{"type": "array", "items": obj{"type": "string"}, "uniqueItems": true, "maxItems": maxTaskDependencies, "description": s.ta(a, "单独传 taskId、当前 scopeVersion 和完整 dependsOn 替换同群前置，[] 明确为起点。不能修改审核或返工卡。")},
 				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。主线用【主线名】，事项用【主线名·事项名】，步骤用【主线名·事项名·步骤名】。改名会使原审批失效。")},
 				"status":            obj{"type": "string", "enum": taskStatuses},
 				"note":              obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
@@ -413,9 +414,14 @@ func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcR
 			if p.Name == "task_update" {
 				// Check presence, not values: reject null too, before any other edits.
 				var raw map[string]json.RawMessage
-				if err := json.Unmarshal(p.Arguments, &raw); err != nil || hasDependencyFields(raw) {
-					return ok(toolErr(s.ta(a, "任务依赖只能在创建时声明")))
+				if err := json.Unmarshal(p.Arguments, &raw); err != nil {
+					return ok(toolErr(s.ta(a, "参数格式错误：%s", i18n.Text(s.actorLang(a), err))))
 				}
+				ids, err := dependencyPatch(raw, true)
+				if err != nil {
+					return ok(toolErrFrom(s.actorLang(a), err))
+				}
+				args.DependsOn = ids
 			}
 		}
 		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)

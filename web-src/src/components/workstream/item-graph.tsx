@@ -195,6 +195,9 @@ export function StepNode({ step, selected, onSelect, ctx }: { step: Step; select
         <span className="tabular-nums">· {(({ key, d }) => t(key, { d }))(stepAge(step))}</span>
       </span>
       <span className="flex min-w-0 flex-col gap-0.5">
+        {!step.refs.length && <span className="text-[11px] text-muted-foreground">
+          {step.current.dependsOn === undefined ? t('尚未声明前置任务') : t('无前置')}
+        </span>}
         <StepStatus step={step} groupId={step.current.groupId} ctx={ctx} />
       </span>
     </button>
@@ -334,6 +337,29 @@ export function ItemStatus({ item }: { item: Item }) {
   )
 }
 
+export function ExternalInputs({ inputs }: { inputs?: Item['externalInputs'] }) {
+  if (!inputs?.length) return null
+  return (
+    <div className="min-w-0 text-xs">
+      <p className="mb-1 text-muted-foreground">{t('上游任务 → 当前任务')}</p>
+      <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+        {inputs.map(({ from, to }) => (
+          <li key={`${from.id}:${to.id}`} className="grid grid-cols-[minmax(0,1fr)_2rem_minmax(0,1fr)] items-center text-body">
+            <span className="min-w-0 rounded-control border border-border px-2 py-1 break-words" title={`${from.title} · ${from.id}`}>
+              <span className="line-clamp-2">{from.title}</span>
+              <span className="text-muted-foreground">{t(STATUS_LABEL[from.status])}</span>
+            </span>
+            <svg aria-hidden="true" viewBox="0 0 32 12" className="w-8 text-muted-foreground">
+              <path d="M0 6H30 M24 1L30 6L24 11" fill="none" stroke="currentColor" strokeWidth="2" />
+            </svg>
+            <span className="min-w-0 rounded-control border border-border px-2 py-1 break-words" title={`${to.title} · ${to.id}`}><span className="line-clamp-2">{to.title}</span></span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 export function ItemProgress({ item }: { item: Item }) {
   const { text, at, step } = itemProgress(item)
   const blocker = itemBlocker(item)
@@ -396,10 +422,11 @@ export function ItemGraph({
             )}
             <ItemStatus item={item} />
             <span className="shrink-0 text-[12px] font-normal text-muted-foreground tabular-nums">
-              {line.name} · {item.done}/{item.total}
+              {ctx.groupName(line.groupId) || line.groupId} · {line.name} · {item.done}/{item.total}
             </span>
           </SheetTitle>
           <ItemProgress item={item} />
+          <ExternalInputs inputs={item.externalInputs} />
           <RefLinks items={item.blockedBy} line={item.line} label={(name) => t('被 {ref} 卡住', { ref: name })} onOpen={onOpenItem} />
           <RefLinks items={item.blocks} line={item.line} label={(name) => t('卡住了 {ref}', { ref: name })} onOpen={onOpenItem} />
           <PeopleNow item={item} ctx={ctx} />
@@ -427,7 +454,7 @@ export function ItemGraph({
             <ul className="flex flex-col gap-2 pt-1 md:hidden">
               {item.columns.map((col, ci) => (
                 <li key={ci} className="flex flex-col gap-1">
-                  <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}{col.length > 1 ? ` · ${t('并行分支')}` : ''}</span>
+                  <span className="text-[11px] text-muted-foreground">{t('第 {n} 列', { n: ci + 1 })}{col.length > 1 ? ` · ${t('同列展示')}` : ''}</span>
                   <div className="flex flex-col gap-1.5 pl-2">
                     {col.map((s) => (
                       <div key={s.key} className="flex flex-col gap-0.5">

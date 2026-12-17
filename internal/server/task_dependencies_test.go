@@ -83,6 +83,11 @@ func TestTaskDependencyReviewFlow(t *testing.T) {
 	deliver(qa, b)
 	qa.ok("PATCH", "/tasks/"+a, obj{"review": "reject", "note": "missing totals"})
 	c := create(dev, fix, a, b)
+	for id, version := range map[string]int{b: 2, c: 1} {
+		if u.do("PATCH", "/tasks/"+id, obj{"dependsOn": []string{}, "scopeVersion": version}).status != 400 {
+			t.Fatal("removed required upstream", id)
+		}
+	}
 	deliver(dev, c)
 	create(qa, obj{"title": "review", "reviewOf": c, "dependsOn": []string{c}}, c)
 	if dev.do("POST", p, obj{"title": "wrong", "reworkOf": a, "dependsOn": []string{}}).status != 400 {
@@ -185,7 +190,15 @@ func TestTaskDependencyLimitAndRecall(t *testing.T) {
 	for i := 0; i < 33; i++ {
 		ids = append(ids, taskOf(u.ok("POST", p, obj{"title": fmt.Sprint(i), "dependsOn": []string{}}))["id"].(string))
 	}
-	u.ok("POST", p, obj{"title": "join", "dependsOn": ids[:32]})
+	join := taskOf(u.ok("POST", p, obj{"title": "join", "dependsOn": ids[:32]}))["id"].(string)
+	if u.do("PATCH", "/tasks/"+join, obj{"dependsOn": ids, "scopeVersion": 1}).status != 400 {
+		t.Fatal("33 predecessors accepted")
+	}
+	updated := taskOf(u.ok("PATCH", "/tasks/"+join, obj{"dependsOn": ids[1:], "scopeVersion": 1}))
+	var detail string
+	if err := e.s.db.R.QueryRow(`SELECT detail FROM task_events WHERE task_id=? AND kind='dependencies'`, join).Scan(&detail); err != nil || detail != mustJSON(ids[1:]) || fmt.Sprint(updated["dependsOn"]) != fmt.Sprint(ids[1:]) {
+		t.Fatal("incomplete dependency record", detail, err)
+	}
 	seq := u.send(g, obj{"text": "actual result for review"})["message"].(obj)["seq"]
 	u.ok("PATCH", "/tasks/"+ids[32], obj{"deliverySeq": seq})
 	for _, body := range []obj{{"title": "overflow", "dependsOn": ids}, {"title": "merge overflow", "dependsOn": ids[:32], "reviewOf": ids[32]}, {"title": "conflict", "dependsOn": []string{}, "reviewOf": ids[32], "reworkOf": ids[32]}} {

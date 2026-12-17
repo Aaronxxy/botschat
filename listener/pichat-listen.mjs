@@ -5198,6 +5198,10 @@ const TASK_RULE = {
 };
 const TASK_RULE_RESTRICTED = { zh: '群任务：可以用 task_list 查看任务，不能修改。', en: 'Group tasks: you can view tasks with task_list but not change them.' };
 // v0.4.0: alarms and decisions (pichat MCP tools), background jobs (listener command).
+const DEPENDENCY_EDIT_RULE = {
+  zh: '补改普通旧卡前置时先用 task_list 核对原卡和实际输入，再单独用 task_update 传 taskId、当前 scopeVersion 和完整同群 dependsOn 数组（整组替换，保留仍需的前置；仅确认起点才传 []）。证据不足不改，版本冲突重读核对。冻结、审核和返工卡不改；连线不改变验收或审批。',
+  en: 'To correct ordinary cards, check the card and actual inputs with task_list. Separately call task_update with only taskId, current scopeVersion and the full same-group dependsOn array (it replaces all links; keep valid inputs, [] only for confirmed roots). Skip uncertain links; recheck on conflict. Do not edit frozen, review or rework cards. Links do not change acceptance or approval.',
+};
 const WAKE_RULE = {
   zh: '跨轮等待要有下一步和检查时间。先核对当前时间和已有定时，过期立即查。每项只留一个跟进负责人和一个提醒，已有跟进不重复设置。需要定时用 wake_me（inMinutes 或带时区的 at，note 写检查动作，本群任务带 taskId），核对回执。',
   en: 'Before waiting, record the next action and check time. Check the clock and existing alarms. Inspect overdue items now. Keep one coordinator and one reminder per task. Use wake_me when needed (inMinutes or zoned at, note with the check, taskId for this group) and verify the receipt.',
@@ -5404,6 +5408,7 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   if (tools && tier !== 'restricted' && availableTools(group, 'task_list', 'task_add', 'task_update')) staticRules.push(TASK_RULE[lang]);
   if (tools && tier !== 'restricted' && (availableTools(group, 'task_add') || availableTools(group, 'delegate'))) staticRules.push(DEPENDENCY_RULE[lang]);
   if (tools && tier !== 'restricted') {
+    if (availableTools(group, 'task_list', 'task_update')) staticRules.push(DEPENDENCY_EDIT_RULE[lang]);
     if (availableTools(group, 'wake_me')) staticRules.push(WAKE_RULE[lang]);
     if (availableTools(group, 'ask_decision')) staticRules.push(DECISION_RULE[lang]);
   }

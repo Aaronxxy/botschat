@@ -108,6 +108,27 @@ test('new task dependency choice must be explicit and stays in the same group', 
   assert.equal(taskDependsOnValue('selected', many.map((x) => x.id), manyOpts), null)
 })
 
+test('editing prerequisites preserves undeclared, explicit roots and completed inputs', async () => {
+  const { dependencyChoice, dependencyEditValue, canEditDependencies } = await import('./tasks.ts')
+  const old = t('t_old', 'done', 'u', 1, { scopeVersion: 4 })
+  const inputs = [t('t_a', 'done', 'u'), t('t_b', 'doing', 'u')]
+  assert.equal(canEditDependencies(old), true)
+  for (const lock of [{ freezeReason: 'hold' }, { reviewOf: 't_a' }, { reworkOf: 't_b' }, { scopeVersion: 0 }])
+    assert.equal(canEditDependencies({ ...old, ...lock }), false)
+  assert.equal(dependencyChoice(old.dependsOn), null)
+  assert.equal(dependencyChoice([]), 'none')
+  assert.equal(dependencyChoice(['t_a']), 'selected')
+  assert.equal(dependencyEditValue(old, null, [], inputs), null)
+  assert.deepEqual(dependencyEditValue(old, 'none', [], inputs), [])
+  assert.equal(dependencyEditValue({ ...old, dependsOn: [] }, 'none', [], inputs), null)
+  const linked = { ...old, dependsOn: ['t_a', 't_b'] }
+  assert.equal(dependencyEditValue(linked, 'selected', ['t_a', 't_b'], inputs), null)
+  assert.equal(dependencyEditValue(linked, 'selected', ['t_a'], inputs.slice(0, 1)), null)
+  assert.equal(dependencyEditValue(linked, 'selected', ['t_b', 't_unknown'], inputs), null)
+  assert.deepEqual(dependencyEditValue(linked, 'selected', ['t_a'], inputs), ['t_a'])
+  assert.deepEqual(dependencyEditValue(linked, 'none', [], inputs), [])
+})
+
 test('task card keeps the next check and repeated blocker, including a cleared alarm', () => {
   const task = t('t_follow', 'blocked', 'worker', 1, { blockedBy: 'disk', blockCount: 2, nextCheckAt: 9000 })
   assert.equal(task.blockedBy, 'disk')

@@ -536,7 +536,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), 'b0a1e498998eeae056ec42acb20e0b928580932345ff61ff2010f6196c7b9304');
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), 'a83175b8c06c63c7f00fc88b301f0bdcd02306544a6974b21c3a8e4c23f1cd7a');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -758,7 +758,7 @@ test('review fix 2: agy is a CLI without the pichat tools', async () => {
   // agy with tools:false (what runJob passes it) must not promise view_attachment / task_list / send.
   const agy = buildPrompt({ ...base, tools: false, agent: 'agy' });
   assert.doesNotMatch(agy, /view_attachment/);
-  assert.doesNotMatch(agy, /task_list|task_add/);
+  assert.doesNotMatch(agy, /task_list|task_add|dependsOn/);
   assert.doesNotMatch(agy, /--attach/);
   assert.match(agy, /Antigravity/);
   // A CLI with tools still gets them.
@@ -768,6 +768,11 @@ test('review fix 2: agy is a CLI without the pichat tools', async () => {
   for (const lang of ['zh', 'en']) {
     const prompt = buildPrompt({ ...base, tools: true, agent: 'claude', lang });
     for (const key of ['dependsOn', 'reviewOf', 'reworkOf']) assert.ok(prompt.includes(key), key);
+    const limited = (builtinTools) => buildPrompt({ ...base, group: { ...group, builtinTools }, tools: true, agent: 'claude', lang });
+    const edit = limited(['task_list', 'task_update']);
+    assert.match(edit, /task_list.*task_update.*taskId.*scopeVersion.*dependsOn.*\[\]/);
+    assert.match(edit, lang === 'zh' ? /完整.*替换/ : /full.*replace/);
+    assert.doesNotMatch(limited(['task_list']), /dependsOn/);
     assert.doesNotMatch(buildPrompt({ ...base, tier: 'restricted', tools: true, agent: 'claude', lang }), /dependsOn/);
   }
 });

@@ -1,5 +1,18 @@
 // English text for the workstream (【主线·事项·步骤】) additions, keyed by the Chinese text in t('…').
 export const workstream: Record<string, string> = {
+  '最近完成': 'Last completed',
+  '暂无完成记录': 'Nothing completed yet',
+  '卡点': 'Blocker',
+  '下一步': 'Next action',
+  '开始任务': 'Start task',
+  '核对前置': 'Check prerequisites',
+  '等待前置完成': 'Waiting for prerequisites',
+  '解决卡点': 'Resolve blocker',
+  '继续推进': 'Continue work',
+  '指定审核人': 'Assigned reviewer',
+  '事项完成 {done}/{total}': 'Items done: {done}/{total}',
+  '已完成事项（{n}）': 'Completed items ({n})',
+  '进展与分组依据': 'Progress and grouping details',
   // lib/workstream.ts: health and actions
   '正常': 'On track',
   '有风险': 'At risk',
@@ -123,7 +136,8 @@ export const workstream: Record<string, string> = {
   '任务标题以【主线】【主线·事项】【主线·事项·步骤】开头时，会按主线展示；其他任务按群并列显示。':
     'Tasks whose titles start with [line] / [line·item] / [line·item·step] are shown under workstreams; other tasks are shown side by side by group.',
   '显示其余 {n} 个事项的流程图': 'Show flowcharts for the other {n} items',
-  '并行分支': 'Parallel branches',
+  '同列展示': 'Same column',
+  '上游任务 → 当前任务': 'Prerequisite → Current task',
   '左右滑动查看后续任务': 'Scroll horizontally to see later tasks',
   '按交付衔接': 'Linked by delivery',
 }

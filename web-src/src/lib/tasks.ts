@@ -221,6 +221,23 @@ export function dependencyOptions(tasks: Task[] | undefined, groupId: string, ex
 
 export type DependencyChoice = 'none' | 'selected'
 
+export function canEditDependencies(task: Task): boolean {
+  return (task.scopeVersion ?? 0) > 0 && !task.freezeReason && !task.reviewOf && !task.reworkOf
+}
+
+export function dependencyChoice(ids?: string[]): DependencyChoice | null {
+  return ids === undefined ? null : ids.length ? 'selected' : 'none'
+}
+
+/** Editing replaces the whole list. Never silently drop a missing input or write an unchanged list. */
+export function dependencyEditValue(task: Task, choice: DependencyChoice | null, selected: string[], options: Task[]): string[] | null {
+  if (!canEditDependencies(task) || task.dependsOn?.some(id => !options.some(o => o.id === id))) return null
+  const ids = taskDependsOnValue(choice, selected, options)
+  if (!ids || (choice === 'selected' && ids.length !== selected.length)) return null
+  if (task.dependsOn?.length === ids.length && ids.every(id => task.dependsOn?.includes(id))) return null
+  return ids
+}
+
 /**
  * The dependsOn value to send. null means the user has not made the required choice yet:
  * choose no prerequisites ([]) or pick at least one same-group task.

@@ -28,13 +28,57 @@ func (d taskDependencies) addTo(t obj) {
 	}
 }
 
-func hasDependencyFields(raw map[string]json.RawMessage) bool {
+// A graph edit is a separate, versioned write. Check field presence before
+// decoding so a null or misspelled link cannot silently turn into a partial edit.
+func dependencyPatch(raw map[string]json.RawMessage, tool bool) ([]string, error) {
 	for key := range raw {
-		if strings.EqualFold(key, "dependsOn") || strings.EqualFold(key, "reviewOf") || strings.EqualFold(key, "reworkOf") {
-			return true
+		if strings.EqualFold(key, "reviewOf") || strings.EqualFold(key, "reworkOf") {
+			return nil, badRequest("reviewOf 和 reworkOf 只能在创建时声明")
+		}
+		if key != "dependsOn" && strings.EqualFold(key, "dependsOn") {
+			return nil, badRequest("无效的任务字段 %s", key)
 		}
 	}
-	return false
+	b, ok := raw["dependsOn"]
+	if !ok {
+		return nil, nil
+	}
+	var ids []string
+	if json.Unmarshal(b, &ids) != nil || ids == nil {
+		return nil, badRequest("dependsOn 必须是任务 ID 数组；无前置请传 []")
+	}
+	for key := range raw {
+		if key != "dependsOn" && key != "scopeVersion" && !(tool && key == "taskId") {
+			return nil, badRequest("请单独更新 dependsOn 并提供当前 scopeVersion")
+		}
+	}
+	return ids, nil
+}
+
+// A predecessor can be newer than the edited task. Walk upstream in the
+// writer transaction; UNION visits shared ancestors just once, even at joins.
+func validateDependencyEdit(tx *sql.Tx, t *taskRow, ids []string) error {
+	if t.ReviewOf != "" || t.ReworkOf != "" {
+		return badRequest("不能修改审核或返工任务的前置依赖")
+	}
+	d := taskDependencies{DependsOn: ids}
+	if err := d.resolve(tx, t.GroupID); err != nil {
+		return err
+	}
+	var cycle bool
+	err := tx.QueryRow(`WITH RECURSIVE upstream(id) AS (
+		SELECT value FROM json_each(?)
+		UNION
+		SELECT edge.value FROM upstream u JOIN tasks parent ON parent.id=u.id
+		JOIN json_each(parent.depends_on) edge WHERE parent.group_id=?
+	) SELECT EXISTS(SELECT 1 FROM upstream WHERE id=?)`, mustJSON(ids), t.GroupID, t.ID).Scan(&cycle)
+	if err != nil {
+		return err
+	}
+	if cycle {
+		return badRequest("前置依赖不能指向自身或形成循环")
+	}
+	return nil
 }
 
 func dependencyReceipt(t obj) string {
@@ -51,8 +95,7 @@ func dependencyReceipt(t obj) string {
 	return text
 }
 
-// The only writer is INSERT. Each predecessor already exists in this group in
-// the same write transaction, so every edge points backwards in insertion order.
+// New cards only reference existing tasks. Edits additionally check reachability.
 func (d *taskDependencies) resolve(tx *sql.Tx, gid string) error {
 	if d.DependsOn == nil {
 		return badRequest("必须提供 dependsOn；无前置任务请传 []")
