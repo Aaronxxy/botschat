@@ -41,9 +41,10 @@ func (s *Server) transferAccess(q querier, a *actor, gid string, write bool) err
 			return errForbidden()
 		}
 	}
-	if write {
-		return checkDirections(q, a)
-	}
+	// Upload stages are not a place to stop: a file already uploaded belongs to
+	// the same turn as an ordinary reply (which does not re-check direction), and
+	// rejecting here leaves staged files that expire after 24 hours. The
+	// message post keeps its own direction rule.
 	return nil
 }
 
@@ -55,8 +56,6 @@ func (s *Server) validateFilePost(tx *sql.Tx, a *actor, gid string, req sendReq,
 		if err := s.transferAccess(tx, a, gid, true); err != nil {
 			return err
 		}
-	} else {
-		return checkDirections(tx, a)
 	}
 	if req.FileTaskID != "" {
 		t, err := s.loadTask(tx, req.FileTaskID)

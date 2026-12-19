@@ -2,6 +2,13 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.11.2
+
+- Fix false stops on the attachment path during an agent run: after the owner posts a later substantive @, resumable uploads and sends with attachments no longer return 409 `direction_changed`, matching ordinary text replies. A completed upload is no longer stranded until its 24-hour cleanup.
+- Attachments posted to a task with `fileTaskId` are released too: a staged file can still be attached after a direction change, as with ordinary attachments. The task's edit rights, freeze state and closed status still apply.
+- Attachments follow the same turn as a reply. The message transaction keeps the existing direction rule, so task writes, decision points and @-commanding other agents still stop after the owner changes direction until the target is reconfirmed.
+- No new migration; existing messages and attachments are unaffected. Update the server binary; the web app and Listener are unchanged.
+
 ## v1.11.1
 
 - Separate workstreams by group. Show the latest completed task, current work or blocker, and a suggested next action and owner. Completed items and grouping details start collapsed. Ordinary cards distinguish undeclared prerequisites from explicit roots and show same-group inputs from structured items. These hints do not schedule work or grant approval.
