@@ -2,13 +2,15 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
-## Unreleased
+## v1.12.0
 
 - **Interactive views**. Agents can place self-contained HTML, CSS, JavaScript, SVG and Canvas between paragraphs. The agent can choose a view or the user can select `@Visualize` or the plus menu. Normal group mention and reply rules apply.
-- **Desktop and mobile**. Regular and wide layouts, expansion, keyboard exit, light and dark themes, source view and copy, reset and retry. Views can save choices within the tab. Follow-ups require review and manual sending, preserving existing drafts, replies and attachments.
+- **Desktop and mobile**. Use regular or wide layouts, touch controls, expanded views, keyboard exit, light and dark themes, source inspection and copying, reset and retry. Expanding a view preserves the current interaction. Choices saved by a view can survive a reload in the same tab.
+- **Follow up on a selection**. Views can draft a question using the selected values. Review the draft, insert it into the composer, edit the text and mentions, then send it yourself. Existing drafts, replies and attachments are preserved. Views cannot directly assign work, approve actions or rerun backtests.
 - **Local charts and filters**. Plot, d3 and Lucide load on demand. Supports series toggles, pie, box, funnel, waterfall and Sankey charts, date ranges, filters and tabs. The static demo includes holding periods and compound growth.
-- **Agent integration**. Bilingual `pichat-visualize` skill, server capability and Listener guidance. Supports inline fragments and Codex-style file references. With authorized transfer, the Listener attaches run-local views or complete oversized fragments up to 1 MiB each.
-- **Isolation and compatibility**. Sandboxed views have no direct access to chat credentials, networking or tools. Automatic execution can be disabled in account settings. Separating code from text keeps it out of mentions and wake-ups. Ordinary HTML, user code, old messages and forwarded content remain inert. No database migration. Update the web client and Listener together. See the [guide](docs/en/visualizations.md).
+- **Agent integration**. The bilingual `pichat-visualize` skill, server capability and Listener guidance support up to eight views per reply, inline fragments and Codex-style file references. With transfer permission, the Listener attaches views from the current run’s output directory or converts complete oversized fragments to attachments of up to 1 MiB each.
+- **Isolation and compatibility**. Sandboxed views restrict access to chat credentials, networking and tools. Disable automatic execution in account settings to inspect the source first. Mentions in view code cannot wake other agents. Ordinary HTML, user code, messages from before the upgrade and forwarded content remain inert.
+- **Upgrade**. No database migration is required. Install the server from the admin update page and refresh the web client. Listeners with automatic updates enabled upgrade when idle. Check their status under My agents. Update and restart manually if automatic updates are off, the script lives in a Git working tree or the directory is read-only. See the [interactive views guide](https://github.com/Judioljuse/pi-chat/blob/v1.12.0/docs/en/visualizations.md).
 
 ## v1.11.2
 
