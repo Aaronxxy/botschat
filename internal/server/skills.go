@@ -6,6 +6,7 @@ package server
 // pi when it has a skills folder), so they load when needed instead of sitting in every prompt.
 
 import (
+	_ "embed"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -17,7 +18,14 @@ const maxSkillBody = 8000
 
 type skillDef struct{ name, title, desc, body string }
 
+//go:embed visualize.md
+var visualizeSkill string
+
+//go:embed visualize.en.md
+var visualizeSkillEn string
+
 var builtinSkills = []skillDef{
+	{"visualize", i18n.K("交互视图"), i18n.K("在 Pi-Chat 回答中主动生成可调参数、筛选数据、比较方案或演示原理的交互视图。"), visualizeSkill},
 	{"self-check", i18n.K("交付前自查"), i18n.K("改代码、配置或报告时使用。按验收目标与风险选择验证，交付时说明结果、证据和限制。"), i18n.K(`# 交付前自查
 
 先明确要改变的行为和验收条件。优先解决真实问题，选满足要求的简单方案。新增抽象、依赖、开关或兼容层前，确认具体需求和维护成本。

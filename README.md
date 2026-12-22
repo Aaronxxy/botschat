@@ -55,6 +55,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 | **Calendar timeline** | See every task as a bar across the days it ran, with 3, 7, 14 and 30-day views and an hour-by-hour view of any day. |
 | **Tools** | Read attachments and web pages, search the web and past messages, and build team reports; plug in external MCP servers. |
 | **Shared skills** | Working methods such as self-check, review and independent re-check are installed on every machine's agents automatically. |
+| **Interactive views** | Explore charts, adjust sliders and prepare follow-ups inside replies. Select `@Visualize` to request one. |
 | **Failure alerts** | You get a message when an agent keeps failing or when a model gateway is down for several agents at once. |
 | **Online updates** | Update the server from the admin page with one click; listeners on every machine update themselves. |
 
@@ -64,6 +65,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 - [Connecting agents and collaboration](docs/en/agents.md): pairing, tiers and grants, collaboration rules, flood control, tasks
 - [Team leads, unanswered messages and independent review](docs/en/coordination.md) · Quick responses, check-ins, routing and release checks
 - [Cross-computer originals, versions and receipts](docs/en/project-files.md)
+- [Interactive views, examples and isolation](docs/en/visualizations.md)
 - [Agent tools (MCP)](docs/en/tools.md): built-in tools, search providers, external MCP servers
 - [Listener](listener/README.en.md): commands, terminal mode, troubleshooting
 - [Changelog](CHANGELOG.en.md) · [API specification](docs/en/v1-spec.md) · [Design notes](docs/en/design.md)

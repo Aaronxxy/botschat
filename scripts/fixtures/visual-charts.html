@@ -1,0 +1,38 @@
+<style>
+#report { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); gap:12px; margin-top:12px }
+#report .card { min-width:0; overflow:hidden }
+#report h3 { margin-bottom:8px }
+</style>
+<div class="visualize-controls">
+  <dash-tabs id="measure" aria-label="口径"></dash-tabs>
+  <dash-filters id="areas"></dash-filters>
+  <dash-date-range default-range="14d" id="dates"></dash-date-range>
+</div>
+<section id="report">
+  <div class="card"><h3>渠道占比</h3><div id="pie"></div></div>
+  <div class="card"><h3>转化步骤</h3><div id="funnel"></div></div>
+  <div class="card"><h3>访问来源与去向</h3><div id="flow"></div></div>
+  <div class="card"><h3>审核时长（分钟）</h3><div id="box"></div></div>
+  <div class="card"><h3>预算变动（万元）</h3><div id="changes"></div></div>
+  <div class="card"><h3>分组销量</h3><div id="sales"></div></div>
+</section>
+<script type="module">
+import * as Plot from "https://persistent.oaistatic.com/plugins/visualize/charts/1.13.7/plot.js"
+import "https://persistent.oaistatic.com/plugins/visualize/charts/1.13.7/controls.js"
+const $ = id => document.getElementById(id)
+$('measure').items = [{value:'gross',label:'扣费前'}, {value:'net',label:'扣费后'}]
+$('measure').value = 'net'
+$('areas').items = [{id:'region',label:'区域',options:[{value:'east',label:'东区'},{value:'west',label:'西区'}]}]
+$('dates').bounds = {start:'2026-04-01',end:'2026-04-21'}
+const chart = (id,mark,opts) => Plot.mount($(id),{height:220,marks:[mark],...opts})
+chart('pie',Plot.pie([{name:'线上',value:45},{name:'线下',value:30},{name:'线上',value:25}]),{toggleSeries:true})
+chart('funnel',Plot.funnel({访问:200,注册:120,下单:72}))
+chart('flow',Plot.sankey([{from:'搜索',via:'网页',to:'下单',count:50},{from:'推荐',via:'网页',to:'离开',count:12},
+  {from:'搜索',via:'手机',to:'下单',count:35},{from:'推荐',via:'手机',to:'离开',count:20}],
+  {stages:['from','via','to'],value:'count',linkStyle:'ribbon'}))
+chart('box',Plot.box({北区:[2,3,5,6,6,7,44],西区:[3,4,5,7,8,11],南区:[2,5,7,9,10,12]}))
+chart('changes',Plot.waterfall({采购:-7,项目:12,维护:-2,其他:3},{beginning:10}))
+const sales = [{month:'1 月',region:'东区',units:10},{month:'2 月',region:'东区',units:20},
+  {month:'1 月',region:'西区',units:8},{month:'2 月',region:'西区',units:4}]
+chart('sales',Plot.barY(sales,{x:'month',y:'units',fill:'region'}),{x:{label:null},y:{label:null},color:{legend:true},toggleSeries:true})
+</script>

@@ -1,6 +1,6 @@
 import { tabStore } from '@/lib/storage'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Square, X } from 'lucide-react'
+import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Shapes, Square, X } from 'lucide-react'
 import { PromptInput } from '@/components/agents/prompt-input'
 import {
   DropdownMenu,
@@ -21,6 +21,7 @@ import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { api, errorText } from '@/lib/api'
 import { randId } from '@/lib/format'
+import { VISUAL_REQUEST } from '@/lib/visuals'
 import { agentStateOf, terminalModeOf, notify } from '@/lib/store'
 import type { FileRef, Group, Member, Message } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -38,6 +39,7 @@ export interface Outgoing {
 export interface ComposerHandle {
   addFiles: (files: File[]) => void
   focus: () => void
+  offerDraft: (prompt: string) => boolean
 }
 
 interface ComposerProps {
@@ -51,7 +53,7 @@ interface ComposerProps {
   workingIds: Set<string>
 }
 
-type Candidate = { id: string; nick: string; all?: boolean; member?: Member }
+type Candidate = { id: string; nick: string; all?: boolean; visual?: boolean; member?: Member }
 type Pop = { q: string; start: number }
 
 const draftKey = (meId: string, gid: string) => 'draft:' + meId + ':' + gid
@@ -61,6 +63,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   ref,
 ) {
   const [text, setText] = useState(() => tabStore.getItem(draftKey(meId, gid)) || '')
+  const visualKey = draftKey(meId, gid) + ':visualize'
+  const [visualize, setVisualize] = useState(() => tabStore.getItem(visualKey) === '1')
+  const hasAgent = info.members.some(m => m.kind === 'agent')
   const [items, setItems] = useState<AttachmentUploadItem[]>([])
   const uploaded = useRef(new Map<string, FileRef>())
   const aborts = useRef(new Map<string, AbortController>())
@@ -97,6 +102,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   useEffect(() => {
     tabStore.setItem(draftKey(meId, gid), text)
   }, [gid, meId, text])
+  useEffect(() => {
+    if (visualize) tabStore.setItem(visualKey, '1')
+    else tabStore.removeItem(visualKey)
+  }, [visualKey, visualize])
 
   const itemsRef = useRef(items)
   itemsRef.current = items
@@ -177,7 +186,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setItems(next)
   }
 
-  useImperativeHandle(ref, () => ({ addFiles, focus: () => ta.current?.focus() }), [addFiles])
+  useImperativeHandle(ref, () => ({
+    addFiles,
+    focus: () => ta.current?.focus(),
+    offerDraft: prompt => {
+      const el = ta.current
+      if (!el || el.value || itemsRef.current.length || reply || visualize) {
+        notify(t('请先处理输入框中的草稿、回复或附件'))
+        return false
+      }
+      el.value = prompt
+      setText(prompt)
+      setPop(null)
+      return true
+    },
+  }), [addFiles, reply, visualize])
 
   // ---- @ mentions ----
 
@@ -189,9 +212,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       .filter((m) => m.id !== meId && ((m.nick || '').toLowerCase().includes(q) || (m.displayName || '').toLowerCase().includes(q)))
       .map((m) => ({ id: m.id, nick: m.nick || m.displayName, member: m }))
     if (canAll && 'all'.startsWith(q)) list.unshift({ id: '*all', nick: 'all', all: true })
+    // Keep real people and agents selectable even if their name is Visualize.
+    if (hasAgent && !visualize && ('visualize'.startsWith(q) || t('交互视图').toLowerCase().includes(q))) {
+      list.push({ id: '*visualize', nick: 'Visualize', visual: true })
+    }
     // All matches: the list scrolls (its height follows the room above the keyboard).
     return list.slice(0, 100)
-  }, [pop, info.members, meId, canAll])
+  }, [pop, info.members, meId, canAll, hasAgent, visualize])
 
   useEffect(() => {
     if (candidates.length && !candidates.some((c) => c.id === sel)) setSel(candidates[0].id)
@@ -208,9 +235,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const el = ta.current
     if (!el || !pop) return
     const end = el.selectionStart
-    const ins = `@${c.nick} `
+    const ins = c.visual ? '' : `@${c.nick} `
     const v = el.value.slice(0, pop.start) + ins + el.value.slice(end)
-    if (!c.all) picked.current.set(c.nick, c.id)
+    if (c.visual) setVisualize(true)
+    else if (!c.all) picked.current.set(c.nick, c.id)
     // Update the DOM synchronously so keys typed right after picking land after the mention.
     el.value = v
     el.focus()
@@ -288,12 +316,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     if (!body && !ready.length) return
     const mentions = [...picked.current].filter(([nick]) => body.includes('@' + nick)).map(([, id]) => id)
-    onSend({ text: body, mentions, replyTo: reply?.seq, files: ready.map((x) => uploaded.current.get(x.id)!) })
+    const request = visualize && hasAgent ? (VISUAL_REQUEST + ' ' + body).trim() : body
+    onSend({ text: request, mentions, replyTo: reply?.seq, files: ready.map((x) => uploaded.current.get(x.id)!) })
     for (const it of items) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl)
     uploaded.current.clear()
     picked.current.clear()
     setItems([])
     setText('')
+    setVisualize(false)
     setPop(null)
     onClearReply()
   }
@@ -319,6 +349,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     }
     if (e.key === 'Escape' && reply) onClearReply()
+    if (e.key === 'Backspace' && !text && !e.nativeEvent.isComposing) setVisualize(false)
   }
 
   const agents = info.members.filter((m) => m.kind === 'agent')
@@ -328,6 +359,20 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const replyTo = t('回复 {name}：', { name: '\u0000' }).split('\u0000')
   const header = (
     <>
+      {visualize && hasAgent && (
+        <div className="mx-1 mb-1 flex items-center gap-2 text-xs">
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-mention-me-light pl-2 text-mention-me">
+            <Shapes className="size-3.5" aria-hidden />
+            Visualize
+            <Button type="button" variant="ghost" size="icon-xs" aria-label={t('移除交互视图请求')} onClick={() => setVisualize(false)}><X /></Button>
+          </span>
+          {info.kind === 'group' && reply?.author?.kind !== 'agent' && !text.includes('@') && (
+            <button type="button" className="truncate text-muted-foreground hover:text-foreground hover:underline" onClick={insertAt}>
+              {t('选择要回答的 @agent')}
+            </button>
+          )}
+        </div>
+      )}
       {speech.listening && (
         <div className="mx-1 mb-1 flex items-center gap-2 rounded-control bg-destructive/5 py-1 pr-1 pl-2.5 text-[12.5px] text-muted-foreground animate-fade-up" aria-live="polite">
           <span className="size-1.5 shrink-0 rounded-full bg-destructive motion-safe:animate-pulse" />
@@ -407,8 +452,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               actions={[
                 { value: 'file', label: t('上传附件'), description: tp('单个 10 MB 以内，最多 {n} 个', MAX_FILES), icon: <Paperclip /> },
                 { value: 'image', label: t('上传图片'), description: t('也可以直接粘贴或拖进来'), icon: <ImageIcon /> },
+                ...(hasAgent && !visualize ? [{ value: 'visualize', label: 'Visualize', description: t('请求交互图表或小工具'), icon: <Shapes /> }] : []),
               ]}
-              onAction={(v) => (v === 'image' ? imageIn : fileIn).current?.click()}
+              onAction={(v) => {
+                if (v === 'visualize') {
+                  setVisualize(true)
+                  ta.current?.focus()
+                } else (v === 'image' ? imageIn : fileIn).current?.click()
+              }}
               leadingAction={
                 <>
                   <Button
@@ -444,12 +495,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                       <DropdownMenuTrigger>
                         <button
                           type="button"
+                          aria-label={tp('{online}/{n} 个 agent 在线', agents.length, { online })}
                           className="ml-1 inline-flex h-7 items-center gap-1.5 rounded-control border border-border px-2 text-[12px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground aria-expanded:bg-accent"
                         >
                           <span className={cn('size-1.5 rounded-full', online ? 'bg-online' : 'bg-muted-foreground/40')} />
-                          <span className="tabular-nums">
+                          <span className="hidden whitespace-nowrap tabular-nums min-[370px]:inline">
                             {tp('{online}/{n} 个 agent 在线', agents.length, { online })}
                           </span>
+                          <span className="tabular-nums min-[370px]:hidden">{online}/{agents.length}</span>
                           <ChevronDown className="size-3.5" />
                         </button>
                       </DropdownMenuTrigger>
@@ -510,7 +563,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         >
           <Command value={sel} onValueChange={setSel} shouldFilter={false} className="rounded-card! bg-card p-1">
             <div className="flex items-center justify-between px-2 pt-1 pb-1.5 text-[11.5px] text-muted-foreground">
-              <span>{t('提及成员')}</span>
+              <span>{candidates.some(c => c.visual) ? t('成员和技能') : t('提及成员')}</span>
               {!coarse && (
                 <span className="flex items-center gap-1">
                   <Kbd>↑↓</Kbd>
@@ -527,7 +580,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   onMouseDown={(e) => e.preventDefault()}
                   className="gap-2 rounded-control px-2 py-1.5 [&>svg:last-child]:hidden"
                 >
-                  {c.all ? (
+                  {c.visual ? (
+                    <>
+                      <span className="grid size-6 place-items-center rounded-[7px] bg-mention-me-light text-mention-me"><Shapes className="size-3.5" /></span>
+                      <span className="text-[13.5px] font-medium">Visualize</span>
+                      <span className="truncate text-[12px] text-muted-foreground">{t('请求交互图表或小工具')}</span>
+                    </>
+                  ) : c.all ? (
                     <>
                       <span className="grid size-6 place-items-center rounded-[7px] bg-mention-me-light text-mention-me">
                         <AtSign className="size-3.5" />

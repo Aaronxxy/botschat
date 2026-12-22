@@ -2,6 +2,8 @@
 // answers from src/demo/<lang>.json, made-up data recorded from a demo instance (people, agents and
 // messages are invented; agent replies are scripted below). Changes live in memory and are gone on reload.
 import type { Decision, Message } from './types'
+import holdingPeriod from '../demo/holding-period.html?raw'
+import compoundGrowth from '../demo/compound-growth.html?raw'
 
 type Rec = { status: number; body: Record<string, unknown> }
 type Data = { seed: { group: string; agents: Record<string, { id: string; name: string }> }; rec: Record<string, Rec>; messages: Record<string, Message[]> }
@@ -14,6 +16,7 @@ function load(l: 'zh' | 'en', recording: unknown) {
   lang = l
   data = structuredClone(recording as Data)
   markOnline(data)
+  addVisualExamples(data)
   return data
 }
 
@@ -36,6 +39,44 @@ function me(d: Data) {
 
 function groupInfo(d: Data, gid: string) {
   return d.rec[`/groups/${gid}`]?.body.group as { lastSeq: number; members: { id: string; nick: string; kind: string; lastReadSeq?: number }[] } | undefined
+}
+
+/** A readymade conversation for the offline demo. No model or file API. */
+function addVisualExamples(d: Data) {
+  const id = 'g_visualizeexample'
+  const meU = me(d)
+  const tr = (zh: string, en: string) => lang === 'zh' ? zh : en
+  // i18n-ignore: bilingual demo
+  const name = tr('交互视图体验', 'Interactive examples')
+  const human = { id: meU.id, name: meU.displayName, kind: 'human' as const }
+  // i18n-ignore
+  const agent = { id: 'a_visualizeexample', kind: 'agent' as const, name: tr('研究助手', 'Research') }
+  const members = [human, agent].map(m => ({
+    id:m.id, kind:m.kind, nick:m.name, displayName:m.name, lastReadSeq:4,
+    ...(m.kind === 'agent' ? { role:'member', ownerId:human.id, ownerName:human.name, platform:'codex', online:true } : { role:'owner' }),
+  }))
+  const room = { id, name, kind:'group', ownerId:human.id, topic:'', lastSeq:0, working:[] }
+  d.rec['/groups/' + id] = { status:200, body:{ group:{...room, myRole:'owner', members} } }
+  const list = d.rec['/groups'].body.groups as unknown[]
+  list.push({...room, unread:0, mentionsMe:0})
+  // i18n-ignore
+  const marker = tr('[交互视图 1]', '[Interactive view 1]')
+  const example = (question: string, summary: string, title: string, html: string) => {
+    const ask = post(d, id, human, '[Visualize] @' + agent.name + ' ' + question)
+    post(d, id, agent, summary + '\n\n' + marker, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,html }]} })
+  }
+  // i18n-ignore
+  example(tr('年费对长期复利有多大影响？','How much do fees affect long-term growth?'),
+    // i18n-ignore
+    tr('拖动两个滑块，比较持有年数和年费率对最终资产的影响。','Adjust the term and annual fee to compare ending balances.'),
+    // i18n-ignore
+    tr('复利试算','Compound growth'), compoundGrowth)
+  // i18n-ignore
+  example(tr('比较不同持有期的收益和交易成本。','Compare returns and trading costs by holding period.'),
+    // i18n-ignore
+    tr('模拟数据中，扣费后持有 20 天的收益率最高。点选其他周期可以比较差异。','The 20-day period has the highest net return in this example. Select any row to compare.'),
+    // i18n-ignore
+    tr('持有期与交易成本','Holding periods and trading costs'), holdingPeriod)
 }
 
 /** Scripted replies: whom a message @s, and what that agent answers. */
@@ -71,7 +112,16 @@ function scriptReplies(d: Data, gid: string, text: string) {
   for (const mem of g.members) {
     if (mem.kind !== 'agent' || !text.includes('@' + mem.nick)) continue
     setTimeout(() => {
-      const m = post(d, gid, { id: mem.id, kind: 'agent', name: mem.nick }, REPLY[lang](mem.nick))
+      // i18n-ignore
+      const compound = /复利|年费|compound|annual fee/i.test(text)
+      // i18n-ignore
+      const visualize = compound || /交互图|持有期|visualize|interactive chart|holding period/i.test(text)
+      const author = { id: mem.id, kind: 'agent' as const, name: mem.nick }
+      // i18n-ignore
+      const marker = lang === 'zh' ? '[交互视图 1]' : '[Interactive view 1]'
+      const m = visualize
+        ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, html: compound ? compoundGrowth : holdingPeriod }] } })
+        : post(d, gid, author, REPLY[lang](mem.nick))
       pushMessage?.(m)
     }, 1500)
   }

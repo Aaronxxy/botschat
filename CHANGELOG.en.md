@@ -2,6 +2,14 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## Unreleased
+
+- **Interactive views**. Agents can place self-contained HTML, CSS, JavaScript, SVG and Canvas between paragraphs. The agent can choose a view or the user can select `@Visualize` or the plus menu. Normal group mention and reply rules apply.
+- **Desktop and mobile**. Regular and wide layouts, expansion, keyboard exit, light and dark themes, source view and copy, reset and retry. Views can save choices within the tab. Follow-ups require review and manual sending, preserving existing drafts, replies and attachments.
+- **Local charts and filters**. Plot, d3 and Lucide load on demand. Supports series toggles, pie, box, funnel, waterfall and Sankey charts, date ranges, filters and tabs. The static demo includes holding periods and compound growth.
+- **Agent integration**. Bilingual `pichat-visualize` skill, server capability and Listener guidance. Supports inline fragments and Codex-style file references. With authorized transfer, the Listener attaches run-local views or complete oversized fragments up to 1 MiB each.
+- **Isolation and compatibility**. Sandboxed views have no direct access to chat credentials, networking or tools. Automatic execution can be disabled in account settings. Separating code from text keeps it out of mentions and wake-ups. Ordinary HTML, user code, old messages and forwarded content remain inert. No database migration. Update the web client and Listener together. See the [guide](docs/en/visualizations.md).
+
 ## v1.11.2
 
 - Fix false stops on the attachment path during an agent run: after the owner posts a later substantive @, resumable uploads and sends with attachments no longer return 409 `direction_changed`, matching ordinary text replies. A completed upload is no longer stranded until its 24-hour cleanup.

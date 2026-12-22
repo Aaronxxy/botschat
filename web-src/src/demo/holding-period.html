@@ -1,0 +1,104 @@
+<style>
+#periods {
+  --ink: light-dark(#086951, #73dbc1);
+  --bar: light-dark(#249678, #55c5a9);
+  --tint: color-mix(in srgb, var(--bar) 11%, var(--card));
+  max-width: 620px;
+  margin: auto;
+  padding: clamp(12px, 3.5vw, 20px);
+  border-radius: 19px;
+}
+#periods .meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted-foreground) }
+#periods .mark { display: grid; place-items: center; width: 26px; height: 26px; color: var(--ink); background: var(--tint); border-radius: 7px }
+#periods header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin: 14px 0 8px }
+#periods .switch { display: flex; background: var(--muted); padding: 3px; border-radius: 11px }
+#periods .switch button { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; color: var(--muted-foreground); font-size: 13px }
+#periods .switch [aria-pressed=true] { background: var(--card); box-shadow: 0 1px 4px #0002; font-weight: 600; color: var(--foreground) }
+#periods .row { display: grid; align-items: center; grid-template-columns: 3.5em minmax(0,1fr) 3.9em 1em; gap: 8px; border-radius: 10px; padding: 0 9px; text-align: start; width: 100%; min-height: 44px; background: transparent; border: 0; font-variant-numeric: tabular-nums }
+#periods .row:hover { background: var(--muted) }
+#periods .row[aria-pressed=true] { color: var(--ink); background: var(--tint); font-weight: 600 }
+#periods .track { background: color-mix(in srgb, var(--foreground) 8%, var(--card)); height: 13px; border-radius: 3px }
+#periods .bar { display: block; height: 100%; background: var(--bar); opacity: .42; border-radius: inherit; transition: width .24s }
+#periods .row[aria-pressed=true] .bar { opacity: 1 }
+#periods .question { margin-top: 13px; padding: 12px 14px; border-radius: 12px; background: var(--muted) }
+#periods .question p { margin: 6px 0 }
+#periods footer { display: flex; align-items: center; gap: 6px; justify-content: space-between }
+#periods details { margin-top:12px; font-size:13px }
+#periods summary { cursor:pointer; color:var(--muted-foreground) }
+#periods pre { padding:12px; background:var(--muted); border-radius:9px; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.6 ui-monospace, monospace }
+@media (pointer:coarse) { #periods .switch button { min-height: 44px } }
+</style>
+<article class="card" id="periods">
+  <div class="meta">
+    <span class="mark"><i data-lucide="chart-no-axes-column" aria-hidden="true"></i></span>
+    <span id="by"></span>
+  </div>
+  <header>
+    <h2 id="metric"></h2>
+    <div class="switch" role="group" aria-labelledby="metric">
+      <button type="button"></button><button type="button"></button>
+    </div>
+  </header>
+  <div id="choices" role="group" aria-labelledby="metric"></div>
+  <div class="question">
+    <div class="meta"><i data-lucide="corner-up-left" aria-hidden="true"></i><span id="label"></span></div>
+    <p aria-live="polite" id="result"></p>
+    <footer>
+      <span class="text-small text-muted" id="basis"></span>
+      <button class="btn" id="ask"></button>
+    </footer>
+  </div>
+  <details><summary id="original"></summary><pre id="data"></pre></details>
+</article>
+<script>
+{
+  const en = document.documentElement.lang === 'en'
+  const tr = (zh, us) => en ? us : zh
+  const $ = id => document.getElementById(id)
+  const rows = [[5,14.8,8.6], [10,13.6,10.2], [20,13.2,11.7], [40,10.5,9.6]]
+  const labels = [tr('扣费前','Gross'), tr('扣费后','Net')]
+  $('by').textContent = tr('Pi-Chat · 研究助手　模拟数据','Pi-Chat · Research　Sample data')
+  $('metric').textContent = tr('不同持有期的收益率','Returns by holding period')
+  $('label').textContent = tr('追问草稿 · 未发送','Follow-up draft · Not sent')
+  $('ask').textContent = tr('追问','Ask')
+  $('original').textContent = tr('查看模拟消息原文','View sample message')
+  $('data').textContent = tr('不同持有期的收益率（模拟数据）\n持有期（天）,扣费前（%）,扣费后（%）','Simulated returns by holding period\nDays,Gross (%),Net (%)') + '\n' +
+    rows.map(row => row.join(',')).join('\n')
+  const saved = window.openai.widgetState?.modelContent
+  let fee = saved?.fee === 0 ? 0 : 1
+  let selected = rows.find(r => r[0] === saved?.days) || rows[2]
+  const toggles = Array.from(document.querySelectorAll('#periods .switch button'))
+  toggles.forEach((button, index) => {
+    button.textContent = labels[index]
+    button.onclick = () => { fee = index; render(true) }
+  })
+  const buttons = rows.map(row => {
+    const button = document.createElement('button')
+    button.className = 'row'
+    button.innerHTML = '<span></span><span class="track"><span class="bar"></span></span><span class="text-end"></span><span aria-hidden="true"></span>'
+    button.firstChild.textContent = row[0] + tr(' 天', ' d')
+    button.onclick = () => { selected = row; render(true) }
+    $('choices').append(button)
+    return button
+  })
+  function render(save) {
+    toggles.forEach((button, idx) => button.setAttribute('aria-pressed', String(idx === fee)))
+    rows.forEach((row, idx) => {
+      const button = buttons[idx], value = row[fee+1]
+      button.setAttribute('aria-pressed', String(selected === row))
+      button.querySelector('.bar').style.width = value/15*100 + '%'
+      button.children[2].textContent = value.toFixed(1) + '%'
+      button.lastChild.textContent = selected === row ? '✓' : ''
+    })
+    const ref = selected === rows[0] ? rows[2] : rows[0]
+    const diff = selected[fee+1] - ref[fee+1], delta = Math.abs(diff).toFixed(1)
+    $('result').textContent = tr(
+      '持有 ' + selected[0] + ' 天的' + labels[fee] + '收益率比 ' + ref[0] + ' 天' + (diff > 0 ? '高 ' : '低 ') + delta + ' 个百分点。交易成本对这个差距影响多大？',
+      'The ' + selected[0] + '-day ' + labels[fee].toLowerCase() + ' return is ' + delta + ' percentage points ' + (diff > 0 ? 'above' : 'below') + ' the ' + ref[0] + '-day return. How do costs affect this gap?')
+    $('basis').textContent = tr('扣费差额 ', 'Cost impact ') + (selected[1]-selected[2]).toFixed(1) + tr(' 个百分点', ' pp')
+    if (save) window.openai.setWidgetState({modelContent:{days:selected[0],fee}}).catch(()=>{})
+  }
+  $('ask').onclick = () => window.openai.sendFollowUpMessage({prompt:$('result').textContent, title:$('metric').textContent})
+  render(false)
+}
+</script>

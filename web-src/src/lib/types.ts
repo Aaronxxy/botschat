@@ -127,6 +127,15 @@ export interface ForwardItem {
   files?: FileRef[]
 }
 
+/** Only the server can create these entries on an agent's regular reply. */
+export interface MessageVisual {
+  marker: string
+  title?: string
+  mode?: 'wide'
+  html?: string
+  file?: string
+}
+
 export interface Message {
   requests?: {
     agentId: string
@@ -156,7 +165,7 @@ export interface Message {
   new?: boolean
   via?: Via | null
   /** Server-written details of a structured system message (v0.4.0). */
-  meta?: { type?: 'alarm' | 'job' | 'forward' | 'notice' | 'progress'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[] } | null
+  meta?: { type?: 'alarm' | 'job' | 'forward' | 'notice' | 'progress' | 'visual'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[]; visuals?: MessageVisual[] } | null
   /** Who this message's reply woke (a human, or an agent asked a question). */
   replyWakes?: string[]
   /** The decision this message asks (v0.4.0). */

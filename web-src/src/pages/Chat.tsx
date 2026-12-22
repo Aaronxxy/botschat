@@ -231,9 +231,11 @@ export function Chat({ gid }: { gid: string }) {
   }, [])
   useEffect(endSelect, [gid, endSelect])
 
-  const onReply = useCallback((m: Message) => {
+  const onReply = useCallback((m: Message, draft?: string) => {
+    if (draft !== undefined && !composer.current?.offerDraft(draft)) return false
     setReply(m)
     composer.current?.focus()
+    return true
   }, [])
 
   const recall = async () => {

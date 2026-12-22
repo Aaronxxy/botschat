@@ -189,6 +189,7 @@ func (s *Server) routes() {
 		w.Write(s.assets.Listener)
 	})
 	if s.assets.Web != nil {
+		s.mux.HandleFunc("GET /static/visualize.html", s.visualFrame)
 		s.mux.Handle("GET /static/", secHeaders(staticFiles(s.assets.Web)))
 		// The service worker must be served from / to control the whole app (scope "/").
 		s.mux.Handle("GET /sw.js", secHeaders(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -1,0 +1,78 @@
+<style>
+#compound { display:grid; gap:1.1rem; font-variant-numeric:tabular-nums }
+#compound h2 { margin-bottom:.3rem }
+#compound .labels { display:flex; gap:1.5rem; flex-wrap:wrap; row-gap:.5rem }
+#compound .labels > span { display:grid; gap:.16rem }
+#compound .labels b { font-size:1.28rem; font-weight:550 }
+#compound .key { display:inline-block; width:.7em; height:.7em; border-radius:3px; margin-inline-end:.38em }
+#compound .form-label > span { display:flex; justify-content:space-between; align-items:center; gap:.5em }
+#compound output { font-weight:600 }
+#compound .form-range { accent-color:var(--blue) }
+#growth-chart { min-width:0 }
+#growth-chart svg { font-family:inherit; font-size:11px }
+</style>
+<section id="compound" class="card">
+  <div><h2 id="heading"></h2><div class="text-small text-muted" id="assumptions"></div></div>
+  <div class="labels" aria-live="polite">
+    <span><span><i class="key" style="background:var(--blue)"></i><span id="gross"></span></span><b id="higher"></b></span>
+    <span><span><i class="key" style="background:var(--orange)"></i><span id="net"></span></span><b id="lower"></b></span>
+    <span><span id="difference"></span><b id="loss"></b></span>
+  </div>
+  <div id="growth-chart" data-visualize-await-ready></div>
+  <div class="viz-controls">
+    <label class="form-label"><span><span id="period"></span><output for="years"></output></span>
+      <input id="years" type="range" class="form-range" min="1" max="40" step="1" value="20">
+    </label>
+    <label class="form-label"><span><span id="cost"></span><output for="rate"></output></span>
+      <input id="rate" type="range" class="form-range" min="0" max="3" step="0.1" value="1">
+    </label>
+  </div>
+</section>
+<script type="module">
+const el = id => document.getElementById(id)
+const en = document.documentElement.lang === 'en'
+const tr = (zh,english) => en ? english : zh
+const labels = {
+  heading:tr('年度费用如何影响最终资产','How annual costs affect your balance'),
+  assumptions:tr('模拟情景 · 本金 10 万元，年收益率 7%，每年按期初资产扣费','Simulation · ¥100,000 at 7% a year, costs based on each opening balance'),
+  gross:tr('扣费前','Gross'), net:tr('扣费后','Net'), difference:tr('累计差额','Total gap'),
+  period:tr('持有年数','Years'), cost:tr('年费率','Annual fee'),
+}
+for (const [id,label] of Object.entries(labels)) el(id).textContent = label
+const root = el('compound')
+const money = n => '¥' + Math.round(n).toLocaleString('en-US')
+const years = el('years'), rate = el('rate')
+const saved = window.openai.widgetState?.modelContent
+if (Number.isInteger(saved?.years) && saved.years >= 1 && saved.years <= 40) years.value = saved.years
+if (Number.isFinite(saved?.rate) && saved.rate >= 0 && saved.rate <= 3) rate.value = saved.rate
+let plot
+function render() {
+  const n = years.valueAsNumber, fee = rate.valueAsNumber
+  const series = d3.range(n+1).map(t => ({t, gross:100000 * 1.07**t, net:100000 * (1.07 - fee/100)**t}))
+  const end = series[n]
+  root.querySelector('output[for=years]').value = n + tr(' 年',' yr')
+  root.querySelector('output[for=rate]').value = fee.toFixed(1) + '%'
+  el('higher').textContent = money(end.gross)
+  el('lower').textContent = money(end.net)
+  el('loss').textContent = money(end.gross-end.net)
+  const options = {
+    height:245, marginLeft:48, marginRight:18, marginBottom:32,
+    x:{label:null, ticks:Math.min(n,5), tickFormat:t=>Number.isInteger(t) ? t+tr(' 年','y') : ''},
+    y:{label:null, grid:true, ticks:4, tickFormat:v=>en ? '¥'+v/1000+'k' : v/10000+'万'},
+    marks:[
+      Plot.areaY(series, {x:'t', y1:'net', y2:'gross', fill:'var(--blue)', fillOpacity:0.1}),
+      ...['gross','net'].map((k,i)=>Plot.lineY(series, {x:'t',y:k,stroke:i?'var(--orange)':'var(--blue)',strokeWidth:2.5,
+        tip:true,title:d=>d.t+tr(' 年','y')+' · '+labels[k]+' '+money(d[k])})),
+      Plot.dot([end], {x:'t', y:'gross', fill:'var(--blue)', r:4}),
+      Plot.dot([end], {x:'t', y:'net', fill:'var(--orange)', r:4}),
+    ]
+  }
+  if (plot) plot.update(options)
+  else plot = Plot.mount(el('growth-chart'),options)
+}
+for (const control of [years, rate]) control.addEventListener('input', () => {
+  render()
+  window.openai.setWidgetState({modelContent:{years:years.valueAsNumber,rate:rate.valueAsNumber}}).catch(()=>{})
+})
+render()
+</script>

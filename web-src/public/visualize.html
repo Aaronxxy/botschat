@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="x-dns-prefetch-control" content="off">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>Pi-Chat · Visualize</title>
+<style>html,body,iframe{margin:0;border:0;width:100%;height:100%;display:block;overflow:hidden;background:transparent;color-scheme:light dark}</style>
+</head>
+<body>
+<!-- A separate document keeps the chat CSP strict. This shell's frame-src
+     denies navigation of its inner frame, including self-navigation by JS.
+     Only the initial bootstrap can transfer a single private message port. -->
+<script>
+'use strict'
+function mount(e) {
+  if (window === parent || e.source !== parent || e.ports.length !== 1 || typeof e.data !== 'string') return
+  removeEventListener('message', mount)
+  const link = e.ports[0]
+  const frame = document.createElement('iframe')
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.referrerPolicy = 'no-referrer'
+  frame.title = document.title
+  function connect(event) {
+    if (event.source !== frame.contentWindow || event.data !== 'visual-ready' || event.ports.length !== 1) return
+    removeEventListener('message', connect)
+    link.postMessage('visual-ready', [event.ports[0]])
+    link.close()
+  }
+  addEventListener('message', connect)
+  frame.srcdoc = e.data
+  document.body.appendChild(frame)
+}
+addEventListener('message', mount)
+</script>
+</body>
+</html>

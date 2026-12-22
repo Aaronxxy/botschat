@@ -15,6 +15,8 @@ import { disablePush, enablePush, usePushState } from '@/lib/push'
 import { fail, notify, setState, useStore } from '@/lib/store'
 import type { Me } from '@/lib/types'
 import { t } from '@/lib/t'
+import { localStore } from '@/lib/storage'
+import { visualPreference } from '@/lib/visuals'
 
 export function Account() {
   const me = useStore((s) => s.me)
@@ -77,6 +79,7 @@ export function Account() {
       </Section>
 
       <MyLangSection />
+      <VisualSection key={me.id} meId={me.id} />
       <NotifySection />
       <PushSection />
 
@@ -113,6 +116,23 @@ export function Account() {
       </div>
       {serverVersion && <p className="text-center text-[12px] text-muted-foreground">pichat v{serverVersion}</p>}
     </Page>
+  )
+}
+
+function VisualSection({ meId }: { meId: string }) {
+  const key = visualPreference(meId)
+  const [enabled, setEnabled] = useState(() => localStore.getItem(key) !== 'off')
+  return (
+    <Section title={t('交互视图')} description={t('在沙箱里显示 agent 生成的图表和小工具。关闭后，需逐个点击运行。只影响本浏览器的当前账号。')}>
+      <label className="flex items-center justify-between gap-3 text-[13px] text-body">
+        {t('自动运行交互视图')}
+        <Switch checked={enabled} aria-label={t('自动运行交互视图')} onCheckedChange={on => {
+          if (on) localStore.removeItem(key)
+          else localStore.setItem(key, 'off')
+          setEnabled(on)
+        }} />
+      </label>
+    </Section>
   )
 }
 

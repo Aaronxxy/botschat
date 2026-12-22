@@ -1,0 +1,91 @@
+.visual-slot {
+  --reach: 0px;
+  min-width: 0;
+  margin: .4rem calc(-1 * var(--reach)) .75rem;
+}
+@supports (width: 1cqi) {
+  .visual-scroll { container-type: inline-size }
+  .visual-slot {
+    --reach: max(0px, min((var(--width, 736px) - 100%) / 2, (100cqi - 100% - var(--panel, 0px) - 100px) / 2));
+  }
+  .visual-slot[data-wide] { --width: 1024px }
+}
+.visual-surface {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--foreground);
+  border: 0;
+  overflow: visible;
+}
+.visual-surface:modal {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(1200px, calc(100% - 3rem));
+  height: fit-content;
+  max-height: 92dvh;
+  padding: 0 clamp(.75rem, 3vw, 2rem) 1.5rem;
+  background: var(--background);
+  box-shadow: 0 14px 60px #0003;
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.visual-surface::backdrop { background: #10101275; backdrop-filter: blur(4px) }
+.visual-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .35rem;
+  padding: 0 .1rem .2rem;
+  user-select: none;
+}
+.visual-surface:modal .visual-bar {
+  position: sticky;
+  top: 0;
+  padding: .75rem 0;
+  background: var(--background);
+}
+.visual-content { position: relative; min-width: 0 }
+.visual-frame, .visual-loading {
+  border-radius: 12px;
+  background: radial-gradient(circle, color-mix(in srgb, var(--foreground) 12%, transparent) .8px, transparent 1px) 0 0/16px 16px;
+}
+.visual-frame { display: block; width: 100%; border: none; color-scheme: light dark }
+.visual-frame[data-pending] { visibility: hidden; position: absolute; pointer-events: none; top: 0; left: 0; max-height: 100% }
+.visual-loading {
+  display: grid;
+  place-items: center;
+  color: var(--muted-foreground);
+  font-size: .82rem;
+  min-height: 176px;
+}
+.visual-source {
+  padding: 1rem;
+  border-radius: 12px;
+  overflow: auto;
+  white-space: pre;
+  font-size: 12px;
+  line-height: 1.6;
+  background: var(--muted);
+  max-height: min(62dvh, 550px);
+  user-select: text;
+}
+.visual-surface:modal .visual-source { max-height: none }
+@media (max-width: 640px) {
+  .visual-surface:modal {
+    width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0;
+    padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+  /* On phones, use the avatar gutter below the message author. */
+  .visual-slot { margin-inline: -2.5rem 0; }
+}

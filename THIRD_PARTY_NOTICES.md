@@ -146,3 +146,9 @@ Listed from the build's source maps. License texts are in `web-src/node_modules/
 - ISC: lucide-react (some icons are derived from Feather, MIT, Copyright (c) 2013-present Cole Bemis; see its LICENSE), `@ungap/structured-clone`
 - Apache-2.0: class-variance-authority
 - 0BSD: tslib
+
+## Interactive views
+
+The sandbox uses local UMD builds of Observable Plot, D3 and Lucide. The build includes
+[their notices and those of bundled dependencies](web/dist/visualize-licenses.txt)
+at `/static/visualize-licenses.txt`. Chart and icon code is loaded on demand.

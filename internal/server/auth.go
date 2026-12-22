@@ -397,6 +397,7 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	s.db.R.QueryRow(`SELECT soul FROM principals WHERE id=?`, a.ID).Scan(&soul)
 	m["authorityVersion"], m["successorId"], m["bridgeIdentity"] = handoffSeq, successor, bridge
 	m["fileTransfer"] = 1
+	m["inlineVisuals"] = 1
 	m["soul"] = soul
 	mems, _ := s.memories(a.ID, promptMemories)
 	ml := []obj{}

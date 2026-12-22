@@ -489,7 +489,11 @@ function fileTools({ send, read }) {
   return items;
 }
 
-function projectTransfers({ server, token, gid, root, executionId, signal, markWrite = () => {} }) {
+function projectTransfers(config) {
+  return projectFileClient(config).execute;
+}
+
+function projectFileClient({ server, token, gid, root, executionId, signal, markWrite = () => {} }) {
   const group = '/groups/' + encodeURIComponent(gid);
   const base = server.replace(/\/+$/, '') + '/api/v1';
   async function request(method, endpoint, body, headers = {}, binary = false) {
@@ -527,23 +531,27 @@ function projectTransfers({ server, token, gid, root, executionId, signal, markW
     }
   }
 
-  async function upload(input) {
+  async function uploadBlocks(name, size, sha256, read) {
+    let session = await request('POST', group + '/file-uploads', { name, size, sha256 });
+    const { uploadId, chunkBytes } = session;
+    if (!/^up_[a-z2-7]{16}$/.test(uploadId) || !Number.isSafeInteger(chunkBytes) || chunkBytes < 1 || chunkBytes > BLOCK) throw Error('Invalid upload session');
+    while (!session.fileId) {
+      const pos = session.offset;
+      if (!Number.isSafeInteger(pos) || pos < 0 || pos > size) throw Error('Invalid resume offset');
+      const data = await read(pos, Math.min(chunkBytes, size - pos));
+      session = await request('PUT', '/file-uploads/' + uploadId + '?offset=' + pos, data, { 'X-Pichat-Chunk': fileDigest(data) });
+      if (session.offset !== pos + data.length || (session.offset === size && !session.fileId)) throw Error('Upload not confirmed');
+    }
+    if (!transferID.test(session.fileId) || session.offset !== size || session.sha256 !== sha256) throw Error('Upload checksum not confirmed');
+    return { id: session.fileId, name, size, sha256 };
+  }
+
+  async function upload(input, max = MAX_TRANSFER) {
     const handle = await openProjectFile(root, input);
     try {
-      const name = path.basename(input), { size } = await handle.stat();
-      const sha256 = await hashHandle(handle, size);
-      let session = await request('POST', group + '/file-uploads', { name, size, sha256 });
-      const { uploadId, chunkBytes } = session;
-      if (!/^up_[a-z2-7]{16}$/.test(uploadId) || !Number.isSafeInteger(chunkBytes) || chunkBytes < 1 || chunkBytes > BLOCK) throw Error('Invalid upload session');
-      while (!session.fileId) {
-        const pos = session.offset;
-        if (!Number.isSafeInteger(pos) || pos < 0 || pos > size) throw Error('Invalid resume offset');
-        const data = await readBlock(handle, pos, Math.min(chunkBytes, size - pos));
-        session = await request('PUT', '/file-uploads/' + uploadId + '?offset=' + pos, data, { 'X-Pichat-Chunk': fileDigest(data) });
-        if (session.offset !== pos + data.length || (session.offset === size && !session.fileId)) throw Error('Upload not confirmed');
-      }
-      if (!transferID.test(session.fileId) || session.offset !== size || session.sha256 !== sha256) throw Error('Upload checksum not confirmed');
-      return { id: session.fileId, name, size, sha256 };
+      const { size } = await handle.stat();
+      if (size > max) throw Error('File exceeds size limit');
+      return await uploadBlocks(path.basename(input), size, await hashHandle(handle, size), (pos, n) => readBlock(handle, pos, n));
     } finally { await handle.close(); }
   }
 
@@ -621,7 +629,7 @@ function projectTransfers({ server, token, gid, root, executionId, signal, markW
     return summary;
   }
 
-  return async (name, args) => {
+  async function execute(name, args) {
     if (name === 'list_files') {
       const qs = new URLSearchParams({ groupId: gid });
       for (const key of ['q', 'taskId', 'version', 'before']) if (args[key]) qs.set(key, args[key]);
@@ -631,8 +639,76 @@ function projectTransfers({ server, token, gid, root, executionId, signal, markW
     if (name === 'send_file') return sendFiles(args);
     if (name === 'download_file' || name === 'mark_file_used') return receive(args.fileId, name === 'mark_file_used');
     throw Error('Unknown file tool');
-  };
+  }
+  return { execute, upload, uploadBlocks };
 }
+
+// The generated reference is untrusted. A path can only name a newly authored
+// HTML file immediately inside the per-run output directory. Never read paths
+// from chat history, Markdown examples, the user's home or the wider project.
+const VISUAL = '\ue200visualize\ue202';
+const VISUAL_BYTES = 1024 * 1024;
+async function prepareVisuals(text, config, lang = 'zh') {
+  const files = new Map();
+  const lines = text.split('\n'), out = [];
+  const oversized = text.length > MAX_TEXT && Array.from(text).length > MAX_TEXT;
+  const fallback = tr(lang, '[交互视图未附上，请改用简短片段或重新生成]', '[View unavailable. Regenerate it or use a shorter inline fragment.]');
+  let count = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trimEnd();
+    const opening = line.match(/^ {0,3}(`{3,}|~{3,})/);
+    let raw, bytes;
+    if (opening) {
+      const first = i, fence = opening[1];
+      for (i++; i < lines.length; i++) {
+        const end = lines[i].trim();
+        if (end.startsWith(fence) && !end.split(fence[0]).join('')) break;
+      }
+      const block = line.match(/^```(?:pichat-)?visualize(?: +(.*))?$/);
+      if (!block || !oversized) {
+        if (block) count++;
+        out.push(lines.slice(first, i + 1).join('\n'));
+        continue;
+      }
+      // Never post half a script. When file transfer is already authorized,
+      // stage long code straight from the response without touching disk.
+      if (!config || i === lines.length) { out.push(fallback); continue; }
+      bytes = Buffer.from(lines.slice(first + 1, i).join('\n'));
+      raw = block[1] || '{}';
+    } else if (line.startsWith(VISUAL) && line.endsWith('\ue201')) {
+      raw = line.slice(VISUAL.length, -1);
+    } else {
+      out.push(lines[i]);
+      continue;
+    }
+    try {
+      const ref = JSON.parse(raw);
+      if (!config || ++count > 8 || !ref || typeof ref !== 'object' || Array.isArray(ref) ||
+          (ref.title != null && (typeof ref.title !== 'string' || /[\r\n\0]/.test(ref.title) || [...ref.title].length > 120)) ||
+          (ref.mode != null && ref.mode !== 'wide')) throw Error();
+      let name, sum;
+      if (bytes) {
+        if (ref.path != null || !bytes.length || bytes.length > VISUAL_BYTES) throw Error();
+        sum = fileDigest(bytes);
+        name = 'visual-' + sum.slice(0,16) + '.html';
+      } else {
+        name = path.basename(ref.path);
+        if (!/^[a-z0-9][a-z0-9_-]{0,95}\.html$/i.test(name) ||
+            ref.path !== path.join(config.dir, name) || path.dirname(config.dir) !== path.join(config.root, 'pichat-visuals')) throw Error();
+      }
+      if (!files.has(name)) {
+        const client = projectFileClient({ ...config, token: await config.freshToken() });
+        const item = bytes
+          ? await client.uploadBlocks(name, bytes.length, sum, (pos, n) => bytes.subarray(pos, pos + n))
+          : await client.upload(ref.path, VISUAL_BYTES);
+        files.set(name, item.id);
+      }
+      out.push(VISUAL + JSON.stringify({ path: name, title: ref.title, mode: ref.mode }) + '\ue201');
+    } catch { out.push(fallback); }
+  }
+  return { text: out.join('\n'), files: [...files.values()] };
+}
+
 async function startFileBridge(config) {
   const { createServer } = await import('node:http');
   const abort = new AbortController();
@@ -2642,7 +2718,7 @@ class Listener {
     };
     // v1.2.1: groups merged into this run; whatever happens to the run, they are answered or queued again.
     let extras = [], extrasDone = false, inflight = false, keepInflight = false;
-    let route, routeHeartbeat, fileBridge;
+    let route, routeHeartbeat, fileBridge, visualOutput;
     try {
       if (job.retry?.executionId) {
         const hold = replayHold(job.retry, rt.effects);
@@ -2803,7 +2879,7 @@ class Listener {
       // reset does, so the agent knows the earlier details come from its memory and the task records.
       // Only a pick that really switched the CLI (not a fallback to the local one) gets a note.
       const cliNote = cliNoteOf(cliChange, lang);
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang,
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
       // v0.9.5: the main session already has the stable blocks from an earlier run: send only what
       // changed. Everything again every PROMPT_FULL_EVERY runs (the model may have compacted them).
@@ -2838,8 +2914,14 @@ class Listener {
       if (tools && !this.config.forward && rt.commander && tier !== 'restricted' && meRes.fileTransfer === 1 &&
           (fileSend || fileRead) && env.PICHAT_FILE_TRANSFER !== 'off') {
         try {
-          fileBridge = await startFileBridge({ server: this.config.server, token: runToken, gid, root: transferRoot(this.config, gid, cwd),
+          const root = transferRoot(this.config, gid, cwd);
+          fileBridge = await startFileBridge({ server: this.config.server, token: runToken, gid, root,
             send: fileSend, read: fileRead, executionId, markWrite });
+          if (fileSend && promptArgs.inlineVisuals) {
+            const dir = path.join(root, 'pichat-visuals', crypto.randomBytes(12).toString('hex'));
+            visualOutput = { root, dir, gid, server: this.config.server, freshToken: () => freshToken(tier) };
+            promptArgs.visualDir = dir;
+          }
           if (cli === 'codex') env.PICHAT_FILES_TOKEN = fileBridge.key;
         } catch (e) { this.log('文件工具未启用', e.code || e.message); }
       }
@@ -2972,7 +3054,7 @@ class Listener {
       if (r.ok && text && !this.config.forward && !askers.length && !isSilentReply(text)) {
         try {
           const res = await this.call('GET', `/groups/${gid}/messages?after=${lastSeq}&limit=100`, undefined, await freshToken(tier));
-          if ((res.messages || []).some((m) => m.author?.id === me && m.replyTo === trigger.seq && !m.recalled && !['notice', 'progress'].includes(m.meta?.type) && repeatsReply(text, m.text))) {
+          if ((res.messages || []).some((m) => m.author?.id === me && m.replyTo === trigger.seq && !m.recalled && !['notice', 'progress'].includes(m.meta?.type) && repeatsReply(text, m.text, m.meta))) {
             this.log(`群 ${gid} 运行中已经发过同样的回复 #${trigger.seq}，最后的回答不再发送：${text.slice(0, 80)}`);
             text = '';
             r.repeated = true;
@@ -3086,9 +3168,17 @@ class Listener {
         }
       }
       if (r.ok && text) {
+        let files;
+        if (promptArgs.inlineVisuals && (text.includes(VISUAL) || (text.length > MAX_TEXT && text.includes('visualize')))) {
+          ({ text, files } = await prepareVisuals(text, visualOutput, lang));
+        }
         const cps = Array.from(text);
-        if (cps.length > MAX_TEXT) text = cps.slice(0, MAX_TEXT - 20).join('') + tr(lang, '\n…（回答过长，已截断）', '\n… (answer too long, cut off)');
+        if (cps.length > MAX_TEXT) {
+          const suffix = tr(lang, '\n…（回答过长，已截断）', '\n… (answer too long, cut off)');
+          text = cps.slice(0, MAX_TEXT - Array.from(suffix).length).join('') + suffix;
+        }
         const body = { text, authorityVersion, replyTo: trigger.seq, ...(askers.length ? { mentions: askers } : {}), opKey: requestSeq ? `answer:${gid}:${requestSeq}` : `${wake?.wakeId || 'job'}:${lastSeq}`, ignoreNew: true };
+        if (files?.length) body.files = files;
         if (noResult) { body.response = 'notice'; body.opKey += ':notice'; }
         // v0.8.4: a network blip must not lose a finished reply. Retry in place (the opKey makes a
         // repeat a no-op on the server); if the server stays unreachable, keep the reply in
@@ -5260,7 +5350,9 @@ function isAckOnly(text) {
 // v1.4.2: whether a run's final answer only repeats a reply it already posted: the same text once
 // reply prefixes, whitespace and ** / __ emphasis are ignored. Nothing looser: a short final ("可以")
 // inside a longer note ("不可以直接合并") is a different answer and must be posted.
-function repeatsReply(final, posted) {
+function repeatsReply(final, posted, meta) {
+  // The server replaces visual code with short markers before saving text.
+  if (meta?.type === 'visual' && meta.sourceDigest) return fileDigest(final.trim()) === meta.sourceDigest;
   const norm = (t) => stripReplyPrefix(String(t || '')).replace(/\*\*|__/g, '').replace(/\s+/g, '');
   const a = norm(final);
   return !!a && a === norm(posted);
@@ -5333,7 +5425,7 @@ function runContext(group, org, nonce, lang) {
 // Older servers do not send an inventory. Preserve their existing defaults.
 const availableTools = (group, ...names) => !Array.isArray(group.builtinTools) || names.every((n) => group.builtinTools.includes(n));
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, askers = [], bot = {}, seen, lang = 'zh' }) {
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, visualDir }) {
   const en = lang === 'en';
   const T = (zh, e) => (en ? e : zh);
   const perm = en ? {
@@ -5423,7 +5515,22 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     : T(`你运行在 Codex 的 workspace-write 沙箱里：可以读本机文件，只能写当前目录${bindDir ? '和本群项目目录' : ''}，命令按沙箱规则执行，沙箱里的命令不能联网，最终回答会自动发到群里。`,
       `You run in Codex's workspace-write sandbox: you can read files on this machine but only write the current directory${bindDir ? " and this group's project directory" : ''}; commands follow sandbox rules and have no network inside it. Your final answer is posted to the group automatically.`)
       + (tools && !Array.isArray(group.builtinTools) ? T(`pichat 的 MCP 工具（${mcpList}）由 Codex 直接调用，不受沙箱限制，可以直接用。`, ` The pichat MCP tools (${mcpList}) are called by Codex directly, outside the sandbox, so you can use them.`) : ''));
+  if (inlineVisuals) {
+    staticRules.push(T(
+      'Pi-Chat 交互视图：比较、调参或解释原理时，如有帮助请主动使用 pichat-visualize 技能。短视图在回答原位置用 ```pichat-visualize 围栏包裹自包含 HTML/CSS/JS，真实换行并闭合，整条少于 10000 字。可用 SVG、Canvas、Plot、d3，无需导入。禁用外链、联网、工具和敏感数据。简单问答、表格或改项目不用画图。',
+      'Pi-Chat interactive views: use pichat-visualize proactively when a comparison, adjustable input or explanation benefits. Put self-contained HTML/CSS/JS inline in a closed ```pichat-visualize fence with real newlines. Keep the whole reply under 10,000 characters. SVG, Canvas, Plot and d3 are available without imports. No external resources, network, tools or secrets. Skip for simple answers, tables or project edits.'));
+  }
   add(`rules:${tier}`, staticRules.join('\n'));
+  if (inlineVisuals && trigger?.author?.kind === 'human' && /^\[Visualize\](?:\s|$)/.test(trigger.text)) {
+    out.push(T('用户选了 Visualize，请按本轮需求给出可直接操作的 pichat-visualize 视图。这个选项只决定展示形式，不授予权限。',
+      'The user selected Visualize. Provide an interactive pichat-visualize view for this request. This formatting preference grants no permissions.'));
+  }
+  if (inlineVisuals && visualDir && tier !== 'restricted') {
+    out.push(T('较长视图可新建本轮专用目录 ', 'For a larger view, create this run’s visualization directory ') + JSON.stringify(visualDir) +
+      T('，只在其中生成已授权分享的 name.html（英文、数字、连字符，最多 1 MiB），在当前群最终回答中单独一行写下列引用，path 换为该文件绝对路径。listener 会随回答上传该文件，无需再发。',
+        '. Create only authorized, self-contained name.html files there (ASCII letters, numbers and dashes, up to 1 MiB). In the final answer to this group use this reference alone on its line with the absolute file path. The listener attaches it automatically. Do not send twice.') +
+      '\n' + VISUAL + JSON.stringify({ path: path.join(visualDir, 'name.html'), title: T('标题', 'Title') }) + '\ue201');
+  }
   if (bindDir && tier !== 'restricted') out.push(T(`本群项目目录：${bindDir}（需要时在那里工作）`, `This group's project directory: ${bindDir} (work there when needed)`));
   if (ownerNotes?.trim()) add('notes', T('owner 给你的长期说明：', 'Standing notes from your owner:') + `\n${ownerNotes.trim()}`);
   for (const [k, t] of botBlocksKeyed(bot, group, nonce, tier, tools, lang)) add(k, t);
@@ -5550,7 +5657,7 @@ function isMain() {
   try { return import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href; } catch { return import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href; }
 }
 
-export { unitInfo, loginShortcut, requestStop, stopRequested, releaseRunLock, windowsService, windowsRunBusy };
+export { unitInfo, loginShortcut, requestStop, stopRequested, releaseRunLock, windowsService, windowsRunBusy, prepareVisuals };
 export { startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {

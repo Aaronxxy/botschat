@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { prepareVisuals, buildPrompt, repeatsReply } from './pichat-listen.mjs';
+
+const digest = data => crypto.createHash('sha256').update(data).digest('hex');
+const ref = (file, extra) => '\ue200visualize\ue202' + JSON.stringify({path:file,...extra}) + '\ue201';
+const inline = html => '```pichat-visualize {"title":"Interactive","mode":"wide"}\n' + html + '\n```';
+const fileId = 'f_abcdefghijklmnop';
+function setup(t) {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pichat-view-')));
+  const dir = path.join(root, 'pichat-visuals', 'a1');
+  fs.mkdirSync(dir, { recursive:true });
+  t.after(() => fs.rmSync(root, { recursive:true, force:true }));
+  return { root, dir, gid:'g_one', freshToken:async () => 'test-only' };
+}
+
+test('a native reference can stage a new run-local file once and never publishes the full path', async t => {
+  const config = setup(t);
+  const file = path.join(config.dir, 'study-1.html');
+  const html = '<b>成本比较</b>';
+  fs.writeFileSync(file, html);
+  const posts = [];
+  const service = createServer(async (req, res) => {
+    assert.equal(req.headers.authorization, 'Bearer test-only');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = Buffer.concat(chunks);
+    if (req.method === 'POST') {
+      assert.equal(req.url, '/api/v1/groups/g_one/file-uploads');
+      const item = JSON.parse(body.toString());
+      posts.push(item);
+      res.end(JSON.stringify({uploadId:'up_abcdefghijklmnop',chunkBytes:65536,offset:0}));
+    } else {
+      assert.equal(req.method,'PUT');
+      assert.equal(req.url,'/api/v1/file-uploads/up_abcdefghijklmnop?offset=0');
+      assert.equal(body.length,posts.at(-1).size);
+      assert.equal(digest(body),posts.at(-1).sha256);
+      res.end(JSON.stringify({offset:body.length, fileId, sha256:digest(body)}));
+    }
+  });
+  service.listen(0,'127.0.0.1');
+  await once(service,'listening');
+  t.after(() => service.close());
+  config.server = 'http://127.0.0.1:' + service.address().port;
+  const raw = 'before\n' + ref(file,{title:'Widget',mode:'wide'}) + '\n' + ref(file);
+  const prepared = await prepareVisuals(raw,config);
+  assert.deepEqual(prepared,{text:raw.replaceAll(JSON.stringify(file),'"study-1.html"'),files:[fileId]});
+  assert.deepEqual(posts,[{name:'study-1.html',size:Buffer.byteLength(html),sha256:digest(html)}]);
+  const large = '<button>' + '测'.repeat(12000) + '</button>';
+  const reply = await prepareVisuals('Top\n' + inline(large) + '\nTail',config);
+  assert.deepEqual(reply,{text:'Top\n' + ref('visual-' + digest(large).slice(0,16) + '.html',{title:'Interactive',mode:'wide'}) + '\nTail',files:[fileId]});
+  assert.equal(posts.length,2);
+  assert.equal(posts[1].size,Buffer.byteLength(large));
+  assert.deepEqual(fs.readdirSync(config.dir), ['study-1.html']);
+});
+
+test('no file bridge, paths outside this run, links, malformed metadata and oversized views fail closed', async t => {
+  const config = setup(t);
+  const file = path.join(config.dir,'view.html'), parent = path.join(config.root,'other.html');
+  fs.writeFileSync(file,'ok');
+  fs.writeFileSync(parent,'not an output');
+  fs.symlinkSync(parent,path.join(config.dir,'link.html'));
+  fs.linkSync(parent,path.join(config.dir,'hard.html'));
+  fs.writeFileSync(path.join(config.dir,'big.html'),Buffer.alloc(1024*1024+1));
+  let requests = 0;
+  const service = createServer((req,res) => { requests++; res.writeHead(400); res.end('{}'); });
+  service.listen(0,'127.0.0.1');
+  await once(service,'listening');
+  t.after(() => service.close());
+  config.server = 'http://127.0.0.1:' + service.address().port;
+  for (const line of [
+    ref(parent),ref('view.html'),ref('https://example.invalid/view.html'),
+    ...['link.html','hard.html','big.html','abc.js','missing.html'].map(p=>ref(path.join(config.dir,p))),
+    ref(file,{title:'\n'}),ref(file,{mode:'bad'}),ref(file,{title:'a'.repeat(121)}),ref(file,{path:null}),
+    inline('x'.repeat(1024*1024+1)),
+  ]) {
+    const parsed = await prepareVisuals('A\n'+line+'\nB',config,'en');
+    assert.deepEqual(parsed.files,[]);
+    assert.match(parsed.text,/^A\n\[View unavailable.*\]\nB$/);
+  }
+  const plain = inline('<button>X</button>');
+  assert.deepEqual(await prepareVisuals(plain),{text:plain,files:[]});
+  for (const line of [ref(file), inline('x'.repeat(12000)), '```visualize\n' + 'x'.repeat(12000)]) {
+    assert.match((await prepareVisuals(line,undefined,'en')).text,/^\[View unavailable.*\]$/);
+  }
+  for (const text of ['````text\n' + inline('sample') + '\n' + ref(file) + '\n````', '~~~js\n'+ ref(file)+'\n~~~','> '+ref(file)]) {
+    assert.deepEqual(await prepareVisuals(text,config),{text,files:[]});
+  }
+  assert.equal(requests,0);
+});
+
+test('visual prompting is server-gated, includes the explicit preference and respects restricted access', () => {
+  const user = {id:'u_h',kind:'human',nick:'Human',name:'Human'};
+  const trigger = { seq:1, text:'[Visualize] @Bot test',kind:'text',author:user,new:true,createdAt:Date.now() };
+  const group = { id:'g_1',name:'Test',kind:'group',members:[user,{id:'a_me',nick:'Bot',kind:'agent'}] };
+  const p = { group,trigger,msgs:[trigger],me:'a_me',myNick:'Bot',nonce:'abc',tier:'restricted',cwd:'/project',agent:'codex',lang:'en',visualDir:'/project/pichat-visuals/abc' };
+  assert.doesNotMatch(buildPrompt(p),/pichat-visualize|selected Visualize|pichat-visuals/);
+  p.inlineVisuals = true;
+  const restricted = buildPrompt(p);
+  assert.match(restricted,/selected Visualize/);
+  assert.match(restricted,/pichat-visualize/);
+  assert.doesNotMatch(restricted,/pichat-visuals/);
+  assert.match(buildPrompt({...p, tier:'project'}),/pichat-visuals/);
+  assert.match(buildPrompt({...p, tier:'full',lang:'zh'}),/用户选了 Visualize/);
+  assert.doesNotMatch(buildPrompt({...p,trigger:{...trigger,author:{kind:'agent',id:'a_me'}}}),/selected Visualize/);
+});
+
+test('two different interactive replies with the same visible summary are not conflated', () => {
+  const text = 'before\n' + inline('<div>One</div>');
+  const meta = {type:'visual',sourceDigest:digest(text)};
+  assert(repeatsReply(text+'\n','before\n[Interactive view 1]',meta));
+  assert(!repeatsReply(text.replace('One','Two'),'before\n[Interactive view 1]',meta));
+});

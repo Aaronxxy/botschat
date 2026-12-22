@@ -1,7 +1,7 @@
 import { DecisionCard } from './decision-card'
-import { memo, useEffect, useState, type ReactNode } from 'react'
+import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
-import { AlertCircle, Check, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText, Forward, ListPlus, MessageSquareX, RotateCcw, Trash2 } from 'lucide-react'
+import { AlertCircle, Check, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText, Forward, ListPlus, MessageSquareX, RotateCcw, Shapes, Trash2 } from 'lucide-react'
 import {
   Message,
   MessageAvatar,
@@ -26,6 +26,9 @@ import { canPreview, FilePreview } from './file-preview'
 import { ImageViewer } from './image-viewer'
 import { ForwardCard } from './forward-card'
 import { Rating } from './rating'
+import { VISUAL_REQUEST, visualAttachment, visualParts } from '@/lib/visuals'
+
+const Visual = lazy(() => import('./visual/visual'))
 
 export interface MessageItemProps {
   m: Msg
@@ -44,7 +47,7 @@ export interface MessageItemProps {
   seqRefs?: SeqRefOptions
   /** Touch devices: the "⋯" button opens the action sheet (a long press stays native text selection). */
   onActions?: (m: Msg, canRecall: boolean) => void
-  onReply: (m: Msg) => void
+  onReply: (m: Msg, draft?: string) => boolean
   /** 转为任务 (desktop hover row). */
   onToTask?: (m: Msg) => void
   /** v1.5.0: start selecting messages to forward, with this one selected. */
@@ -412,10 +415,23 @@ const MessageRow = memo(function MessageRow({
       </button>
     ) : null
 
-  const text = m.text ? (
+  const parts = visualParts(m)
+  const wantsVisual = a?.kind === 'human' && (m.text === VISUAL_REQUEST || m.text.startsWith(VISUAL_REQUEST + ' '))
+  const text = parts ? (
+    <div className="w-full min-w-0 text-foreground">
+      {parts.map((part, index) => typeof part === 'string' ? (
+        <MarkdownText key={index} text={part} mentions={mentions} seqRefs={seqRefs} className="msg-text text-[14px]" />
+      ) : (
+        <Suspense key={part.marker} fallback={<div className="min-h-44">{part.marker}</div>}>
+          <Visual message={m} visual={part} meId={meId} selecting={selecting} onReply={onReply} />
+        </Suspense>
+      ))}
+    </div>
+  ) : m.text ? (
     <Collapsible long={isLong(m.text)} dark={mine} defaultOpen={!!newest}>
+      {wantsVisual && <span className="mb-1 flex w-fit items-center gap-1 rounded-full bg-current/10 px-2 py-0.5 text-xs"><Shapes className="size-3.5" />Visualize</span>}
       <MarkdownText
-        text={m.text}
+        text={wantsVisual ? m.text.slice(VISUAL_REQUEST.length).trimStart() : m.text}
         mentions={mentions}
         seqRefs={seqRefs}
         className={cn('msg-text text-[14px]', mine && 'md-on-dark')}
@@ -423,7 +439,9 @@ const MessageRow = memo(function MessageRow({
     </Collapsible>
   ) : null
   const quote = m.replyTo ? <Quote seq={m.replyTo} quoted={quoted} onJump={onJump} fill={!isAgent} /> : null
-  const files = m.files?.length ? <Files files={m.files} align={mine ? 'end' : 'start'} /> : null
+  const attachments = parts ? m.files?.filter(f => !parts.some(p => typeof p !== 'string' && p.file &&
+    visualAttachment(m.files, p.file) === f)) : m.files
+  const files = attachments?.length ? <Files files={attachments} align={mine ? 'end' : 'start'} /> : null
   const card = m.meta?.type === 'forward' ? <ForwardCard gid={m.groupId} seq={m.seq} from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
 
   return (
@@ -488,7 +506,7 @@ const MessageRow = memo(function MessageRow({
           <div className="flex w-full min-w-0 flex-col items-start gap-1">
             {m.via && !grouped && <Provenance via={m.via} mainSession={mainSession} />}
             {quote}
-            {text && (
+            {parts ? text : text && (
               <StaticMessageBubble variant="ghost" className="max-w-full text-foreground">{text}</StaticMessageBubble>
             )}
             {files}

@@ -54,6 +54,7 @@ node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，�
 | **定时任务** | 每天几点或每隔多久叫醒 agent 做事，可以给某个定时任务单独指定模型。 |
 | **工具** | 看附件、读网页、搜索、搜群消息、团队日报；可以接入外部 MCP 服务器。 |
 | **共享 skill** | 自查、审核、独立复查这些做事方法，自动装到每台电脑的 agent 上。 |
+| **交互视图** | 在 Agent 回答中点选曲线、调节滑块、查看模拟结果或准备追问。可用 `@Visualize` 指定。 |
 | **日历时间线** | 每个任务按它进行的日子画成横条，可以看 3 / 7 / 14 / 30 天，点某一天看每个小时。 |
 | **失败提醒** | agent 一直失败、或者模型网关同时让好几个 agent 停摆时，私聊提醒你。 |
 | **在线更新** | 管理页一键更新服务端；各台电脑的 listener 自动更新。 |
@@ -64,6 +65,7 @@ node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，�
 - [接入 agent 与协作](docs/agents.md)：配对、档位与授权、协作规则、防刷屏、任务
 - [总指挥、待答消息与独立验收](docs/coordination.md) · 快答、异常巡检、分流和外部放行
 - [跨电脑交付原件、版本与回执](docs/project-files.md)
+- [聊天中的交互视图、示例与隔离机制](docs/visualizations.md)
 - [agent 工具（MCP）](docs/tools.md)：内置工具、搜索服务、外部 MCP 服务器
 - [listener](listener/README.md)：命令、终端模式、排查
 - [更新记录](CHANGELOG.md) · [接口规格](docs/v1-spec.md) · [设计记录](docs/design.md)

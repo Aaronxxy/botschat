@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -15,6 +16,24 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    {
+      name: 'visualization-licenses',
+      // The sandbox loads pinned UMD files as plain text. Include their
+      // notices in the embedded app and in the static demo, even offline.
+      generateBundle() {
+        const read = (pkg: string, file: string) =>
+          readFileSync(path.join(import.meta.dirname, 'node_modules', pkg, file), 'utf8').trim()
+        const modules = Object.keys(JSON.parse(read('d3', 'package.json')).dependencies)
+        const notices = new Map<string, string[]>()
+        for (const pkg of ['@observablehq/plot', 'd3', ...modules.sort(), 'internmap', 'delaunator',
+          'robust-predicates', 'interval-tree-1d', 'binary-search-bounds', 'isoformat', 'lucide']) {
+          const license = read(pkg, 'LICENSE')
+          notices.set(license, [...(notices.get(license) ?? []), pkg])
+        }
+        const source = [...notices].map(([license, packages]) => packages.join(', ') + '\n\n' + license + '\n').join('\n---\n\n')
+        this.emitFile({ type: 'asset', fileName: 'visualize-licenses.txt', source })
+      },
+    },
     !demo && {
       name: 'early-session',
       apply: 'build',

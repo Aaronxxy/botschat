@@ -5,6 +5,10 @@ import "pichat/internal/i18n"
 // English versions of server text (prompts area), keyed by the Chinese format string.
 func init() {
 	i18n.Add(map[string]string{
+		"[交互视图 %d]": "[Interactive view %d]",
+		"交互视图":      "Interactive views",
+		"在 Pi-Chat 回答中主动生成可调参数、筛选数据、比较方案或演示原理的交互视图。": "Create inline interactive views to adjust parameters, filter data, compare options or explain a process in Pi-Chat.",
+		visualizeSkill: visualizeSkillEn,
 		// shared skill self-check
 		"交付前自查": "Self-check before handing in",
 		"改代码、配置或报告时使用。按验收目标与风险选择验证，交付时说明结果、证据和限制。": "Use for code, configuration and reports. Match checks to acceptance criteria and risk, then report results, evidence and limitations.",

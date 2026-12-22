@@ -26,7 +26,7 @@ export interface MessageListProps {
   /** seq -> stable row key, so a confirmed optimistic message keeps its row. */
   keys: Map<number, string>
   workingAgents: WorkingAgent[]
-  onReply: (m: Message) => void
+  onReply: (m: Message, draft?: string) => boolean
   /** 转为任务: open the new-task dialog prefilled from the message. */
   onToTask?: (m: Message) => void
   /** v1.5.0: forwarding. onForward starts select mode with this message selected. */
@@ -72,7 +72,7 @@ export function MessageList(props: MessageListProps) {
       className="min-h-0 flex-1"
       aria-label={t('消息')}
     >
-      <ConversationContent scrollClassName="overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
+      <ConversationContent scrollClassName="visual-scroll overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
         <Rows {...props} ctx={ctx} />
       </ConversationContent>
       <NewMessagesPill gid={props.gid} chat={props.chat} meId={props.meId} sentTick={props.sentTick} />

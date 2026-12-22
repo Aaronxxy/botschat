@@ -635,7 +635,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	if n > 10000 || req.meta == nil && ((n == 0 && len(req.Files) == 0) || strings.TrimSpace(req.Text) == "" && len(req.Files) == 0) {
 		return nil, badRequest("消息内容 1 到 10000 字")
 	}
-	if a.isAgent() {
+	if a.isAgent() && !strings.Contains(req.Text, visualStart) {
 		req.Text = unescapeNewlines(req.Text)
 	}
 	if a.isAgent() && req.meta == nil && isSilentText(req.Text) {
@@ -649,6 +649,10 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	}
 	if len(req.OpKey) > 128 {
 		return nil, badRequest("opKey 太长")
+	}
+	routingText := req.Text
+	if a.isAgent() && req.meta == nil && req.saveDecision == nil && req.saveDelegation == nil {
+		routingText = s.compileVisuals(&req)
 	}
 	if req.Response != "" && req.meta == nil {
 		req.meta = obj{"type": req.Response}
@@ -773,7 +777,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		for _, m := range ms {
 			byID[m.id] = m
 		}
-		ids, all, unmatched := parseMentions(req.Text, req.Mentions, ms)
+		ids, all, unmatched := parseMentions(routingText, req.Mentions, ms)
 		allOK := (all || req.MentionAll) && a.isHuman() && isManager(role) && gkind == "group"
 		seen := map[string]bool{a.ID: true}
 		addT := func(id, reason string) {
@@ -799,7 +803,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		// reply to another agent's message does not wake it: agents @ explicitly to hand work on.
 		// v0.4.0: unless the reply asks it something (isQuestionText), so a question isn't left hanging.
 		// v0.7.0: in a bot's workspace every reply wakes the one replied to (a helper's delivery wakes the bot).
-		if replyAuthor != "" && (replyKind == "human" || (replyKind == "agent" && (a.isHuman() || isQuestionText(req.Text) || s.workspaceBot(tx, gid) != ""))) {
+		if replyAuthor != "" && (replyKind == "human" || (replyKind == "agent" && (a.isHuman() || isQuestionText(routingText) || s.workspaceBot(tx, gid) != ""))) {
 			addT(replyAuthor, "reply")
 		}
 		if gkind == "dm" {
@@ -946,7 +950,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	}
 	woken, notWoken := s.wk.dispatch(a, gid, seq, hop, targets, ms)
 	if !req.noPush {
-		pushText := req.Text
+		pushText := routingText
 		if req.meta != nil && req.meta["type"] == "forward" && strings.TrimSpace(pushText) == "" {
 			pushText = s.t("[聊天记录]")
 		}
