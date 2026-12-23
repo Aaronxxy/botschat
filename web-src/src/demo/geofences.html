@@ -1,0 +1,143 @@
+<style>
+#atlas {
+  --land:light-dark(#f2f1eb,#2c2e30); --road:light-dark(#fff,#50545a);
+  --park:light-dark(#d7ebd3,#304b3c); --water:light-dark(#b9def9,#234667);
+  --bridge:light-dark(#e2d2a2,#71664b);
+  max-width:720px; margin:auto; padding:clamp(10px,3vw,18px); border:1px solid var(--border);
+  border-radius:16px; background:var(--card); display:grid; grid-template-columns:minmax(0,1fr); gap:12px;
+}
+#atlas header, #atlas footer, #atlas nav { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+#atlas header, #atlas footer { justify-content:space-between }
+#atlas small { font-size:12px; color:var(--muted-foreground) }
+#atlas button, #atlas select {
+  border:1px solid var(--input); border-radius:11px; background:var(--card); color:inherit;
+  min-height:36px; min-width:36px; padding:4px 9px; font-weight:500;
+}
+#atlas select { width:100%; appearance:none; font-size:16px; padding-right:26px; text-overflow:ellipsis }
+#atlas .pick { flex:1; min-width:0; position:relative }
+#atlas .pick::after { content:''; position:absolute; top:42%; right:12px; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg); pointer-events:none }
+#atlas nav { gap:4px }
+#atlas nav button { font-size:18px }
+#atlas h2 { font-size:clamp(1rem,4.5vw,1.25rem) }
+#atlas svg { display:block; width:100%; height:auto; background:var(--land); border-radius:12px; overflow:hidden }
+#atlas text { font:500 18px system-ui; fill:var(--foreground); paint-order:stroke; stroke:var(--land); stroke-width:4; text-anchor:middle; pointer-events:none }
+#atlas #names text { font-size:calc(var(--label-size, 18px) / var(--zoom)) }
+@media(max-width:390px) {
+  #atlas { --label-size:22px }
+  #atlas text { font-size:20px }
+  #atlas header > div { flex:1 1 9rem }
+}
+@media(max-width:285px) {
+  #atlas { --label-size:25px }
+  #atlas nav { flex:auto }
+  #atlas button { flex:1 }
+}
+#atlas .zones path { vector-effect:non-scaling-stroke; fill-opacity:.23; stroke-width:2; cursor:pointer }
+#atlas .zones path:hover, #atlas .zones [aria-pressed=true] { fill-opacity:.42; stroke-width:3 }
+#atlas .zones path:focus-visible { outline:none; stroke:var(--foreground); stroke-width:3 }
+#atlas .zones path[aria-pressed=false] { opacity:.46 }
+#atlas output { font-size:1.12rem; font-weight:600; font-variant-numeric:tabular-nums }
+@media(pointer:coarse) { #atlas button, #atlas select { min-height:44px; min-width:44px } }
+</style>
+<section id="atlas">
+  <header>
+    <div><h2 id="heading"></h2><small id="basis"></small></div>
+    <nav><button id="out">−</button><button id="in">+</button><button id="reset">⌖</button></nav>
+  </header>
+  <svg id="map" viewBox="0 0 520 340" role="group" aria-labelledby="heading">
+    <g id="plane">
+      <g id="ground" transform="translate(0 340) scale(.1 -.1)">
+        <defs><pattern id="streets" width="450" height="320" patternUnits="userSpaceOnUse" patternTransform="rotate(-14)">
+          <path d="M0 0H450V320H0Z" fill="none" stroke="var(--road)" stroke-width="24"/>
+        </pattern></defs>
+        <path d="M0 0H5200V3400H0Z" fill="url(#streets)"/>
+        <path fill="var(--park)" d="M0 3400H1720L820 2590L0 2810ZM3430 2040L5020 2410L4840 1700L3850 1510ZM0 680L1430 260L1410 0H0Z"/>
+        <path fill="none" stroke="var(--road)" stroke-width="48" d="M100 3000L4700 1860M350 500L4570 3240M410 0L1240 3400M0 1640L5200 520M3590 0L4320 3400"/>
+        <path fill="var(--water)" d="M1630 3500C1770 2300 2200 1800 2600 1510S3300 470 3120 -80H3800C3620 1050 3490 1440 2730 2020S2400 3050 2140 3500Z"/>
+        <path fill="none" stroke="var(--bridge)" stroke-width="58" d="M0 2240L5200 2810M630 320L5200 1200"/>
+      </g>
+      <g class="zones"></g><g id="names"></g>
+    </g>
+    <g transform="translate(490 40)"><text y="-12">N</text><path d="M0 -6L-9 19L0 14L9 19Z" fill="var(--foreground)"/></g>
+    <path id="scale-line" fill="none" stroke="var(--foreground)" stroke-width="2"/>
+    <text id="scale-text" y="313"></text>
+  </svg>
+  <footer>
+    <span class="pick"><select id="zone" aria-labelledby="heading"></select></span>
+    <output id="area" for="zone" aria-live="polite"></output>
+  </footer>
+  <small id="note"></small>
+</section>
+<script>
+{
+  const en = document.documentElement.lang === 'en'
+  const tr = (zh,us) => en ? us : zh
+  const el = id => document.getElementById(id)
+  el('heading').textContent = tr('沿江片区电子围栏','Riverside geofences')
+  el('basis').textContent = tr('模拟路网与边界 · 单位米','Simulated map · Grid in m')
+  el('note').textContent = tr('点选边界或在列表中定位。总面积按各围栏求和，空洞不计入面积。','Tap a polygon or use the list to focus. Areas are summed, excluding holes.')
+  for (const [id,label] of [['in',tr('放大','Zoom in')],['out',tr('缩小','Zoom out')],['reset',tr('查看全域','Reset map')]]) {
+    el(id).title = label
+    el(id).setAttribute('aria-label',label)
+  }
+  const features = [
+    [tr('西岸','West'), 'var(--blue)', [
+      [[470,2350],[730,2780],[1390,2970],[1730,2410],[1950,1870],[760,1750],[470,2350]],
+      [[930,2100],[1360,2170],[1320,2380],[900,2330],[930,2100]]]],
+    [tr('南港','Port'), 'var(--purple)', [
+      [[740,740],[1150,1350],[2180,1480],[2520,980],[2050,430],[1150,490],[740,740]]]],
+    [tr('东园','East'), 'var(--green)', [
+      [[2880,2560],[3140,3030],[4510,2850],[4670,2170],[3640,1830],[2980,2120],[2880,2560]]]],
+    [tr('双桥','Bridges'), 'var(--orange)', [
+      [[[3510,1310],[3750,1630],[4040,1460],[4100,990],[3680,920],[3510,1310]]],
+      [[[4140,710],[4530,1100],[4890,930],[4530,370],[4210,340],[4140,710]]]]],
+  ].map(([name,color,coordinates]) => ({
+    type:'Feature', properties:{name,color},
+    geometry:{type:Array.isArray(coordinates[0][0][0]) ? 'MultiPolygon' : 'Polygon',coordinates}
+  }))
+  const path = d3.geoPath(d3.geoIdentity().reflectY(true).scale(.1).translate([0,340]))
+  const area = d3.geoPath(null).area
+  const map = d3.select('#map'), plane = map.select('#plane'), list = el('zone')
+  list.add(new Option(tr('全部围栏','All zones')+' ('+features.length+')',''))
+  features.forEach((f,i) => list.add(new Option(f.properties.name,i)))
+  const shapes = plane.select('.zones').selectAll('path').data(features).join('path')
+    .attr('d',path).attr('fill-rule','evenodd').attr('tabindex',0).attr('role','button')
+    .attr('aria-label',f=>f.properties.name).attr('stroke',f=>f.properties.color).attr('fill',f=>f.properties.color)
+    .on('click',(_,f)=>focusZone(f)).on('keydown',(e,f)=>{
+      if (e.key==='Enter'||e.key===' ') { e.preventDefault(); focusZone(f) }
+    })
+  // Label the west bank above its exclusion zone.
+  const names = plane.select('#names').selectAll('text').data(features).join('text')
+    .attr('x',f=>path.centroid(f)[0]).attr('y',(f,i)=>i===0 ? 83 : path.centroid(f)[1]).text(f=>f.properties.name)
+  const zoom = d3.zoom().scaleExtent([1,5]).translateExtent([[0,0],[520,340]])
+    .filter(e=>e.type==='mousedown' && e.button===0)
+    .on('zoom',({transform:t})=>{
+      plane.attr('transform',t)
+      names.style('--zoom',t.k).style('stroke-width',4/t.k)
+      const meters = t.k<1.8 ? 500 : t.k<4 ? 200 : 100
+      const width = meters*t.k/10
+      el('scale-line').setAttribute('d','M18 318v6h'+width+'v-6')
+      el('scale-text').textContent = meters+' m'
+      el('scale-text').setAttribute('x',18+width/2)
+      el('in').disabled = t.k>=5
+      el('out').disabled = t.k<=1
+    })
+  map.call(zoom)
+  function focusZone(feature) {
+    list.value = feature ? features.indexOf(feature) : ''
+    shapes.attr('aria-pressed',f=>feature ? String(f===feature) : null)
+    const data = feature ? [feature] : features
+    el('area').value = (d3.sum(data,area)/1e6).toFixed(2)+' km²'
+    const [[x,y],[u,v]] = path.bounds({type:'FeatureCollection',features:data})
+    const k = Math.max(1,Math.min(5,440/(u-x),270/(v-y)))
+    const tx = Math.min(0,Math.max(520*(1-k),260-k*(x+u)/2))
+    const ty = Math.min(0,Math.max(340*(1-k),170-k*(y+v)/2))
+    map.call(zoom.transform,d3.zoomIdentity.translate(tx,ty).scale(k))
+  }
+  list.onchange = () => focusZone(features[list.selectedIndex-1])
+  el('in').onclick = () => map.call(zoom.scaleBy,1.5)
+  el('out').onclick = () => map.call(zoom.scaleBy,1/1.5)
+  el('reset').onclick = () => focusZone()
+  focusZone()
+}
+</script>

@@ -1,8 +1,8 @@
 // Shared text: navigation, buttons and states used across pages, and the language settings.
 export const common: Record<string, string> = {
   // v1.5.0 static demo
-  '这是 Pi-Chat 的演示版：数据都是编的，agent 的回复是写好的剧本，改动刷新后就没了。':
-    'This is a Pi-Chat demo: the data is made up, agent replies are scripted, and changes are gone when you reload.',
+  'Pi-Chat 演示版使用示例数据和预设回复，刷新后恢复原样。':
+    'This Pi-Chat demo uses sample data and scripted replies. Reload to reset it.',
   '部署你自己的 Pi-Chat': 'Deploy your own Pi-Chat',
   '已保存': 'Saved',
   '界面语言': 'Interface language',

@@ -55,7 +55,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 | **Calendar timeline** | See every task as a bar across the days it ran, with 3, 7, 14 and 30-day views and an hour-by-hour view of any day. |
 | **Tools** | Read attachments and web pages, search the web and past messages, and build team reports; plug in external MCP servers. |
 | **Shared skills** | Working methods such as self-check, review and independent re-check are installed on every machine's agents automatically. |
-| **Interactive views** | Explore charts, adjust sliders and prepare follow-ups inside replies. Select `@Visualize` to request one. |
+| **Interactive views** | Agents can proactively design self-contained HTML for maps, comparisons, simulations and expandable evidence. Request a view with `@Visualize`. |
 | **Failure alerts** | You get a message when an agent keeps failing or when a model gateway is down for several agents at once. |
 | **Online updates** | Update the server from the admin page with one click; listeners on every machine update themselves. |
 

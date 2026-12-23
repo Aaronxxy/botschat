@@ -4,6 +4,9 @@
 import type { Decision, Message } from './types'
 import holdingPeriod from '../demo/holding-period.html?raw'
 import compoundGrowth from '../demo/compound-growth.html?raw'
+import releaseReview from '../demo/release-review.html?raw'
+import trips from '../demo/trips.html?raw'
+import geofences from '../demo/geofences.html?raw'
 
 type Rec = { status: number; body: Record<string, unknown> }
 type Data = { seed: { group: string; agents: Record<string, { id: string; name: string }> }; rec: Record<string, Rec>; messages: Record<string, Message[]> }
@@ -52,7 +55,7 @@ function addVisualExamples(d: Data) {
   // i18n-ignore
   const agent = { id: 'a_visualizeexample', kind: 'agent' as const, name: tr('研究助手', 'Research') }
   const members = [human, agent].map(m => ({
-    id:m.id, kind:m.kind, nick:m.name, displayName:m.name, lastReadSeq:4,
+    id:m.id, kind:m.kind, nick:m.name, displayName:m.name, lastReadSeq:0,
     ...(m.kind === 'agent' ? { role:'member', ownerId:human.id, ownerName:human.name, platform:'codex', online:true } : { role:'owner' }),
   }))
   const room = { id, name, kind:'group', ownerId:human.id, topic:'', lastSeq:0, working:[] }
@@ -61,14 +64,14 @@ function addVisualExamples(d: Data) {
   list.push({...room, unread:0, mentionsMe:0})
   // i18n-ignore
   const marker = tr('[交互视图 1]', '[Interactive view 1]')
-  const example = (question: string, summary: string, title: string, html: string) => {
-    const ask = post(d, id, human, '[Visualize] @' + agent.name + ' ' + question)
-    post(d, id, agent, summary + '\n\n' + marker, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,html }]} })
+  const example = (question: string, summary: string, title: string, html: string, after = '') => {
+    const ask = post(d, id, human, '@' + agent.name + ' ' + question)
+    post(d, id, agent, summary + '\n\n' + marker + after, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,html }]} })
   }
   // i18n-ignore
   example(tr('年费对长期复利有多大影响？','How much do fees affect long-term growth?'),
     // i18n-ignore
-    tr('拖动两个滑块，比较持有年数和年费率对最终资产的影响。','Adjust the term and annual fee to compare ending balances.'),
+    tr('按初始假设，本金 10 万元、年收益率 7%，每年扣 1% 费用，20 年后比不扣费少约 6.63 万元。','With ¥100,000 at 7% a year, a 1% annual fee reduces the balance by about ¥66,255 after 20 years.'),
     // i18n-ignore
     tr('复利试算','Compound growth'), compoundGrowth)
   // i18n-ignore
@@ -77,6 +80,28 @@ function addVisualExamples(d: Data) {
     tr('模拟数据中，扣费后持有 20 天的收益率最高。点选其他周期可以比较差异。','The 20-day period has the highest net return in this example. Select any row to compare.'),
     // i18n-ignore
     tr('持有期与交易成本','Holding periods and trading costs'), holdingPeriod)
+  // i18n-ignore
+  example(tr('哪个区域行程最多？今天数据全了吗？','Which zone has the most trips? Is today’s data complete?'),
+    // i18n-ignore
+    tr('模拟数据中，南区行程最多，东区里程最长。北区只有部分时段，先单列。','In this sample, South leads in trips and East in distance. North only has partial coverage.'),
+    // i18n-ignore
+    tr('区域汇总','Zone totals'), trips)
+  // i18n-ignore
+  example(tr('核对一下 v1.12.0 比上版多了什么。','What changed in v1.12.0 compared to the previous release?'),
+    // i18n-ignore
+    tr('从 v1.11.2 到 v1.12.0 共 2 条提交，主要变化是可以直接在消息中操作图表。','Two commits separate v1.11.2 from v1.12.0. The main change is that you can interact with charts in chat.'),
+    // i18n-ignore
+    tr('版本核验','Release check'), releaseReview,
+    // i18n-ignore
+    tr('\n\n**v1.12.0 核心功能**\n\n| 功能 | 用途 |\n| --- | --- |\n| @Visualize | 明确要求生成交互视图 |\n| 滑块和筛选器 | 调整假设，立即比较结果 |\n| 追问草稿 | 把选中的参数带回输入框 |\n| 查看源码 | 检查数据和计算过程 |',
+      '\n\n**Highlights of v1.12.0**\n\n| Feature | What you can do |\n| --- | --- |\n| @Visualize | Request a view explicitly |\n| Sliders and filters | Compare scenarios instantly |\n| Follow-up drafts | Bring selections into the composer |\n| Source view | Inspect the data and calculations |'))
+  // i18n-ignore
+  example(tr('可视化一下沿江片区的围栏。','Show me the riverside geofences.'),
+    // i18n-ignore
+    tr('这组模拟数据有 4 个围栏。西岸中间有一块排除区，双桥包含两块独立区域。点选地图可以查看各自面积。','Of these four simulated geofences, West has a hole and Bridges has two separate parts. Select a boundary to inspect its area.'),
+    // i18n-ignore
+    tr('围栏地图','Geofence map'), geofences)
+  for (const member of members) member.lastReadSeq = groupInfo(d,id)?.lastSeq ?? 0
 }
 
 /** Scripted replies: whom a message @s, and what that agent answers. */
@@ -115,12 +140,19 @@ function scriptReplies(d: Data, gid: string, text: string) {
       // i18n-ignore
       const compound = /复利|年费|compound|annual fee/i.test(text)
       // i18n-ignore
-      const visualize = compound || /交互图|持有期|visualize|interactive chart|holding period/i.test(text)
+      const release = /版本核验|版本对比|v1\.12\.0|release check|compare versions/i.test(text)
+      // i18n-ignore
+      const map = /围栏|地图|geofenc|\bmap\b/i.test(text)
+      // i18n-ignore
+      const zones = /分区|行程|里程|\b(?:zones?|trips?)\b/i.test(text)
+      // i18n-ignore
+      const chart = /交互图|持有期|visualize|interactive chart|holding period/i.test(text)
+      const html = map ? geofences : compound ? compoundGrowth : release ? releaseReview : zones ? trips : chart ? holdingPeriod : null
       const author = { id: mem.id, kind: 'agent' as const, name: mem.nick }
       // i18n-ignore
       const marker = lang === 'zh' ? '[交互视图 1]' : '[Interactive view 1]'
-      const m = visualize
-        ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, html: compound ? compoundGrowth : holdingPeriod }] } })
+      const m = html
+        ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, html }] } })
         : post(d, gid, author, REPLY[lang](mem.nick))
       pushMessage?.(m)
     }, 1500)

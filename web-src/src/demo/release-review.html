@@ -1,0 +1,53 @@
+<style>
+#release { max-width:660px; margin:auto }
+#release h2 { font-size:clamp(1.02rem,4.65vw,1.24rem) }
+#release .viz-heading > div { flex-basis:11rem }
+#release .viz-heading > strong { margin-inline-start:auto; white-space:nowrap }
+#release time { display:block; font-variant-numeric:tabular-nums }
+#release .viz-steps p { margin-block-start:.25rem }
+@media(max-width:290px) { #release .viz-heading > strong { display:none } }
+</style>
+<article id="release" class="card viz-report">
+  <header class="viz-heading">
+    <i data-lucide="git-compare-arrows" aria-hidden="true"></i>
+    <div><h2>Judioljuse/pi-chat</h2><p id="snapshot"></p></div>
+    <strong>v1.12.0</strong>
+  </header>
+  <div class="viz-metrics viz-compact">
+    <div class="viz-stat"><span id="old"></span><strong class="viz-stat-value">v1.11.2</strong></div>
+    <div class="viz-stat"><span id="now"></span><strong class="viz-stat-value">v1.12.0</strong></div>
+    <div class="viz-stat"><span id="added"></span><strong class="viz-stat-value" data-tone="positive">+2</strong></div>
+  </div>
+  <hr>
+  <dl class="viz-facts">
+    <dt id="when"></dt><dd><time datetime="2026-12-22T20:33:40+08:00">2026-12-22 20:33</time></dd>
+    <dt id="before"></dt><dd><code>3088a18</code></dd>
+    <dt id="after"></dt><dd><code>a350501</code></dd>
+    <dt id="tag"></dt><dd id="verified" data-tone="positive"></dd>
+  </dl>
+  <details class="viz-details">
+    <summary id="more"></summary>
+    <ol class="viz-steps">
+      <li><code>dcb4f21</code> · <b id="feature"></b><p class="text-muted" id="views"></p></li>
+      <li><code>a350501</code> · <b id="publish"></b><p class="text-muted" id="notes"></p></li>
+    </ol>
+  </details>
+</article>
+<script>
+{
+  const tr = (zh, en) => document.documentElement.lang === 'en' ? en : zh
+  const labels = {
+    snapshot:tr('Git 标签对比 · 历史快照','Git tags · Historical snapshot'),
+    old:tr('上个版本','Previous'), now:tr('本次版本','Release'), added:tr('新增提交','Commits'),
+    when:tr('时间 (UTC+8)','Time (UTC+8)'), before:tr('旧版提交','Previous commit'), after:tr('本版提交','Release commit'),
+    tag:tr('版本号与标签','Version and tag'), verified:tr('已核对，一致','Verified match'),
+    more:tr('查看 2 条提交','View 2 commits'),
+    feature:tr('新增交互视图','Interactive views'),
+    views:tr('Agent 可在回复里嵌入能调参、筛选和追问的视图。用户也能用 @Visualize 指定这种展示方式。',
+      'Agents can embed controls, filters and follow-up drafts. Use @Visualize to request a view.'),
+    publish:tr('发布 v1.12.0','Publish v1.12.0'),
+    notes:tr('更新版本号和中英文更新日志。此提交与 v1.12.0 标签指向同一版本。','Updated the version and both changelogs. The v1.12.0 tag points to this commit.'),
+  }
+  for (const [id, text] of Object.entries(labels)) document.getElementById(id).textContent = text
+}
+</script>

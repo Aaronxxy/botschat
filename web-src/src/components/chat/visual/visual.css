@@ -1,15 +1,10 @@
 .visual-slot {
-  --reach: 0px;
   min-width: 0;
-  margin: .4rem calc(-1 * var(--reach)) .75rem;
+  width: 100%;
+  margin: .4rem 0 .75rem;
 }
-@supports (width: 1cqi) {
-  .visual-scroll { container-type: inline-size }
-  .visual-slot {
-    --reach: max(0px, min((var(--width, 736px) - 100%) / 2, (100cqi - 100% - var(--panel, 0px) - 100px) / 2));
-  }
-  .visual-slot[data-wide] { --width: 1024px }
-}
+/* Only the expanded dialog can be wider than the message text. */
+.visual-slot[data-wide] { --expanded-width: 1200px }
 .visual-surface {
   position: relative;
   inset: auto;
@@ -27,7 +22,7 @@
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(1200px, calc(100% - 3rem));
+  width: min(var(--expanded-width, 960px), calc(100% - 3rem));
   height: fit-content;
   max-height: 92dvh;
   padding: 0 clamp(.75rem, 3vw, 2rem) 1.5rem;
@@ -86,6 +81,4 @@
     width: 100%; height: 100dvh; max-height: none; border: 0; border-radius: 0;
     padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
-  /* On phones, use the avatar gutter below the message author. */
-  .visual-slot { margin-inline: -2.5rem 0; }
 }

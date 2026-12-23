@@ -25,7 +25,7 @@ var visualizeSkill string
 var visualizeSkillEn string
 
 var builtinSkills = []skillDef{
-	{"visualize", i18n.K("交互视图"), i18n.K("在 Pi-Chat 回答中主动生成可调参数、筛选数据、比较方案或演示原理的交互视图。"), visualizeSkill},
+	{"visualize", i18n.K("交互视图"), i18n.K("在 Pi-Chat 回答里主动设计自包含 HTML。适用于地图与围栏、趋势、调参推演、数据探索、核验依据和原理演示。"), visualizeSkill},
 	{"self-check", i18n.K("交付前自查"), i18n.K("改代码、配置或报告时使用。按验收目标与风险选择验证，交付时说明结果、证据和限制。"), i18n.K(`# 交付前自查
 
 先明确要改变的行为和验收条件。优先解决真实问题，选满足要求的简单方案。新增抽象、依赖、开关或兼容层前，确认具体需求和维护成本。
@@ -90,7 +90,14 @@ func (s *Server) ownerSkillsFor(owner, lang string) []obj {
 	}
 	out := []obj{}
 	for _, d := range builtinSkills {
-		dflt := i18n.T(lang, d.body)
+		// Skill bodies are literal Markdown. Formatting them with Sprintf
+		// would corrupt percentages in CSS, JavaScript and sample data.
+		dflt := d.body
+		if lang == "en" {
+			if translated, ok := i18n.English(d.body); ok {
+				dflt = translated
+			}
+		}
 		body, custom := over[d.name]
 		if !custom {
 			body = dflt

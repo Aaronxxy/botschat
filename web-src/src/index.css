@@ -267,6 +267,23 @@
 .md pre code { background: none; padding: 0; font-size: 12.5px; line-height: 1.6; }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
 .md th, .md td { border: 1px solid var(--border); padding: 0.3em 0.6em; text-align: left; }
+/* In chat let short comparisons fill the column. Only a wide table scrolls. */
+.md-table { display: contents }
+.md.msg-text .md-table { display: block; max-width: 100%; overflow-x: auto; margin-block: .55em }
+.md.msg-text table { display: table; width: 100%; margin: 0; font-variant-numeric: tabular-nums }
+.md.msg-text :is(th, td) {
+  min-width: 5.25em;
+  vertical-align: top;
+  text-align: start;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
+  padding: .62em .52em;
+}
+.md.msg-text th { font-weight: 600 }
+.md.msg-text :is(th, td):first-child { padding-inline-start: 0 }
+.md.msg-text :is(th, td):last-child { padding-inline-end: 0 }
+.md.msg-text :is(th, td)[align=right] { text-align: right }
+.md.msg-text :is(th, td)[align=center] { text-align: center }
 .md hr { border: 0; border-top: 1px solid var(--border); margin: 0.8em 0; }
 .md img { max-width: min(100%, 360px); max-height: 320px; border-radius: var(--radius-card); }
 /* v0.9.8 file preview: wide report tables scroll sideways instead of squeezing every cell into a sliver. */

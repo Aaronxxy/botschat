@@ -111,6 +111,44 @@ test('visual prompting is server-gated, includes the explicit preference and res
   assert.doesNotMatch(buildPrompt({...p,trigger:{...trigger,author:{kind:'agent',id:'a_me'}}}),/selected Visualize/);
 });
 
+test('a resumed human turn still chooses views without a tag, without opting commands or bots in', () => {
+  const human = {id:'u_h',kind:'human',nick:'Alex',name:'Alex'};
+  const bot = {id:'a_me',kind:'agent',nick:'Bot',name:'Bot'};
+  const group = {id:'g_1',name:'Team',kind:'group',members:[human,bot]};
+  const trigger = {seq:11,text:'Compare the last two releases',kind:'text',author:human,new:true,createdAt:Date.now()};
+  for (const lang of ['zh','en']) {
+    const args = {group,trigger,msgs:[trigger],me:bot.id,myNick:bot.nick,nonce:'abc',tier:'project',
+      cwd:'/project',agent:'codex',inlineVisuals:true,lang,seen:{}};
+    const first = buildPrompt(args);
+    const lean = buildPrompt(args);
+    assert(lean.length < first.length);
+    for (const reply of [first,lean]) {
+      assert.match(reply,/主动选择展示方式|Choose the format proactively/);
+      assert.match(reply,/普通表格|regular table/);
+      assert.match(reply,/可展开依据|expandable evidence/);
+      assert.match(reply,/自由设计 HTML\/CSS\/JS|custom HTML\/CSS\/JS/);
+      assert.doesNotMatch(reply,/MultiPolygon/);
+      assert.match(reply,/```pichat-visualize/);
+      assert.doesNotMatch(reply,/用户选了 Visualize|selected Visualize/);
+    }
+    for (const text of ['可视化一下围栏', '[Visualize] Map the geofences', '画一下轨迹']) {
+      const request = {...trigger,text};
+      const prompt = buildPrompt({...args, trigger:request,msgs:[request]});
+      assert.match(prompt,/Polygon\/MultiPolygon/);
+      assert.match(prompt,/排列圆点|dot grid/);
+      assert.match(prompt,/获准读取|permitted project/);
+      assert.doesNotMatch(buildPrompt({...args,trigger:request,inlineVisuals:false}),/MultiPolygon/);
+    }
+    const follow = {...trigger, replyTo:10, text:'可视化一下'};
+    assert.match(buildPrompt({...args,trigger:follow,msgs:[{...trigger,seq:10,text:'围栏数据'},follow]}),/MultiPolygon/);
+    for (const author of [bot,undefined]) {
+      const other = {...trigger,kind:author?'text':'system',author};
+      assert.doesNotMatch(buildPrompt({...args,trigger:other,msgs:[other]}),/主动选择展示方式|Choose the format proactively/);
+    }
+    assert.doesNotMatch(buildPrompt({...args,inlineVisuals:false}),/pichat-visualize/);
+  }
+});
+
 test('two different interactive replies with the same visible summary are not conflated', () => {
   const text = 'before\n' + inline('<div>One</div>');
   const meta = {type:'visual',sourceDigest:digest(text)};

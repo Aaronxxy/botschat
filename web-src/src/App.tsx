@@ -106,11 +106,11 @@ function Main() {
   }
 }
 
-/** v1.5.0 static demo: says plainly that the data is made up and points to the real thing. */
+/** The static demo includes simulations and a historical release snapshot. */
 function DemoBanner() {
   return (
     <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-2 gap-y-0.5 bg-brand px-3 py-1.5 text-center text-[12.5px] text-white">
-      <span>{t('这是 Pi-Chat 的演示版：数据都是编的，agent 的回复是写好的剧本，改动刷新后就没了。')}</span>
+      <span>{t('Pi-Chat 演示版使用示例数据和预设回复，刷新后恢复原样。')}</span>
       <a className="font-medium underline" href="#/g/g_visualizeexample">{t('体验交互视图')}</a>
       <a className="font-medium underline" href="https://github.com/Judioljuse/pi-chat" target="_blank" rel="noreferrer">
         {t('部署你自己的 Pi-Chat')}

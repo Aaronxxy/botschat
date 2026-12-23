@@ -78,6 +78,53 @@ button, select, label:has(input), input[type=range], .cursor-interaction { curso
 .viz-stat { display: grid; gap: .25rem }
 .viz-stat-value { font-weight: 550; font-variant-numeric: tabular-nums; font-size: 1.65rem }
 .viz-badge { display: inline-flex; background: var(--muted); font-size: .86rem; padding: .18rem .55rem; border-radius: 999px }
+/* Independent building blocks for reports, simulations and evidence cards. */
+.viz-report { display: grid; grid-template-columns: minmax(0,1fr); gap: 1.12rem; padding: clamp(.9rem, 3.5vw, 1.4rem) }
+.viz-report > hr { margin: 0 }
+.viz-heading { display: flex; flex-wrap: wrap; align-items: center; gap: .68rem }
+.viz-heading > svg { flex: none; width: 1.45rem; height: 1.45rem }
+.viz-heading > div { flex: 1 1 55%; min-width: 0 }
+.viz-heading > strong { font-size: clamp(1.16rem, 5.3vw, 1.8rem); font-variant-numeric: tabular-nums }
+.viz-heading p { color: var(--muted-foreground); font-size: .94rem }
+.viz-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,max(6rem,30%)),1fr)); gap: .86rem }
+.viz-metrics .viz-stat { min-width: 0; align-content: start; color: var(--muted-foreground); font-size: .9rem }
+.viz-metrics .viz-stat-value { color: var(--foreground); font-size: clamp(1.33rem, 5.65vw, 1.84rem); line-height: 1.3; font-weight: 600; letter-spacing: -.026em }
+.viz-metrics.viz-compact { grid-template-columns: repeat(auto-fit,minmax(min(100%,max(4.5rem,30%)),1fr)); gap: .5rem }
+.viz-compact .viz-stat-value { font-size: clamp(1rem, 4.65vw, 1.5rem) }
+.viz-metrics .viz-stat-value[data-tone=positive], .viz-facts [data-tone=positive] { color: var(--green) }
+.viz-metrics .viz-stat-value[data-tone=negative], .viz-facts [data-tone=negative] { color: var(--red) }
+.viz-facts { margin: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.35fr); gap: .7rem .9rem }
+.viz-facts dt { color: var(--muted-foreground) }
+.viz-facts dd { margin: 0; text-align: end; font-weight: 500; font-variant-numeric: tabular-nums }
+.viz-facts code { font-size: .92em; background: var(--muted); padding: .05em .25em; border-radius: .28em }
+.viz-details > summary {
+  display: flex; align-items: center; justify-content: center; gap: .7rem; cursor: pointer; list-style: none;
+  border-radius: 999px; border: 1px solid var(--input); padding: .55rem .95rem; font-weight: 500;
+}
+.viz-details > summary::-webkit-details-marker { display: none }
+.viz-details > summary::after { content: ""; flex: none; width: .45em; height: .45em; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-20%) rotate(45deg) }
+.viz-details[open] > summary { margin-bottom: .9rem; background: var(--muted) }
+.viz-details[open] > summary::after { transform: translateY(20%) rotate(225deg) }
+.viz-steps { margin: 0; padding: 0; list-style: none }
+.viz-steps > li { position: relative; padding: 0 0 1rem 1.4rem }
+.viz-steps > li:last-child { padding-bottom: 0 }
+.viz-steps > li::before { content: ""; position: absolute; top: .45em; left: 0; width: .58rem; height: .58rem; background: var(--viz-series-1); border-radius: 50% }
+.viz-steps > li:not(:last-child)::after { content: ""; position: absolute; top: 1.2em; bottom: -.25em; left: .29rem; border-left: 1px solid var(--border) }
+.viz-trend { position: relative; cursor: crosshair; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none }
+.viz-trend svg { color: var(--muted-foreground) }
+.viz-trend-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted-foreground); pointer-events: none }
+.viz-trend [aria-label="y-grid"] { stroke-dasharray: 4 4 }
+.viz-trend-guide { position: absolute; inset: 15px 22px 30px 50px; pointer-events: none }
+.viz-trend-guide::before { content: ''; position: absolute; inset: 0 auto 0 var(--sample); border-left: 1px dashed var(--muted-foreground) }
+.viz-trend-tip {
+  position: absolute; left: var(--sample); transform: translateX(calc(-1 * var(--sample))); width: max-content; max-width: min(16rem,100%);
+  font-size: .85rem; font-variant-numeric: tabular-nums; background: var(--popover); color: var(--popover-foreground);
+  padding: .45rem .7rem; border-radius: .6rem; border: 1px solid var(--border); box-shadow: 0 3px 15px #0002;
+}
+.viz-trend-tip div, .viz-trend-key span { display: flex; align-items: center; gap: .45rem }
+.viz-trend-tip strong { margin-inline-start: auto; font-weight: 550 }
+.viz-trend-key { display: flex; flex-wrap: wrap; justify-content: center; gap: .4rem 1.1rem; color: var(--muted-foreground); font-size: .9rem }
+:is(.viz-trend-tip, .viz-trend-key) i { flex: none; width: .7em; height: .7em; border-radius: 50% }
 .viz-row.viz-legend { gap: .25rem; margin-block: .3rem }
 .viz-legend .btn { color:var(--foreground); padding: .3rem .6rem; font-size: .92rem; display:inline-flex; align-items:center; gap:.45rem; text-align:start }
 .viz-legend .btn[aria-pressed=true] { background:var(--muted); border-color:transparent; color:var(--foreground) }
@@ -116,6 +163,19 @@ dash-tabs[variant=underline] .active { background: transparent; border-radius: 0
 .table { border-spacing: 0; width: 100%; text-align: start }
 .table th, .table td { padding: .65rem; text-align: inherit; border-bottom: 1px solid var(--border); font-variant-numeric: tabular-nums }
 .table th { font-weight: 550 }
+.table[data-sortable] :is(td, th) { padding-inline: .46rem }
+.table[data-sortable] th { padding-block: 0 }
+.table[data-sortable] th button {
+  display: flex; align-items: center; gap: .3em; width: 100%; min-height: 2.75rem;
+  padding: 0; text-align: inherit; background: none; border: 0;
+}
+.table[data-sortable] th.text-end button { justify-content: end }
+.table[data-sortable] th button::after {
+  content: ''; width: .62em; height: .88em; flex: none; background: var(--muted-foreground);
+  clip-path: polygon(50% 0,100% 40%,0 40%,50% 0,50% 100%,0 60%,100% 60%,50% 100%);
+}
+.table[data-sortable] th[aria-sort] button::after { background: currentColor; clip-path: polygon(50% 18%,100% 78%,0 78%) }
+.table[data-sortable] th[aria-sort=descending] button::after { transform: rotate(180deg) }
 .table-sm :is(th, td) { padding: .35rem }
 .tabular-nums { font-variant-numeric: tabular-nums }
 .text-small { font-size: .857rem }
@@ -127,7 +187,7 @@ dash-tabs[variant=underline] .active { background: transparent; border-radius: 0
 .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden }
 .tooltip { position: fixed; z-index: 100; padding: .4rem .7rem; background: var(--primary); color: var(--primary-foreground); border-radius: .6rem; font-size: .86rem; pointer-events: none; max-width: min(94%, 23rem) }
 @media (pointer: coarse) {
-  .nav-link, .btn, .form-control, .form-select, .form-check, .form-range { min-height: 44px }
+  .nav-link, .btn, .form-control, .form-select, .form-check, .form-range, .viz-details > summary, .table[data-sortable] th button { min-height: 44px }
   .form-control, .form-select, input, textarea { font-size: max(16px, 1rem) }
 }
 @media (prefers-reduced-motion: reduce) {

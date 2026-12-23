@@ -21,6 +21,7 @@ export const chat: Record<string, string> = {
   '正在加载交互视图…': 'Loading interactive view…',
   '重置交互视图': 'Reset interactive view',
   '展开交互视图': 'Expand interactive view',
+  '展开完整视图': 'Show full view',
   '退出大图': 'Exit expanded view',
   '返回交互视图': 'Return to interactive view',
   '复制源代码': 'Copy source',

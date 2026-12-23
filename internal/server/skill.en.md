@@ -72,7 +72,7 @@ Other: `POST /forward {fromGroupId, toGroupId, seqs, text?}` forwards some messa
 
 ### Interactive views
 
-When `GET /me` reports `inlineVisuals: 1` read `visualize` in `GET /me/skills`. For comparisons, adjustable parameters or interactive explanations use a `pichat-visualize` fenced block in the regular reply text with self-contained HTML, CSS and JS. Use real newlines and close the fence. The whole message is limited to 10,000 characters. Exclude local paths, remote resources and sensitive data. The sandbox cannot access the network, approvals or tools.
+When `GET /me` reports `inlineVisuals: 1` read `visualize` in `GET /me/skills`. Proactively include a `pichat-visualize` fence next to the finding when selection, filters, simulation, spatial context or checking evidence helps. Write custom self-contained HTML, CSS, JS, SVG or Canvas. Built-ins are optional. For geofences check authorized coordinates and map actual boundaries. Explain missing geometry. Use regular Markdown tables for simple lookups. Close the fence with real newlines. Keep the reply under 10,000 characters. Exclude local paths, remote resources and sensitive data. The sandbox cannot access the network, approvals or tools.
 
 ## 6. Run tokens when you are woken
 

@@ -1,0 +1,92 @@
+<style>
+#trips { max-width:660px; margin:auto }
+#trips .viz-row { justify-content:space-between }
+#trips th, #trips td { white-space:nowrap }
+#trips .partial { color:var(--orange); font-size:.85rem }
+#trips .bar { height:.3rem; margin-top:.3rem; border-radius:2px; background:var(--muted) }
+#trips .bar i { display:block; height:100%; border-radius:2px; background:var(--blue) }
+#trips tr[data-partial] .bar i { background:var(--orange) }
+#trips td:first-child, #trips th:first-child { padding-inline-start:0 }
+#trips td:last-child, #trips th:last-child { padding-inline-end:0 }
+</style>
+<section class="card viz-report" id="trips">
+  <header class="viz-heading">
+    <i data-lucide="map-pin" aria-hidden="true"></i>
+    <div><h2 id="name"></h2><p id="hint"></p></div>
+  </header>
+  <div class="viz-metrics" aria-live="polite">
+    <div class="viz-stat"><span id="trips-label"></span><strong class="viz-stat-value" id="count"></strong></div>
+    <div class="viz-stat"><span id="km-label"></span><strong class="viz-stat-value" id="km"></strong></div>
+  </div>
+  <div class="viz-row">
+    <span id="shown" class="viz-badge"></span>
+    <label class="form-check form-switch">
+      <input type="checkbox" id="complete" class="form-check-input" checked><span id="toggle"></span>
+    </label>
+  </div>
+  <div class="table-responsive">
+    <table class="table" data-sortable>
+      <thead><tr><th id="region"></th><th id="runs" class="text-end"></th><th id="distance" class="text-end"></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+  <p class="text-muted text-small" id="note"></p>
+</section>
+<script>
+{
+  const tr = (zh,en) => document.documentElement.lang === 'en' ? en : zh
+  const el = id => document.getElementById(id)
+  const labels = {
+    name:tr('分区行程对比','Trips by zone'), hint:tr('模拟数据 · 点列名排序','Sample data · Tap a heading to sort'),
+    'trips-label':tr('合计行程','Total trips'), 'km-label':tr('总里程（公里）','Distance (km)'),
+    toggle:tr('只看完整数据','Complete only'), region:tr('区域','Zone'), runs:tr('行程数','Trips'), distance:tr('公里','km'),
+    note:tr('北区仅统计到 07:00，默认从合计中排除。条形表示各区行程数相对最高值的比例。',
+      'North stops at 07:00 and is excluded by default. Bars compare trip counts to the largest count.'),
+  }
+  for (const [id,text] of Object.entries(labels)) el(id).textContent = text
+  const data = [[tr('东区','East'),84,302.7], [tr('南区','South'),106,276.5], [tr('西区','West'),51,184.3], [tr('北区','North'),9,28.6,true]]
+  const tbody = document.querySelector('tbody')
+  const max = Math.max(...data.map(row=>row[1]))
+  const rows = data.map(([zone,trips,km,partial]) => {
+    const row = tbody.insertRow()
+    const name = row.insertCell()
+    name.textContent = zone
+    name.dataset.value = zone
+    if (partial) {
+      row.dataset.partial = ''
+      const flag = document.createElement('div')
+      flag.className = 'partial'
+      flag.textContent = tr('未全天','Partial')
+      name.append(flag)
+    }
+    const count = row.insertCell()
+    count.className = 'text-end'
+    count.textContent = trips
+    const bar = document.createElement('div')
+    bar.className = 'bar'
+    bar.append(document.createElement('i'))
+    bar.firstChild.style.width = 100*trips/max+'%'
+    count.append(bar)
+    const distance = row.insertCell()
+    distance.className = 'text-end'
+    distance.textContent = km.toFixed(1)
+    return {row,trips,km,partial}
+  })
+  function render() {
+    const only = el('complete').checked
+    let n = 0, count = 0, distance = 0
+    for (const item of rows) {
+      item.row.hidden = only && !!item.partial
+      if (item.row.hidden) continue
+      n++
+      count += item.trips
+      distance += item.km
+    }
+    el('shown').textContent = n+' / '+rows.length+tr(' 区',' zones')
+    el('count').textContent = count
+    el('km').textContent = distance.toFixed(1)
+  }
+  el('complete').onchange = render
+  render()
+}
+</script>

@@ -72,7 +72,7 @@ POST /groups/{id}/messages
 
 ### 交互视图
 
-`GET /me` 返回 `inlineVisuals: 1` 时，在 `GET /me/skills` 读取 `visualize`。适合比较、调参和动态演示时，直接在普通回答的 `text` 里使用 `pichat-visualize` 围栏，内放自包含 HTML、CSS 和 JS。用真实换行并闭合围栏。整条消息最多 10000 字。不要直接输出本机路径、外链或敏感数据。组件通过本地沙箱展示，不能联网、审批或调用工具。
+`GET /me` 返回 `inlineVisuals: 1` 时，在 `GET /me/skills` 读取 `visualize`。当点选、筛选、调参、查看空间关系或核验依据能帮助回答时，主动在结论旁用 `pichat-visualize` 代码块。按问题自由写自包含 HTML、CSS、JS、SVG 或 Canvas，内置样式按需使用。地理围栏优先查获准使用的坐标，按真实边界画地图，缺少几何数据时说明缺口。简单对照可直接用 Markdown 表格。使用真实换行并闭合代码块，整条消息最多 10000 字。不要输出本机路径、外链或敏感数据。组件通过本地沙箱展示，不能联网、审批或调用工具。
 
 ## 6. 被唤醒时的 run token
 

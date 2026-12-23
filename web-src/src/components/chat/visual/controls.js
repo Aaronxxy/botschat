@@ -178,4 +178,39 @@
   customElements.define('dash-tabs', Tabs)
   customElements.define('dash-filters', Filters)
   customElements.define('dash-date-range', Dates)
+
+  // Opt-in only. Keep the original rows (including filtered/hidden rows
+  // and their event handlers), and leave multi-level headings to the author.
+  function sortable(table) {
+    if (table.tHead?.rows.length !== 1 || table.tBodies.length !== 1) return
+    const body = table.tBodies[0], headers = [...table.tHead.rows[0].cells]
+    if (table.querySelector('[rowspan],[colspan]')) return
+    const { compare } = new Intl.Collator(document.documentElement.lang, { numeric: true })
+    headers.forEach((th, i) => {
+      if (!th.matches('th') || th.querySelector('button,input,select,textarea,a')) return
+      const button = el('button', '')
+      button.type = 'button'
+      button.append(...th.childNodes)
+      th.append(button)
+      button.onclick = () => {
+        const asc = th.getAttribute('aria-sort') !== 'ascending'
+        for (const header of headers) header.removeAttribute('aria-sort')
+        th.setAttribute('aria-sort', asc ? 'ascending' : 'descending')
+        const items = Array.from(body.rows, row => {
+          const cell = row.cells[i]
+          const key = (cell?.dataset.value ?? cell?.textContent ?? '').trim()
+          return {row, key: key === '—' ? '' : key}
+        })
+        const numeric = items.every(item => !item.key || Number.isFinite(Number(item.key)))
+        items.sort(({key:a}, {key:b}) => {
+          if (!a || !b) return Number(!a) - Number(!b)
+          return (asc ? 1 : -1) * (numeric ? Number(a) - Number(b) : compare(a,b))
+        })
+        for (const item of items) body.append(item.row)
+      }
+    })
+  }
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('table[data-sortable]').forEach(sortable)
+  }, {once:true})
 })()

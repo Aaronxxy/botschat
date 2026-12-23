@@ -72,7 +72,7 @@ export function MessageList(props: MessageListProps) {
       className="min-h-0 flex-1"
       aria-label={t('消息')}
     >
-      <ConversationContent scrollClassName="visual-scroll overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
+      <ConversationContent scrollClassName="overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
         <Rows {...props} ctx={ctx} />
       </ConversationContent>
       <NewMessagesPill gid={props.gid} chat={props.chat} meId={props.meId} sentTick={props.sentTick} />
@@ -373,6 +373,22 @@ function NewMessagesPill({ chat, meId, sentTick }: { gid: string; chat: ChatStat
   }, [sentTick, scrollToBottom])
 
   if (isAtBottom) return null
+  const label = unseen > 0 ? tp('{n} 条新消息', unseen) : t('回到底部')
+  // The middle of a view often contains a chart cursor or a primary
+  // control. Keep the jump button in the avatar gutter in these chats.
+  if (chat.msgs.some(m => m.meta?.type === 'visual' && !m.recalled)) {
+    return (
+      <div className="pointer-events-none absolute inset-x-0 bottom-3">
+        <div className="chat-column pl-2">
+          <button type="button" title={label} aria-label={label} onClick={() => scrollToBottom()}
+            className="pointer-events-auto relative grid size-10 animate-pop-in place-items-center rounded-full bg-popover text-foreground shadow-overlay hover:bg-accent">
+            <ArrowDown className="size-4" />
+            {unseen > 0 && <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground" aria-hidden>{Math.min(unseen,99)}{unseen > 99 && '+'}</span>}
+          </button>
+        </div>
+      </div>
+    )
+  }
   return (
     <button
       type="button"
@@ -383,7 +399,7 @@ function NewMessagesPill({ chat, meId, sentTick }: { gid: string; chat: ChatStat
       )}
     >
       <ArrowDown className="size-3.5" />
-      {unseen > 0 ? tp('{n} 条新消息', unseen) : t('回到底部')}
+      {label}
     </button>
   )
 }

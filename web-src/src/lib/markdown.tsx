@@ -157,6 +157,7 @@ const ExternalLink = ({ href, children }: ComponentProps<'a'>) =>
 
 const components = {
   a: ({ node: _node, ...p }) => <ExternalLink {...p} />,
+  table: ({ node: _node, ...p }) => <div className="md-table"><table {...p} /></div>,
   img: ({ src, alt }) => {
     const s = typeof src === 'string' ? src : ''
     if (LOCAL_SRC.test(s)) return <ZoomableImage src={s} alt={alt ?? ''} />

@@ -8,6 +8,7 @@ import runtime from './runtime.js?raw'
 const plot = () => import('../../../../node_modules/@observablehq/plot/dist/plot.umd.min.js?raw')
 const mount = () => import('./plot.js?raw')
 const chartMarks = () => import('./charts.js?raw')
+const trend = () => import('./trend.js?raw')
 const d3 = () => import('../../../../node_modules/d3/dist/d3.min.js?raw')
 const icons = () => import('../../../../node_modules/lucide/dist/umd/lucide.min.js?raw')
 const controls = () => import('./controls.js?raw')
@@ -22,8 +23,9 @@ export async function visualDocument(source: string, saved: string | null): Prom
     usePlot ? plot() : null,
     usePlot ? mount() : null,
     /\bPlot\s*\.\s*(?:waterfall|funnel|box|pie|sankey)\b/.test(source) ? chartMarks() : null,
+    /\bPlot\s*\.\s*trend\b/.test(source) ? trend() : null,
     /\bdata-lucide\b|\blucide\s*\./.test(source) ? icons() : null,
-    /<dash-(?:filters|date-range|tabs)\b|\/controls\.js/.test(source) ? controls() : null,
+    /<dash-(?:filters|date-range|tabs)\b|\bdata-sortable\b|\/controls\.js/i.test(source) ? controls() : null,
   ])
   // Resolve Codex's common Plot import locally. All other remote imports
   // remain subject to the frame's no-network policy.

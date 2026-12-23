@@ -23,8 +23,9 @@ const dir = mkdtempSync(join(tmpdir(), 'pichat-visuals-'))
 const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, LANG: 'C.UTF-8' }
 const args = ['--data', dir, '--listen', host, '--public-url', base, '--update', 'off']
 const fence = (html, meta = {}) => '```pichat-visualize ' + JSON.stringify(meta) + '\n' + html + '\n```'
-const sample = readFileSync(new URL('../web-src/src/demo/holding-period.html', import.meta.url), 'utf8')
-const growth = readFileSync(new URL('../web-src/src/demo/compound-growth.html', import.meta.url), 'utf8')
+const example = name => readFileSync(new URL('../web-src/src/demo/' + name + '.html', import.meta.url), 'utf8')
+const sample = example('holding-period')
+const growth = example('compound-growth')
 let server, browser, page, cookie, token
 async function api(path, body, agent = false, method = 'POST') {
   const multipart = body instanceof FormData
@@ -47,7 +48,7 @@ const messages = []
 
 // Exercise real run tokens, skill prompting, transfer, final-answer delivery
 // and the server-side parser. Only the model itself is replaced by a fixture.
-async function runFixture(gid, msg, agentId, source) {
+async function runFixture(gid, msg, agentId, respond) {
   const state = join(dir, 'listener'), root = join(dir, 'working')
   process.env.PICHAT_HOME = state
   process.env.PICHAT_CODEX_BIN = process.execPath
@@ -55,7 +56,7 @@ async function runFixture(gid, msg, agentId, source) {
   const { Listener } = await import('../listener/pichat-listen.mjs')
   const config = { server:base, agentId, agent:'codex', maxTier:'project', dir:root, binds:{[gid]:root} }
   mkdirSync(join(state,'runs'),{recursive:true})
-  mkdirSync(root)
+  mkdirSync(root,{recursive:true})
   writeFileSync(join(state,'config.json'),JSON.stringify(config))
   const listener = new Listener({ name:'sample', dir:state, token, config })
   listener.refreshModels = () => {}
@@ -63,23 +64,13 @@ async function runFixture(gid, msg, agentId, source) {
   listener.runWithSession = async ({ prompt }) => {
     received = prompt.full
     assert.match(received,/pichat-visualize/)
-    assert.match(received,/用户选了 Visualize|selected Visualize/)
-    const line = received.split('\n').find(s => s.startsWith('\ue200visualize\ue202'))
-    assert(line,'listener did not provide the authorized output directory')
-    const folder = dirname(JSON.parse(line.slice(line.indexOf('{'),-1)).path)
-    assert.equal(dirname(folder),join(root,'pichat-visuals'))
-    mkdirSync(folder,{recursive:true})
-    const file = join(folder,'growth.html')
-    writeFileSync(file,source)
-    const reference = '\ue200visualize\ue202' + JSON.stringify({path:file,title:'复利试算',mode:'wide'}) + '\ue201'
-    return { ok:true, text:'拖动年数和费率，比较相同本金下的差距。\n' + reference }
+    return { ok:true, text:respond(received,root) }
   }
   await listener.runJob({ groupId:gid, lastSeq:msg.seq })
   assert(received,'listener did not start')
   const reply = (await api('/groups/' + gid + '/messages',undefined,false,'GET')).messages.at(-1)
   assert.equal(reply.replyTo,msg.seq)
-  assert.equal(reply.meta?.visuals?.[0].file,'growth.html')
-  assert.equal(reply.files?.[0].name,'growth.html')
+  assert.equal(reply.meta?.type,'visual')
   assert(!JSON.stringify(reply).includes(root))
   return reply
 }
@@ -124,9 +115,39 @@ try {
   const bar = row(item.seq)
   const view = shell(item.seq)
   const selected = view.locator('button.row[aria-pressed=true]')
+  // Playwright checks stability relative to the target's own iframe.
+  // The chat may still be following a newly inserted or resized message.
+  const settled = seq => row(seq).locator('iframe.visual-frame').first().evaluate(async el => {
+    let previous, stable = 0
+    for (let i=0;i<120;i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const box = el.getBoundingClientRect()
+      const current = [box.x,box.y,box.width,box.height].join(',')
+      if (current !== previous) stable = 0
+      else if (++stable >= 4) return
+      previous = current
+    }
+    throw new Error('Chat did not finish positioning the view')
+  })
   const waitView = async seq => {
     await row(seq).locator('.visual-slot').first().scrollIntoViewIfNeeded()
     await row(seq).locator('iframe.visual-frame:not([data-pending])').first().waitFor()
+    await settled(seq)
+  }
+  const aligned = async seq => {
+    const bounds = await row(seq).locator('.visual-slot').evaluate(el => ({
+      text:el.parentElement.querySelector('.msg-text').getBoundingClientRect().toJSON(),
+      frame:el.querySelector('.visual-frame').getBoundingClientRect().toJSON(),
+      // WebKit can report the new window size a frame before relayout.
+      height:document.documentElement.clientHeight,
+      width:document.documentElement.clientWidth,
+      content:document.documentElement.scrollWidth,
+    }))
+    const {text,frame,height,width,content} = bounds
+    assert(Math.abs(frame.left - text.left) < 1 && Math.abs(frame.right - text.right) < 1 &&
+      frame.left >= 0 && frame.right <= width && content <= width &&
+      frame.height <= Math.max(180,Math.min(640,height*.62)) + 1,
+      'Inline frame exceeds its message ' + JSON.stringify(bounds))
   }
   await page.goto(base + '/#/g/' + gid)
   await waitView(item.seq)
@@ -224,8 +245,20 @@ try {
 
   // Simulate a large Codex reference and its ordinary HTML attachment.
   const source = growth.replace('<script type="module">', '<script type="module">\nimport * as Plot from "https://persistent.oaistatic.com/plugins/visualize/charts/1.13.7/plot.js";\n') + '<!--' + 'x'.repeat(20000) + '-->'
-  const ref = '\ue200visualize\ue202{"path":"growth.html","title":"复利试算","mode":"wide"}\ue201'
-  const chart = await runFixture(gid,msg,item.author.id,source)
+  const chart = await runFixture(gid,msg,item.author.id,(received,root) => {
+    assert.match(received,/用户选了 Visualize|selected Visualize/)
+    const line = received.split('\n').find(s => s.startsWith('\ue200visualize\ue202'))
+    assert(line,'listener did not provide the authorized output directory')
+    const folder = dirname(JSON.parse(line.slice(line.indexOf('{'),-1)).path)
+    assert.equal(dirname(folder),join(root,'pichat-visuals'))
+    mkdirSync(folder,{recursive:true})
+    const file = join(folder,'growth.html')
+    writeFileSync(file,source)
+    const reference = '\ue200visualize\ue202' + JSON.stringify({path:file,title:'复利试算',mode:'wide'}) + '\ue201'
+    return '拖动年数和费率，比较相同本金下的差距。\n' + reference
+  })
+  assert.equal(chart.meta.visuals[0].file,'growth.html')
+  assert.equal(chart.files?.[0].name,'growth.html')
   console.log('PASS: listener job, native Codex marker, private output path and group delivery')
   const plot = shell(chart.seq)
   await waitView(chart.seq)
@@ -237,21 +270,141 @@ try {
   assert.equal(await plot.locator('#loss').innerText(), '¥0')
   await plot.locator('#rate').fill('2')
   assert.equal(await plot.locator('#lower').innerText(), '¥162,889')
+  assert.equal(await plot.locator('#gain').innerText(), '62.9%')
+  const principal = plot.locator('#principal')
+  await principal.fill('0')
+  assert(await plot.locator('#invalid').isVisible())
+  assert.equal(await plot.locator('#lower').innerText(), '¥162,889')
+  await principal.fill('200000')
+  assert.equal(await plot.locator('#lower').innerText(), '¥325,779')
+  await principal.fill('100000')
+  const cursor = plot.locator('.viz-trend')
+  await cursor.press('End')
+  assert.match(await cursor.getAttribute('aria-valuetext'),/10 年.*¥196,715.*¥162,889/)
+  await cursor.press('ArrowLeft')
+  assert.equal(await cursor.getAttribute('aria-valuenow'),'9')
   await row(chart.seq).locator('.visual-slot').scrollIntoViewIfNeeded()
   await sleep(350)
   await screenshot('plot')
+  await aligned(chart.seq)
+  assert(await svg.evaluate(el => el.clientWidth > 500))
+  await row(chart.seq).getByRole('button',{name:'展开交互视图'}).click()
+  await settled(chart.seq)
   assert(await svg.evaluate(el => el.clientWidth > 700))
+  await row(chart.seq).getByRole('button',{name:'退出大图'}).click()
   for (const width of [375,320]) {
     await page.setViewportSize({ width, height: 890 })
-    await sleep(220)
+    await settled(chart.seq)
+    await aligned(chart.seq)
     assert(await plot.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth))
     assert(await svg.evaluate(el => el.clientWidth <= el.ownerDocument.body.clientWidth))
+    for (const key of ['Home','End']) {
+      await cursor.press(key)
+      assert(await cursor.locator('.viz-trend-tip').evaluate(el => {
+        const box = el.getBoundingClientRect()
+        return box.left >= 0 && box.right <= el.ownerDocument.documentElement.clientWidth && box.width > 0
+      }))
+    }
   }
+  await row(chart.seq).getByRole('button',{name:'展开完整视图'}).click()
+  assert.equal(await plot.locator('#lower').innerText(),'¥162,889')
+  await row(chart.seq).getByRole('button',{name:'退出大图'}).click()
   await screenshot('plot-mobile')
   assert.equal(network.some(url => /^https?:/.test(url) && !url.startsWith(base + '/')), false)
   assert.deepEqual(messages, [])
   console.log('PASS: file-backed Plot, d3, responsive chart, controls and offline libraries')
+  const audit = await post('版本核验\n' + fence(example('release-review')) +
+    '\n\n|功能|数量|\n|---|---:|\n|提交|2|\n\n|一|二|三|四|五|六|\n|---|---|---|---|---|---|\n|a|b|c|d|e|f|')
+  await waitView(audit.seq)
+  const evidence = shell(audit.seq)
+  await aligned(audit.seq)
+  await evidence.locator('summary').click()
+  await evidence.locator('details[open] li').first().waitFor()
+  assert.equal(await evidence.locator('li:visible').count(),2)
+  assert.match(await evidence.locator('ol').innerText(),/dcb4f21[\s\S]*a350501/)
+  const tables = row(audit.seq).locator('.md-table')
+  assert.equal(await tables.count(),2)
+  assert(await tables.first().evaluate(el=>el.scrollWidth===el.clientWidth))
+  assert.equal(await tables.first().locator('td').last().evaluate(el=>getComputedStyle(el).textAlign),'right')
+  assert(await tables.last().evaluate(el=>el.scrollWidth>el.clientWidth && document.documentElement.scrollWidth<=innerWidth))
+  await screenshot('release-review')
+
+  const zones = await post('模拟出行\n' + fence(example('trips')))
+  await waitView(zones.seq)
+  await aligned(zones.seq)
+  const trips = shell(zones.seq)
+  const visible = trips.locator('tbody tr:visible td:first-child')
+  const heading = trips.locator('#runs')
+  assert.equal(await trips.locator('#count').innerText(),'241')
+  await heading.locator('button').click()
+  assert.deepEqual(await visible.allTextContents(),['西区','东区','南区'])
+  await heading.locator('button').press('Enter')
+  assert.equal(await heading.getAttribute('aria-sort'),'descending')
+  await trips.locator('#complete').uncheck()
+  assert.equal(await trips.locator('#count').innerText(),'250')
+  assert.equal(await trips.locator('#km').innerText(),'792.1')
+  assert.deepEqual(await visible.allTextContents(),['南区','东区','西区','北区未全天'])
+  await settled(zones.seq)
+  await trips.locator('#distance button').click()
+  assert.equal(await heading.getAttribute('aria-sort'),null)
+  assert.equal(await visible.first().textContent(),'北区未全天')
+  await screenshot('trips')
+  console.log('PASS: two-column and wide Markdown, evidence disclosure, sortable and filtered data')
+
+  // The map is user-authored SVG and local d3. No host map service, map
+  // preset or fixed chart schema. The sample uses a planar grid in metres.
+  const request = (await api(route,{text:'@研究助手 可视化一下沿江片区的模拟围栏。',ignoreNew:true})).message
+  const mapMessage = await runFixture(gid,request,item.author.id,received => {
+    assert.doesNotMatch(received,/用户选了 Visualize|selected Visualize/)
+    assert.match(received,/自由设计 HTML|custom HTML/)
+    assert.match(received,/Polygon\/MultiPolygon/)
+    return '模拟围栏\n' + fence(example('geofences'),{mode:'wide',title:'沿江围栏'})
+  })
+  assert.match(mapMessage.meta.visuals[0].html,/<svg id="map"/)
+  await waitView(mapMessage.seq)
+  const geo = shell(mapMessage.seq)
+  const shapes = geo.locator('.zones path')
+  await shapes.first().waitFor()
+  await aligned(mapMessage.seq)
+  assert.equal(await shapes.count(),4)
+  assert.equal(await geo.locator('#map circle').count(),0)
+  assert.equal(await geo.locator('#area').innerText(),'4.59 km²')
+  assert(await geo.locator('body').evaluate(el => el.scrollWidth <= el.clientWidth && !el.ownerDocument.defaultView.Plot))
+  await shapes.first().press('Enter')
+  assert.equal(await geo.locator('#area').innerText(),'1.11 km²')
+  assert.equal(await geo.locator('#scale-text').textContent(),'200 m')
+  await geo.locator('#zone').selectOption('3')
+  assert.equal(await geo.locator('#area').innerText(),'0.62 km²')
+  assert.equal(await shapes.last().getAttribute('aria-pressed'),'true')
+  assert.equal((await shapes.last().getAttribute('d')).match(/M/g).length,2)
+  const plane = geo.locator('#plane')
+  const prior = await plane.getAttribute('transform')
+  await geo.locator('#in').click()
+  assert.notEqual(await plane.getAttribute('transform'),prior)
+  await geo.locator('#reset').click()
+  assert.equal(await geo.locator('#area').innerText(),'4.59 km²')
+  await screenshot('map-mobile')
   await page.setViewportSize(desktop)
+  await settled(mapMessage.seq)
+  await aligned(mapMessage.seq)
+  await shapes.nth(1).click()
+  assert.equal(await geo.locator('#area').innerText(),'1.31 km²')
+  await geo.locator('#reset').click()
+  await screenshot('map-desktop')
+  assert(!network.some(url => /^https?:/.test(url) && !url.startsWith(base + '/')))
+  console.log('PASS: custom offline SVG map, polygon holes, disjoint polygons, zoom, scale and aligned layout')
+  const large = await post('自由布局\n' + fence('<div style="width:1650px;height:3900px">自定义内容<input value="18"></div>'))
+  await waitView(large.seq)
+  await aligned(large.seq)
+  await row(large.seq).getByRole('button',{name:'展开完整视图'}).waitFor()
+  const largeDoc = shell(large.seq).locator('html')
+  assert(await largeDoc.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollWidth>el.clientWidth))
+  await page.setViewportSize({width:393,height:730})
+  await settled(large.seq)
+  await aligned(large.seq)
+  await page.setViewportSize(desktop)
+  await settled(large.seq)
+  console.log('PASS: oversized custom HTML scrolls only within the frame')
 
   const report = await post(fence(readFileSync(new URL('fixtures/visual-charts.html',import.meta.url),'utf8'), {mode:'wide',title:'模拟数据 · 交互图例'}))
   await waitView(report.seq)
@@ -387,7 +540,7 @@ try {
   await brokenRow.getByText(/交互脚本运行出错/).waitFor()
   await brokenRow.getByRole('button', { name:'查看源代码' }).click()
   assert.match(await brokenRow.locator('pre').innerText(), /throw Error/)
-  const missing = await post(ref)
+  const missing = await post('\ue200visualize\ue202{"path":"growth.html","title":"复利试算","mode":"wide"}\ue201')
   await row(missing.seq).locator('.visual-slot').scrollIntoViewIfNeeded()
   await row(missing.seq).getByText(/文件缺失/).waitFor()
   assert(!messages.some(m => !m.includes('Example failure') && m !== 'Script error.'), messages.join(', '))

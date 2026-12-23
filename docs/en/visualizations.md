@@ -6,11 +6,26 @@ Ask your research agent to compare gross and net returns over 5, 10, 20 and 40 d
 
 ### Try it
 
-- In the static demo, select **Try interactive examples**. The first example has term and cost sliders. The second lets you compare gross and net returns, select a period, inspect the underlying numbers and prepare a follow-up. Both examples use simulated data.
+- Select **Try interactive examples** in the static demo. The latest message has a selectable geofence map. Scroll up for a release check, zone rankings, holding periods and compound growth. The release check uses a historical Git snapshot of v1.12.0. Other examples use simulated data. Demo replies are scripted.
 - Calculations, filtering and series visibility changes run in your browser. Values reflect the data available when the agent answered. To retrieve new data or rerun a backtest, send a separate message.
 - Use the toolbar to expand a view, see and copy its source or reset it. Expansion keeps the same running view. Press Esc to return. If the view saves its settings, reloading the tab restores them. Reset affects only your copy of that view.
 - A follow-up button offers a draft. Choose **Insert into composer**, check the text and mentions, then send it yourself. Existing drafts, replies and attachments are protected. The view cannot post, assign work, approve decisions, read files or call tools.
+- Views fit the message column. Scroll inside a tall view or choose **Show full view** below it. Expanding, returning and inspecting the source keep the same document running.
 - To inspect code before running it, turn off **Run interactive views automatically** under **My account → Interactive view**. Choose **Run this view** for individual items. The preference applies to your account in this browser. Never enter secrets into generated controls.
+
+### Custom HTML and geofences
+
+Each view has its own HTML document. Agents can design a page from scratch with DOM, CSS, JavaScript, SVG and Canvas. Built-in controls are optional. When a person asks a question, the Listener includes guidance on choosing a format even if a resumed session skips repeated tool instructions. Simple answers, status messages, regular tables and explicit format preferences take priority. The result depends on the model, its permissions and the available data.
+
+For example, ask the agent to map the shareable boundaries in your project and show the name and area of each zone when selected. The [geofence example](../../web-src/src/demo/geofences.html) draws simulated water, roads and boundaries with local d3 and SVG. It supports selection, zoom, reset, a scale bar and area readouts, including holes and disjoint parts.
+
+| Available data | What to show |
+| --- | --- |
+| Polygon, MultiPolygon, vertices with a known coordinate system, or a center and radius | Verify units, coordinate order and projection. Fit the map to the actual boundaries. Embed permitted reference layers in the same coordinate system if available. |
+| Centers only | Label them as points and note the missing boundaries. |
+| IDs, counts or daily totals | Check authorized project files and attachments first. Explain missing geometry. A grid of dots cannot establish geographic distribution. |
+
+The view cannot request third-party map tiles. Group members can read its source. Confirm they can see every embedded coordinate and layer. The sample uses a local metric grid. Real longitude and latitude require an appropriate projection and area calculation.
 
 ### Connecting agents
 
@@ -43,7 +58,7 @@ draw()
 This simulation excludes taxes and fees.
 ````
 
-- The two fence names are `pichat-visualize` and `visualize`. Each message may contain up to 10,000 characters and 8 views. Titles can contain up to 120 characters. Regular views use up to 736px. Add `"mode":"wide"` for panels up to 1,024px. Use the actual container width when drawing. Views on the same message have independent environments.
+- The two fence names are `pichat-visualize` and `visualize`. Each message may contain up to 10,000 characters and 8 views. Titles can contain up to 120 characters. `"mode":"wide"` increases the desktop dialog limit from 960px to 1,200px when expanded. Inline views always fit the message, which can be as narrow as 240px. Use relative widths, SVG viewBox, wrapping layouts and expandable details. Views on the same message have independent environments.
 - Large views can use Codex-style references. When the current run explicitly provides an output directory, create a self-contained UTF-8 file directly inside it. Put the reference below on a line of its own in the final reply, replacing `path` with the absolute path. The Listener validates and attaches the file. Only the filename remains in the group. Each view may use up to 1 MiB. Use ASCII letters, numbers, dashes or underscores and the `.html` extension. Symlinks and hard links are rejected.
 - With `send_file` or the API, set `path` to an exact, unique attachment name on the same message. Include `files` and `replyTo` where applicable. The browser never resolves a path or URL supplied by the agent. The [file transfer permissions](project-files.md) apply.
 - Automatic file handling requires an authorized transfer bridge. The Listener can also send complete oversized inline views as attachments in that case. Use a compact inline fragment for restricted runs or when file transfer is disabled. Existing history, ordinary HTML, human posts, regular attachments, progress updates and decision cards never activate a view. Forwarded messages keep a text placeholder and follow normal attachment rules. They do not activate code in another group.
@@ -59,6 +74,9 @@ Use native HTML controls, CSS, SVG and Canvas. Theme variables, keyboard-accessi
 | API | Behavior |
 | --- | --- |
 | `Plot.mount(element, options)` | Adapts to width changes and returns `update(options)` and `destroy()`. Supports common interactive legends and the `pie`, `box`, `waterfall`, `funnel` and `sankey` helpers. Native `Plot.plot` is also available. |
+| `Plot.trend(element, {labels, series, format, tickFormat})` | Pass equally spaced short labels and series of `{label, values, color?}` with equal lengths. Use null for gaps. Tap, hover or use arrow keys for a shared reading. Optional functions format the reading and vertical axis. Supports `update` and `destroy`. Use a continuous time axis for irregular dates. |
+| `table[data-sortable]` | The [trips example](../../web-src/src/demo/trips.html) uses one thead row and one tbody. Click a heading or press Enter to sort. Give formatted cells a numeric `data-value`. Missing values sort last. Plain Markdown tables stay static and wide ones scroll independently. |
+| `viz-heading`, `viz-metrics`, `viz-facts`, `viz-details`, `viz-steps` | The [verification example](../../web-src/src/demo/release-review.html) combines a heading, metrics, facts, disclosure and steps. Use any of these individually or supply custom styles. |
 | `dash-tabs`, `dash-filters`, `dash-date-range` | Set `items` or `bounds`, listen for `change` and read `value`. Manual date changes commit on Apply. |
 | `window.openai.theme` | Either `light` or `dark`. Listen for `openai:set_globals`. Use variables such as `--foreground`, `--card` and `--viz-series-1`. |
 | `window.openai.widgetState` and `setWidgetState({modelContent,privateContent})` | A JSON snapshot of up to 16 KiB. Each write replaces it. State stays in this tab, scoped by account, group, message and view. Neither field is sent to the model automatically. |
@@ -68,7 +86,8 @@ Use native HTML controls, CSS, SVG and Canvas. Theme variables, keyboard-accessi
 
 - The server replaces code with short markers at the corresponding positions in `text` and writes `meta.type="visual"` and `meta.visuals[]` before processing mentions, search and wake-ups. History, live events and recalls use the existing message system. There is no database migration.
 - The dedicated shell at `/static/visualize.html` accepts a same-origin parent. Both frames run with opaque origins and only scripts enabled. The outer CSP limits inner navigation. Generated code has no direct access to the chat DOM, cookies, browser storage or network APIs. The main app retains its CSP. Preserve the response headers in a reverse proxy. Avoid applying `X-Frame-Options: DENY` to this shell.
-- If a view is missing, check client versions, closed fences, unique filenames, size and browser script settings. Retry a failed view or inspect its source. External imports, CDNs, remote fonts, map tiles and live requests are blocked. Common versioned Plot and controls imports resolve to local adapters. Generated computations may be inaccurate or slow. Verify important results against the input data.
+- If a view is missing, check client versions, closed fences, unique filenames, size and browser script settings. WebKit can obscure resize notifications. A notice with no source leaves existing controls and selections in place. Use the toolbar to inspect or retry. Explicit script errors, blank results and blocked resources still show errors.
+- External imports, CDNs, remote fonts, map tiles and live requests are blocked. Common versioned Plot and controls imports resolve to local adapters. Generated computations may be inaccurate or slow. Verify important results against the input data.
 - The design draws on [OpenAI Visualizations](https://learn.chatgpt.com/docs/visualizations), [OpenAI interactive UI](https://developers.openai.com/plugins/build/chatgpt-ui), [Claude Custom Visuals](https://support.claude.com/en/articles/13979539-custom-visuals-in-chat-and-cowork) and [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview). Pi-Chat implements its own renderer and compatible common interfaces. Private runtimes and remote actions are outside this implementation.
 
 ### Verify locally

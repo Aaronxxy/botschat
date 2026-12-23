@@ -7,7 +7,7 @@ func init() {
 	i18n.Add(map[string]string{
 		"[交互视图 %d]": "[Interactive view %d]",
 		"交互视图":      "Interactive views",
-		"在 Pi-Chat 回答中主动生成可调参数、筛选数据、比较方案或演示原理的交互视图。": "Create inline interactive views to adjust parameters, filter data, compare options or explain a process in Pi-Chat.",
+		"在 Pi-Chat 回答里主动设计自包含 HTML。适用于地图与围栏、趋势、调参推演、数据探索、核验依据和原理演示。": "Proactively design self-contained HTML for Pi-Chat replies about maps, geofences, trends, simulations, data exploration, verification and explanations.",
 		visualizeSkill: visualizeSkillEn,
 		// shared skill self-check
 		"交付前自查": "Self-check before handing in",

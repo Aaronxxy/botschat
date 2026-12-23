@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { CircleAlert, CodeXml, Copy, Download, Expand, Minimize2, RotateCcw, Shapes, X } from 'lucide-react'
+import { useStickToBottomContext } from 'use-stick-to-bottom'
 import { fileUrl } from '@/lib/api'
 import { t } from '@/lib/t'
 import { copy } from '@/lib/format'
@@ -8,6 +9,15 @@ import type { Message, MessageVisual } from '@/lib/types'
 import { visualAttachment, visualPreference } from '@/lib/visuals'
 import { mountFrame, readAttachment, type Draft } from './frame'
 import './visual.css'
+
+function onResize(update: () => void) {
+  window.addEventListener('resize', update)
+  return () => window.removeEventListener('resize', update)
+}
+
+// Reserve room for the surrounding conversation and composer. The iframe
+// remains scrollable, and expanding it keeps the same document and controls.
+const inlineLimit = () => Math.max(180, Math.min(640, Math.floor(window.innerHeight * .62)))
 
 interface Props {
   message: Message
@@ -33,6 +43,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   const dialog = useRef<HTMLDialogElement>(null)
   const slot = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
+  const { stopScroll } = useStickToBottomContext()
   const [active, setActive] = useState(false)
   const [allowed, setAllowed] = useState(() => localStore.getItem(visualPreference(meId)) !== 'off')
   const [ready, setReady] = useState(false)
@@ -42,6 +53,8 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   const [height, setHeight] = useState(176)
   const [generation, setGeneration] = useState(0)
   const [expanded, setExpanded] = useState(false)
+  const limit = useSyncExternalStore(onResize, inlineLimit)
+  const constrained = !expanded && height > limit
   const [source, setSource] = useState(false)
   const [draft, setDraft] = useState<Draft | null>(null)
   const file = visual.file ? visualAttachment(files, visual.file) : null
@@ -89,11 +102,19 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   }, [active, allowed, source, html, fileId, fileSize, visual.file, groupId, generation])
   useEffect(() => {
     if (!active || !allowed || !html || error || !frame.current) return
-    return mountFrame(frame.current, html, stateKey, {
+    const el = frame.current
+    return mountFrame(el, html, stateKey, {
       warning: () => setWarning('closed'),
-      ready: () => setReady(true), height: setHeight, error: setError, offer: setDraft, escape: () => expand(false),
+      ready: () => setReady(true), error: setError, offer: setDraft, escape: () => expand(false),
+      height: next => {
+        // Expanding a filter or an evidence row should not scroll the
+        // clicked control out from under the user's finger.
+        if (document.activeElement === el && !el.hasAttribute('data-pending') &&
+          !dialog.current?.matches(':modal') && Math.min(inlineLimit(), next) > el.clientHeight) stopScroll()
+        setHeight(next)
+      },
     })
-  }, [active, allowed, html, error, generation, stateKey, expand])
+  }, [active, allowed, html, error, generation, stateKey, expand, stopScroll])
 
   const restart = () => {
     tabStore.removeItem(stateKey)
@@ -157,7 +178,13 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
           )}
           {active && allowed && html && !error && (
             <iframe key={generation} ref={frame} className="visual-frame" title={title} sandbox="allow-scripts" referrerPolicy="no-referrer"
-              style={{ height }} data-pending={(!ready || source) || undefined} inert={!ready || source || selecting} />
+              style={{ height: constrained ? limit : height }} data-pending={(!ready || source) || undefined} inert={!ready || source || selecting} />
+          )}
+          {constrained && ready && !source && !error && (
+            <button type="button" className="mt-1 flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg text-[13px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground pointer-coarse:min-h-11"
+              onClick={() => expand(true)}>
+              <Expand className="size-3.5" aria-hidden />{t('展开完整视图')}
+            </button>
           )}
           {draft && !source && !error && (
             <div className="mt-2 grid gap-2 rounded-xl border bg-card p-3 text-[13px]" role="region" aria-label={t('追问草稿')}>

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"unicode/utf8"
 )
 
 func TestVisualReplyLifecycle(t *testing.T) {
@@ -154,8 +155,23 @@ func TestVisualSkillAndCapability(t *testing.T) {
 			}
 			found = true
 			body := skill["body"].(string)
+			expected := visualizeSkill
+			if lang == "en" {
+				expected = visualizeSkillEn
+			}
+			if body != expected {
+				t.Errorf("%s skill must reach the agent verbatim", lang)
+			}
 			if !strings.Contains(body, "```pichat-visualize") || strings.Contains(body, "%!") || (lang == "en") != strings.Contains(body, "Interactive views") {
 				t.Errorf("broken %s skill", lang)
+			}
+			if utf8.RuneCountInString(body) > maxSkillBody {
+				t.Errorf("%s skill is too long for its editor", lang)
+			}
+			for _, s := range []string{"MultiPolygon", "d3.geoPath", "Plot.trend", "data-sortable", "viz-details"} {
+				if !strings.Contains(body, s) {
+					t.Errorf("%s skill missing %q", lang, s)
+				}
 			}
 		}
 		if !found {
