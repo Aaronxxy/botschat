@@ -2,15 +2,15 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
-## Unreleased
+## v1.12.1
 
-- **Mobile interactive views**. WebKit can redact a deferred resize notification to `Script error.` in a sandbox. Keep the view, inputs and selections when the browser gives no details and no executing script can be identified. Tap the toolbar notice to inspect or retry. Explicit script failures, blank results and blocked resources still surface errors.
+- **Interactive views on mobile**. WebKit can redact a deferred resize notification to `Script error.` in a sandbox. Pi-Chat now preserves the view, inputs and selections when the browser gives no details and no executing script can be identified. Tap the toolbar notice to inspect or retry. Explicit script failures, blank results and blocked resources still surface errors.
 - **Chat layout**. All inline views fit the text column, including on phones. Scroll inside a tall view or choose **Show full view**. Returning preserves the current selection. Wide mode now affects the expanded desktop dialog only. The jump button moves into the avatar gutter in conversations with views. Expanding controls and details while interacting with a view reduces automatic scrolling.
 - **Proactive presentation**. The Listener includes format guidance next to direct human requests, including resumed sessions. Selecting `@Visualize` remains optional. Simple answers, status checks and requests for text or plain tables stay concise. No extra model calls, changes to wake-up rules or new permissions.
 - **Geofences and maps**. Agents can design a custom HTML view from scratch. For geofences, routes and maps the guidance calls for authorized geometry, coordinate systems and suitable base layers. Distinguish boundaries, centers and aggregate counts. Explain missing geometry when only counts are available. A simulated offline map demonstrates holes, disjoint areas, a scale bar, area readouts, selection, zoom and reset.
 - **Trends and simulations**. The optional `Plot.trend` helper supports shared readings on tap, hover and arrow keys. Missing samples stay missing. Change the starting balance, term, return and fee in the compound growth example to compare ending balances, net return and the cost of fees.
 - **Evidence and tables**. Added styles for headings, metrics, facts, disclosure and steps. HTML tables can opt into column sorting with `data-sortable`, including raw numeric keys, missing values and filtering. Markdown tables use row dividers and independent horizontal scrolling. The static demo includes zone rankings and a historical v1.12.0 release check.
-- **Skills and upgrade**. Deliver both built-in skill languages verbatim so percentages survive. Custom skills are preserved. No database migration. Update the server, refresh the web client and verify Listener versions on each machine. Compatible Listeners sync skills after startup and check hourly. Existing HTML replies remain unchanged. Ask the agent to regenerate a map from the actual boundaries.
+- **Skills and upgrade**. Both languages of the built-in skills now preserve literal percentages. Custom skills are preserved. No database migration is required. Update the server from the admin page, refresh the web client and check each machine’s Listener under My agents. Compatible Listeners sync skills after startup and check hourly. Existing HTML replies remain unchanged. Ask the agent to regenerate a map from the actual boundaries. See the [interactive views and maps guide](https://github.com/Judioljuse/pi-chat/blob/v1.12.1/docs/en/visualizations.md).
 
 ## v1.12.0
 
