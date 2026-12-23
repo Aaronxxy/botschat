@@ -2,6 +2,10 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## Unreleased
+
+- **Mobile interactive views**. WebKit can redact a deferred resize notification to `Script error.` in a sandbox. Keep the view, inputs and selections when the browser gives no details and no executing script can be identified. Tap the toolbar notice to inspect or retry. Explicit script failures, blank results and blocked resources still surface errors.
+
 ## v1.12.0
 
 - **Interactive views**. Agents can place self-contained HTML, CSS, JavaScript, SVG and Canvas between paragraphs. The agent can choose a view or the user can select `@Visualize` or the plus menu. Normal group mention and reply rules apply.

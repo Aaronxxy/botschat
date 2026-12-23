@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { CodeXml, Copy, Download, Expand, Minimize2, RotateCcw, Shapes, X } from 'lucide-react'
+import { CircleAlert, CodeXml, Copy, Download, Expand, Minimize2, RotateCcw, Shapes, X } from 'lucide-react'
 import { fileUrl } from '@/lib/api'
 import { t } from '@/lib/t'
 import { copy } from '@/lib/format'
@@ -38,6 +38,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   const [ready, setReady] = useState(false)
   const [html, setHtml] = useState(visual.html || '')
   const [error, setError] = useState('')
+  const [warning, setWarning] = useState<'closed' | 'open' | null>(null)
   const [height, setHeight] = useState(176)
   const [generation, setGeneration] = useState(0)
   const [expanded, setExpanded] = useState(false)
@@ -89,6 +90,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   useEffect(() => {
     if (!active || !allowed || !html || error || !frame.current) return
     return mountFrame(frame.current, html, stateKey, {
+      warning: () => setWarning('closed'),
       ready: () => setReady(true), height: setHeight, error: setError, offer: setDraft, escape: () => expand(false),
     })
   }, [active, allowed, html, error, generation, stateKey, expand])
@@ -98,6 +100,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
     setSource(false)
     setDraft(null)
     setReady(false)
+    setWarning(null)
     setError('')
     setGeneration(n => n + 1)
   }
@@ -114,6 +117,11 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
             <span dir="auto" className="truncate" title={title}>{title}</span>
           </span>
           <div className="flex items-center">
+            {ready && warning && !source && !error && (
+              <Tool label={t('查看运行提示')} pressed={warning === 'open'} action={() => setWarning(warning === 'open' ? 'closed' : 'open')}>
+                <CircleAlert />
+              </Tool>
+            )}
             {file && (source || error) && (
               <a href={fileUrl(file.id)} download={file.name} title={file.name} aria-label={t('下载') + ' ' + file.name}
                 className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-accent pointer-coarse:size-11"><Download className="size-4" /></a>
@@ -127,6 +135,12 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
           </div>
         </div>
         <div className="visual-content" aria-busy={allowed && !ready && !error}>
+          {ready && warning === 'open' && !source && !error && (
+            <div role="status" className="mb-2 flex items-center gap-2 rounded-xl bg-muted/60 px-3 py-2 text-[13px]">
+              <span>{t('浏览器未提供异常详情。若显示或交互有问题，可以重试。')}</span>
+              <button type="button" className="shrink-0 rounded-lg border bg-card px-3 py-2 hover:bg-accent" onClick={restart}>{t('重试')}</button>
+            </div>
+          )}
           {source && html && <pre className="visual-source" dir="ltr"><code>{html}</code></pre>}
           {source && !html && !error && <div className="visual-loading" role="status">{t('正在加载交互视图…')}</div>}
           {error && (!source || !html) && (

@@ -53,17 +53,28 @@
     if (e.key === 'Escape' && e.isTrusted) send({ type: 'escape' })
   })
 
-  let failed = false
+  let failed = false, reported = false
   const fail = (kind, message) => {
     if (failed) return
     failed = true
     send({ type: 'error', kind, message: String(message || '').slice(0, 250) })
   }
   addEventListener('error', (e) => {
+    if (!(e instanceof ErrorEvent) || failed) return
     // A browser can defer resize notifications to the next paint during
     // rotation or expansion. This is not a failure of the user script.
     if (!e.error && /^ResizeObserver loop (?:limit exceeded|completed with undelivered notifications)/.test(e.message)) return
-    if (e instanceof ErrorEvent) fail('script', e.message === 'Script error.' ? '' : e.message)
+    // In an opaque WebKit frame the *same* notification can be redacted to
+    // "Script error." with no source, position or exception. A real error
+    // during inline script evaluation still has document.currentScript.
+    // Keep a rendered view alive when the browser cannot tell us the cause.
+    const redacted = !e.error && !e.filename && !e.lineno && !e.colno && /^Script error\.?$/i.test(e.message)
+    if (redacted && !document.currentScript) {
+      if (!reported) send({ type: 'warning' })
+      reported = true
+      return
+    }
+    fail('script', redacted ? '' : e.message)
   })
   addEventListener('unhandledrejection', (e) => fail('script', e.reason?.message))
   addEventListener('securitypolicyviolation', () => fail('blocked'))
@@ -146,7 +157,7 @@
     measureNow()
     send({ type: 'ready' })
     setTimeout(() => {
-      if (!document.body.innerText.trim() && !document.querySelector('svg,canvas,img,input,button,select,textarea,video') && document.body.offsetHeight < 10) fail('blank')
+      if (!document.body.innerText.trim() && !document.querySelector('svg,canvas,img,input,button,select,textarea,video') && document.body.offsetHeight < 10) fail(reported ? 'script' : 'blank')
     }, 1500)
   }, { once: true })
 })()

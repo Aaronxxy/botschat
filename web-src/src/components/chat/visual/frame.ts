@@ -8,6 +8,7 @@ export type Draft = { prompt: string; title: string }
 interface Events {
   ready: () => void
   height: (px: number) => void
+  warning: () => void
   error: (message: string) => void
   offer: (draft: Draft) => void
   escape: () => void
@@ -67,6 +68,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
           events.offer({ prompt: data.prompt, title: data.title })
         break
       case 'escape': events.escape(); break
+      case 'warning': events.warning(); break
       case 'error':
         clearTimeout(timer)
         events.error(data.kind === 'blocked' ? t('交互视图包含被禁止的外部资源或操作')

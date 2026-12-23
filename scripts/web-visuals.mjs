@@ -409,6 +409,60 @@ try {
   await waitView(item.seq)
   assert.equal(await page.locator('main iframe.visual-frame').count(),1)
   console.log('PASS: account preference, inspect-only mode and per-view consent')
+
+  // In WebKit a deferred resize and a real exception both reach the sandbox
+  // as "Script error." at 0:0. Exercise native layout as well as the exact
+  // redacted event on a view with no authored script.
+  await page.setViewportSize({width:393, height:730})
+  const runMobile = async html => {
+    const { seq } = await post(fence(html))
+    await row(seq).getByRole('button', {name:'运行此视图'}).click()
+    await waitView(seq)
+    return { host:row(seq), view:shell(seq) }
+  }
+  const plain = await runMobile('<section class="card"><h2>季度报表</h2><input aria-label="本金" value="100"></section>')
+  const amount = plain.view.getByLabel('本金')
+  await amount.fill('250')
+  await amount.evaluate(el => {
+    const w = el.ownerDocument.defaultView
+    for (let i=0;i<5;i++) w.dispatchEvent(new w.ErrorEvent('error', {message:'Script error.'}))
+  })
+  await plain.host.getByRole('button',{name:'查看运行提示'}).click()
+  await plain.host.getByText(/浏览器未提供异常详情/).waitFor()
+  assert.equal(await amount.inputValue(),'250')
+  assert.equal(await plain.host.getByRole('alert').count(),0)
+  await plain.host.getByRole('button',{name:'展开交互视图'}).click()
+  await plain.host.getByRole('button',{name:'退出大图'}).click()
+  assert.equal(await amount.inputValue(),'250')
+  await plain.host.getByRole('button',{name:'重试'}).click()
+  await amount.waitFor()
+  assert.equal(await amount.inputValue(),'100')
+  assert.equal(await plain.host.getByRole('button',{name:'查看运行提示'}).count(),0)
+  const observed = await runMobile(`<section class="card" id="panel">
+    <button onclick="this.textContent='已选择'">选择</button></section>
+    <script>
+      const panel = document.getElementById('panel')
+      const ro = new ResizeObserver(() => {
+        if (!panel.style.padding) panel.style.padding = '2rem'
+        else { panel.dataset.drawn = 'true'; ro.disconnect() }
+      })
+      ro.observe(panel)
+    </script>`)
+  await observed.view.locator('[data-drawn=true] button').click()
+  await observed.view.getByText('已选择').waitFor()
+  assert.equal(await observed.host.getByRole('alert').count(),0)
+  // A warning must not mask a subsequent security violation.
+  await plain.view.locator('body').evaluate(() => {
+    dispatchEvent(new ErrorEvent('error',{message:'Script error.'}))
+    fetch('/visual-test-denied').catch(()=>{})
+  })
+  await plain.host.getByText(/被禁止的外部资源/).waitFor()
+  assert(!network.some(url=>url.endsWith('/visual-test-denied')))
+  const blank = await runMobile(`<script>
+    addEventListener('DOMContentLoaded', () => dispatchEvent(new ErrorEvent('error',{message:'Script error.'})))
+  </script>`)
+  await blank.host.getByText(/交互脚本运行出错/).waitFor()
+  console.log('PASS: mobile redacted events, real ResizeObserver, retained controls, blank and blocked views')
 } catch (e) {
   if (page && !page.isClosed()) {
     await screenshot('error')

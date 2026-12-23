@@ -15,6 +15,8 @@ export const chat: Record<string, string> = {
   '交互视图包含被禁止的外部资源或操作': 'This view tried to use a blocked resource or action',
   '交互视图加载超时': 'The interactive view timed out',
   '交互脚本运行出错': 'Interactive script error',
+  '查看运行提示': 'View runtime notice',
+  '浏览器未提供异常详情。若显示或交互有问题，可以重试。': 'The browser reported an issue without details. Retry if the view looks wrong or stops responding.',
   '无法加载交互视图': 'Unable to load the interactive view',
   '正在加载交互视图…': 'Loading interactive view…',
   '重置交互视图': 'Reset interactive view',
