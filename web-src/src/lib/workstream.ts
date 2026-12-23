@@ -105,12 +105,15 @@ export interface Progress {
 
 const HEALTH_TAGS: [string, Health][] = [
   ['【正常】', 'ok'], // i18n-ignore: matched input
+  ['【完成】', 'ok'], // i18n-ignore: matched input (a finished step; read as done below)
   ['【有风险】', 'risk'], // i18n-ignore: matched input
   ['【卡住】', 'blocked'], // i18n-ignore: matched input
   ['[On track]', 'ok'],
   ['[At risk]', 'risk'],
   ['[Blocked]', 'blocked'],
+  ['[Done]', 'ok'],
 ]
+const DONE_TAGS = ['【完成】', '[done]'] // i18n-ignore: matched input
 
 const ACTION_WORDS: Record<string, ActionKind> = {
   开工: 'start', // i18n-ignore: accepted input
@@ -150,7 +153,8 @@ const ACTION_WORDS: Record<string, ActionKind> = {
 /** The action of a progress line: "submit: …", "提交：…". */
 export function parseAction(s: string): { action: ActionKind | null; label: string; text: string } {
   const m = s.match(/^([^\s:：]{1,12})\s*[:：]\s*([\s\S]*)$/)
-  if (!m) return { action: null, label: '', text: s }
+  // "14:40 …" or "20:01:17 …" starts with a clock time, not an action word.
+  if (!m || /^[\d０-９]{1,2}$/.test(m[1])) return { action: null, label: '', text: s }
   const key = m[1].toLowerCase()
   return { action: ACTION_WORDS[key] ?? ACTION_WORDS[m[1]] ?? null, label: m[1], text: m[2].trim() }
 }
@@ -162,11 +166,13 @@ export function parseAction(s: string): { action: ActionKind | null; label: stri
 export function parseProgress(input: string): Progress {
   let s = String(input ?? '').trim()
   const out: Progress = { health: null, milestone: false, goalChange: false, action: null, label: '', text: s }
+  let doneTag = false
   // Tags may come in any order, at the front only.
   for (let i = 0; i < 4; i++) {
     const tag = HEALTH_TAGS.find(([t]) => s.toLowerCase().startsWith(t.toLowerCase()))
     if (tag) {
       out.health ??= tag[1]
+      if (DONE_TAGS.includes(tag[0].toLowerCase())) doneTag = true
       s = s.slice(tag[0].length).trim()
       continue
     }
@@ -183,10 +189,20 @@ export function parseProgress(input: string): Progress {
     break
   }
   const a = parseAction(s)
-  out.action = a.action
+  out.action = a.action ?? (doneTag ? 'done' : null)
   out.label = a.label
   out.text = a.text
   return out
+}
+
+/**
+ * The task's status and its progress tag disagree: blocked but tagged on track, or in progress but
+ * tagged blocked. Usually the status was not updated after the hold-up cleared (or the other way).
+ */
+export function statusMismatch(task: Task): boolean {
+  if (task.status === 'done' || !task.progress) return false
+  const h = parseProgress(task.progress).health
+  return (task.status === 'blocked' && h === 'ok') || (task.status === 'doing' && h === 'blocked')
 }
 
 /** Whether a progress line carries the milestone mark. */
@@ -351,6 +367,8 @@ export interface StepAlert {
   kind: 'blocked' | 'ready'
   /** Hours: in all blocked (kind blocked), or since it could start (kind ready). */
   hours: number
+  /** Kind blocked: hours since the step's last sign of work, when that is a while (else absent). */
+  quietHours?: number
 }
 
 /** A line in the item graph: `to` comes after `from`. */
@@ -805,7 +823,9 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       const st = s.current.status
       if (st === 'blocked') {
         const h = Math.floor(s.blockedMs / 3_600_000)
-        if (h >= BLOCKED_WARN_HOURS) s.alert = { level: h >= BLOCKED_BAD_HOURS ? 'bad' : 'warn', kind: 'blocked', hours: h }
+        // Any update counts here, a person's too (lastActivity leaves those out for stall checks).
+        const quiet = Math.floor((now - Math.max(s.lastActivity, s.current.progressAt || 0, s.current.updatedAt || 0)) / 3_600_000)
+        if (h >= BLOCKED_WARN_HOURS) s.alert = { level: h >= BLOCKED_BAD_HOURS ? 'bad' : 'warn', kind: 'blocked', hours: h, ...(quiet >= BLOCKED_BAD_HOURS ? { quietHours: quiet } : {}) }
       } else if (st === 'todo' && !waitingItem && !waitingSteps.has(s)) {
         const before = item.edges.filter((e) => e.declared && !e.relaxed && e.to === s.key).map((e) => byKey.get(e.from))
         if (before.some((b) => !b || b.current.status !== 'done')) continue
@@ -947,6 +967,8 @@ export function buildWorkstreams(tasks: Task[], events: TimelineEvent[], now = D
       stalled += it.steps.filter((st) => st.current.status !== 'done' && st.stalledHours > 0).length
       if (state !== 'done') health = worst(health, it.health)
     }
+    // Unfinished items first (most held up first), then the finished ones; newest first within.
+    items.sort((a, b) => ITEM_STATE_RANK[itemStatus(a)] - ITEM_STATE_RANK[itemStatus(b)] || b.updatedAt - a.updatedAt)
     // The line task's own progress may promise a time too.
     const lineEta = d.task ? (parseEta(d.task.progress, now) ?? undefined) : undefined
     const linePast = lineEta && d.task ? overdueHours(lineEta, d.task.status !== 'done', now) : 0
@@ -1311,6 +1333,18 @@ export const ITEM_STATUS_LABEL: Record<ItemState, string> = {
 }
 
 /** Every row and its line's counters use the same mutually exclusive state. */
+const ITEM_STATE_RANK: Record<ItemState, number> = { blocked: 0, risk: 1, waiting: 2, doing: 3, todo: 4, done: 5 }
+
+/** The quiet part of a blocked alert: nothing since it was blocked, or how long since the last update. */
+export function quietText(a: StepAlert): string {
+  if (!a.quietHours) return ''
+  return a.quietHours >= a.hours ? t('，期间没有更新') : t('，已 {n} 小时未更新', { n: a.quietHours })
+}
+
+/** Every step is done but the item task itself is still open (someone has to close or continue it). */
+export const stepsDoneItemOpen = (item: Item) =>
+  item.steps.length > 0 && item.done === item.total && !!item.task && item.task.status !== 'done'
+
 export function itemStatus(item: Item): ItemState {
   if (item.done === item.total && (!item.task || item.task.status === 'done')) return 'done'
   if (item.health === 'blocked') return 'blocked'

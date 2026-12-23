@@ -518,10 +518,11 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		delay := 30 + int(s.wakePolicy(hid).batch/time.Minute)
 		al, err := s.setAlarm(a, ws, alarmReq{TaskID: taskID, InMinutes: flexInt(delay)}, hid)
 		if err == nil {
-			return toolText(result + s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)))
+			// Fork-local: a delegated title may carry a 【主线·事项·步骤】 prefix too; advise when new.
+			return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)), title))
 		}
 	}
-	return toolText(result + s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"))
+	return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"), title))
 }
 
 // Only server-generated ids and reason codes go into the diagnostic. A queued

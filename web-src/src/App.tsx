@@ -14,7 +14,7 @@ import { closeEvents, connectEvents, eventsAlive } from '@/lib/events'
 import { parseRoute, syncRoute, takeAfterLogin } from '@/lib/router'
 import { resyncPush } from '@/lib/push'
 import { applyLang, fail, getState, loadDecisions, loadGroups, loadServerVersion, loadUpdateFlag, notify, prefetchChat, resetState, setState, softSync, useStore } from '@/lib/store'
-import { prefetchAfterLogin, resetPrefetch } from '@/lib/prefetch'
+import { prefetchAfterLogin, prefetchTaskPage, resetPrefetch } from '@/lib/prefetch'
 import type { Me } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
@@ -27,7 +27,8 @@ import { Chat } from '@/pages/Chat'
 // directly instead of through lazy().
 function page<P extends object>(load: () => Promise<ComponentType<P>>) {
   let loaded: ComponentType<P> | undefined
-  const fetch = () => load().then((c) => (loaded = c))
+  let pending: Promise<ComponentType<P>> | undefined
+  const fetch = () => (pending ??= load().then((c) => (loaded = c)).finally(() => { pending = undefined }))
   const Lazy = lazy(() => fetch().then((c) => ({ default: c })))
   const Page = (props: P) => {
     const C = loaded
@@ -161,12 +162,15 @@ function login(me: Me) {
   // slots. openChat joins the same in-flight load when Chat mounts.
   const route = parseRoute()
   if (route.name === 'chat' && /^g_[\w-]+$/.test(route.gid)) prefetchChat(route.gid).catch(() => {})
-  loadGroups().then(prefetchAfterLogin, fail)
+  // Fork-local: opening #/tasks loads the visible task tab first; the rest waits for it.
+  const openingTasks = route.name === 'tasks'
+  if (openingTasks) void prefetchTaskPage()
+  loadGroups().then(() => { if (!openingTasks) prefetchAfterLogin() }, fail)
   loadDecisions()
   resyncPush()
   loadServerVersion().catch(() => {})
   loadUpdateFlag()
-  preloadPages()
+  if (!openingTasks) preloadPages()
 }
 
 export default function App() {
@@ -191,9 +195,9 @@ export default function App() {
         /* use login payload */
       }
       if (!active || !marker || marker !== localStore.getItem(SESSION_HINT)) return
-      login(user)
       if (parseRoute().name === 'login') location.hash = takeAfterLogin()
-      else syncRoute()
+      login(user)
+      syncRoute()
     }
     const clearAccount = () => {
       closeEvents()
@@ -245,6 +249,8 @@ export default function App() {
 
     // The static demo is always "logged in" as its made-up user.
     if (__PICHAT_DEMO__) localStore.setItem(SESSION_HINT, '1')
+    // Fork-local: a reload on #/tasks starts the Tasks chunk alongside the session probe.
+    if (localStore.getItem(SESSION_HINT) && parseRoute().name === 'tasks') Tasks.preload().catch(() => {})
     let active = true
     const probe = probeSession().then((m) => {
       if (active && m?.kind === 'human') login(m)

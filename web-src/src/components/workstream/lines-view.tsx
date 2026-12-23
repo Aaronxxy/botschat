@@ -4,7 +4,7 @@ import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
 import { ExternalInputs, ItemGraph, ItemProgress, ItemStatus, StepNode, refName, type WorkstreamContext } from '@/components/workstream/item-graph'
 import { StepGraph } from '@/components/workstream/step-graph'
-import { api, errorText } from '@/lib/api'
+import { api, errorText, getAndKeep, lastGet } from '@/lib/api'
 import { routeGraphEdges, type GraphRect, type GraphRoute } from '@/lib/graph-route'
 import { useSettled } from '@/lib/settled'
 import { useStore } from '@/lib/store'
@@ -33,6 +33,9 @@ import {
   lineBlockers,
   stalledOf,
   alertOf,
+  statusMismatch,
+  stepsDoneItemOpen,
+  quietText,
   HEALTH_LABEL,
   type Health,
   type Item,
@@ -115,6 +118,8 @@ function ItemFlags({ item }: { item: Item }) {
   const stalled = stalledOf(item)
   const held = alertOf(item)
   const late = item.eta ? overdueHours(item.eta, item.done < item.total) : 0
+  const mismatch = [item.task, ...item.steps.map((s) => s.current)].some((x) => x && statusMismatch(x))
+  const stepsDone = stepsDoneItemOpen(item)
   return (
     <>
       {stalled > 0 && <span className="shrink-0 text-[11.5px] text-warning">{t('停滞 {n} 小时', { n: stalled })}</span>}
@@ -123,8 +128,11 @@ function ItemFlags({ item }: { item: Item }) {
           {held.alert.kind === 'blocked'
             ? t('{step} 累计受阻 {n} 小时', { step: held.step.name, n: held.alert.hours })
             : t('{step} 可开工，已等 {n} 小时', { step: held.step.name, n: held.alert.hours })}
+          {quietText(held.alert)}
         </span>
       )}
+      {mismatch && <span className="shrink-0 rounded-chip bg-warning/10 px-1.5 text-[11px] text-warning">{t('状态与进展标记不符')}</span>}
+      {stepsDone && <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('步骤已全部完成，事项仍进行中')}</span>}
       {late > 0 ? (
         <span className="shrink-0 text-[11.5px] text-destructive">{t('已超期 {n} 小时', { n: late })}</span>
       ) : item.eta && item.done < item.total ? (
@@ -213,7 +221,8 @@ function FlowItem({ line, item, inline, ctx, onOpen }: { line: Line; item: Item;
         <span className="min-w-0 truncate text-[12.5px] font-medium text-foreground">{item.name}</span>
         {item.auto && <AutoBadge title={t('缺少事项任务，按步骤自动归组')} />}
         <ItemStatus item={item} />
-        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{item.done}/{item.total}</span>
+        <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">{item.steps.length ? `${item.done}/${item.total}` : t('未拆步骤')}</span>
+        {stepsDoneItemOpen(item) && <span className="shrink-0 text-[11.5px] text-muted-foreground">{t('步骤已全部完成，事项仍进行中')}</span>}
         <ItemFlags item={item} />
         <button type="button" className="ml-auto shrink-0 text-xs text-brand hover:underline" onClick={() => onOpen({ line: line.name, item: item.name })}>
           {t('事项详情')}
@@ -390,7 +399,7 @@ function ItemsTab({ lines, onOpen }: { lines: Line[]; onOpen: (groupId: string, 
                       {it.auto && <AutoBadge title={t('缺少事项任务，按步骤自动归组')} />}
                       <ItemStatus item={it} />
                       <span className="shrink-0 text-[11.5px] text-muted-foreground tabular-nums">
-                        {it.done}/{it.total}
+                        {it.steps.length ? `${it.done}/${it.total}` : t('未拆步骤')}
                       </span>
                       <ItemFlags item={it} />
                       <span className="shrink-0 text-[11.5px] text-muted-foreground">{itemOwners(it).join(t('、')) || t('未指派')}</span>
@@ -705,6 +714,9 @@ function PlainGroups({ groups, onJump }: { groups: TaskGroup[]; onJump: (gid: st
   )
 }
 
+// Fork-local: the membership the kept answers were fetched under.
+let keptScope: string | undefined
+
 /**
  * The workstreams view: pinned decisions, a page-level view switcher (global flow by default,
  * all items, all detail events), every line with all its items and step graphs, automatic
@@ -748,25 +760,34 @@ export function LinesView({ onJump, className }: { onJump: (gid: string, seq: nu
       setAllGraphs(false)
     }
     setErr('')
-    const opts = { signal: ac.signal }
-    const load = async () => {
-      const history = await api<Record<string, unknown>>('GET', '/workstream?tasks=1', undefined, opts)
-      // Older servers do not include tasks in the snapshot.
-      const board = Array.isArray(history.tasks) ? history
-        : await api<Record<string, unknown>>('GET', '/tasks?status=all', undefined, opts)
-      return { board, history }
+    // Fork-local: the task page prefetches this path (prefetch.ts); show the kept answer at once
+    // and share an in-flight prefetch of the same task revision instead of asking again.
+    const KEPT = '/workstream?tasks=1'
+    const show = (history: Record<string, unknown>, same: boolean) => {
+      const data = normalizeWorkstream(history)
+      const list = normalizeTasks(history.tasks)
+      setRawTasks(list)
+      setEvents(data.events)
+      setPeople(data.people)
+      setJobs(data.jobs)
+      setSnapshot(data.working)
+      setTruncated(taskListTruncated(list.length, Boolean(history.truncated), same))
     }
-    load().then(
-      ({ board, history }) => {
+    // Kept answers belong to the membership they were fetched under.
+    const reuse = keptScope === undefined || keptScope === scope
+    const kept = reuse ? lastGet<Record<string, unknown>>(KEPT) : undefined
+    if (kept && Array.isArray(kept.tasks)) show(kept, true)
+    const opts = { signal: ac.signal, ...(reuse ? { share: tick } : {}) }
+    getAndKeep<Record<string, unknown>>(KEPT, opts).then(
+      (history) => {
         if (ac.signal.aborted || scopeRef.current !== scope) return
-        const data = normalizeWorkstream(history)
-        const list = normalizeTasks(board.tasks)
-        setRawTasks(list)
-        setEvents(data.events)
-        setPeople(data.people)
-        setJobs(data.jobs)
-        setSnapshot(data.working)
-        setTruncated(taskListTruncated(list.length, Boolean(board.truncated || history.truncated), board === history))
+        keptScope = scope
+        if (Array.isArray(history.tasks)) return show(history, true)
+        // Older servers do not include tasks in the snapshot.
+        return api<Record<string, unknown>>('GET', '/tasks?status=all', undefined, { signal: ac.signal }).then((board) => {
+          if (ac.signal.aborted || scopeRef.current !== scope) return
+          show({ ...history, tasks: board.tasks, truncated: Boolean(board.truncated || history.truncated) }, false)
+        })
       },
       (e) => {
         if (!ac.signal.aborted && scopeRef.current === scope) setErr(errorText(e))
