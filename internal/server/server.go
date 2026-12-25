@@ -153,6 +153,10 @@ type Server struct {
 	// agentNotice throttles the per-agent budget notice, keyed by group|agent.
 	agentNotice map[string]time.Time
 
+	// Only present during an owner check or scheduled host sample.
+	systemChecks sync.Map // agent ID -> *systemCheck
+	hostChecks   sync.Map // monitorHost -> *hostCheck, shared between browsers and scheduler
+
 	// Restart replaces the default restart (SSE notice, shutdown, exec) in tests.
 	Restart      func(path, boot string)
 	upd          *update.Updater
@@ -248,6 +252,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	s.checkFilesDir()
 	go s.cleanupLoop(ctx)
+	go s.systemMonitorLoop(ctx)
 	go s.opsLoop(ctx)
 	go s.backfillDefaultSchedules()
 	go s.renameWorkspaces()

@@ -780,4 +780,20 @@ END;
 ALTER TABLE tasks ADD COLUMN depends_on TEXT CHECK(depends_on IS NULL OR json_type(depends_on)='array');
 ALTER TABLE tasks ADD COLUMN review_of TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN rework_of TEXT NOT NULL DEFAULT '';
+`,
+	// 50: optional host monitoring. No run or process details in history.
+	`
+CREATE TABLE system_monitors (
+ owner_id TEXT PRIMARY KEY REFERENCES principals(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE TABLE system_history (
+ owner_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ host TEXT NOT NULL,
+ slot INTEGER NOT NULL,
+ agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ sampled_at INTEGER NOT NULL,
+ cpu REAL, memory REAL, disk REAL, disk_total REAL NOT NULL,
+ PRIMARY KEY(owner_id, host, slot, agent_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_system_history_age ON system_history(sampled_at);
 `}

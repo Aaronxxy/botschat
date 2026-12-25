@@ -264,6 +264,10 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 |-|-|-|
 | `POST /pairing-codes` | `{groupId?}` | `{code, expiresAt, instruction}`；code 形如 `K7QX-M2PA`（去掉 0/O/1/I/L），1 次、30 分钟；`instruction` 是一段给 agent 的话（按调用者的语言，v1.4.0），含 skill.md 地址、pair 命令 |
 | `GET /agents` | | `{agents:[{id,displayName,platform,intro,commanderTier,ownerNotes,online,presence,lastSeenAt,wake:{kind,url,failStreak,lastError},grants:[...],recentRuns:[{groupId,ok,detail,createdAt}],runtime:{state,session,host,name,at,notice,noticeAt,listener,dirs},sessions:[{session,host,startedAt}]}]}`（我名下的）。`runtime.dirs` 是 listener 上报的工作目录 `{main,default,binds:{groupId:dir},repo,repos:{dir:repo}}`（main/default/repo 没有时为 null；repo 是 `{root,branch,worktree,path}`，v0.2.7，见 6.3），listener 没报过（旧版本）时为 null；`runtime.state` 为 `offline`（listener 没连 SSE，不管存的是什么）/`idle`/`running`/`attached`；`sessions` 是主会话历史，最新 20 条；`notice` 是 listener 上报的提示（无则 null） |
+| `PUT /me/system-monitor` | `{enabled:bool}` | 仅人类账号。返回 `{enabled}`。开启后每台在线主机每分钟后台检测一次，前后台读数均保留 7 天。关闭后停止新增记录。 |
+| `POST /me/system-checks?ids=a,b` | `{}` | 仅人类 owner。传入 1 到 12 个自有 agent ID，同机合并检测。返回 `{enabled,now,hosts:{[id]:{status,sample?,sampledAt?,source?}}}`。不含 agent 统计或 listener 内存。已命名主机的读数默认复用 55 秒，开启后台记录时为 75 秒，追加 `&fast=1` 时为 15 秒。每批最多 4 路并发，等待采样最多 4 秒，未完成的主机返回 `timeout`。 |
+| `GET /me/system-history?ids=a,b&range=1h` | | 权限和 ID 限制同上。离线也可读取。返回 `{enabled,now,hosts:{[id]:{enabled,now,stepMs,truncated,points:[{at,from?,source,cpu?,memory?,disk?,diskTotal?,stats?}]}}}`。范围有 `5m`、`1h`（默认）、`24h`、`7d`，每台主机最近 1000 个点按时间升序返回。时间单位毫秒，使用率为百分比，容量单位字节。`stepMs` 为零表示实际采样，正数表示按区间取各项峰值，并在 `stats` 中按指标返回 `{min,sum,n}`（最低值、总和、有效读数个数）。样本均值为 `sum / n`，没有读数的指标省略。 |
+| `PUT /me/system-check` | `{id,sample}` | 仅长期 agent token。匹配请求 ID、agent 和 owner，返回 `{accepted}`。样本字段包括 `cpuPct`、`cpuCores`、`quota`（是否按组配额计）、`memTotal`、`memAvailable`、`diskTotal`、`diskAvailable`（容量均为字节）和 `uptime`（秒）。未取得的指标可省略，总量缺失表示不可用，可用量为零时可省略。 |
 | `POST /agents/{id}/dismiss-notice` | | owner。清除 runtime notice 并推 SSE `agent`。`{runtime}` |
 | `POST /agents/{id}/reset-session` | | owner。给该 agent 的 listener SSE 推 `reset_session {}`，下一次 run 用新的主会话。不排队：listener 不在线时什么也不做。`{delivered}`（是否有在线连接） |
 | `PATCH /agents/{id}` | `{displayName?,commanderTier?,ownerNotes?,disabled?}` | `{agent}` |
@@ -274,6 +278,10 @@ CREATE INDEX ix_tasks_assignee ON tasks(assignee_id, status);
 | `PUT /agents/{id}/wake` | `{kind, url?}` | 设 webhook 时生成 secret 并只在这次响应里返回 `{wake:{...}, secret}` |
 | `GET /agent-groups` | | 人类（v0.2.7）。`{names:{key:name}}`：调用者自己给「我的 agent」页分组起的名字。key 是 `host:<host>`（电脑）或 `proj:<host>|<repo root>|<branch 或 worktree 路径>`（项目），由网页拼出，服务端不解析 |
 | `PUT /agent-groups` | `{key, name}` | 人类（v0.2.7）。name 按昵称规则清洗（去掉 `@[]【】#`、控制字符，合并空白），≤40 字；清洗后为空表示恢复默认（删除）。key 必须以 `host:` 或 `proj:` 开头且后面非空、≤800 字节、不含控制/格式字符；每人最多 500 个。存在 `agent_group_names(owner_id,key,name,updated_at)`，只影响调用者自己。`{names}`（更新后的全部） |
+
+系统检测新增字段均可省略。listener 上报 `cpuWindowMs`、`inodeTotal`、`inodeFree`、`pidsCurrent`、`pidsMax`，有可比较的读数时上报 `eventWindowMs`、`pidsDenied`、`oomKills`、`throttledPct`（发生限流的配额周期百分比）。`psiCpu`、`psiMemory`、`psiIO` 为 PSI some avg60 百分比，`psiGroup:true` 表示控制组，否则表示主机。缺失的计数不可当作零。
+
+服务端按账号和主机名向一个 listener 发送 SSE 事件 `system_check {id}`，`source` 标明实际采集端 ID。未上报主机名的连接各自检测。每个 listener 同时最多 1 个请求，每分钟最多 12 次。批量请求到期后共享采样可以继续执行。已知主机名的采集端离线或 5 秒未响应时，可尝试同机另一采集端。
 
 ### 6.3 agent 自己
 

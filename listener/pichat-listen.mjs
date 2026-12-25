@@ -909,11 +909,11 @@ function parseSize(v) {
 const fmtMem = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)}G` : `${Math.round(n / 1024 ** 2)}M`);
 
 // The most memory any job here could get: the container limit, or the machine's total.
-function memoryLimit() {
+function memoryLimit(group = f => cgRoot + f) {
   const num = (f) => { try { return Number(fs.readFileSync(f, 'utf8').trim()); } catch { return NaN; } };
   let total = Infinity;
   try { total = Number(/^MemTotal:\s+(\d+) kB/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1]) * 1024; } catch {}
-  for (const f of ['/sys/fs/cgroup/memory.max', '/sys/fs/cgroup/memory/memory.limit_in_bytes']) {
+  for (const f of [group('memory.max'), group('memory/memory.limit_in_bytes')]) {
     const v = num(f);
     if (v > 0 && v < 1e17) return Math.min(v, total);
   }
@@ -922,18 +922,173 @@ function memoryLimit() {
 
 // Memory a new job can use now: the container's limit minus what is really in use (page cache
 // left out, as `usage − cache`), capped by the machine's MemAvailable.
-function freeMemory() {
+function freeMemory(group = f => cgRoot + f) {
   const num = (f) => { try { return Number(fs.readFileSync(f, 'utf8').trim()); } catch { return NaN; } };
   const stat = (f, k) => { try { return Number(new RegExp(`^${k} (\\d+)$`, 'm').exec(fs.readFileSync(f, 'utf8'))?.[1]); } catch { return NaN; } };
   let host = Infinity;
   try { host = Number(/^MemAvailable:\s+(\d+) kB/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1]) * 1024; } catch {}
-  let limit = num('/sys/fs/cgroup/memory.max'), used = num('/sys/fs/cgroup/memory.current'), cache = stat('/sys/fs/cgroup/memory.stat', 'inactive_file');
+  let limit = num(group('memory.max')), used = num(group('memory.current')), cache = stat(group('memory.stat'), 'inactive_file');
   if (!(limit > 0)) {
-    limit = num('/sys/fs/cgroup/memory/memory.limit_in_bytes'); used = num('/sys/fs/cgroup/memory/memory.usage_in_bytes');
-    cache = stat('/sys/fs/cgroup/memory/memory.stat', 'total_inactive_file');
+    limit = num(group('memory/memory.limit_in_bytes')); used = num(group('memory/memory.usage_in_bytes'));
+    cache = stat(group('memory/memory.stat'), 'total_inactive_file');
   }
   const cg = limit > 0 && limit < 1e17 && used >= 0 ? limit - (used - (cache > 0 ? cache : 0)) : Infinity;
   return Math.min(cg, host);
+}
+
+// A container may expose its own cgroup at the mount root, while a systemd
+// listener usually lives below it. Resolve only our own controllers locally.
+const cgRoot = '/sys/fs/cgroup/';
+async function probeFile(file) {
+  if (process.platform !== 'linux') return '';
+  try { return (await fs.promises.readFile(file, 'utf8')).trim(); } catch { return ''; }
+}
+
+function groupFile(member) {
+  const roots = {};
+  for (const line of member.split('\n')) {
+    const m = /^\d+:([^:]*):\/(.*)$/.exec(line);
+    if (!m || !m[2] || m[2].split('/').includes('..')) continue;
+    for (const key of m[1].split(',')) {
+      if (key && !['cpu', 'cpuacct', 'pids', 'memory'].includes(key)) continue;
+      const dir = cgRoot + (key ? key + '/' : '') + m[2] + '/';
+      if (fs.existsSync(dir + 'cgroup.procs')) roots[key] = dir;
+    }
+  }
+  return file => {
+    if (file.startsWith('/proc/')) return file;
+    const split = file.indexOf('/');
+    const root = roots[split < 0 ? '' : file.slice(0, split)];
+    return root ? root + file.slice(split + 1) : cgRoot + file;
+  };
+}
+
+const counter = value => /^\d+$/.test(value) && Number.isSafeInteger(+value) ? +value : undefined;
+const field = (text, key) => counter(new RegExp('^' + key + ' (\\d+)$', 'm').exec(text)?.[1]);
+const percent = x => Math.min(100, Math.round(x * 10) / 10);
+
+// Normalize cgroup v1 nanoseconds and v2 microseconds to CPU seconds.
+export async function cpuReading(read = f => probeFile(f.startsWith('/') ? f : cgRoot + f)) {
+  const max = await read('cpu.max');
+  const v2 = !!max;
+  const [quota, period] = v2 ? max.split(/\s+/).map(Number) : (await Promise.all([
+    read('cpu/cpu.cfs_quota_us'), read('cpu/cpu.cfs_period_us'),
+  ])).map(Number);
+  if (quota > 0 && period > 0) {
+    const cores = quota / period;
+    const [stat, usage] = await Promise.all([read(v2 ? 'cpu.stat' : 'cpu/cpu.stat'), v2 ? '' : read('cpuacct/cpuacct.usage')]);
+    const used = v2 ? field(stat, 'usage_usec') / 1e6 : Number(usage || NaN) / 1e9;
+    return { cores, quota: true, v2, used, total: performance.now() / 1000 * cores, stat };
+  }
+  const proc = await read('/proc/stat');
+  if (proc.startsWith('cpu ')) {
+    const ticks = proc.split('\n', 1)[0].split(/\s+/).slice(1, 9).map(Number);
+    // Exclude guest times (already counted in user/nice), treat iowait as idle.
+    const total = ticks.reduce((sum, n) => sum + n, 0);
+    const cores = proc.match(/^cpu\d+\s/gm)?.length;
+    if (cores && ticks.length === 8 && total > 0) {
+      return { cores, quota: false, v2, proc: true, used: total - ticks[3] - ticks[4], total };
+    }
+  }
+  const cpus = os.cpus();
+  let total = 0, idle = 0;
+  for (const { times } of cpus) {
+    total += times.user + times.nice + times.sys + times.idle + times.irq;
+    idle += times.idle;
+  }
+  return { cores: cpus.length, quota: false, v2, used: total - idle, total };
+}
+
+export function cpuPercent(a, b) {
+  if (a.quota !== b.quota || a.cores !== b.cores || a.v2 !== b.v2 || a.proc !== b.proc ||
+      b.total <= a.total || b.used < a.used) return;
+  const pct = (b.used - a.used) / (b.total - a.total) * 100;
+  if (Number.isFinite(pct)) return percent(pct);
+}
+
+// PSI "some" is the percentage of time at least one task waited. Keep
+// all three readings in one scope, never silently mix system and group PSI.
+async function pressure(read, v2) {
+  const values = async group => Promise.all(['cpu', 'memory', 'io'].map(async name => {
+    const text = await read(group ? name + '.pressure' : '/proc/pressure/' + name);
+    const n = Number(/^some\s+.*?\bavg60=([\d.]+)/m.exec(text)?.[1]);
+    return n >= 0 && n <= 100 ? n : undefined;
+  }));
+  let psiGroup = v2;
+  let psi = await values(psiGroup);
+  if (psiGroup && psi.every(v => v == null)) {
+    psiGroup = false;
+    psi = await values(false);
+  }
+  return { psiCpu: psi[0], psiMemory: psi[1], psiIO: psi[2], psiGroup };
+}
+
+async function limits(read, cpu, previous) {
+  const pids = cpu.v2 ? '' : 'pids/';
+  const [current, max, events, memory, psi] = await Promise.all([
+    read(pids + 'pids.current'), read(pids + 'pids.max'), read(pids + 'pids.events'),
+    read(cpu.v2 ? 'memory.events' : 'memory/memory.oom_control'), pressure(read, cpu.v2),
+  ]);
+  const counts = {
+    denied: field(events, 'max'), killed: field(memory, 'oom_kill'),
+    periods: field(cpu.stat, 'nr_periods'), throttled: field(cpu.stat, 'nr_throttled'),
+  };
+  const delta = key => counts[key] >= previous?.[key] ? counts[key] - previous[key] : undefined;
+  const periods = delta('periods'), throttled = delta('throttled');
+  return { counts, sample: {
+    ...psi, pidsCurrent: counter(current), pidsMax: counter(max),
+    pidsDenied: delta('denied'), oomKills: delta('killed'),
+    throttledPct: periods > 0 && throttled <= periods ? percent(throttled / periods * 100) : undefined,
+  } };
+}
+
+async function workDisk(cwd) {
+  if (!fs.promises.statfs) return {};
+  // Network mounts can stall. Do not keep scheduling stalled reads.
+  if (pendingDisk) return {};
+  pendingDisk = fs.promises.statfs(cwd).then(({ bsize, blocks, bavail, files, ffree }) => ({
+    ...(files > 0 && ffree >= 0 && ffree <= files ? { inodeTotal: files, inodeFree: ffree } : {}),
+    diskTotal: blocks * bsize, diskAvailable: Math.max(0, Math.min(blocks, bavail)) * bsize,
+  }), () => ({})).finally(() => { pendingDisk = undefined; });
+  let timer;
+  try {
+    return await Promise.race([pendingDisk, new Promise(resolve => { timer = setTimeout(() => resolve({}), 1500); })]);
+  } finally { clearTimeout(timer); }
+}
+let pendingDisk;
+
+// One baseline per listener, no interval timer or stored sample history.
+// A new connection, cgroup, quota, counter reset or long gap starts over.
+export async function systemSample(cwd, cache = {}, read) {
+  const disk = workDisk(cwd);
+  const member = read ? '' : await probeFile('/proc/self/cgroup');
+  const resolve = cache.member === member ? cache.resolve : groupFile(member);
+  read ??= f => probeFile(resolve(f));
+  let b = await cpuReading(read);
+  let at = performance.now();
+  let windowMs = at - cache.at;
+  // Keep the previous counter across one scheduled minute plus network jitter.
+  let cpuPct = cache.member === member && windowMs >= 250 && windowMs <= 85000
+    ? cpuPercent(cache.cpu, b) : undefined;
+  const continuous = cpuPct != null;
+  if (!continuous) {
+    const a = b, start = at;
+    await new Promise(resolve => setTimeout(resolve, 450));
+    b = await cpuReading(read);
+    at = performance.now();
+    windowMs = at - start;
+    cpuPct = cpuPercent(a, b);
+  }
+  const extra = await limits(read, b, continuous ? cache.counts : undefined);
+  const memTotal = Math.min(memoryLimit(resolve), os.totalmem());
+  const free = freeMemory(resolve);
+  const memAvailable = Math.max(0, Math.min(memTotal, Number.isFinite(free) ? free : os.freemem()));
+  Object.assign(cache, { member, resolve, at, cpu: b, counts: extra.counts });
+  return {
+    cpuPct, cpuCores: b.cores, quota: b.quota, cpuWindowMs: Math.round(windowMs),
+    eventWindowMs: continuous ? Math.round(windowMs) : undefined, ...extra.sample,
+    memTotal, memAvailable, uptime: Math.floor(os.uptime()), ...await disk,
+  };
 }
 
 // Whether a waiting ticket may start. A job that only asked for a time starts once its time has
@@ -2315,6 +2470,7 @@ class Listener {
     let data = {};
     try { data = JSON.parse(raw); } catch {}
     if (type === 'hello') {
+      this.systemBaseline = {};
       this.log('已连接');
       this.flushOutbox();
       if (data.you?.runMaxMinutes > 0) this.runMaxMs = data.you.runMaxMinutes * 60e3;
@@ -2329,6 +2485,19 @@ class Listener {
       if (this.free()) this.reportRuntime(this.active ? 'running' : 'idle');
       this.pollInbox('hello');
       if (data.listener?.sha256) this.selfUpdateCheck(data.listener);
+    }
+    else if (type === 'system_check') {
+      if (typeof data?.id !== 'string' || !/^sc_[a-z0-9]{1,32}$/i.test(data.id)) return;
+      // A quick tab change can cancel one probe and request another during the
+      // CPU interval. The server only waits for one ID per agent, so reuse the
+      // reading for the latest request without starting another measurement.
+      this.systemCheckID = data.id;
+      if (this.systemCheck) return;
+      this.systemCheck = systemSample(this.state.main?.cwd || this.config.dir || process.cwd(), this.systemBaseline ??= {})
+        .catch(() => null).finally(() => { this.systemCheck = null; });
+      this.systemCheck.then(sample => {
+        if (sample) return this.call('PUT', '/me/system-check', { id: this.systemCheckID, sample });
+      }).catch(() => {}); // No retry after the owner's request expires.
     }
     else if (type === 'reset_session') {
       this.log('owner 在网页上重置了会话');

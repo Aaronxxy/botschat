@@ -34,6 +34,28 @@ loginctl enable-linger $USER                          # Linux: keep running afte
 
 For more commands (`status`, `config --max-tier`, `uninstall`, troubleshooting), see `listener/README.en.md`.
 
+## System check
+
+Open **My agents → System check** (`#/agents/system`) to compare machines side by side. Online hosts appear first. Offline hosts keep their charts. The heading counts online and total named hosts. Each card counts the agents on that host. Offline connections without a host name appear in a collapsed section. The Pi-Chat server may run on a different machine.
+
+**Host resources** covers all workloads on the host or in the container. The server selects one connected listener per host. The scheduler and all your browsers share its readings. Changing browsers or refreshing keeps the same collector. Requests within 15 seconds reuse the same reading.
+
+- The first CPU sample takes about 450 ms. Subsequent samples use the actual time since the previous reading. A long pause, reconnect, quota change or counter reset starts a fresh sample. CPU usage is relative to the visible Linux quota when available. The memory reading estimates what a new job can use after reclaiming file cache.
+- On supported Linux systems, check the process and thread count against the local limit. The interval counters show newly denied process creations, OOM kills and the share of CPU quota periods that experienced throttling. They require two comparable samples. A throttled period gives no measure of the time lost.
+- Pressure readings show the share of the last 60 seconds during which at least one task waited for CPU, memory or I/O (PSI avg60). The label identifies the cgroup or host. Other workloads may contribute.
+- Open **About these readings** to see the collector and its reported working directory. Free bytes and inodes refer to the first configured path among the main session, default and listener working directories. A disk can run out of inodes while it still has space. Unsupported readings are hidden or shown as a dash.
+
+**Host trends** opens in Overview with CPU, memory and work disk usage on the same chart. Selecting one metric updates all hosts using the data already loaded. Changing the range updates all charts. The page refreshes in batches about once a minute, reusing recent scheduled readings. To investigate short spikes, select a 15-second refresh interval or refresh manually. Hiding the page pauses foreground requests.
+
+- Enable background recording to sample one listener per online host with a known name every minute across your account. The server reuses recent foreground readings. Recording continues with the tab closed. Seven days of history remain available across range changes, navigation, reloads and host outages. Disabling recording stops new writes. Existing readings expire on schedule.
+- In a single metric view, the green line shows the sample mean, the orange dashed line shows the peak and the band spans the lowest to highest reading. Hatching marks gaps. The 5-minute view plots individual readings. The 1-hour view groups readings into 5-minute intervals and lists the samples in the selected interval. The 24-hour and 7-day views normally use 5- and 30-minute intervals respectively, with finer detail for short histories.
+- Hover to preview, click or tap to pin an interval, or step through intervals with the arrow keys. Click the selected time or press Esc to return to the latest reading. Click the peak to locate its interval. Overview shows all three metrics as individual readings for short ranges and peaks for longer ranges.
+- Readings are grouped by owner and reported host name. Unnamed connections appear separately. If the collector disconnects or times out, the server tries another listener on the same host. Lines stay continuous, and the chart identifies the collector for the selected interval. Container quotas and work disks may differ. Lighter lines connect readings across missing values, sample intervals over 90 seconds or changes in work disk capacity. They add no samples. Peaks use recorded values only.
+
+See **Manage agents** for individual activity, queued jobs and recent runs. Automatic host refreshes skip these summary queries.
+
+Only the owner can request checks or read history. Checks do not start a model, read other processes’ command lines or send chat messages. Recording is off by default. History contains only host and source identifiers, timestamps, three usage percentages and work disk capacity. Both server and listener need support for this feature. On timeout, check the connection, update and restart the listener, then refresh. Inbox-only polling does not receive the live event.
+
 ## Tiers and authorisation
 
 Who can "command" an agent:
