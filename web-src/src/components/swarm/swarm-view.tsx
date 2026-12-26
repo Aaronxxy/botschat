@@ -38,11 +38,13 @@ function Panel({ data, index, control, busy, jump, older, loading }: {
         <span className="size-1.5 rounded-full bg-current" />{stateLabel(run.state)}
       </span>
       <span>{t('更新于 {time}',{time:timestamp(run.updatedAt)})}</span>
-      {run.origin && run.sourceSeq && <button className="ml-auto inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => jump(run.origin!,run.sourceSeq!)}>{t('回到原请求')} #{run.sourceSeq}<ArrowUpRight className="size-3.5" /></button>}
+      {run.parent && <button className="inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => open(run.parent!.id)}>{t('上级协作 · 步骤 {key}',{key:run.parent.step})}<ArrowUpRight className="size-3.5" /></button>}
+      {run.origin && !!run.sourceSeq && <button className="ml-auto inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => jump(run.origin!,run.sourceSeq!)}>{t('回到原请求')} #{run.sourceSeq}<ArrowUpRight className="size-3.5" /></button>}
     </div>
     <h2 className="text-[18px] leading-7 font-semibold tracking-tight">{run.goal}</h2>
     {!terminal(run.state) && <Controls run={run} busy={busy} control={control} enabled={index.enabled} />}
     {data.directionPending && !terminal(run.state) && <p className="rounded-control bg-amber-500/10 p-3 text-[13px]">{t('主管有新的直达指令待核对，暂缓派工和验收。')}</p>}
+    {run.heldByParent && <p className={sub}>{t('上级协作已暂停，将随上级一起恢复。')}</p>}
     {run.state === 'paused' && <p className="rounded-control bg-muted p-3 text-[13px]">{t('已暂停派工和验收。正在运行的外部进程需要单独确认。')}</p>}
     <div ref={head} className="flex max-w-full items-end gap-2 overflow-x-auto border-b border-border sm:gap-5" role="group" aria-label={t('协作视图')}>
       {tabs.map(([id,label,n]) => <button key={id} aria-pressed={id===tab} type="button" onClick={() => {setTab(id); if(id==='board') setStep('')}}
@@ -141,7 +143,7 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
     try {
       const body = req.action === 'start' ? req : {...req,id,revision:active?.run.revision}
       const next = await api<SwarmViewData>('POST','/swarms',body)
-      if (req.action === 'start') {
+      if (req.action === 'start' || req.action === 'branch') {
         setPinned(next.run.id)
         open(next.run.id)
       }
@@ -195,7 +197,7 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
         : <div className={cn(card,'space-y-3 px-5 py-10 text-center')}>
           <Network className="mx-auto size-7 text-muted-foreground" />
           <h2 className="text-lg font-semibold">{t('让主管协调多条工作线')}</h2>
-          <p className="mx-auto max-w-md text-sm text-muted-foreground">{index.teams.length ? t('在聊天中选择 @Swarm 发送目标，也可以在这里指定执行者、前置交付和独审。') : t('先在 Agent 设置里为主管添加直属下属，并确认工作区和指挥权限。')}</p>
+          <p className="mx-auto max-w-md text-sm text-muted-foreground">{index.teams.length ? t('直接把目标交给主管，主管可按需组织并行协作。也可以用 @Swarm 明确指定，或在这里手动分工。') : t('先在 Agent 设置里为主管添加直属下属，并确认工作区和指挥权限。')}</p>
           {index.teams.length ? <button type="button" className={primary} disabled={!index.enabled} onClick={() => create(true)}>{t('开始规划')}</button> : <a href="#/agents" className={primary}>{t('管理 Agent')} ↗</a>}
         </div>}
     </div>

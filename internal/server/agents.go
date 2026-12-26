@@ -537,6 +537,7 @@ func (s *Server) setWake(c *ctx) (any, error) {
 func (s *Server) createRunToken(c *ctx) (any, error) {
 	var req struct {
 		AuthorityVersion                                     *int64 `json:"authorityVersion"`
+		SwarmProtocol                                        int    `json:"swarmProtocol"`
 		GroupID, WakeID, Session, Host, MaxTier, ExecutionID string
 		ThroughSeq                                           int64 `json:"throughSeq"`
 		FromSeq, UntilSeq                                    int64 // v1.4.4: a retry's message range
@@ -616,6 +617,18 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		notices.Close()
 		if err = notices.Err(); err != nil {
 			return nil, err
+		}
+	}
+	// Older host Listeners cannot enforce plan-local isolation or model
+	// limits. Stop before they mark an advanced assignment read, including
+	// when a human request shares the unread batch.
+	if req.SwarmProtocol < swarmProtocol && (req.Host != "" || req.Session != "") {
+		needs, err := s.swarmNeedsListener(tx, req.GroupID, c.a.ID, req.FromSeq, req.UntilSeq)
+		if err != nil {
+			return nil, err
+		}
+		if needs {
+			return nil, errf(409, "swarm_listener", "本次协作需要更新 Listener，更新后将继续处理未读通知")
 		}
 	}
 	tier := "restricted"

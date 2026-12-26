@@ -9,7 +9,11 @@ import (
 	"pichat/internal/i18n"
 )
 
+const swarmProtocol = 2
+
 type swarmEvent struct {
+	Channel  string `json:"channel,omitempty"`
+	Ref      int64  `json:"ref,omitempty"`
 	ID       int64  `json:"id"`
 	Key      string `json:"step,omitempty"`
 	Task     string `json:"taskId,omitempty"`
@@ -24,10 +28,10 @@ type swarmEvent struct {
 	Due      int64  `json:"due,omitempty"`
 }
 
-const swarmEventCols = `id,step,task_id,kind,sender,recipient,body,message_seq,created_at,dispatch,reason,due`
+const swarmEventCols = `id,step,task_id,kind,sender,recipient,body,message_seq,created_at,dispatch,reason,due,channel,ref`
 
 func (e *swarmEvent) fields() []any {
-	return []any{&e.ID, &e.Key, &e.Task, &e.Kind, &e.From, &e.To, &e.Text, &e.Seq, &e.At, &e.Dispatch, &e.Reason, &e.Due}
+	return []any{&e.ID, &e.Key, &e.Task, &e.Kind, &e.From, &e.To, &e.Text, &e.Seq, &e.At, &e.Dispatch, &e.Reason, &e.Due, &e.Channel, &e.Ref}
 }
 func (r *swarmRun) record(tx *sql.Tx, v *swarmStep, e swarmEvent) (int64, error) {
 	if v != nil {
@@ -35,8 +39,8 @@ func (r *swarmRun) record(tx *sql.Tx, v *swarmStep, e swarmEvent) (int64, error)
 		e.Task = v.Task
 	}
 	var id int64
-	err := tx.QueryRow(`INSERT INTO swarm_events(run_id,step,task_id,kind,sender,recipient,body,message_seq,created_at,dispatch,due)
- VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, r.ID, e.Key, e.Task, e.Kind, e.From, e.To, e.Text, e.Seq, now(), e.Dispatch, e.Due).Scan(&id)
+	err := tx.QueryRow(`INSERT INTO swarm_events(run_id,step,task_id,kind,sender,recipient,body,message_seq,created_at,dispatch,due,channel,ref)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`, r.ID, e.Key, e.Task, e.Kind, e.From, e.To, e.Text, e.Seq, now(), e.Dispatch, e.Due, e.Channel, e.Ref).Scan(&id)
 	return id, err
 }
 func (r *swarmRun) event(tx *sql.Tx, v *swarmStep, kind, from, to, text string, seq int64) error {
@@ -115,7 +119,7 @@ func (s *Server) deliverSwarm(id int64) {
 			if _, err := tx.Exec(`UPDATE swarm_events SET dispatch=?,reason=?,due=? WHERE id=?`, state, why, due, id); err != nil {
 				return err
 			}
-			if state == "held" && v != nil && ev.To != r.Lead && v.Task == ev.Task && r.State == "running" && s.swarmEnabled() && s.swarmLeader(tx, r) {
+			if state == "held" && ev.Kind != "peer" && v != nil && ev.To != r.Lead && v.Task == ev.Task && r.State == "running" && s.swarmEnabled() && s.swarmLeader(tx, r) {
 				if err := s.swarmNotify(tx, after, r, v, "attention", r.Lead, i18n.T(s.langOf(r.Lead), "Swarm %s 步骤 %s 的通知未送达（%s），请核对权限和唤醒设置后重发或改派。", r.ID, v.Key, why)); err != nil {
 					return err
 				}
@@ -137,7 +141,17 @@ func (s *Server) deliverSwarm(id int64) {
 		if v != nil && v.Task != ev.Task {
 			return hold("stale")
 		}
-		if ev.To != r.Lead {
+		if ev.Kind == "peer" && (!s.swarmPeerOK(tx, r, v, ev.From, ev.To, ev.Channel) || ev.Channel != "" && ev.To != r.Lead && ev.Ref <= r.Channels[ev.Channel].Members[ev.To]) {
+			return hold("peer")
+		}
+		if ev.Kind == "narrate" {
+			if ev.To != r.Narrator || !s.swarmWorker(tx, r, ev.To) || !s.wakePolicy(ev.To).allows(r.Lead) || s.orgBlocks(r.Lead, ev.To) != "" {
+				return hold("authority")
+			}
+			if err := r.closeOlderNarration(tx, id); err != nil {
+				return err
+			}
+		} else if ev.To != r.Lead {
 			if v == nil || v.active() != ev.To || !s.swarmWorker(tx, r, ev.To) || !s.swarmWorker(tx, r, v.Worker) || v.Reviewer != "" && !s.swarmWorker(tx, r, v.Reviewer) {
 				return hold("authority")
 			}
@@ -165,7 +179,13 @@ func (s *Server) deliverSwarm(id int64) {
 			return hold("budget")
 		}
 		s.rl.allow(agentBudgetKey(ev.To, r.Group), lim.perAgent, time.Hour)
-		meta := obj{"type": "swarm", "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": ev.Task}
+		meta := obj{"type": "swarm", "protocol": swarmProtocol, "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": ev.Task}
+		if ev.To == r.Lead {
+			meta["coordinator"] = true
+		}
+		if ev.Ref != 0 {
+			meta["ref"] = ev.Ref
+		}
 		if v != nil && v.State == "review" && ev.To == v.Reviewer {
 			meta["review"] = true
 		}
@@ -198,6 +218,9 @@ func (s *Server) deliverSwarm(id int64) {
 
 func (s *Server) fireSwarms() {
 	at := now()
+	if err := s.expireHelpers(at); err != nil {
+		s.log.Error("swarm lease", "err", err)
+	}
 	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM swarm_runs WHERE next_check>0 AND next_check<=? ORDER BY next_check LIMIT 64`, at))
 	if err != nil {
 		s.log.Error("swarm check", "err", err)

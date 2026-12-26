@@ -11,6 +11,8 @@ import {
 } from '@/lib/swarm'
 import { button, card, clock, dispatchLabel, Files, input, Jobs, names, reason, Status, sub, timestamp } from './common'
 
+import { Execution, RunBrief } from './execution'
+
 export interface Details {
   data: SwarmViewData
   teams: SwarmTeam[]
@@ -130,6 +132,7 @@ export function StepDetail(props: Details & { step: SwarmStep }) {
       <button type="button" className="inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => board(v.key)}>{t('查看步骤记录')} <ArrowRight className="size-3.5" /></button>
       {v.due && run.state === 'running' ? <span className={sub}>{t('下次检查')} · {timestamp(v.due)}</span> : null}
     </div>
+    <Execution {...props} key={v.taskId || v.key} />
     <StepActions {...props} />
     <FreezeStep {...props} />
   </div>
@@ -176,6 +179,7 @@ export function Overview(props: Details) {
         </button>}
       </div>}
     </div>
+    <RunBrief data={data} />
     {(blockers.length > 0 || held.length > 0 || outside.length > 0) && <div className="space-y-2 rounded-card border border-amber-500/30 bg-amber-500/5 p-3 text-[13px]">
       <div className="flex items-center gap-2 font-medium"><CircleAlert className="size-4" />{t('需处理')}</div>
       {blockers.map(v => <button key={v.key} className="block text-left hover:underline" onClick={() => board(v.key)}>{v.key} · {v.title} · {v.state === 'stale' ? t('请重新核对上游版本') : reason(v.reason) || v.progress || t('跟进后暂无新证据')}</button>)}

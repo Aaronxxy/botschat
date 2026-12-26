@@ -831,4 +831,35 @@ CREATE INDEX ix_swarm_notices ON swarm_events(due) WHERE dispatch='pending';
 CREATE INDEX ix_swarm_message ON swarm_events(message_seq,run_id) WHERE message_seq>0;
 ALTER TABLE jobs ADD COLUMN swarm_task TEXT REFERENCES tasks(id) ON DELETE SET NULL;
 CREATE INDEX ix_swarm_job ON jobs(swarm_task,status) WHERE swarm_task IS NOT NULL;
+`,
+	// 52: A channel is a board filter with a membership cursor. Helpers
+	// never become principals. The host leases a bounded, task-scoped run.
+	`
+ALTER TABLE swarm_events ADD COLUMN channel TEXT NOT NULL DEFAULT '';
+ALTER TABLE swarm_events ADD COLUMN ref INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_swarm_channel ON swarm_events(run_id,channel,id);
+CREATE INDEX ix_swarm_recipient_seq ON swarm_events(recipient,message_seq) WHERE dispatch='sent';
+CREATE INDEX ix_swarm_parent ON swarm_runs(json_extract(plan,'$.parent.id'));
+CREATE TABLE swarm_helpers (
+ id TEXT PRIMARY KEY,
+ run_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ step TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL, brief TEXT NOT NULL,
+ workspace TEXT NOT NULL, fork TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+ state TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, started_at INTEGER NOT NULL DEFAULT 0,
+ lease TEXT NOT NULL DEFAULT '', expires INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
+ UNIQUE(run_id,name)
+) STRICT;
+CREATE INDEX ix_swarm_helpers_agent ON swarm_helpers(agent_id,state,created_at);
+CREATE INDEX ix_swarm_helpers_task ON swarm_helpers(task_id,state);
+CREATE INDEX ix_swarm_helpers_expiry ON swarm_helpers(expires) WHERE expires>0;
+CREATE TABLE swarm_turns (
+ run_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,
+ agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ event_id INTEGER NOT NULL REFERENCES swarm_events(id) ON DELETE CASCADE,
+ execution TEXT NOT NULL, model TEXT NOT NULL, state TEXT NOT NULL, updated_at INTEGER NOT NULL, workspace TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY (event_id,execution)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_swarm_turn_budget ON swarm_turns(run_id,agent_id,updated_at);
 `}

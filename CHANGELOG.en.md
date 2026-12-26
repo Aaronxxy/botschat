@@ -2,6 +2,49 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.15.0
+
+**Give your existing team a goal.** The lead can decide whether to use parallel assignments or independent review. Permanent members keep their machines, model defaults and command grants. Child plans, temporary helpers and channels belong to the current goal.
+
+### Swarm planning and delegation through existing teams
+
+- **You can start with an ordinary request.** Try “Check factors, trading costs and data leakage in parallel. Arrange an independent review of key findings. Tell me the first assignments.” Eligible leads receive proactive planning guidance. You can still choose `@Swarm` or create a plan directly under **Tasks → Swarm**.
+- **Check receipts before reporting progress.** Leads should continue existing work and distinguish new goals from status questions, changes of direction, planning-only requests and instructions against delegation. For clear action requests that receive an empty promise without evidence of a write, the Listener can ask once more in the same session. It avoids replaying possible side effects. Chat still depends on the model calling a tool. Check the actual plan, cards and acceptance records.
+- **Managers can delegate within their teams.** After accepting the parent task a manager can use `branch` in their own workspace, up to six levels below the root. The server checks the parent card, scope version, membership, grants and reporting line to prevent duplicates, cycles and cross-level commands.
+- **Each level verifies its deliverable.** The parent sees completion counts, skipped items and status. Authorised users can open details. The assigned manager checks child results and submits the parent delivery. Parent file, review and approval requirements remain in force. Recalling or freezing evidence can invalidate dependent parent and downstream results.
+- **Pause, resume and cancel propagate down the tree.** A separately paused child stays paused. Reassignment retires the old card. Outstanding jobs and temporary processes retain capacity until resolved, protecting a step from overlapping writers.
+
+### Lead response, independent review and handoffs
+
+- Local sessions separate coordination, progress reporting, execution and review by plan and task. Rework returns to the original execution role. Replacements use new cards. With agent-scoped sessions a verified role leaves room for one direct user request from another chat. The same group still runs serially.
+- Board posts can stay quiet or remind the current worker, reviewer or lead for a step. A notice references the original event number and the reader must have access. Broadcasts and inline mentions stay quiet. Directed reminders respect membership, channel access, reporting lines, wake policies, exchange limits, cooldowns and hourly budgets.
+- Dependencies, original files, usage receipts and review results still control release. A reminder, PMO summary or helper result cannot replace delivery or owner approval. A cleared wake filter allows the original assignment notification to be retried at a scheduled check. Revoked grants, stale tasks and peer reminders do not trigger this recovery.
+
+### Temporary execution, progress reporting and stall recovery
+
+- An assignee can split independent pieces with `spawn` on its own Listener. Each batch has 1–8 pieces, up to 32 per run. A helper gets its own directory and session without a new team account, chat token or approval rights. The assignee receives one handoff when the batch settles and verifies the results, failures and branches before delivery.
+- Local Codex, Claude and pi can claim work with suitable project permissions. A Listener runs at most two helpers concurrently. Leases track claims, heartbeats, stops and exits. A lost process retains its slot until the original process reports exit or the owner verifies it on the host. Late output is discarded. Local working directories remain available after exit.
+- **Overview** shows task evidence, wait reasons, prerequisites holding up downstream work, child plans and next actions. Assign an independent progress coordinator or automatically select a unique eligible PMO. New events are batched before requesting a brief. The brief shows its progress revision and whether it is stale. The server provides a factual summary even without a PMO.
+- **Run-wide stall checks** begin about 15 minutes after the last material change. The server distinguishes upcoming checks, running jobs and pending approvals from missing progress. Unclaimed queues on offline hosts also count. A single alert covers the stall. New progress clears it.
+- Child plans and temporary helpers share ancestor and per-host limits. Recent host samples belonging to the same owner can defer new work under CPU, memory or process pressure. Otherwise configured ceilings apply. Scheduling never turns on monitoring.
+
+### Channels, Git workspaces and model budgets
+
+- **Board channels** support creation, subscription, removal and archiving, up to 16 per run. Key events stay in the main feed. The owner and lead can audit all channels. Other members see new content after joining. Access is applied to posts, counts, pagination and notices on the server. Drafts stay with their channels. Graph replay counts a post and its reminder once.
+- **Separate workspaces.** Keep the existing project directory, create a Git worktree or use a separate local clone. Temporary helpers default to an empty directory. Git modes start at the committed HEAD of the bound repository on the executing host and record a separate branch. Repository, path and branch checks prevent a silent fallback to shared files. No automatic merge, push or cleanup.
+- **Context snapshots.** `fork` carries the version, progress and a delivery excerpt from a declared dependency. Helpers can also use their assigned step. File transfers still need originals and receipts. The main conversation, private reasoning and login credentials stay out. Separate directories do not provide OS isolation. Use trusted projects.
+- **Members → Model and quota.** Owners can choose a model, preauthorise alternatives and cap a member's turns for this plan. The lead can select only reported, authorised models. An explicit quota failure holds further calls. Once recovered, a failed final summary can resume without repeating accepted work.
+- The cap counts reserved role executions and helper starts. Retrying the same execution counts once. Zero disables this additional limit. Counts do not measure remaining provider quota, tokens or spending. Global model settings, daily caps and group budgets still apply.
+- The Chinese and English interfaces add mobile controls for assignments, channels, models, result inspection and navigation between parent and child plans. The guides cover research workflows, MCP parameters, lost processes, checkouts and budget recovery.
+
+### Upgrade and verification
+
+1. Back up your data and install v1.15.0 under **Admin → Version and updates**. Online installation saves `bin/pre-1.15.0.db` under the data directory. Upgrading from v1.14.0 migrates schema 51 to 52 and adds channel data, reminder references, helper leases and role execution records. Existing teams, pairings, messages and open plans carry over.
+2. Allow every participating Listener to become idle and load the new script. Use automatic updates or run `node ~/.pichat/pichat-listen.mjs update --name cc` with the correct name. Confirm that every instance sharing the script has restarted. Advanced execution is blocked on outdated Listeners. Valid notices issued before upgrade use current admission checks.
+3. Confirm reporting lines, workspace grants and enabled tools. Try a small assignment, delivery and review. Check the repository root and committed revision on each machine before choosing Git isolation. Before rolling back, pause affected plans, confirm that external jobs and temporary processes have exited and preserve the working directories and backup.
+
+[Swarm guide and examples](https://github.com/Judioljuse/pi-chat/blob/v1.15.0/docs/en/swarm.md) · [Cross-machine files and format limits](https://github.com/Judioljuse/pi-chat/blob/v1.15.0/docs/en/project-files.md) · [Full changes](https://github.com/Judioljuse/pi-chat/compare/v1.14.0...v1.15.0)
+
 ## v1.14.0
 
 **Swarm brings multi-agent work into one place.** Choose `@Swarm` and a lead in chat or build a plan in **Tasks → Swarm**. Specify which work can start together, the exact inputs each step needs, the deliverables and the reviewers. See who accepted an assignment, who is waiting, which results passed and when the next check is due.

@@ -1640,3 +1640,60 @@ test('Swarm gives the human priority, isolates deferred jobs and ignores retired
   assert.deepEqual(calls.map(v=>v.task),[undefined,'t_new']);
   assert.deepEqual(a.l.state.retries,{});
 });
+
+test('Swarm automatically asks a real lead once for missing receipts and never replays a possible side effect', async () => {
+  for (const mode of ['ok','missing','write','confirmed','offline','simple','no-lead']) {
+    const a = await readFailFixture({msgs:x=>[x.msg(12,{new:true, requests:[{agentId:'a_me',seq:12}],text:mode==='simple'?'@rf 进度怎么样？':'@rf 分组并行研究多个方案并独立审核'})]});
+    const raw=a.l.call;
+    let turns=0;
+    a.l.mcpAvailable=async()=>true;
+    a.l.writeMcpFile=()=>({});
+    a.l.call=async(method,p,...rest)=>{
+      const res=await raw(method,p,...rest);
+      if (p==='/run-tokens')res.effects=[];
+      if (p==='/me'&&mode!=='no-lead')res.helpers=[{id:'a_report',name:'report'}];
+      if (p==='/groups/g')res.group.builtinTools=['swarm','delegate','task_update','send_message'];
+      if (p==='/run-effects') {
+        if (mode==='offline') throw Error('read failure');
+        res.effects=mode==='confirmed'||mode==='ok'&&turns===2?[{kind:'swarm',ref:'sw_1'}]:[{kind:'progress'}];
+      }
+      return res;
+    };
+    a.l.runWithSession=async({prompt,markWrite})=>{
+      turns++;
+      if(mode==='write')markWrite();
+      if(turns===2)assert.match(prompt,/sourceSeq=12/);
+      return {ok:true,text:'I launched Swarm.'};
+    };
+    await a.l.runJob(wakeJob());
+    assert.equal(turns, ['ok','missing'].includes(mode)?2:1,mode);
+    if (['missing','offline'].includes(mode)) assert.match(a.posts.at(-1).text,/No Swarm dispatch was verified/);
+    if (['ok','confirmed'].includes(mode)) assert.match(a.posts.at(-1).text,/launched Swarm/);
+  }
+});
+
+test('Swarm preflight authorises a role once, pins its model and stops automatic retries on explicit quota errors',async()=>{
+  for(const mode of ['ok','stale','quota']) {
+    const a=await readFailFixture({msgs:x=>[x.msg(12,{new:true,author:null,kind:'system',meta:{type:'swarm',protocol:2,eventId:99,swarmId:'sw_run',agentId:'a_me',commander:true,action:'assign',taskId:'t_9',step:'A'}})]});
+    const raw=a.l.call;
+    let turns=0;
+    a.l.call=async(method,p,body,...rest)=>{
+      const res=await raw(method,p,body,...rest);
+      if(p==='/me/swarm-exec'&&body.op==='turn')return {allow:mode!=='stale',model:'named-model',workspace:'inherit',context:{title:'inherited snapshot'}};
+      return res;
+    };
+    a.l.runWithSession=async({swarmSession,model,prompt,env})=>{
+      assert.equal(swarmSession,'swarm:sw_run:work:t_9');
+      assert.equal(model,'named-model');
+      assert.equal(env.PICHAT_SWARM_TASK,'t_9');
+      assert.match(prompt.full,/inherited snapshot/);
+      turns++;
+      return mode==='quota'?{ok:false,error:'insufficient_quota'}:{ok:true,text:'[SILENT]'};
+    };
+    await a.l.runJob(wakeJob());
+    const reports=a.calls.filter(c=>c.p==='/me/swarm-exec'&&c.body.op==='report');
+    assert.equal(turns,mode==='stale'?0:1);
+    assert.deepEqual(reports.map(r=>r.body.state),mode==='stale'?[]:[mode]);
+    assert.deepEqual(a.l.state.retries,{});
+  }
+});

@@ -3,7 +3,7 @@ import { CirclePause, CirclePlay, Plus, SlidersHorizontal, Square, Trash2, X } f
 import { useConfirm } from '@/components/pichat/confirm'
 import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
-import type { SwarmControl, SwarmRun, SwarmSpec, SwarmTeam } from '@/lib/swarm'
+import type { SwarmControl, SwarmRun, SwarmSpec, SwarmStep, SwarmTeam } from '@/lib/swarm'
 import { button, card, input, primary, sub } from './common'
 
 interface Limits { maxParallel: number; perHost: number }
@@ -34,7 +34,7 @@ export function Controls({ control, run, busy, enabled }: { control: SwarmContro
   }
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">
-      <button disabled={busy || (!enabled && paused)} className={button} onClick={() => control({action:paused ? 'resume' : 'pause'})}>
+      <button disabled={busy || !!run.heldByParent || (!enabled && paused)} className={button} onClick={() => control({action:paused ? 'resume' : 'pause'})}>
         {paused ? <CirclePlay className="size-4" /> : <CirclePause className="size-4" />}
         {paused ? t('恢复') : t('暂停')}
       </button>
@@ -47,7 +47,7 @@ export function Controls({ control, run, busy, enabled }: { control: SwarmContro
     </div>
     {settings && <div className={cn(card,'space-y-2 p-3')}>
       <Capacity value={settings} change={setSettings} />
-      <p className={sub}>{t('限制本次协作新派出的步骤和审核。主机未知时按不同成员计数。')}</p>
+      <p className={sub}>{t('子协作和临时执行者共用上级名额。高负载时推迟新派工，主机未知时按不同成员计数。')}</p>
       <button className={button} disabled={busy || !enabled} onClick={async () => { if (await control({action:'limits',...settings})) setSettings(null) }}>{t('应用上限')}</button>
     </div>}
     {dialog}
@@ -59,9 +59,10 @@ const initial = (n: number, worker: string, stage = 1): Draft => ({
   key: n < 26 ? String.fromCharCode(65+n) : 'S' + (n+1), title:'', worker, reviewer:'', files:'', needs:[], stage, checkMinutes:30, risk:'low', brief:'',
 })
 
-export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy: boolean; control: SwarmControl; close: () => void }) {
-  const [lead, setLead] = useState(teams[0]?.lead || '')
-  const [goal, setGoal] = useState('')
+export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmStep; teams: SwarmTeam[]; busy: boolean; control: SwarmControl; close: () => void }) {
+  const [lead, setLead] = useState(parent?.worker || teams[0]?.lead || '')
+  const [goal, setGoal] = useState(parent?.title || '')
+  const [narrator, setNarrator] = useState('auto')
   const [limits, setLimits] = useState<Limits>({maxParallel:4,perHost:2})
   const available = teams.filter(m => m.lead === lead)
   const [steps, setSteps] = useState<Draft[]>(() => [initial(0, available[0]?.worker || '')])
@@ -74,6 +75,7 @@ export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy
   const changeLead = (id: string) => {
     const newTeam = teams.filter(x => x.lead === id)
     setLead(id)
+    setNarrator('auto')
     setSteps(steps.map((s,i) => ({...s, worker:newTeam[i % newTeam.length]?.worker || '', reviewer:''})))
   }
   const add = () => {
@@ -85,16 +87,21 @@ export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy
     setSteps(steps.filter(v => v.key !== key).map(s => ({...s, needs:s.needs.filter(k => k !== key)})))
   }
   const submit = async () => {
-    const plan = steps.map(({files, ...v}) => ({...v, outputs: files.split(/[,\n]/).map(f => f.trim()).filter(Boolean)}))
+    const plan = steps.map(({files, ...v}) => ({...v, fork: v.fork && v.needs.includes(v.fork) ? v.fork : undefined, outputs: files.split(/[,\n]/).map(f => f.trim()).filter(Boolean)}))
     if (plan.some(s => s.needs.some(k => (plan.find(v => v.key === k)?.stage ?? Infinity) > s.stage))) {
       setError(t('前置步骤不能属于更晚的阶段'))
       return
     }
-    if (await control({action:'start',lead,goal:goal.trim(),...limits,steps:plan})) close()
+    if (narrator !== 'auto' && plan.some(v => v.worker === narrator || v.reviewer === narrator)) {
+      setError(t('请选择独立的进度协调人'))
+      return
+    }
+    const start = parent ? {action:'branch',step:parent.key,taskId:parent.taskId} : {action:'start',lead}
+    if (await control({...start,narrator,goal:goal.trim(),...limits,steps:plan})) close()
   }
   return <form className="space-y-4 text-[13px]" onSubmit={e => { e.preventDefault(); void submit() }}>
     <div className="flex items-center justify-between">
-      <h2 className="text-lg font-semibold">{t('新建协作')}</h2>
+      <h2 className="text-lg font-semibold">{parent ? t('拆分步骤 {key}',{key:parent.key}) : t('新建协作')}</h2>
       <button type="button" aria-label={t('关闭')} className={button} onClick={close}><X className="size-4" /></button>
     </div>
     {!available.length ? <div className={cn(card,'space-y-3 p-5')}>
@@ -106,10 +113,18 @@ export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy
           <textarea className={input} required maxLength={300} rows={2} placeholder={t('写清希望拿到的最终成果')} value={goal} onChange={e => setGoal(e.target.value)} />
         </label>
         <label className="block space-y-1.5"><span>{t('协作主管')}</span>
-          <select value={lead} onChange={e => changeLead(e.target.value)} className={input}>
+          <select value={lead} disabled={!!parent} onChange={e => changeLead(e.target.value)} className={input}>
             {[...new Map(teams.map(m => [m.lead,m.name])).entries()].map(([id,name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
+        <label className="block space-y-1.5"><span>{t('进度协调人')}</span>
+          <select value={narrator} onChange={e => setNarrator(e.target.value)} className={input}>
+            <option value="auto">{t('自动选择独立 PMO')}</option>
+            <option value="off">{t('仅用系统统计')}</option>
+            {available.map(m => <option value={m.worker} key={m.worker} disabled={steps.some(s => [s.worker,s.reviewer].includes(m.worker))}>{m.workerName}</option>)}
+          </select>
+        </label>
+        <p className={sub}>{t('仅有一名符合条件的 PMO 时自动启用。摘要会使用该成员的模型额度。')}</p>
         <Capacity value={limits} change={setLimits} />
         <p className={sub}>{t('同一阶段按前置交付放行，前一阶段结束后才派下一阶段。文件依赖需要有收发权限的 Listener。')}</p>
       </div>
@@ -147,6 +162,24 @@ export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy
             <span className="[overflow-wrap:anywhere]">{p.key} · {p.title || t('步骤名称')}</span>
           </label>)}
         </div>}
+        <details className="min-w-0 space-y-2">
+          <summary className="cursor-pointer py-1 text-[13px]">{t('工作目录与上下文')}{v.workspace && v.workspace !== 'inherit' ? ' · Git ' + v.workspace : ''}{v.fork && v.needs.includes(v.fork) && ' · ' + v.fork}</summary>
+          <label className="block space-y-1"><span>{t('工作目录')}</span>
+            <select className={input} value={v.workspace || 'inherit'} onChange={e => update(i,{workspace:e.target.value as SwarmSpec['workspace']})}>
+              <option value="inherit">{t('沿用成员绑定目录')}</option>
+              <option value="worktree">{t('Git worktree（独立分支）')}</option>
+              <option value="clone">{t('Git clone（独立仓库）')}</option>
+            </select>
+          </label>
+          {v.workspace && v.workspace !== 'inherit' && <p className={sub}>{t('从本机已提交的 HEAD 创建。独立目录保留供验收，不会自动合并、推送或删除。')}</p>}
+          <label className="block space-y-1"><span>{t('继承前置步骤')}</span>
+            <select className={input} disabled={!v.needs.length} value={v.fork && v.needs.includes(v.fork) ? v.fork : ''} onChange={e => update(i,{fork:e.target.value})}>
+              <option value="">{t('不附加上下文')}</option>
+              {steps.filter(s => v.needs.includes(s.key)).map(s => <option key={s.key} value={s.key}>{s.key} · {s.title}</option>)}
+            </select>
+          </label>
+          <p className={sub}>{t('只附带所选步骤的进度和有效交付快照，文件仍需单独核验。')}</p>
+        </details>
         <label className="block space-y-1"><span>{t('同批次文件名（可选）')}</span>
           <input className={input} placeholder="tier_a_core.npz, tier_b_ext.npz" value={v.files} onChange={e => update(i,{files:e.target.value.replace(/\uFF0C/g,',')})} />
         </label>
@@ -156,7 +189,7 @@ export function Plan({ teams, busy, control, close }: { teams: SwarmTeam[]; busy
       <div className="flex flex-wrap items-center justify-end gap-3">
         <span className={cn(sub,'mr-auto')}>{t('开始后立即派出满足条件的步骤。')}</span>
         <button className={button} type="button" disabled={busy} onClick={close}>{t('取消')}</button>
-        <button className={primary} type="submit" disabled={busy || !goal.trim()}>{t('开始协作')}</button>
+        <button className={primary} type="submit" disabled={busy || !goal.trim()}>{parent ? t('开始子协作') : t('开始协作')}</button>
       </div>
     </>}
   </form>

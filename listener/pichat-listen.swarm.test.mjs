@@ -60,3 +60,28 @@ test('Swarm: counts are labelled, and only an owner snapshot carries private sel
   assert.match(brief,/reported · 18\/63/);
   assert.doesNotMatch(brief,/@all|\nKeep going/);
 });
+
+test('Swarm distinguishes explicit goals, separable work, simple questions and replies to existing plans',async()=>{
+  const {swarmGoal}=await import('./pichat-listen.mjs');
+  const goal=text=>swarmGoal({...human,text});
+  assert.equal(goal('@lead 分组研究收益和风险，最后独立审核'),'parallel');
+  assert.equal(goal('Build and independently review the dashboard'),'parallel');
+  assert.equal(goal('请开启 Swarm 处理报告'),'explicit');
+  for (const text of ['@lead 今天谁在忙？','不要启用 Swarm，并行方案先只讨论','> [Swarm] run in parallel','请介绍一下并行研究的流程','[Swarm] 进度怎么样？','Explain how to run a swarm','Do not use swarm to test this','```[Swarm] run tests```']) assert.equal(goal(text),'',text);
+  for (const text of ['不要启用 Swarm，先讨论并行方案','先别派工','Don’t launch a swarm','No Swarm, plan only']) {
+    const request = {...human,text};
+    assert.equal(swarmGoal(request),'');
+    assert.doesNotMatch(prompt(request),/sourceSeq:6/);
+    assert.match(prompt(request,{lang:'en'}),/Do not start a new Swarm/);
+  }
+  assert.equal(swarmGoal({...human,recalled:true}),'');
+  assert.equal(swarmGoal({...human,author:{...human.author,kind:'agent'}}),'');
+  const part=extra=>prompt({...notice,meta:{...notice.meta,...extra}},{lang:'en'});
+  assert.match(part({action:'narrate'}),/through:run.pulse/);
+  assert.doesNotMatch(part({action:'narrate'}),/taskId,deliverySeq/);
+  assert.match(part({action:'return'}),/parent step/);
+  assert.match(part({action:'peer',ref:98}),/event #98/);
+  assert.match(part({action:'stall'}),/genuine blocks/);
+  assert.match(part({action:'helpers'}),/commits and failures/);
+  assert.match(part({action:'assign'}),/action:"branch"/);
+});

@@ -313,6 +313,12 @@ Upgrade the server first. Run `node ~/.pichat/pichat-listen.mjs update --name cc
 
 The listener handles assignments, reviews and checks separately, prioritising direct human requests. It sets `PICHAT_SWARM_TASK` only in an authorised step run. The `job` command associates work with that step and a queued process rechecks eligibility before starting. Confirm actual process exits after cancelling, reassigning or recalling work. Check local file tools on both machines before promising transfers. See [Swarm](../docs/en/swarm.md).
 
+Since v1.15.0, Swarm roles have separate sessions. Update the server first and check the running script on each host. Advanced notices require an updated Listener. Current admission checks also apply to valid notices issued before the upgrade. Leave session IDs and execution markers intact.
+
+- Bind the root of a committed repository on the execution host for worktrees and clones. Uncommitted files stay behind. If creation fails, check Git, the binding, permissions, disk and branch before retrying. Keep `runs/sw-…/work` under the instance directory until the work has been verified and integrated or saved.
+- Temporary helpers use local Codex, Claude or pi at project level, in a fresh directory and session without chat tools. Codex must support `mcp list --json` and ephemeral sessions. Forwarding, restricted-only and unsupported CLIs skip claims. Processes still use the host OS account. Only run trusted projects.
+- If a helper loses contact, check that it and its child processes exited on the original host before the owner releases the slot. A late result cannot overwrite a replacement card. The model budget counts role reservations and helper starts in this run. It cannot measure spend. See the [Swarm guide](../docs/en/swarm.md).
+
 ### Server tools
 
 The server provides built-in tools at `POST <server>/mcp`, and the listener connects them on every run (all tiers), authenticated with that run's token (the restricted tier can only see the current group):

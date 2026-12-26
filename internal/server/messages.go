@@ -174,9 +174,15 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 					mo["commander"] = false
 					mo["superseded"] = true
 				}
-				if reader.isAgent() && mo["type"] == "swarm" && mo["agentId"] == reader.ID && (mo["commander"] != true || !s.swarmCommand(q, gid, seq, reader.ID)) {
-					mo["inactive"] = true
-					mo["commander"] = false
+				if reader.isAgent() && mo["type"] == "swarm" && mo["agentId"] == reader.ID {
+					if aid != "" || mo["commander"] != true || !s.swarmCommand(q, gid, seq, reader.ID) {
+						mo["inactive"] = true
+						mo["commander"] = false
+					} else {
+						// Unread v1.14 notices have an event ID but no protocol.
+						// Use today's admission policy without rewriting history.
+						mo["protocol"] = swarmProtocol
+					}
 				}
 				m["meta"] = mo
 			}

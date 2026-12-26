@@ -80,6 +80,9 @@ func (s *Server) swarmLeads(owner, gid string) ([]string, error) {
 // Starting from a chat requires a *direct* instruction to the coordinator.
 // A recalled source, removed grant or change of command stops further release.
 func (s *Server) swarmSource(q querier, r *swarmRun) bool {
+	if r.Parent != nil {
+		return r.Source == 0 && r.Origin == r.Parent.Group
+	}
 	if r.Source == 0 {
 		return r.Origin == ""
 	}
@@ -97,9 +100,10 @@ func (s *Server) swarmSource(q querier, r *swarmRun) bool {
 // elevated tier on an old wake after retirement, loss of authority, recall or
 // plan changes. Also check the live row before accepting a task update.
 func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool {
-	var id, kind, key, task string
-	if !s.swarmEnabled() || q.QueryRow(`SELECT e.run_id,e.kind,e.step,e.task_id FROM swarm_events e JOIN swarm_runs r ON r.id=e.run_id
- WHERE r.group_id=? AND e.message_seq=? AND e.recipient=? AND e.dispatch='sent'`, gid, seq, who).Scan(&id, &kind, &key, &task) != nil {
+	var id, kind, key, task, sender, channel string
+	var ref int64
+	if !s.swarmEnabled() || q.QueryRow(`SELECT e.run_id,e.kind,e.step,e.task_id,e.sender,e.channel,e.ref FROM swarm_events e JOIN swarm_runs r ON r.id=e.run_id
+ WHERE r.group_id=? AND e.message_seq=? AND e.recipient=? AND e.dispatch='sent'`, gid, seq, who).Scan(&id, &kind, &key, &task, &sender, &channel, &ref) != nil {
 		return false
 	}
 	r, err := swarmLoad(q, id)
@@ -112,14 +116,37 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 	if r.State != "running" {
 		return false
 	}
+	if kind == "narrate" {
+		return r.Narrator == who && s.swarmWorker(q, r, who)
+	}
+	if kind == "recover" {
+		return who == r.Lead && r.Policies[who].Hold == ""
+	}
+	if kind == "stall" {
+		return who == r.Lead && r.Stalled
+	}
 	v := r.step(key)
 	if v == nil || v.Task != task {
 		return false
 	}
+	if kind == "peer" {
+		if !s.swarmPeerOK(q, r, v, sender, who, channel) {
+			return false
+		}
+		if channel != "" && who != r.Lead && ref <= r.Channels[channel].Members[who] {
+			return false
+		}
+		if who == r.Lead {
+			return true
+		}
+	}
 	if kind == "attention" {
 		return who == r.Lead
 	}
-	if (kind == "assign" && v.State != "queued") || (kind == "review" && v.State != "review") || (kind == "rework" || kind == "continue") && v.State != "doing" {
+	if (kind == "assign" && v.State != "queued") || (kind == "review" && v.State != "review") || (kind == "rework" || kind == "continue" || kind == "return" || kind == "helpers") && v.State != "doing" {
+		return false
+	}
+	if (kind == "continue" || kind == "check" || kind == "helpers" || kind == "return") && (v.liveChild(q) || swarmHasHelpers(q, v.Task)) {
 		return false
 	}
 	if v.active() != who || !s.swarmWorker(q, r, who) || !s.swarmWorker(q, r, v.Worker) || v.Reviewer != "" && !s.swarmWorker(q, r, v.Reviewer) || !r.inputsValid(q, v) {
@@ -131,9 +158,9 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 
 func swarmNotified(tx *sql.Tx, r *swarmRun, v *swarmStep, agent string) bool {
 	var ok bool
-	return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND step=? AND task_id=? AND recipient=? AND kind IN ('assign','review','rework','continue') AND dispatch='sent')`, r.ID, v.Key, v.Task, agent).Scan(&ok) == nil && ok
+	return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND step=? AND task_id=? AND recipient=? AND kind IN ('assign','review','rework','continue','return') AND dispatch='sent')`, r.ID, v.Key, v.Task, agent).Scan(&ok) == nil && ok
 }
 
 func (r *swarmRun) participant(id string) bool {
-	return r.Lead == id || slices.ContainsFunc(r.Steps, func(v *swarmStep) bool { return v.Worker == id || v.Reviewer == id })
+	return r.Lead == id || r.Narrator != "" && r.Narrator == id || slices.ContainsFunc(r.Steps, func(v *swarmStep) bool { return v.Worker == id || v.Reviewer == id })
 }

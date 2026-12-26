@@ -139,6 +139,10 @@ func (s *Server) inbox(c *ctx) (any, error) {
 			return nil, err
 		}
 		out["directRequests"] = direct
+		var available bool
+		if s.db.R.QueryRow("SELECT EXISTS(SELECT 1 FROM swarm_helpers WHERE agent_id=? AND state='queued')", c.a.ID).Scan(&available) == nil && available {
+			out["swarmQueue"] = true
+		}
 	}
 	s.notePoll(c.a)
 	return out, nil

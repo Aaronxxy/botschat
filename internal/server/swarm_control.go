@@ -30,6 +30,21 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 		if req.Step != "" && v == nil {
 			return swarmConflict()
 		}
+		if action == "spawn" || action == "release" {
+			return s.helperControl(tx, after, r, a, req)
+		}
+		if action == "model" {
+			return s.configureSwarmModel(tx, after, r, a, req)
+		}
+		if action == "summary" {
+			return s.writeNarrative(tx, after, r, a, req)
+		}
+		if a.ID == r.Narrator {
+			return controlDenied()
+		}
+		if action == "channel" {
+			return s.swarmChannelControl(tx, after, r, a, req)
+		}
 		if action == "post" {
 			text := cleanTaskNote(req.Text)
 			if !s.swarmEnabled() || r.State == "cancelled" || text == "" || utf8.RuneCountInString(text) > 2000 {
@@ -50,14 +65,11 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 			if !s.rl.allow("swarm:post:"+a.ID, 120, time.Hour) {
 				return errf(429, "rate_limited", "协作留言过于频繁")
 			}
-			// Board-only posts carry no wake or command authority, including @all.
+			// Mentions in plain text never dispatch a command.
 			if err = recordEffect(tx, a, "swarm", r.ID); err != nil {
 				return err
 			}
-			if err = r.event(tx, v, action, a.ID, req.To, text, 0); err != nil {
-				return err
-			}
-			return s.swarmSave(tx, after, r)
+			return s.boardPost(tx, after, r, v, a, req, text)
 		}
 		if !r.manager(a) {
 			return controlDenied()
@@ -88,7 +100,7 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 				return err
 			}
 		case "resume":
-			if r.State != "paused" {
+			if r.State != "paused" || r.HeldByParent {
 				return swarmConflict()
 			}
 			r.State = "running"
@@ -96,7 +108,7 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 				r.Adopted = now()
 			}
 			for _, x := range r.Steps {
-				if x.State == "queued" || x.State == "review" || x.State == "doing" {
+				if x.active() != "" && !x.liveChild(tx) {
 					if err = s.swarmReissue(tx, after, r, x); err != nil {
 						return err
 					}
@@ -173,7 +185,7 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 				if err != nil {
 					return err
 				}
-				if replacement == v.Reviewer || replacement == v.Worker {
+				if replacement == v.Reviewer || replacement == v.Worker || replacement == r.Narrator {
 					return badRequest("请选择其他成员，并保持独立审核")
 				}
 				if err := r.bindWorker(tx, replacement); err != nil {
@@ -198,7 +210,16 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 		if err = recordEffect(tx, a, "swarm", r.ID); err != nil {
 			return err
 		}
-		return s.swarmAdvance(tx, after, r)
+		if err = s.swarmAdvance(tx, after, r); err != nil {
+			return err
+		}
+		if action == "pause" || action == "resume" {
+			return s.cascadeSwarm(tx, after, r, nil, action)
+		}
+		if action == "cancel" && r.Parent != nil {
+			return s.swarmChildFinished(tx, after, r)
+		}
+		return nil
 	})
 	return r, err
 }
@@ -239,11 +260,13 @@ func (s *Server) handleSwarm(a *actor, req swarmRequest) (obj, error) {
 	switch req.Action {
 	case "start":
 		r, err = s.swarmStart(a, req)
-	case "status":
+	case "branch":
+		r, err = s.swarmBranch(a, req)
+	case "status", "models":
 		if req.ID == "" {
 			return s.swarmIndex(a)
 		}
-		return s.swarmView(a, req.ID, 0)
+		return s.swarmViewChannel(a, req.ID, req.Before, req.Channel)
 	default:
 		r, err = s.swarmControl(a, req)
 	}

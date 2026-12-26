@@ -7,6 +7,8 @@ export interface SwarmSpec {
   title: string
   worker: string
   brief?: string
+  workspace?: 'inherit' | 'worktree' | 'clone'
+  fork?: string
   reviewer?: string
   outputs?: string[]
   needs: string[]
@@ -16,6 +18,7 @@ export interface SwarmSpec {
 }
 export interface SwarmStep extends SwarmSpec {
   state: StepState
+  child?: string
   taskId?: string
   reason?: string
   progress?: string
@@ -42,7 +45,33 @@ export interface SwarmSummary {
 }
 export interface SwarmTeam { groupId: string; lead: string; name: string; worker: string; workerName: string; online: boolean }
 export interface SwarmIndex { runs: SwarmSummary[]; teams: SwarmTeam[]; enabled: boolean; clipped: boolean }
+export interface SwarmBranch {
+  id?: string; step: string; state: SwarmState; done: number; total: number; blocked: number; skipped: number; at: number
+}
+export interface SwarmModel {
+  choices: string[]
+  default: string
+  used: number
+  policy: { model?: string; allowed?: string[]; maxTurns?: number; hold?: string; awaiting?: boolean }
+  last?: { state: string; model: string; at: number }
+  branches?: Record<string, string>
+}
+export type HelperSpace = 'empty' | 'worktree' | 'clone'
+export interface SwarmHelper {
+  id: string; runId: string; agentId: string; step: string; name: string; brief?: string; taskId: string
+  workspace: HelperSpace; branch?: string; result?: string; fork?: string; model?: string
+  state: 'queued' | 'running' | 'done' | 'failed' | 'stopping' | 'unknown' | 'cancelled'
+  startedAt?: number; createdAt: number; updatedAt: number
+}
 export interface SwarmRun extends SwarmSummary {
+  parent?: { id: string; step: string; depth: number; groupId: string; taskId: string }
+  heldByParent?: boolean
+  narrator?: string
+  narrative?: { by: string; at: number; through: number; text: string }
+  pulse?: number
+  pulseAt?: number
+  stalled?: boolean
+  channels?: Record<string, { topic?: string; members: Record<string, number>; archived?: boolean }>
   owner: string
   steps: SwarmStep[]
   createdAt: number
@@ -64,6 +93,8 @@ export interface SwarmEvent {
   step?: string
   taskId?: string
   kind: string
+  channel?: string
+  ref?: number
   at: number
   from?: string
   to?: string
@@ -83,6 +114,10 @@ export interface SwarmFile {
 }
 export interface SwarmViewData {
   run: SwarmRun
+  helpers?: SwarmHelper[]
+  children?: SwarmBranch[] | null
+  facts?: { gate: string; waitingOnGate: number; next: number; report?: { step: string; at: number; text: string } }
+  models?: Record<string, SwarmModel>
   members: SwarmMember[]
   events: SwarmEvent[]
   notices: SwarmEvent[]
@@ -92,12 +127,18 @@ export interface SwarmViewData {
   more: boolean
   directionPending: boolean
 }
-export type SwarmAction = { action: string; step?: string; to?: string; text?: string; worker?: string; reviewer?: string; lead?: string; goal?: string; steps?: SwarmSpec[]; maxParallel?: number; perHost?: number }
+export interface SwarmAction {
+  action: string; step?: string; to?: string; text?: string; worker?: string; reviewer?: string
+  lead?: string; goal?: string; steps?: SwarmSpec[]; maxParallel?: number; perHost?: number
+  narrator?: string; taskId?: string; wake?: boolean; channel?: string; op?: string
+  model?: string; allowed?: string[]; maxTurns?: number; workspace?: HelperSpace; fork?: string
+  helper?: string; pieces?: { name: string; brief: string }[]
+}
 export type SwarmJump = (gid: string, seq: number) => void
 export type SwarmControl = (req: SwarmAction) => Promise<boolean>
 export const terminal = (state: SwarmState) => state === 'completed' || state === 'cancelled'
 export const closedStep = (s: SwarmStep) => ['done', 'skipped', 'cancelled'].includes(s.state)
-export const needsAttention = (s: SwarmStep) => ['blocked', 'stale', 'frozen'].includes(s.state) || ['authority', 'approval_declined', 'approval_comment', 'approval_missing', 'approval_canceled'].includes(s.reason || '') || (s.reminders ?? 0) >= 2
+export const needsAttention = (s: SwarmStep) => ['blocked', 'stale', 'frozen'].includes(s.state) || ['authority', 'quota', 'approval_declined', 'approval_comment', 'approval_missing', 'approval_canceled'].includes(s.reason || '') || (s.reminders ?? 0) >= 2
 
 export function stepOwner(v: SwarmStep) {
   return ['ready_review', 'review'].includes(v.state) && v.reviewer ? v.reviewer : v.worker
@@ -149,6 +190,9 @@ export function mergeHistory(previous: SwarmEvent[], current: SwarmEvent[]) {
 // Only a real addressed message or an explicit board post is an interaction.
 // A broadcast is ONE post even when the diagram expands its recipients.
 export function isInteraction(e: SwarmEvent) {
+  // A directed post and the notification it caused are one interaction.
+  // Never draw a channel-only post as a broadcast to the organisation.
+  if (e.kind === 'peer' && e.ref || e.kind === 'post' && e.channel && !e.to) return false
   return !!e.from && (e.kind === 'post' || (!!e.to && e.to !== e.from && !!e.seq && (e.dispatch === 'sent' || e.dispatch === 'closed')))
 }
 export function mentionEdges(events: SwarmEvent[], ids: string[], expand: boolean) {

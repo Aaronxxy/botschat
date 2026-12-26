@@ -45,12 +45,19 @@ export function reason(k?: string) {
     authority: t('请核对成员与授权'), direction: t('等待确认新指令'),
     wake_from: t('唤醒策略限制'), agent_budget: t('成员唤醒额度不足'),
     budget: t('额度不足'), org: t('组织限制'), stale: t('版本已失效'),
-    paused: t('已暂停'),
+    paused: t('已暂停'), pressure:t('主机负载较高，暂缓派工'), ancestor:t('等待上级并行名额'), peer:t('协作提醒已失效'), quota:t('调用额度待处理'),
+    turns:t('已达本轮上限'), unavailable:t('模型不可用'),
   }
   return k ? labels[k] || k : ''
 }
 export function eventLabel(kind: string) {
   const labels: Record<string, string> = {
+    branch_completed:t('子协作完成'), branch_cancelled:t('子协作取消'), branch:t('拆分子协作'), return:t('子协作回传'), parent_pause:t('上级暂停'), parent_resume:t('上级恢复'), parent_cancel:t('上级取消'),
+    peer:t('定向提醒'), stall:t('停滞提醒'), quiet:t('已提醒主管'), narrate:t('请求更新摘要'), summary:t('进度摘要'),
+    model:t('调整成员模型'), quota:t('调用额度待处理'), restored:t('恢复派工'), recover:t('保存并恢复调用'),
+    channel_create:t('创建频道'), channel_subscribe:t('加入频道'), channel_unsubscribe:t('移出频道'), channel_archive:t('归档频道'),
+    helper_queued:t('临时执行者排队'), helper_started:t('临时执行者启动'), helper_done:t('临时结果返回'), helper_failed:t('临时执行失败'),
+    helper_stopping:t('临时执行者等待退出'), helper_cancelled:t('临时分工取消'), helper_unknown:t('临时执行者失联'), helpers:t('临时分工汇总'),
     start: t('启动协作'), assign: t('派工'), check: t('定时检查'), accepted: t('已接单'),
     progress: t('进度自报'), post: t('留言'), delivery: t('提交交付'), review: t('请求独审'),
     reject: t('审核退回'), done: t('验收完成'), complete: t('请求汇总'),

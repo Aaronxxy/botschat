@@ -11,7 +11,7 @@ func (s *Server) getSwarm(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.swarmView(c.a, c.r.PathValue("id"), before)
+	return s.swarmViewChannel(c.a, c.r.PathValue("id"), before, c.r.URL.Query().Get("channel"))
 }
 func (s *Server) postSwarm(c *ctx) (any, error) {
 	var req swarmRequest
@@ -36,7 +36,7 @@ func (s *Server) swarmIndex(a *actor) (obj, error) {
 	rows, err := tx.Query(`SELECT r.id,r.group_id,r.lead_id,r.state,r.revision,r.updated_at,json_extract(r.plan,'$.goal'),r.origin,r.source_seq
  FROM swarm_runs r JOIN members m ON m.group_id=r.group_id AND m.principal_id=?1
  JOIN principals p ON p.id=r.lead_id
- WHERE (?2 AND p.owner_id=?1) OR (NOT ?2 AND ((r.group_id=?3 AND (r.lead_id=?1 OR EXISTS(SELECT 1 FROM json_each(r.plan,'$.steps') v WHERE json_extract(v.value,'$.worker')=?1 OR json_extract(v.value,'$.reviewer')=?1))) OR (r.origin=?3 AND r.lead_id=?1)))
+ WHERE (?2 AND p.owner_id=?1) OR (NOT ?2 AND ((r.group_id=?3 AND (r.lead_id=?1 OR json_extract(r.plan,'$.narrator')=?1 OR EXISTS(SELECT 1 FROM json_each(r.plan,'$.steps') v WHERE json_extract(v.value,'$.worker')=?1 OR json_extract(v.value,'$.reviewer')=?1))) OR (r.origin=?3 AND r.lead_id=?1)))
  ORDER BY r.state IN ('running','paused') DESC,r.updated_at DESC,r.id LIMIT 101`, a.ID, a.isHuman(), a.RunLabel)
 	if err != nil {
 		return nil, err
@@ -104,6 +104,9 @@ func (s *Server) swarmIndex(a *actor) (obj, error) {
 }
 
 func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
+	return s.swarmViewChannel(a, id, before, "")
+}
+func (s *Server) swarmViewChannel(a *actor, id string, before int64, channel string) (obj, error) {
 	tx, err := s.db.R.Begin()
 	if err != nil {
 		return nil, err
@@ -120,13 +123,17 @@ func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
 	if err != nil {
 		return nil, err
 	}
+	scope, err := r.channelScope(a, channel)
+	if err != nil {
+		return nil, err
+	}
 	waitingDirection := !r.currentDirection(tx)
 	// Include only the board for this plan, never the entire workspace feed.
 	count := 200
 	if a.isAgent() {
 		count = 24
 	}
-	rows, err := tx.Query("SELECT "+swarmEventCols+" FROM swarm_events WHERE run_id=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?", id, before, before, count+1)
+	rows, err := tx.Query("SELECT "+swarmEventCols+" FROM swarm_events WHERE run_id=?"+channelVisibility+" AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?", id, scope, before, before, count+1)
 	if err != nil {
 		return nil, err
 	}
@@ -166,6 +173,9 @@ func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
 		}
 	}
 	names := map[string]bool{r.Lead: true}
+	if r.Narrator != "" {
+		names[r.Narrator] = true
+	}
 	for _, v := range r.Steps {
 		names[v.Worker] = true
 		if v.Reviewer != "" {
@@ -235,20 +245,35 @@ func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
 			return nil, err
 		}
 	}
+	helpers, err := swarmHelpers(tx, r, a)
+	if err != nil {
+		return nil, err
+	}
+	models, err := s.swarmModels(tx, r, a, names)
+	if err != nil {
+		return nil, err
+	}
+	if !r.manager(a) {
+		r.Policies = nil
+	}
+	branches, err := r.childSummaries(tx, a)
+	if err != nil {
+		return nil, err
+	}
 	jobs, err := swarmJobs(tx, r, a)
 	if err != nil {
 		return nil, err
 	}
 	var total int
-	if err = tx.QueryRow("SELECT count(*) FROM swarm_events WHERE run_id=?", r.ID).Scan(&total); err != nil {
+	if err = tx.QueryRow("SELECT count(*) FROM swarm_events WHERE run_id=?"+channelVisibility, r.ID, scope).Scan(&total); err != nil {
 		return nil, err
 	}
 	// A long conversation can push the current assignment out of the
 	// events page. Always expose open notices independently of pagination.
 	notices := []swarmEvent{}
-	rows, err = tx.Query(`SELECT id,step,task_id,kind,sender,recipient,'',message_seq,created_at,dispatch,reason,due
+	rows, err = tx.Query(`SELECT id,step,task_id,kind,sender,recipient,'',message_seq,created_at,dispatch,reason,due,channel,ref
  FROM swarm_events WHERE run_id=? AND dispatch IN ('pending','held','sent')
- AND kind IN ('assign','review','rework','continue','check','attention','complete') ORDER BY id`, id)
+ `+channelVisibility+` AND kind IN ('assign','review','rework','continue','check','attention','complete','return','peer','stall','narrate','helpers','recover') ORDER BY id`, id, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -275,6 +300,9 @@ func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
 		r.Source = 0
 	}
 	r.Epochs = nil
+	if a.isAgent() && a.ID != r.Lead {
+		r.Parent = nil
+	}
 	if a.isAgent() {
 		for _, v := range r.Steps {
 			if v.active() != a.ID {
@@ -287,7 +315,7 @@ func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
 			}
 		}
 	}
-	return obj{"run": r, "notices": notices, "jobs": jobs, "members": members, "events": events, "files": files, "more": more, "total": total, "directionPending": waitingDirection}, nil
+	return obj{"run": r, "helpers": helpers, "models": models, "facts": r.facts(), "children": branches, "notices": notices, "jobs": jobs, "members": members, "events": events, "files": files, "more": more, "total": total, "directionPending": waitingDirection}, nil
 }
 
 // Read current status from the actual run, including all unaccepted
@@ -315,16 +343,32 @@ func (s *Server) swarmDefinition(a *actor) obj {
 	str := obj{"type": "string"}
 	number := obj{"type": "integer", "minimum": 1}
 	step := obj{"type": "object", "additionalProperties": false, "required": []string{"key", "title", "worker", "needs"}, "properties": obj{
-		"key": obj{"type": "string", "pattern": swarmKey.String()}, "title": str, "brief": str, "worker": str, "reviewer": str,
+		"key": obj{"type": "string", "pattern": swarmKey.String()}, "title": str,
+		"workspace": obj{"type": "string", "enum": []string{"inherit", "worktree", "clone"}},
+		"fork":      str, "brief": str, "worker": str, "reviewer": str,
 		"needs":   obj{"type": "array", "items": str, "maxItems": maxSwarmSteps},
 		"outputs": obj{"type": "array", "items": str, "maxItems": 8}, "risk": obj{"type": "string", "enum": []string{"low", "medium", "high"}},
 		"stage": number, "checkMinutes": obj{"type": "integer", "minimum": 1, "maximum": 1440},
 	}}
 	return obj{"name": "swarm", "title": s.ta(a, "协作空间"),
-		"description": s.ta(a, "主管调用 start，传原指令 sourceSeq、goal、steps。按前置顺序列 key、title、worker、needs（起点 []），可选 brief、独审 reviewer、同批文件名 outputs、stage、checkMinutes。系统自动派工，首批后结束本轮。status 可传 id；post 传 id、text，可选 step、to，仅留言。控制操作需 id 和最新 revision，单步操作传 step，改派传 worker 或 reviewer，两者选一。"),
+		"description": s.ta(a, "目标可并行或需独审时主管按组织用 start，传原指令 sourceSeq、goal、steps。步骤按依赖顺序写 key、title、直属 worker、needs（起点 []），可选 brief、reviewer、outputs、stage、checkMinutes、workspace、fork 前置 key。narrator 选 auto 或独立 PMO。派后结束本轮。status 可传 id、channel 和 before。控制用 id 和最新 revision，单步传 step，改派给 worker 或 reviewer。接单后 branch 用 step、taskId、goal、steps 拆给直属下级。spawn 用 step、taskId、pieces、workspace，release 用 step、taskId、helper。post 传 id、text，提醒时另传 step、to、wake=true，频道可选。channel 传 channel、op 和订阅人 to。PMO 用 summary 传 id、through=run.pulse、text。models 查额度记录，model 用 worker 和已授权 model。"),
 		"inputSchema": obj{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": obj{
-			"action": obj{"type": "string", "enum": []string{"start", "status", "post", "pause", "resume", "skip", "retry", "reassign", "cancel", "limits"}},
-			"goal":   str, "sourceSeq": number, "id": str, "step": str, "worker": str, "reviewer": str, "to": str, "text": str, "revision": number,
+			"action": obj{"type": "string", "enum": []string{
+				"start", "spawn", "release", "model", "models", "summary", "channel", "status",
+				"branch", "post", "pause", "resume", "skip", "retry", "reassign", "cancel", "limits",
+			}},
+			"goal":      str,
+			"sourceSeq": number, "fork": str,
+			"workspace": obj{"type": "string", "enum": []string{"empty", "worktree", "clone"}},
+			"helper":    str,
+			"pieces": obj{"type": "array", "minItems": 1, "maxItems": 8, "items": obj{
+				"type": "object", "properties": obj{"name": str, "brief": str}, "required": []string{"name", "brief"}, "additionalProperties": false,
+			}},
+			"model": str, "through": number,
+			"channel": str, "op": obj{"type": "string", "enum": []string{"create", "subscribe", "unsubscribe", "archive"}},
+			"wake": obj{"type": "boolean"}, "narrator": str, "taskId": str,
+			"before": number, "id": str, "step": str,
+			"worker": str, "reviewer": str, "to": str, "text": str, "revision": number,
 			"steps": obj{"type": "array", "items": step, "minItems": 1, "maxItems": maxSwarmSteps}, "maxParallel": number, "perHost": number,
 		}}, "annotations": obj{"readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false}}
 }

@@ -33,22 +33,39 @@ type swarmSpec struct {
 	Stage        int      `json:"stage"`
 	Risk         string   `json:"risk,omitempty"`
 	CheckMinutes int      `json:"checkMinutes"`
+	Workspace    string   `json:"workspace,omitempty"`
+	Fork         string   `json:"fork,omitempty"`
 }
 type swarmRequest struct {
-	Action    string      `json:"action"`
-	ID        string      `json:"id,omitempty"`
-	Revision  int64       `json:"revision,omitempty"`
-	Lead      string      `json:"lead,omitempty"`
-	Goal      string      `json:"goal,omitempty"`
-	SourceSeq int64       `json:"sourceSeq,omitempty"`
-	Steps     []swarmSpec `json:"steps,omitempty"`
-	Limit     int         `json:"maxParallel,omitempty"`
-	PerHost   int         `json:"perHost,omitempty"`
-	Step      string      `json:"step,omitempty"`
-	Worker    string      `json:"worker,omitempty"`
-	Reviewer  string      `json:"reviewer,omitempty"`
-	To        string      `json:"to,omitempty"`
-	Text      string      `json:"text,omitempty"`
+	Model     string       `json:"model,omitempty"`
+	Allowed   []string     `json:"allowed,omitempty"`
+	MaxTurns  *int         `json:"maxTurns,omitempty"`
+	Helper    string       `json:"helper,omitempty"`
+	Workspace string       `json:"workspace,omitempty"`
+	Fork      string       `json:"fork,omitempty"`
+	Pieces    []swarmPiece `json:"pieces,omitempty"`
+	Through   int64        `json:"through,omitempty"`
+	Action    string       `json:"action"`
+	ID        string       `json:"id,omitempty"`
+	Revision  int64        `json:"revision,omitempty"`
+	Lead      string       `json:"lead,omitempty"`
+	Goal      string       `json:"goal,omitempty"`
+	SourceSeq int64        `json:"sourceSeq,omitempty"`
+	Steps     []swarmSpec  `json:"steps,omitempty"`
+	Limit     int          `json:"maxParallel,omitempty"`
+	PerHost   int          `json:"perHost,omitempty"`
+	Step      string       `json:"step,omitempty"`
+	Worker    string       `json:"worker,omitempty"`
+	Reviewer  string       `json:"reviewer,omitempty"`
+	To        string       `json:"to,omitempty"`
+	Text      string       `json:"text,omitempty"`
+	branch    *swarmParent
+	TaskID    string `json:"taskId,omitempty"`
+	Wake      bool   `json:"wake,omitempty"`
+	Channel   string `json:"channel,omitempty"`
+	Op        string `json:"op,omitempty"`
+	Before    int64  `json:"before,omitempty"`
+	Narrator  string `json:"narrator,omitempty"`
 }
 type swarmInput struct {
 	Task    string `json:"taskId"`
@@ -70,25 +87,36 @@ type swarmStep struct {
 	Updated    int64        `json:"updatedAt,omitempty"`
 	Progress   string       `json:"progress,omitempty"`
 	ProgressAt int64        `json:"progressAt,omitempty"`
+	Child      string       `json:"child,omitempty"`
 }
 type swarmRun struct {
-	ID        string           `json:"id"`
-	Group     string           `json:"groupId"`
-	Lead      string           `json:"lead"`
-	Owner     string           `json:"owner"`
-	Authority int64            `json:"authority"`
-	Epochs    map[string]int64 `json:"epochs,omitempty"`
-	Origin    string           `json:"origin,omitempty"`
-	Source    int64            `json:"sourceSeq,omitempty"`
-	Adopted   int64            `json:"adopted"`
-	State     string           `json:"state"`
-	Revision  int64            `json:"revision"`
-	Created   int64            `json:"createdAt"`
-	Updated   int64            `json:"updatedAt"`
-	Goal      string           `json:"goal"`
-	Limit     int              `json:"maxParallel"`
-	PerHost   int              `json:"perHost"`
-	Steps     []*swarmStep     `json:"steps"`
+	Policies     map[string]swarmModel    `json:"policies,omitempty"`
+	Narrative    *swarmNarrative          `json:"narrative,omitempty"`
+	Pulse        int64                    `json:"pulse,omitempty"`
+	PulseAt      int64                    `json:"pulseAt,omitempty"`
+	WatchAt      int64                    `json:"watchAt,omitempty"`
+	Stalled      bool                     `json:"stalled,omitempty"`
+	Channels     map[string]*swarmChannel `json:"channels,omitempty"`
+	Narrator     string                   `json:"narrator,omitempty"`
+	ID           string                   `json:"id"`
+	Group        string                   `json:"groupId"`
+	Lead         string                   `json:"lead"`
+	Owner        string                   `json:"owner"`
+	Authority    int64                    `json:"authority"`
+	Epochs       map[string]int64         `json:"epochs,omitempty"`
+	Origin       string                   `json:"origin,omitempty"`
+	Source       int64                    `json:"sourceSeq,omitempty"`
+	Adopted      int64                    `json:"adopted"`
+	State        string                   `json:"state"`
+	Revision     int64                    `json:"revision"`
+	Created      int64                    `json:"createdAt"`
+	Updated      int64                    `json:"updatedAt"`
+	Goal         string                   `json:"goal"`
+	Limit        int                      `json:"maxParallel"`
+	PerHost      int                      `json:"perHost"`
+	Steps        []*swarmStep             `json:"steps"`
+	Parent       *swarmParent             `json:"parent,omitempty"`
+	HeldByParent bool                     `json:"heldByParent,omitempty"`
 }
 
 func (r *swarmRun) step(key string) *swarmStep {
@@ -139,7 +167,10 @@ func swarmLoad(q querier, id string) (*swarmRun, error) {
 func (s *Server) swarmSave(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 	r.Updated = now()
 	r.Revision++
-	var next int64
+	if err := s.swarmPulse(tx, after, r); err != nil {
+		return err
+	}
+	next := r.WatchAt
 	if r.State == "running" {
 		for _, v := range r.Steps {
 			if v.Due > 0 && (next == 0 || v.Due < next) {
@@ -154,7 +185,7 @@ func (s *Server) swarmSave(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 	}
 	return s.emit(tx, after, r.Group, "swarm", obj{"groupId": r.Group, "id": r.ID, "revision": r.Revision})
 }
-func (s *Server) swarmLeader(q querier, r *swarmRun) bool {
+func (s *Server) swarmLocalLeader(q querier, r *swarmRun) bool {
 	var ok bool
 	return q.QueryRow(`SELECT EXISTS(SELECT 1 FROM principals a JOIN groups g ON g.work_of=a.id JOIN members m ON m.group_id=g.id AND m.principal_id=a.id
   JOIN principals o ON o.id=a.owner_id WHERE g.id=? AND a.id=? AND a.owner_id=? AND a.handoff_note_seq=? AND a.deleted_at IS NULL AND a.successor_id IS NULL AND a.disabled=0 AND o.disabled=0 AND o.deleted_at IS NULL
@@ -216,7 +247,10 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 		return nil, badRequest("并行上限为 1 到 10，同机上限不能超过并行上限")
 	}
 	r := &swarmRun{ID: store.NewID("sw_"), Created: now(), State: "running", Goal: goal, Limit: req.Limit, PerHost: req.PerHost, Lead: req.Lead}
-	if a.isAgent() {
+	if req.branch != nil {
+		r.Parent = req.branch
+		r.Origin = req.branch.Group
+	} else if a.isAgent() {
 		if !opsCommander(a) || req.SourceSeq <= 0 || req.Lead != "" && req.Lead != a.ID {
 			return nil, controlDenied()
 		}
@@ -227,7 +261,7 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 	if err := tx.QueryRow(`SELECT g.id,a.owner_id,a.handoff_note_seq FROM principals a JOIN groups g ON g.work_of=a.id WHERE a.id=?`, r.Lead).Scan(&r.Group, &r.Owner, &r.Authority); err != nil {
 		return nil, swarmMissing()
 	}
-	if a.isHuman() && r.Owner != a.ID || a.isAgent() && r.Authority != a.AuthorityVersion || !s.swarmLeader(tx, r) {
+	if a.isHuman() && r.Owner != a.ID || a.isAgent() && r.Authority != a.AuthorityVersion || !s.swarmLocalLeader(tx, r) {
 		return nil, controlDenied()
 	}
 	if r.Origin != "" {
@@ -256,6 +290,12 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 			return nil, badRequest("检查阶段、风险、步骤说明及跟进时间")
 		}
 		x.Brief = cleanTaskNote(x.Brief)
+		if x.Workspace != "" && x.Workspace != "inherit" && x.Workspace != "worktree" && x.Workspace != "clone" {
+			return nil, badRequest("无效的协作工作目录模式")
+		}
+		if x.Fork != "" && !slices.Contains(x.Needs, x.Fork) {
+			return nil, badRequest("上下文来源必须是已声明的前置步骤")
+		}
 		if x.Needs == nil {
 			x.Needs = []string{}
 		}
@@ -296,6 +336,9 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 		}
 		r.Steps = append(r.Steps, &swarmStep{swarmSpec: x, State: "waiting", Updated: r.Created})
 	}
+	if err = s.chooseNarrator(tx, r, req.Narrator); err != nil {
+		return nil, err
+	}
 	return r, nil
 }
 
@@ -334,20 +377,7 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 		if err != nil {
 			return err
 		}
-		var n int
-		if err = tx.QueryRow("SELECT count(*) FROM swarm_runs WHERE lead_id=? AND state IN ('running','paused')", r.Lead).Scan(&n); err != nil {
-			return err
-		}
-		if n >= 10 || !s.rl.allow("swarm:start:"+r.Lead, 20, time.Hour) {
-			return errf(429, "rate_limited", "协作数量已达上限，请先结束不再使用的协作")
-		}
-		if err = s.swarmSave(tx, after, r); err != nil {
-			return err
-		}
-		if err = recordEffect(tx, a, "swarm", r.ID); err != nil {
-			return err
-		}
-		if err = r.event(tx, nil, "start", a.ID, "", r.Goal, 0); err != nil {
+		if err = s.registerSwarm(tx, after, a, r); err != nil {
 			return err
 		}
 		if r.Source > 0 {
@@ -362,4 +392,25 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 
 func (s *Server) swarmEnabled() bool {
 	return s.toolEnabled("swarm") && s.toolEnabled("delegate") && s.toolEnabled("task_update") && s.toolEnabled("send_message")
+}
+
+func (s *Server) registerSwarm(tx *sql.Tx, after *[]func(), a *actor, r *swarmRun) error {
+	var err error
+	var n int
+	if err = tx.QueryRow("SELECT count(*) FROM swarm_runs WHERE lead_id=? AND state IN ('running','paused')", r.Lead).Scan(&n); err != nil {
+		return err
+	}
+	if n >= 10 || !s.rl.allow("swarm:start:"+r.Lead, 20, time.Hour) {
+		return errf(429, "rate_limited", "协作数量已达上限，请先结束不再使用的协作")
+	}
+	if err = s.swarmSave(tx, after, r); err != nil {
+		return err
+	}
+	if err = recordEffect(tx, a, "swarm", r.ID); err != nil {
+		return err
+	}
+	if err = r.event(tx, nil, "start", a.ID, "", r.Goal, 0); err != nil {
+		return err
+	}
+	return nil
 }

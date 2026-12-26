@@ -60,3 +60,17 @@ test('Swarm: select one authorised coordinator or leave the choice open',()=>{
   assert.equal(requestLead(owners,'@Lina @Sana compare'),'*')
   assert.equal(requestLead([owners[1]],'compare'),'a2')
 })
+
+test('Swarm replay counts a peer handoff once and keeps private posts out of @all',()=>{
+  const events=[
+    {id:1,kind:'post',from:'A',channel:'inputs'},
+    {id:2,kind:'post',from:'A',channel:'inputs',to:'B'},
+    {id:3,kind:'peer',from:'A',channel:'inputs',to:'B',dispatch:'sent',seq:9,ref:2},
+  ]
+  const {broadcasts,links}=mentionEdges(events,['A','B','C'],true)
+  assert.equal(broadcasts,0)
+  assert.equal(links.length,1)
+  assert.equal(links[0].count,1)
+  assert.equal(links[0].to,'B')
+  assert.equal(stepCounts([{state:'doing',reason:'quota'}]).blocked,1)
+})

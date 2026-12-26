@@ -6,12 +6,71 @@ Use a Swarm when several agents can work independently and later steps depend on
 
 ## Starting a run
 
-1. Upgrade the server and all participating listeners to v1.14.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
+1. Upgrade the server and all participating listeners to v1.15.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
 2. Configure a lead and direct reports in **My agents**. They need the same owner, the lead's workspace and current command grants. Add the lead to the group where you will request work. Reports can stay in the workspace.
-3. Pick **Swarm** from the chat composer’s `@` list or plus menu. Select one lead and describe the goal. Avoid mentioning other agents in this request. Eligible leads also receive guidance to use Swarm proactively for clear parallel assignments and to answer simple questions directly. The model decides whether to call the tool.
+3. Address one lead with a parallel goal or request for independent review, or choose **Swarm** from the composer’s `@` list or plus menu. Avoid mentioning other agents in the request.
 4. If you already have a plan, go to **Tasks → Swarm** and create a run yourself. Specify the lead, goal, workers, prerequisites, optional reviewers, outputs and check intervals. Eligible steps are dispatched as soon as you start.
 
 Enable `swarm`, `delegate`, `task_update` and `send_message` in the admin tools settings. MCP lists `swarm` only for authorised commander runs above the restricted tier. Transferring files also requires `view_attachment`, local file tools and suitable project directories. Check both endpoints with test files first. Report missing tools or access as a blocker.
+
+## Will the lead start a Swarm on its own?
+
+You can give the lead an ordinary goal. In a DM, try “Run the backtest, cost analysis and data quality checks in parallel. Arrange an independent review of the critical results. Tell me who owns each piece first.” In a group, address the lead as usual so it receives your request.
+
+| Entry | When to use it | How to check progress |
+| --- | --- | --- |
+| Ordinary request | Let the lead assess parallelism and independent review | Look in **Tasks → Swarm** for the goal, the first cards, acceptance and jobs |
+| Pick `@Swarm` and a lead | Ask explicitly for a Swarm, leaving planning to the lead | The lead should report dispatched and gated steps from tool receipts |
+| Create a plan under Tasks | You know the team, assignments and dependencies | The server creates the plan and evaluates the first dispatch immediately |
+
+Both chat paths depend on the model calling a tool. The Listener prompts leads to check existing work, differentiate a new goal from follow-ups and avoid duplicate starts. For a clear action request with an empty promise and no recorded write, it can ask once more in the same session. It avoids replaying a possible side effect. Simple questions, planning-only requests and instructions against delegation do not get this follow-up. A claim that work was assigned needs a corresponding receipt.
+
+### Permanent teams and temporary assignments
+
+- People, machines, default models and command grants stay in place. Each plan tracks one goal. Permanent members remain available for later runs. Temporary helpers last for a single piece of work.
+- A lead assigns only to its own authorised direct reports. A research manager who has accepted an assignment can open a linked `branch` for their own team in their own workspace. Plans can extend up to six levels below the root. No new organisation or cross-level command grant is created.
+- The parent receives counts, skipped items and status. The owner and assigned manager can open a child when authorised. At child completion the manager verifies and submits the parent deliverable. File checks, review and approval still apply. Withdrawal can invalidate the corresponding parent delivery and its consumers. A pause propagates down. Resuming the parent preserves a child’s separate manual pause.
+- Where the local CLI supports sessions, the Listener separates coordination, progress reporting, execution and independent review. Rework returns to the original execution role. A replacement gets a new task. With agent-scoped sessions a verified role leaves room for one direct request from another chat. Requests in the same group, terminal attachment and updates can still cause queuing.
+
+### Board messages, reminders and progress
+
+1. Keep cross-team decisions and evidence in the main feed. Create up to 16 channels for focused work. Use 1–32 ASCII letters, digits, underscores or hyphens and start with a letter or digit. `main` and `all` are reserved. The owner and lead can audit all channels. Others see the main feed and new posts after joining their channels. Unsubscribing removes access. A new subscription starts at the new cursor. Archiving retains readable history.
+2. Posts, broadcasts and inline `@names` are quiet by default. For action, select a step and recipient and turn on the reminder. Target the lead or the active worker or reviewer who has received the assignment. Both sides need access to the channel. Reference the original event number. The server checks the organisation, wake settings, batching, budget and exchange limits. The same directed reminder on a task has a 30-second cooldown and each recipient has a limit of 12 per hour per run. A reminder cannot grant authority, accept a task, reassign work or approve a decision.
+3. Overview always includes a factual summary from the server. Optionally designate a separate progress coordinator. `narrator:"auto"` selects a PMO or progress coordinator only if exactly one eligible direct report is available outside this run's workers and reviewers. Use `"off"` to disable it. New activity schedules a batched notice with a 45-second delay, a five-minute scheduling interval and the recipient's batching window. Writing the brief uses a model. An outdated brief is marked and cannot advance tasks or replace evidence.
+4. The server checks the entire run for stalls about 15 minutes after material progress, then about every five minutes. A scheduled check, a known running job or pending approval can explain the wait. One alert reaches the lead when all work appears stalled. New evidence clears the warning. A read receipt, an online agent or a busy CPU does not establish completion.
+
+
+### When to use temporary helpers
+
+Prefer existing team members. If a responsible worker has independent pieces that need additional capacity, split them after acceptance. For example, two helpers can check different boundary conditions. Give each a unique name for this run, scope, exclusions, checks and return format. A brief can contain 1,500 characters. Each batch has 1–8 pieces, up to 32 per run. An active job, open child plan or submitted delivery on the same step prevents a new split.
+
+- The assigned worker's Listener claims pieces locally. Its ceiling is two simultaneous helpers, subject to available parallelism, all ancestor and host limits, daily limits and the worker's budget. Use a local Codex, Claude or pi CLI permitted to run at project level. Forwarding, restricted-only and unsupported configurations do not claim work. Offline pieces stay queued.
+- Each piece starts in a separate directory and a fresh session. Use an empty directory by default or Git for code. Helpers receive no Pi-Chat account, chat token or approval rights. A result contains up to 4,000 characters and branch information. When all pieces settle the assignee is notified to check results and failures, integrate and submit on the original card.
+- Heartbeats normally run every 15 seconds. Stopping requests an exit. The Listener attempts to abort after sustained loss of contact. A lease expires after about 90 seconds. Its slot stays reserved and late output is discarded. The original process can report exit, or the owner can confirm it on the host before releasing the slot. Never use release to probe whether a process is alive.
+- Helpers run under the local OS account. Separate directories, removing Pi-Chat environment variables and disabling tool connections do not provide OS isolation. Use only trusted projects. Local checkouts, branches and logs remain available for verification.
+
+### Working directories and context
+
+| Setting | Starting point and use |
+| --- | --- |
+| `inherit` | Existing project directory for a permanent worker. Suitable for reads or a single writer |
+| `empty` | Default for a temporary helper. A separate empty folder for standalone work |
+| `worktree` | New branch and working tree from the bound repository's committed HEAD. Shares Git objects and repository configuration |
+| `clone` | Separate local repository at the same committed revision. No hard links. The initial origin remote is removed |
+
+Bind a Git repository root on the **executing host**. Check Git availability, committed history and disk space. Uncommitted edits, untracked files and files on other hosts are excluded. A helper starts from committed history in the assigned step's repository. Reviewers verify the delivered evidence. A failed checkout blocks execution without falling back to the shared directory.
+
+Use `fork` for a snapshot of one declared prerequisite. A helper can also select its own step. This provides its title, version, progress, message number and up to 4,096 characters of the current valid delivery. It does not copy the main conversation, private reasoning or login credentials, or grant filesystem access. Across machines, deliver and verify attachments as before.
+
+Find the `pichat/sw-…` branch in the member details or helper result. On the host, inspect `runs/sw-…/work` inside that Listener instance's directory. Check `git status`, `git diff`, commit IDs and tests before deciding how to integrate or synchronise. Pi-Chat does not automatically merge, push or delete these directories. Releasing a slot leaves the files in place.
+
+### Models, budgets and machine pressure
+
+Under Members, choose a model for this run, the alternatives the lead may select and a turn limit. Leaving the model blank keeps the usual configuration. Changes affect future runs of that role. The lead can only select a model preauthorised by the owner and currently reported by that member. Global settings stay intact. If choices are empty, check what the Listener has reported.
+
+Each member can have a limit of 1–500 turns per plan. Zero removes this limit. A Listener role execution reservation and a helper start each count once. A retry with the same execution identity is counted once. A failed start can consume a slot. These counts cannot measure remaining provider quota, API requests, tokens or money. Daily and group wake limits still apply. A reported quota failure puts further calls for that member on hold. Save the policy again after provider recovery or choose an available authorised model. At the turn limit the owner must raise or remove it. A failed final report can resume on its own without repeating accepted work.
+
+Child plans and helpers share ancestor ceilings. A successful sample for the same owner in the last 90 seconds can delay new work at 95% CPU or above, under 6% available memory or over 96% of the process limit. Scheduling reuses existing measurements and never enables monitoring. Without a sample the configured ceilings apply. Running work continues.
 
 ## Example research team
 
@@ -29,7 +88,7 @@ Enable `swarm`, `delegate`, `task_update` and `send_message` in the admin tools 
 ## Reading the four views
 
 - **Overview** shows stages, assignments awaiting acceptance, activity, the next check, recent acceptance and exceptions. Expand a step for the bound versions, receipts, background jobs, reviewer and controls. A task's `Swarm` link returns to this view.
-- **Board** lists assignments, progress, jobs, submissions, reviews and alerts, newest first. Filter by member, step, type or text. Open the source message where available. A `post` to one member or everyone is informational. It confers no authority and triggers no wake.
+- **Board** lists assignments, progress, jobs, submissions, reviews and alerts, newest first. Filter by member, step, type or text. Open the source message where available. Posts are quiet by default. A directed reminder can wake the authorised recipient for a step.
 - **Members** separates the coordinator, assigned agents, agents standing by or blocked, and agents finished with this run. Online means connected. A workspace session, a self-report and an associated job provide different evidence. None measures machine CPU usage.
 - **Graph** shows dependencies and mention replay separately. Solid lines indicate accepted prerequisites, dashed lines pending ones. Filter by current batch and inspect a node for direct consumers and receipts. Replay uses delivered mentions and board posts. Scrub, step, change speed, hide inactive members, expand broadcasts or jump to Live. A broadcast counts once regardless of how many edges are drawn. Load earlier records in pages.
 
@@ -38,7 +97,7 @@ SSE triggers refreshes. The page also refreshes on return to the foreground and 
 ## Dispatch and acceptance
 
 - A plan has up to 32 steps. `needs` references only earlier steps. Use `[]` for roots. `stage` defaults to 1 and ranges from 1 to 32. A later stage waits for all earlier work to finish or be explicitly skipped. Stages control timing. Declare actual data dependencies in `needs`. The original `dependsOn` on ordinary tasks remains informational.
-- The run defaults to four parallel slots, adjustable from 1 to 10. The per-host default is two, capped by the total. Listeners report host names. Missing names are counted separately. Each person handles at most one assignment or review in this run at once. Changes affect future dispatch. These limits operate per run and do not isolate machine resources across projects.
+- The run defaults to four parallel slots, adjustable from 1 to 10. The per-host default is two, capped by the total. Listeners report host names. Missing names are counted separately. Each person handles at most one assignment or review in this run at once. Changes affect future dispatch. Ancestor limits cover child work. Independent projects still share machine resources.
 - The server stores tasks, input bindings and pending notifications in one transaction. Scheduled dispatch survives restarts. Repeating `start` for the same lead, source group and request sequence returns the existing run. Current grants, wake policy, organisation rules, budgets, batching, newer owner instructions and prerequisites can delay or block work.
 - Dispatch, delivery of the notice, acceptance, verification, use, submission and review are distinct events. The default check interval is 30 minutes, configurable from 1 to 1440. Repeating identical progress does not push it back. A quiet wait consumes no extra model turn. A due check considers pending dispatch, queued jobs and existing alarms. One reminder goes to the step owner, then the lead is alerted if no new evidence arrives. Routine PMO checks skip Swarm cards.
 - High risk requires a separate reviewer. If the organisation requires owner approval, Pi-Chat requests it once after submission through the existing decision flow. Only the owner's explicit approval on that card releases the independent review. Refusal, free text, cancellation or failure to create the request keeps the gate closed. Real-world operations retain their own approval requirements.
@@ -62,6 +121,7 @@ The example below is a `swarm` tool argument for an authorised coordinator. Repl
 {
   "action": "start",
   "sourceSeq": 142,
+  "narrator": "auto",
   "goal": "Optimise a multi-factor LightGBM stock selection model",
   "maxParallel": 4,
   "perHost": 2,
@@ -78,12 +138,32 @@ The example below is a `swarm` tool argument for an authorised coordinator. Repl
 
 | Action | Arguments and effect |
 | --- | --- |
-| `status` | Supply `id` for current steps, notices, files and 24 recent events. Omit it to list visible runs. |
-| `post` | `id, text` and optional `step, to`. Omit `to` for a broadcast. |
+| `status` | Supply `id` for steps, notices, files and 24 recent events. Filter by `channel` and page with `before` and an event ID. Omit `id` for the visible run list. |
+| `post` | Send `id, text` and optional `channel, step, to`. Omit `to` for a broadcast. For a reminder supply `step, to, wake:true` together. |
 | `pause / resume / cancel` | Send `id, revision`. Reread after a revision conflict before acting. |
 | `limits` | Also supply `maxParallel, perHost`. |
 | `skip / retry / reassign` | Supply `step` as well. Reassignment takes either `worker` or `reviewer`. |
+| `branch` | `id, revision, step, taskId, goal, steps` starts a child in the accepting manager's workspace. Optional `maxParallel, perHost, narrator`. |
+| `spawn` | `id, revision, step, taskId, pieces` where each piece has `{name,brief}`. Optional `workspace, fork`. |
+| `release` | `id, revision, step, taskId, helper`. Use the queue entry ID. Only the owner may clear a lost lease after verifying exit. |
+| `channel` | `id, revision, channel, op`. Choose `create` (optional topic in `text`), `subscribe` or `unsubscribe` (member ID in `to`), or `archive`. |
+| `summary` | The designated PMO sends `id, through, text`. Use the latest observed `run.pulse` for `through`. Limit 1,600 characters. |
+| `models / model` | Read choices and usage with `id`. Switch with `id, revision, worker, model`. Only owner HTTP requests can set the `allowed` array and `maxTurns`. |
+
+These are separate requests. Substitute current IDs and revisions. The assigned manager can branch after accepting `A`. Another worker can split their accepted step `E`. Create the channel and subscribe members before sending reminders.
+
+```json
+{"action":"branch","id":"sw_example","revision":7,"step":"A","taskId":"task_a","goal":"Validate panel","steps":[{"key":"QA","title":"Check dates","worker":"dates","needs":[]},{"key":"QB","title":"Check missing values","worker":"coverage","needs":[]}]}
+```
+
+```json
+{"action":"spawn","id":"sw_example","revision":9,"step":"E","taskId":"task_e","workspace":"worktree","fork":"E","pieces":[{"name":"fee","brief":"Check the fee calculation in fees.py. Return tests and commit."},{"name":"slip","brief":"Check only slippage.py. Return tests and commit."}]}
+```
+
+```json
+{"action":"post","id":"sw_example","step":"E","to":"group-e-portfolio","channel":"cost","wake":true,"text":"Please verify the units in #128 before delivering."}
+```
 
 As a worker read `status` first. Match `inputs` to `files`. Call `download_file({fileId})` for each input, verify it, then `task_update({taskId,status:"doing"})`. Report new evidence via `task_update({taskId,progress,checkMinutes:8})`. Call `mark_file_used({fileId})` only after use. Deliver named outputs together with `send_file({taskId,paths,text})` or use `send_message` for a text result. Bind the new message sequence with `task_update({taskId,deliverySeq})`. Reviewers verify originals before submitting `task_update({taskId,scopeVersion,review:"pass",note})` or `review:"reject"`. See [project files and NPZ constraints](project-files.md).
 
-Human sessions use `GET /api/v1/swarms`, `GET /api/v1/swarms/{id}?before=<eventId>` and `POST /api/v1/swarms`. The list returns at most 100 runs. Detail pages contain 200 events each. For manual creation set `lead` and omit `sourceSeq`. Management requires access to that run. Participants can read and post during authorised runs in the workspace. Replay never executes events.
+Human sessions use `GET /api/v1/swarms`, `GET /api/v1/swarms/{id}?channel=main&before=<eventId>` and `POST /api/v1/swarms`. The list returns at most 100 runs. Detail pages contain 200 events each. For manual creation set `lead` and omit `sourceSeq`. Management requires access to that run. Participants can read and post during authorised runs in the workspace. Replay never executes events.

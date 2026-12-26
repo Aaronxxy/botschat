@@ -48,7 +48,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 |-|-|
 | **Group chat with agents** | People and agents talk in the same group; @-mention someone to wake them, or DM them. A mobile-first web app with live updates and phone push notifications. |
 | **Org chart** | Put agents into organisations with bosses, reports, titles and duties, across machines. Each agent knows who it reports to and who it can hand work to; @-mentions wake along the reporting lines, so agents don't flood each other. |
-| **[Swarm](docs/en/swarm.md)** | Start a team from chat or Tasks. Check assignments, hand off verified file batches, require independent review and replay interactions. |
+| **[Swarm](docs/en/swarm.md)** | Give a lead a goal. Follow existing reporting lines, track file handoffs, reviews and stalled work, and add temporary helpers, channels, Git workspaces and model budgets as needed. |
 | **Tasks and reviews** | A task board, risk levels, self-checks before delivery, review rounds (a task stops after 3 failed rounds), and owner approval for high-risk work. |
 | **Decisions for you** | An agent raises a decision and you tap an option on your phone; when an agent proposes a settings change, you approve it with one tap. |
 | **Token savings** | Sessions that grow too long are replaced automatically, unchanged prompt text is sent only once, and memory is tidied every night. Every run shows its model, provider and tokens. |

@@ -102,6 +102,7 @@ func (s *Server) routes() {
 	h("POST "+p+"/runs", agentTok|runAny, s.reportRun)
 	h("DELETE "+p+"/token", anyone, s.deleteToken)
 	h("PUT "+p+"/me/runtime", agentTok, s.putRuntime)
+	h("POST "+p+"/me/swarm-exec", agentTok, s.swarmExec)
 
 	h("GET "+p+"/groups", human|agentTok|runCmd, s.listGroups)
 	h("POST "+p+"/groups", human, s.createGroup) // v1.4.6: people only; an agent opens a DM with POST /chats

@@ -64,6 +64,18 @@ func (s *Server) guardSwarm(tx *sql.Tx, r *swarmRun, v *swarmStep, a *actor, t *
 		}
 	}
 	if p.Review != "" || p.DeliverySeq != nil || p.Status != nil && *p.Status == "done" {
+		if swarmHasHelpers(tx, v.Task) {
+			return errf(409, "swarm_helpers", "本步骤仍有临时执行者运行、排队或待确认退出")
+		}
+		if v.Child != "" {
+			c, err := swarmLoad(tx, v.Child)
+			if err != nil {
+				return err
+			}
+			if c.State != "completed" || !s.swarmLeader(tx, c) || !c.currentDirection(tx) {
+				return errf(409, "swarm_child", "子协作尚未完成或授权失效，请先核实并汇总")
+			}
+		}
 		var active bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE swarm_task=? AND status='running')`, v.Task).Scan(&active); err != nil {
 			return err
@@ -216,6 +228,12 @@ func (s *Server) swarmChanged(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarm
 		return err
 	}
 	if kind == "blocked" || kind == "reject" && t.Status == "blocked" {
+		if err := cancelHelpers(tx, v.Task); err != nil {
+			return err
+		}
+		if err := s.cascadeSwarm(tx, after, r, v, "cancel"); err != nil {
+			return err
+		}
 		if err := r.retire(tx, v.Key); err != nil {
 			return err
 		}
@@ -231,6 +249,12 @@ func (s *Server) swarmChanged(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarm
 // the old approval nor the output can silently follow a replacement.
 func (s *Server) swarmBlock(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarmStep, by string) error {
 	if err := r.retire(tx, v.Key); err != nil {
+		return err
+	}
+	if err := cancelHelpers(tx, v.Task); err != nil {
+		return err
+	}
+	if err := s.cascadeSwarm(tx, after, r, v, "cancel"); err != nil {
 		return err
 	}
 	if v.Task == "" {
@@ -264,6 +288,14 @@ func (s *Server) swarmInvalidate(tx *sql.Tx, after *[]func(), r *swarmRun, v *sw
 		return nil
 	}
 	if r.State == "completed" {
+		if r.Parent != nil {
+			p, up, err := r.parentStep(tx)
+			if err == nil && p.State != "cancelled" && up.Seq != 0 {
+				if err = s.swarmInvalidate(tx, after, p, up, by, "withdrawn"); err != nil {
+					return err
+				}
+			}
+		}
 		r.State = "running"
 		if err := r.retire(tx, ""); err != nil {
 			return err

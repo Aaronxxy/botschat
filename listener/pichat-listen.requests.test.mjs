@@ -126,3 +126,39 @@ test('a dedicated quick assessment credential stays out of the environment of or
   assert.equal(l.agentEnv({ brief: true }).PICHAT_BRIEF_API_KEY, 'private');
   assert.equal(l.agentEnv().PICHAT_BRIEF_API_KEY, undefined);
 });
+
+test('only one direct request can pass a verified Swarm role in agent scope', async () => {
+  const {l} = fixture();
+  const roles = [];
+  const pending = (direct) => ({ pending: true, queued: true, retries: [], direct });
+  const role = { running: true, swarmRole: false, retries: [] };
+  l.groups.set('work', role);
+  l.groups.set('alarm', pending(false));
+  l.groups.set('user', pending(true));
+  l.groups.set('other', pending(true));
+  l.queue = ['alarm', 'user', 'other'];
+  let finish;
+  Object.assign(l, {
+    attachLive: () => false, runJob: job => {
+      roles.push(job.groupId);
+      return new Promise(resolve => { finish = resolve; });
+    },
+  });
+  l.pump();
+  assert.deepEqual(roles, []);
+  role.swarmRole = true;
+  l.pump();
+  l.pump();
+  assert.deepEqual(roles, ['user']);
+  assert.deepEqual(l.queue, ['alarm', 'other']);
+  assert.equal(l.active, 2);
+  role.swarmRole = false;
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(l.active, 1);
+  assert.deepEqual(roles, ['user']);
+  role.swarmRole = true;
+  l.groups.get('other').direct = false;
+  l.pump();
+  assert.deepEqual(roles, ['user']);
+});

@@ -12,7 +12,7 @@ import (
 // While a newer owner request awaits an answer, do not start further
 // work or sign off the old plan. The existing run-direction check still
 // rejects old coordinator executions even after a newer reply.
-func (r *swarmRun) currentDirection(q querier) bool {
+func (r *swarmRun) localDirection(q querier) bool {
 	var ok bool
 	return q.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM direct_requests d JOIN groups g ON g.id=d.group_id
  WHERE d.agent_id=? AND d.owner_direction=1 AND (d.group_id IN (?,?) OR g.kind='dm') AND d.created_at>?
@@ -160,7 +160,10 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 		if err := r.event(tx, nil, "authority", "", "", "", 0); err != nil {
 			return err
 		}
-		return s.swarmSave(tx, after, r)
+		if err := s.swarmSave(tx, after, r); err != nil {
+			return err
+		}
+		return s.cascadeSwarm(tx, after, r, nil, "pause")
 	}
 	if !r.currentDirection(tx) {
 		for _, v := range r.Steps {
@@ -179,20 +182,33 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 		return err
 	}
 	stage := maxSwarmSteps + 1
+	caps, err := swarmAncestors(tx, r)
+	if err != nil {
+		return err
+	}
+	family, err := swarmFamily(tx, r, r.ID, false)
+	if err != nil {
+		return err
+	}
+	reserved := family.count
 	busy := map[string]bool{}
-	hosts := map[string]int{}
+	hosts := family.hosts
 	reserve := func(w string) {
 		if !busy[w] {
 			busy[w] = true
+			reserved++
 			hosts[swarmMachine(tx, w)]++
 		}
 	}
 	// A reassignment changes authority, not the state of an OS process.
 	// Hold the replacement and keep the old host slot until an exit report
 	// or timeout. Jobs still in the local queue recheck eligibility at start.
-	prior := map[string]bool{}
+	prior := family.draining
+	// Temporary workers are already counted in family. Keep reassigned
+	// writers out of the step until the original lease has ended as well.
 	rows, err := tx.Query(`SELECT l.step,l.task_id,j.agent_id FROM swarm_links l JOIN jobs j ON j.swarm_task=l.task_id
- WHERE l.run_id=? AND j.queued=0 AND j.status='running'`, r.ID)
+ WHERE l.run_id=?1 AND j.queued=0 AND j.status='running'
+ UNION ALL SELECT step,task_id,'' FROM swarm_helpers WHERE run_id=?1 AND state IN ('running','stopping','unknown')`, r.ID)
 	if err != nil {
 		return err
 	}
@@ -203,9 +219,11 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 			return err
 		}
 		v := r.step(k)
-		if v == nil || v.Task != task || v.active() != w {
+		if v == nil || v.Task != task || w != "" && v.active() != w {
 			prior[k] = true
-			reserve(w)
+			if w != "" {
+				reserve(w)
+			}
 		}
 	}
 	rows.Close()
@@ -229,7 +247,11 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 				}
 				continue
 			}
-			reserve(w)
+			if v.liveChild(tx) || v.State == "doing" && swarmHasHelpers(tx, v.Task) {
+				busy[w] = true
+			} else {
+				reserve(w)
+			}
 			if v.Due > 0 && v.Due <= now() {
 				if err := s.swarmCheck(tx, after, r, v, w); err != nil {
 					return err
@@ -241,6 +263,12 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 		r.State = "completed"
 		if err := r.retire(tx, ""); err != nil {
 			return err
+		}
+		if r.Parent != nil {
+			if err := s.swarmSave(tx, after, r); err != nil {
+				return err
+			}
+			return s.swarmChildFinished(tx, after, r)
 		}
 		text := i18n.T(s.langOf(r.Lead), "Swarm %s 已结束。核对有效交付和未执行项，再向原请求人汇总。", r.ID)
 		if err := s.swarmNotify(tx, after, r, nil, "complete", r.Lead, text); err != nil {
@@ -291,11 +319,19 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 				if len(prior) > 0 {
 					v.Due = now() + 60000
 				}
-			case len(busy) >= r.Limit:
+			case reserved >= r.Limit:
 				v.Reason = "parallel"
 				if len(prior) > 0 {
 					v.Due = now() + 60000
 				}
+			case r.Policies[w].Hold != "":
+				v.Reason = "quota"
+			case exceedsFamily(caps, swarmMachine(tx, w), reserved, hosts[swarmMachine(tx, w)]):
+				v.Reason = "ancestor"
+				v.Due = now() + 30000
+			case s.hostPressure(r.Owner, swarmMachine(tx, w)):
+				v.Reason = "pressure"
+				v.Due = now() + 30000
 			case hosts[swarmMachine(tx, w)] >= r.PerHost:
 				v.Reason = "host"
 				v.Due = now() + 60000
@@ -314,8 +350,27 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 
 func (s *Server) swarmCheck(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarmStep, w string) error {
 	// Suppress an alarm or a second model call for the same unchanged input.
+	if v.liveChild(tx) || swarmHasHelpers(tx, v.Task) {
+		v.Due = now() + int64(v.CheckMinutes)*time.Minute.Milliseconds()
+		return nil
+	}
+	// Retry only the original, still-current notice when a delivery filter
+	// has cleared. Never retry a peer ping, revoked authority or stale work.
+	var held int64
+	err := tx.QueryRow(`SELECT id FROM swarm_events WHERE run_id=? AND step=? AND task_id=? AND recipient=?
+ AND dispatch='held' AND reason IN ('wake_from','org') AND kind IN ('assign','review','rework','continue','return','helpers')
+ ORDER BY id DESC LIMIT 1`, r.ID, v.Key, v.Task, w).Scan(&held)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if held != 0 && r.Policies[w].Hold == "" && s.wakePolicy(w).allows(r.Lead) && s.orgBlocks(r.Lead, w) == "" {
+		if _, err := tx.Exec("UPDATE swarm_events SET dispatch='pending',due=? WHERE id=?", now(), held); err != nil {
+			return err
+		}
+		*after = append(*after, func() { s.deliverSwarm(held) })
+	}
 	var pending bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM alarms WHERE task_id=?) OR EXISTS(SELECT 1 FROM jobs WHERE swarm_task=? AND queued=1 AND status='running') OR EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND step=? AND dispatch IN ('pending','held'))`, v.Task, v.Task, r.ID, v.Key).Scan(&pending); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM alarms WHERE task_id=?) OR EXISTS(SELECT 1 FROM jobs WHERE swarm_task=? AND queued=1 AND status='running') OR EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND step=? AND kind NOT IN ('peer','attention') AND dispatch IN ('pending','held'))`, v.Task, v.Task, r.ID, v.Key).Scan(&pending); err != nil {
 		return err
 	}
 	v.Due = now() + int64(v.CheckMinutes)*time.Minute.Milliseconds()
