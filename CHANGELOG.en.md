@@ -2,6 +2,35 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.13.0
+
+Use **My agents → System check** to compare machines when an agent slows down. If a network problem interrupts a group message read before a run, the Listener can recover the original request. **Check that each machine has the new Listener after upgrading. Background recording is off by default.**
+
+### Host checks and seven days of history
+
+- **Compare machines.** Online hosts appear first. Each card shows the number of agents online, CPU usage, estimated memory usage and free space on the work disk. Readings cover all workloads visible to the host or container. Expand **About these readings** to see which Listener reported the sample and which directory determines the work disk.
+- **Identify resource limits.** On supported Linux systems, check CPU quotas and throttling, process and thread counts, denied creation attempts, out-of-memory kills, free inodes and the last 60 seconds of CPU, memory and I/O stalls. Unavailable metrics stay blank. Some counters need two comparable samples.
+- **Find the slowdown.** Compare all hosts on a shared timeline covering 5 minutes, 1 hour, 24 hours or 7 days. Overview plots all three usage metrics. Select one metric for its mean, peak and range. Tap to pin an interval, use the arrow keys to move between intervals or select the peak to jump to it. Hatching marks gaps. Faint connectors do not count as samples.
+- **Choose when to keep history.** The page refreshes every minute by default. Switch to 15 seconds or refresh manually. Hiding the page pauses foreground checks. Enable background recording to sample each online host with a reported name once a minute, even with the page closed. History remains visible while a host is offline. Disabling recording stops new entries and existing samples expire after seven days. Brief spikes can fall between readings.
+- **Control access.** Only the account owner can check their hosts and read their history. Checks do not call a model, read other processes’ command lines or send chat messages. History stores only account, host and source identifiers, timestamps, the three usage percentages and work disk capacity.
+- **Handle slow or changing hosts.** Tabs and background checks share recent samples. A batch reserves time for queued hosts even if earlier machines fail to respond. If a Listener goes offline or times out, the server can try another on the same host. Moving an agent to another machine refreshes its readings and chart. Machines reporting the same host name under one account can still appear together.
+
+### Fix for messages marked read before the agent could start
+
+- **Recover the original request.** A server could mark messages as read and lose the response in transit, leaving the Listener without the instructions. The Listener now obtains the read position before fetching messages. It can recover each group separately, including additional groups handled in the same run. This adds one network round trip to a normal read.
+- **Resume after a restart.** Network errors, HTTP 429 and 5xx responses trigger up to five retries, with successive delays of 15 seconds, 2 minutes, 5 minutes, 15 minutes and 45 minutes. Recovery covers up to the latest 100 unread messages. Without a read position, only a wake with a known message sequence can be recovered. Retry entries in local `state.json` store sequence, execution and authorization metadata without message bodies or tokens.
+- **Check for missing or repeated work.** Recovery checks every sequence in the original range. If the first request never reached the server, the Listener marks only that batch as read and waits for a matching acknowledgment before starting. Recalled requests and questions already answered or started are skipped as new instructions. A later run cancels the retry only when it has handled the entire range as new messages. Seeing them as context alone leaves the retry in place.
+- **Preserve priority and permissions.** A direct question takes priority over scheduled work in the same batch. Scheduled work keeps its own queue entry. Pending requests can stay queued during a temporary terminal takeover. Recovery rechecks authorization and operation records. A change of authority or an uncertain write stops automatic replay. Recovery cannot guarantee that external actions run only once. Check the execution record before reassigning work.
+- **Make failures visible.** HTTP 4xx responses other than 429 stop retries. The Listener tries to report final failures under My agents. If retries for a temporary error run out and the original wake and run token are still valid, it asks the sender in the group to mention it again.
+
+### Upgrade and verify
+
+1. Open **Admin → Version and updates**, select **Check for updates**, then **Update to v1.13.0** and confirm. The online updater backs up the database to `bin/pre-1.13.0.db` in the data directory before restarting. Upgrading from v1.12.1 migrates the schema from 49 to 50, adding two tables for monitoring settings and history while preserving sessions, messages and pairings.
+2. Refresh the page and check each Listener under **My agents**. Listeners with automatic updates enabled verify and install the new script when idle. Update and restart manually if automatic updates are disabled, the script is in a Git checkout or the directory is read-only.
+3. Confirm live readings in **System check**. Turn on background recording if you want history. For repeated timeouts, check the Listener version and live connection. Clients that only poll the inbox cannot receive system check requests.
+
+Thanks to [Aaronxxy](https://github.com/Aaronxxy) for [host system checks #14](https://github.com/Judioljuse/pi-chat/pull/14) and [message recovery #7](https://github.com/Judioljuse/pi-chat/pull/7). See the [system check guide](https://github.com/Judioljuse/pi-chat/blob/v1.13.0/docs/en/agents.md#system-check), [Listener guide](https://github.com/Judioljuse/pi-chat/blob/v1.13.0/listener/README.en.md) and [full comparison](https://github.com/Judioljuse/pi-chat/compare/v1.12.1...v1.13.0).
+
 ## v1.12.1
 
 - **Interactive views on mobile**. WebKit can redact a deferred resize notification to `Script error.` in a sandbox. Pi-Chat now preserves the view, inputs and selections when the browser gives no details and no executing script can be identified. Tap the toolbar notice to inspect or retry. Explicit script failures, blank results and blocked resources still surface errors.
