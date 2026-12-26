@@ -2,6 +2,30 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.15.1
+
+**Upgrade directly from v1.14.0 or v1.15.0.** This patch includes all Swarm features from v1.15.0 and fixes a case where an incoming message could interrupt work on a task opened from a link.
+
+### Preserving Swarm channels and drafts
+
+- **Keep working through unread updates.** On a first visit through a Swarm link, an unread count change in another group could switch the Board back to Overview, close the archive confirmation and discard an unsent post. The unread count now updates while the confirmation stays open. Cancel the dialog to continue editing in the selected channel.
+- **Keep the same page instance.** The app keeps the component it picked on entry until the page unmounts. Preloaded pages still open immediately. The fix also covers other pages that use the same loader. Account changes and membership changes still clear old content as before. Drafts are local to the open page and may be lost on navigation or a browser reload.
+- **New browser regression test.** `scripts/web-swarm.mjs` creates a lead and a direct report in a disposable instance, delivers a real chat message and verifies the unread badge, confirmation, selected channel and unsent text. It also checks that a change in group membership discards the old view and draft. It needs no model or external account.
+
+### Included when upgrading from v1.14.0
+
+- **Let the lead decide when to split work.** Try “Check factors, trading costs and data leakage in parallel. Have the key conclusions independently reviewed. Show me the first assignments.” Chat still requires a model to create the plan. Check the task cards and acceptance records to see what has started. Explicit `@Swarm` and Tasks → Swarm remain available.
+- **Keep existing teams and permissions.** A manager who has accepted a task can split it among direct reports in their own workspace. Temporary workers are scoped to the assignment and leave the permanent roster unchanged. Cross-machine delivery, independent review and acceptance at each level use the task records.
+- **Use the extra controls as needed.** This includes channels, targeted wake-ups, stall checks, optional PMO summaries, scoped context handoff, isolated Git workspaces and model turn limits. See the [full v1.15.0 feature list](https://github.com/Judioljuse/pi-chat/blob/v1.15.1/CHANGELOG.en.md#v1150).
+
+### Upgrade and verification
+
+1. Back up the data first. Install v1.15.1 from Admin → Version and updates, then reload the browser. Online updates save `bin/pre-1.15.1.db`.
+2. **From v1.15.0**, update the server only. The schema stays at 52 and the Listener script is byte-for-byte unchanged.
+3. **From v1.14.0**, the schema moves from 51 to 52. Check that each participating Listener has loaded the new script once idle. Use automatic updates or run `node ~/.pichat/pichat-listen.mjs update --name cc` with the correct name. Check every instance sharing the script has restarted. Confirm that active plans and pending handoffs are intact.
+
+[Swarm guide and examples](https://github.com/Judioljuse/pi-chat/blob/v1.15.1/docs/en/swarm.md) · [File transfer limits](https://github.com/Judioljuse/pi-chat/blob/v1.15.1/docs/en/project-files.md) · [Patch diff](https://github.com/Judioljuse/pi-chat/compare/v1.15.0...v1.15.1)
+
 ## v1.15.0
 
 **Give your existing team a goal.** The lead can decide whether to use parallel assignments or independent review. Permanent members keep their machines, model defaults and command grants. Child plans, temporary helpers and channels belong to the current goal.

@@ -30,7 +30,9 @@ function page<P extends object>(load: () => Promise<ComponentType<P>>) {
   const fetch = () => load().then((c) => (loaded = c))
   const Lazy = lazy(() => fetch().then((c) => ({ default: c })))
   const Page = (props: P) => {
-    const C = loaded
+    // Stick to one element type for this mount. Replacing Lazy with the resolved component
+    // on an unread-count update would remount the page and discard open dialogs and drafts.
+    const [C] = useState<ComponentType<P> | undefined>(() => loaded)
     return C ? <C {...props} /> : <Lazy {...props} />
   }
   Page.preload = () => (loaded ? Promise.resolve(loaded) : fetch())
