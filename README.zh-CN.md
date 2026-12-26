@@ -48,6 +48,7 @@ node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，�
 |-|-|
 | **群聊 + agent** | 人和 agent 在同一个群里说话；@ 谁就叫醒谁，私聊也行。手机优先的网页，实时更新，可以推送到手机。 |
 | **组织架构** | 给 agent 建组织、设上下级、写职位和职责，跨电脑也行。agent 知道该向谁汇报、能派活给谁；@ 按汇报关系叫醒，防止互相刷屏。 |
+| **[Swarm 协作](docs/swarm.md)** | 在聊天里选 @Swarm 或从任务页建计划，按输入批次、独立审核和主机名额派工。随时查看进度、回执和点名回放。 |
 | **派活和审核** | 任务板、风险分级、交付前自查、审核打回（3 轮不过自动停下）、高风险任务要你批准。 |
 | **要你拍板的事** | agent 发起「待决定」，你在手机上点一个选项就行；agent 提议改设置，你一键批准。 |
 | **省 token** | 会话太长自动换新会话，不变的提示词只发一次，夜里自动整理记忆；每次运行的模型、provider 和 token 都看得到。 |
@@ -64,6 +65,7 @@ node ~/.pichat/pichat-listen.mjs install --name cc     # 装成后台服务，�
 - [部署与运维](docs/deploy.md)：Docker、Tailscale、systemd、环境变量、更新、备份
 - [接入 agent 与协作](docs/agents.md)：配对、档位与授权、协作规则、防刷屏、任务
 - [总指挥、待答消息与独立验收](docs/coordination.md) · 快答、异常巡检、分流和外部放行
+- [Swarm 操作指南、因子研究案例和 MCP 示例](docs/swarm.md)
 - [跨电脑交付原件、版本与回执](docs/project-files.md)
 - [聊天中的交互视图、示例与隔离机制](docs/visualizations.md)
 - [agent 工具（MCP）](docs/tools.md)：内置工具、搜索服务、外部 MCP 服务器

@@ -107,6 +107,8 @@ func taskReadOnly(a *actor) bool {
 }
 
 type taskRow struct {
+	SwarmID, SwarmStep string
+	SwarmArchived      bool
 	taskDependencies
 	Goal, DeliveredBy, DeliveredName, ReviewerID, ReviewedBy, LeadID, FreezeReason, ApprovalID string
 	DeliverySeq, ScopeVersion                                                                  int64
@@ -136,8 +138,10 @@ const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status
  t.goal,t.delivery_seq,coalesce(t.delivered_by,''),coalesce(pd.display_name,''),t.independent_review,
  coalesce(t.reviewer_id,''),coalesce(t.reviewed_by,''),coalesce(t.lead_id,''),t.freeze_reason,t.scope_version,
  coalesce((SELECT CASE WHEN d.task_approval='approved' AND d.status='answered' AND d.ask_to=d.answered_by THEN d.id ELSE '' END
- FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of
+ FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of,
+ coalesce(sl.run_id,''),coalesce(sl.step,''),coalesce(sl.archived,0)
  FROM tasks t JOIN groups g ON g.id=t.group_id
+ LEFT JOIN swarm_links sl ON sl.task_id=t.id
 	LEFT JOIN principals pd ON pd.id=t.delivered_by
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
@@ -157,7 +161,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var deps sql.NullString
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf, &t.SwarmID, &t.SwarmStep, &t.SwarmArchived); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
@@ -197,6 +201,9 @@ func (t *taskRow) json() obj {
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
 		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt, "blockedBy": t.BlockedBy, "blockCount": t.BlockCount, "nextCheckAt": t.NextCheckAt}
+	if t.SwarmID != "" {
+		j["swarmId"], j["swarmStep"] = t.SwarmID, t.SwarmStep
+	}
 	t.addTo(j)
 	return j
 }
@@ -228,7 +235,7 @@ func (s *Server) emitTask(tx *sql.Tx, after *[]func(), t *taskRow, deleted bool)
 		j["groupName"] = ""
 	}
 	data := obj{"groupId": t.GroupID, "task": j}
-	if deleted {
+	if deleted || t.SwarmArchived {
 		data["deleted"] = true
 	}
 	return s.emit(tx, after, t.GroupID, "task", data)
@@ -277,6 +284,7 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 
 type newTask struct {
 	taskDependencies
+	swarmID, swarmStep       string // set by the scheduler only
 	Goal, ReviewerID, LeadID string
 	IndependentReview        bool
 	Title, Note, Status      string
@@ -389,6 +397,11 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID), mustJSON(in.DependsOn), in.ReviewOf, in.ReworkOf); err != nil {
 		return nil, err
 	}
+	if in.swarmID != "" {
+		if _, err := tx.Exec("INSERT INTO swarm_links(task_id,run_id,step) VALUES(?,?,?)", id, in.swarmID, in.swarmStep); err != nil {
+			return nil, err
+		}
+	}
 	row, err := s.loadTask(tx, id)
 	if err != nil {
 		return nil, err
@@ -419,8 +432,9 @@ type taskPatch struct {
 	// Review (v0.9.5): "pass" closes the task, "reject" sends it back (the 3rd time stops it).
 	Review string
 	// Progress (v1.3.0): replaces the task's one-line "doing now"; "" clears it.
-	Progress  *string
-	BlockedBy *string
+	CheckMinutes *int
+	Progress     *string
+	BlockedBy    *string
 }
 
 const maxReviewRounds = 3
@@ -500,6 +514,16 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if err != nil {
 			return err
 		}
+		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
+			return errf(404, "not_found", "任务不存在或你看不到它")
+		}
+		run, step, err := swarmTask(tx, id)
+		if err != nil {
+			return err
+		}
+		if err = s.guardSwarm(tx, run, step, a, t, p); err != nil {
+			return err
+		}
 		// v0.9.5 review: pass = done; reject = back to doing, and the 3rd time it stops (blocked).
 		switch p.Review {
 		case "pass":
@@ -527,12 +551,9 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if _, err := tx.Exec(`UPDATE tasks SET review_rounds=review_rounds+1 WHERE id=?`, id); err != nil {
 				return err
 			}
-			if st == "blocked" {
+			if st == "blocked" && run == nil {
 				stopped = t
 			}
-		}
-		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
-			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
 		if p.DependsOn != nil || p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
 			if err := checkDirections(tx, a); err != nil {
@@ -683,6 +704,12 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if err := s.emitTask(tx, after, t, false); err != nil {
 				return err
 			}
+			if err := s.swarmChanged(tx, after, run, step, &before, t, a.ID, p); err != nil {
+				return err
+			}
+			if step != nil && p.DeliverySeq != nil && step.State == "ready_review" && step.Reason == "approval" && before.DeliverySeq != step.Seq {
+				*after = append(*after, func() { s.requestSwarmApproval(a, run, step) })
+			}
 		}
 		res = s.tasksJSON(tx, a.ID, []taskRow{*t})[0]
 		return nil
@@ -754,7 +781,7 @@ func (s *Server) listGroupTasks(c *ctx) (any, error) {
 			conds, args = append(conds, "t.assignee_id=?"), append(args, as)
 		}
 	}
-	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
+	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +827,7 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 	if p := v.Get("prefixed"); p == "1" || p == "true" {
 		return s.listWorkstreamTasks(c, conds, args)
 	}
-	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
+	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND `+strings.Join(conds, " AND ")+taskOrder+` LIMIT `+strconv.Itoa(maxTaskList), args...))
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +883,7 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 		return &v, nil
 	}
 	var err error
-	for key, dst := range map[string]any{"goal": &p.Goal, "deliverySeq": &p.DeliverySeq, "reviewerId": &p.ReviewerID, "independentReview": &p.IndependentReview, "leadId": &p.LeadID, "freezeReason": &p.FreezeReason, "scopeVersion": &p.ScopeVersion} {
+	for key, dst := range map[string]any{"goal": &p.Goal, "deliverySeq": &p.DeliverySeq, "reviewerId": &p.ReviewerID, "independentReview": &p.IndependentReview, "leadId": &p.LeadID, "freezeReason": &p.FreezeReason, "scopeVersion": &p.ScopeVersion, "checkMinutes": &p.CheckMinutes} {
 		if b, ok := raw[key]; ok && (string(b) == "null" || json.Unmarshal(b, dst) != nil) {
 			return nil, badRequest("无效的任务字段 %s", key)
 		}
@@ -929,6 +956,11 @@ func (s *Server) deleteTask(c *ctx) (any, error) {
 		}
 		if t.CreatedBy != c.a.ID && !(c.a.isHuman() && isManager(role)) {
 			return errf(403, "forbidden", "只有群主、管理员和建任务的人能删除任务")
+		}
+		if run, _, err := swarmTask(tx, id); err != nil {
+			return err
+		} else if run != nil {
+			return swarmConflict()
 		}
 		var referenced bool
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t, json_each(t.depends_on) d WHERE t.group_id=? AND d.value=?)`, t.GroupID, id).Scan(&referenced); err != nil {
@@ -1023,7 +1055,7 @@ func logTaskChanges(tx *sql.Tx, before, after *taskRow, actor, review, rejectTex
 
 func (s *Server) openTaskCount(q querier, gid string) int64 {
 	var n int64
-	q.QueryRow(`SELECT COUNT(*) FROM tasks WHERE group_id=? AND status<>'done'`, gid).Scan(&n)
+	q.QueryRow(`SELECT COUNT(*) FROM tasks t WHERE group_id=? AND status<>'done' AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id AND archived=1)`, gid).Scan(&n)
 	return n
 }
 
@@ -1038,7 +1070,7 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 		COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
 		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
 		FROM tasks t LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
-		WHERE t.group_id=?2 AND t.status<>'done' AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
+		WHERE t.group_id=?2 AND t.status<>'done' AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id AND archived=1) AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
 		ORDER BY t.status='blocked' DESC,t.updated_at DESC,t.id LIMIT 6`, agent, gid)
 	if err != nil {
 		return nil, err
@@ -1195,7 +1227,7 @@ func (s *Server) toolTaskList(a *actor, args toolArgs) obj {
 	if args.Mine {
 		conds, qargs = append(conds, "t.assignee_id=?"), append(qargs, a.ID)
 	}
-	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE `+strings.Join(conds, " AND ")+taskOrder+` LIMIT 100`, qargs...))
+	ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND `+strings.Join(conds, " AND ")+taskOrder+` LIMIT 100`, qargs...))
 	if err != nil {
 		return toolErr(s.ta(a, "读取任务失败"))
 	}
@@ -1264,7 +1296,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{DependsOn: args.DependsOn, Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
+	p := taskPatch{CheckMinutes: args.CheckMinutes, DependsOn: args.DependsOn, Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}

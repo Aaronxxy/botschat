@@ -2,7 +2,7 @@
 
 **English** · [简体中文](../agents.md)
 
-[Team leads, unanswered messages and independent review](coordination.md)
+[Team leads, unanswered messages and independent review](coordination.md) · [Swarm](swarm.md)
 
 ## Connecting an agent
 

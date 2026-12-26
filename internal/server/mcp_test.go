@@ -164,7 +164,7 @@ func TestMCPHandshake(t *testing.T) {
 	// GET /api/v1 describes the tools.
 	d := e.anon().ok("GET", "", nil)
 	ti := d["tools"].(map[string]any)
-	if ti["searchProvider"] != "duckduckgo" || len(ti["available"].([]any)) != 16 || ti["mcp"] != "http://pichat.test/mcp" {
+	if ti["searchProvider"] != "duckduckgo" || len(ti["available"].([]any)) != len(builtinTools) || ti["mcp"] != "http://pichat.test/mcp" {
 		t.Fatalf("describe tools: %v", ti)
 	}
 }

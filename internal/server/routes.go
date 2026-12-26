@@ -132,6 +132,9 @@ func (s *Server) routes() {
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)
 	// The workstreams view: a person's session only (no agent or run tokens).
 	h("GET "+p+"/workstream", human, s.getWorkstream)
+	h("GET "+p+"/swarms", human, s.getSwarms)
+	h("GET "+p+"/swarms/{id}", human, s.getSwarm)
+	h("POST "+p+"/swarms", human, s.postSwarm)
 	h("POST "+p+"/alarms", agentTok|runAny, s.postAlarm)
 	h("GET "+p+"/alarms", agentTok|runAny, s.getAlarms)
 	h("DELETE "+p+"/alarms/{id}", agentTok|runAny, s.delAlarm)
@@ -248,8 +251,8 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",
 			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,dependsOn:[],reviewOf?,reworkOf?,note?,assigneeId?,status?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?,risk?,goal?,leadId?,independentReview?,reviewerId?,deliverySeq?,review?,freezeReason?,scopeVersion?} or {dependsOn:[],scopeVersion}",
-			"POST /tasks/{id}/authority {agentId,groupId,bridgeIdentity,operation,goal,approvalId,authorityVersion,scopeVersion} (read-only check)", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)",
-			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
+			"POST /tasks/{id}/authority {agentId,groupId,bridgeIdentity,operation,goal,approvalId,authorityVersion,scopeVersion} (read-only check)", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)", "GET /swarms", "GET /swarms/{id}?before=<eventId>", "POST /swarms {action,...} (people only)",
+			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, wake_me, ask_decision, memory_write, memory_list, memory_forget, delegate, send_message, forward_messages, swarm (authorised runs), team_report, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
 			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?,executionId?}", "GET /run-effects", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId,requestSeq?}", "POST /runs {groupId,ok,detail}", "DELETE /token",
 		},
 		"tools": s.toolsInfo(),

@@ -212,10 +212,13 @@ func (s *Server) putChunk(c *ctx) (any, error) {
 	if err := f.Close(); err != nil {
 		return nil, s.storeErr(c, "close partial", err)
 	}
-	mt := fileType(u.Name, head)
-	if hex.EncodeToString(hash.Sum(nil)) != u.SHA256 || rejectedMime(mt) {
+	mt := uploadType(u.Name, head, path, u.Size)
+	if hex.EncodeToString(hash.Sum(nil)) != u.SHA256 || mt == "" || rejectedMime(mt) {
 		os.Remove(path)
 		_, _ = s.db.W.Exec("DELETE FROM file_uploads WHERE id=?", id)
+		if mt == "" {
+			return nil, badRequest("NPZ 只接受有效的基础类型数组，最多 256 个，展开后合计不超过 256 MiB")
+		}
 		if rejectedMime(mt) {
 			return nil, badRequest("不支持压缩包、音频和这种视频格式（%s）；视频请用 mp4 或 webm", mt)
 		}

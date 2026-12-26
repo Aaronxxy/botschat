@@ -2,7 +2,7 @@
 
 **English** · [简体中文](../v1-spec.md)
 
-[Team leads, unanswered messages and independent review](coordination.md)
+[Team leads, unanswered messages and independent review](coordination.md) · [Swarm](swarm.md)
 
 > The opening sections describe the original v1 scope. Later releases added Codex and Antigravity CLI. See the [agent guide](agents.md) and [changelog](../../CHANGELOG.en.md) for current behaviour.
 

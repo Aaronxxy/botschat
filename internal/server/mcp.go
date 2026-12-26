@@ -53,6 +53,9 @@ var mcpVersions = map[string]bool{"2025-06-18": true, "2025-03-26": true, "2024-
 // builtinFor reports whether built-in tool name is enabled and offered to a: restricted runs
 // (read-only) never get the task tools that write.
 func (s *Server) builtinFor(a *actor, name string) bool {
+	if name == "swarm" && (!s.swarmEnabled() || a.isAgent() && !opsCommander(a)) {
+		return false
+	}
 	if !isBuiltin(name) || !s.toolEnabled(name) {
 		return false
 	}
@@ -62,7 +65,7 @@ func (s *Server) builtinFor(a *actor, name string) bool {
 // taskWriteTool: tools restricted runs (a non-commander's @) never see.
 var taskWriteTool = map[string]bool{"task_add": true, "task_update": true, "wake_me": true, "ask_decision": true,
 	"memory_write": true, "memory_list": true, "memory_forget": true, "delegate": true, "send_message": true, "team_report": true,
-	"forward_messages": true}
+	"forward_messages": true, "swarm": true}
 
 // mcpTools lists the tools a caller sees: enabled built-ins, then external tools when allowed.
 func (s *Server) mcpTools(a *actor) []obj {
@@ -150,6 +153,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"freezeReason":      obj{"type": "string", "description": s.ta(a, "当前授权负责人可单独设置冻结原因，解除仅限 owner")},
 				"review":            obj{"type": "string", "enum": []string{"pass", "reject"}, "description": s.ta(a, "审核别人交付的任务：pass 通过（标 done），reject 打回（note 写没通过的条目）。同一任务第 3 次打回会自动停下，交给上级决定")},
 				"blockedBy":         obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "受阻时用简短稳定的原因标识，重试仍失败用相同值，解除时传空串")},
+				"checkMinutes":      obj{"type": "integer", "minimum": 1, "maximum": 1440, "description": s.ta(a, "仅协作步骤，随新进度指定下一次检查的间隔分钟数")},
 				"progress":          obj{"type": "string", "maxLength": 200, "description": s.ta(a, "这件事现在做到哪了（一行，会覆盖上一次的）。进度写在这里，任务面板和时间线上都看得到，不要再在群里发整点同步或进度消息；空字符串清掉")}},
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
@@ -241,6 +245,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"text":        obj{"type": "string", "maxLength": 10000, "description": s.ta(a, "附上的一句话，可选")}},
 				"required": []string{"fromGroupId", "groupId", "seqs"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
+		s.swarmDefinition(a),
 		{"name": "team_report", "title": s.ta(a, "团队报告"),
 			"description": s.ta(a, "汇总你和你下面所有 agent（你的手下、手下的手下）最近一段时间的运行次数、token 和任务（完成、在做、卡住、待办），写日报、复盘、定计划时用，不用去翻群聊。hours 默认 24。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
@@ -406,6 +411,9 @@ func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcR
 			}
 			return rpcError(q.ID, -32602, "Unknown tool: "+p.Name)
 		}
+		if p.Name == "swarm" {
+			return ok(s.swarmTool(a, p.Arguments))
+		}
 		var args toolArgs
 		if len(p.Arguments) > 0 && string(p.Arguments) != "null" {
 			if err := json.Unmarshal(p.Arguments, &args); err != nil {
@@ -464,6 +472,7 @@ type toolArgs struct {
 	Status            string  `json:"status"`
 	Assignee          *string `json:"assignee"`
 	TaskID            string  `json:"taskId"`
+	CheckMinutes      *int    `json:"checkMinutes"`
 	SourceSeq         flexInt `json:"sourceSeq"`
 	Mine              bool    `json:"mine"`
 	Replace           bool    `json:"replace"`

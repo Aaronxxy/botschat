@@ -174,6 +174,10 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 					mo["commander"] = false
 					mo["superseded"] = true
 				}
+				if reader.isAgent() && mo["type"] == "swarm" && mo["agentId"] == reader.ID && (mo["commander"] != true || !s.swarmCommand(q, gid, seq, reader.ID)) {
+					mo["inactive"] = true
+					mo["commander"] = false
+				}
 				m["meta"] = mo
 			}
 		}
@@ -809,6 +813,18 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if gkind == "dm" {
 			for _, m := range ms {
 				addT(m.id, "dm")
+			}
+		}
+		// An explicitly selected Swarm lead must be the only agent woken.
+		// Text pasted after choosing the lead can still contain real @nicks.
+		if a.isHuman() && len(req.Mentions) > 0 && (strings.HasPrefix(routingText, "[Swarm] ") || strings.HasPrefix(routingText, "[Visualize] [Swarm] ")) {
+			if len(req.Mentions) != 1 || byID[req.Mentions[0]].kind != "agent" || all || req.MentionAll {
+				return badRequest("请只点名一名主管，由主管统一派工")
+			}
+			for _, recipient := range targets {
+				if byID[recipient.id].kind == "agent" && recipient.id != req.Mentions[0] {
+					return badRequest("请只点名一名主管，由主管统一派工")
+				}
 			}
 		}
 		if len(unmatched) > 0 {

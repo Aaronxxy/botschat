@@ -88,7 +88,10 @@ func (s *Server) upload(c *ctx) (any, error) {
 		if size == 0 {
 			return nil, badRequest("文件为空")
 		}
-		mt := fileType(name, head)
+		mt := uploadType(name, head, tmp.Name(), size)
+		if mt == "" {
+			return nil, badRequest("NPZ 只接受有效的基础类型数组，最多 256 个，展开后合计不超过 256 MiB")
+		}
 		if rejectedMime(mt) {
 			return nil, badRequest("不支持压缩包、音频和这种视频格式（%s）；视频请用 mp4 或 webm", mt)
 		}

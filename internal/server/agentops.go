@@ -91,6 +91,7 @@ func alarmLocation() *time.Location {
 
 // opsLoop fires due alarms and expires silent jobs every 15 seconds.
 func (s *Server) opsLoop(ctx context.Context) {
+	s.fireSwarms()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
 	for {
@@ -98,6 +99,7 @@ func (s *Server) opsLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			s.fireSwarms()
 			s.fireAlarms()
 			s.expireJobs()
 			s.fireSchedules()
@@ -387,6 +389,7 @@ func (s *Server) fireAlarms() {
 // ---- jobs ----
 
 type jobReq struct {
+	SwarmTask  string  `json:"swarmTask"`
 	GroupID    string  `json:"groupId"`
 	Label      string  `json:"label"`
 	TimeoutMin flexInt `json:"timeoutMin"`
@@ -434,8 +437,19 @@ func (s *Server) postJob(c *ctx) (any, error) {
 		if n >= maxJobsRunning {
 			return errf(409, "conflict", "每个 agent 最多同时跑 %d 个后台任务", maxJobsRunning)
 		}
-		_, err := tx.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,started_at,queued,wait_note) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			id, a.ID, gid, label, b2i(opsCommander(a)), store.Hash(secret), tmo, now(), b2i(r.Queued), truncRunes(strings.TrimSpace(r.Wait), 200))
+		if r.SwarmTask != "" {
+			if err := currentActor(tx, a); err != nil {
+				return err
+			}
+			if !opsCommander(a) || a.RunLabel != gid {
+				return controlDenied()
+			}
+			if err := s.swarmNewJob(tx, after, gid, a.ID, r.SwarmTask, id, r.Queued); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO jobs(id,agent_id,group_id,label,commander,secret_hash,timeout_min,started_at,queued,wait_note,swarm_task) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			id, a.ID, gid, label, b2i(opsCommander(a)), store.Hash(secret), tmo, now(), b2i(r.Queued), truncRunes(strings.TrimSpace(r.Wait), 200), nullStr(r.SwarmTask))
 		if err != nil {
 			return err
 		}
@@ -462,8 +476,34 @@ func (s *Server) jobStarted(c *ctx) (any, error) {
 		subtle.ConstantTimeCompare(hash, store.Hash(r.Secret)) != 1 {
 		return nil, errf(404, "not_found", "没有这个后台任务")
 	}
-	_, err := s.db.W.Exec(`UPDATE jobs SET queued=0, started_at=? WHERE id=? AND queued=1`, now(), id)
-	return obj{}, err
+	start := true
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var task, agent, gid string
+		var queued bool
+		if err := tx.QueryRow(`SELECT coalesce(swarm_task,''),agent_id,group_id,queued FROM jobs WHERE id=? AND status='running'`, id).Scan(&task, &agent, &gid, &queued); err != nil {
+			return errNotFound()
+		}
+		if task != "" && !queued {
+			// Duplicate start request after an uncertain response. Recheck
+			// permission without emitting a second event or changing the clock.
+			r, v, err := swarmTask(tx, task)
+			if err != nil {
+				return err
+			}
+			start = s.swarmJobLive(tx, r, v, gid, agent, task)
+			return nil
+		}
+		if task != "" && queued {
+			var err error
+			start, err = s.swarmStartJob(tx, after, gid, agent, task, id)
+			if err != nil || !start {
+				return err
+			}
+		}
+		_, err := tx.Exec(`UPDATE jobs SET queued=0, started_at=? WHERE id=? AND queued=1`, now(), id)
+		return err
+	})
+	return obj{"start": start}, err
 }
 
 // POST /jobs/{id}/done {secret, exitCode, tail}: the detached job process reports back with the
@@ -497,7 +537,7 @@ func (s *Server) jobDone(c *ctx) (any, error) {
 
 // endJob records the result and posts it to the agent; output is untrusted text from a command.
 func (s *Server) endJob(id, status string, code *int, tail, errText string) error {
-	var agent, gid, label string
+	var agent, gid, label, task string
 	var cmd int
 	var started int64
 	var seq int64
@@ -513,7 +553,7 @@ func (s *Server) endJob(id, status string, code *int, tail, errText string) erro
 		if n, _ := res.RowsAffected(); n == 0 {
 			return errNotFound()
 		}
-		if err := tx.QueryRow(`SELECT agent_id,group_id,label,commander,started_at FROM jobs WHERE id=?`, id).Scan(&agent, &gid, &label, &cmd, &started); err != nil {
+		if err := tx.QueryRow(`SELECT agent_id,group_id,label,commander,started_at,coalesce(swarm_task,'') FROM jobs WHERE id=?`, id).Scan(&agent, &gid, &label, &cmd, &started, &task); err != nil {
 			return err
 		}
 		var in int
@@ -537,6 +577,10 @@ func (s *Server) endJob(id, status string, code *int, tail, errText string) erro
 		meta := obj{"type": "job", "jobId": id, "agentId": agent, "label": label, "status": status, "commander": cmd != 0}
 		if code != nil {
 			meta["exitCode"] = *code
+		}
+		if task != "" {
+			seq, err = s.swarmEndJob(tx, after, gid, agent, task, id, status, text, meta)
+			return err
 		}
 		seq, err = s.systemMessageFor(tx, after, gid, text, meta, agent)
 		return err
@@ -765,7 +809,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		var approval any
 		if approvalTask != nil {
 			t, err := s.loadTask(tx, taskID)
-			if err != nil || t.GroupID != gid || t.Risk != "high" || t.ScopeVersion != approvalTask.ScopeVersion || t.FreezeReason != "" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
+			if err != nil || t.SwarmArchived || t.GroupID != gid || t.Risk != "high" || t.ScopeVersion != approvalTask.ScopeVersion || t.FreezeReason != "" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
 				return errf(409, "conflict", "任务范围已变，请先核对任务")
 			}
 			n, err := countInt(tx, `SELECT COUNT(*) FROM decisions WHERE task_id=? AND task_approval='pending' AND status='open'`, taskID)
@@ -894,7 +938,19 @@ func (s *Server) emitDecision(gid, id string) {
 		return
 	}
 	if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
-		return s.emit(tx, after, gid, "decision", obj{"groupId": gid, "decision": d})
+		if err := s.emit(tx, after, gid, "decision", obj{"groupId": gid, "decision": d}); err != nil {
+			return err
+		}
+		if id, ok := d["taskId"].(string); ok && d["taskApproval"] != nil {
+			r, v, err := swarmTask(tx, id)
+			if err != nil {
+				return err
+			}
+			if r != nil && v.Task == id && v.State == "ready_review" && r.State == "running" {
+				return s.swarmAdvance(tx, after, r)
+			}
+		}
+		return nil
 	}); err != nil {
 		s.log.Error("emit decision", "err", err)
 	}

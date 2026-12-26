@@ -16,10 +16,11 @@ import { orgSections, type ChartAgent } from '@/lib/timeline'
 import { locale, t, tp } from '@/lib/t'
 
 const ProjectFiles = lazy(() => import('@/components/tasks/project-files').then(m => ({ default: m.ProjectFiles })))
+const SwarmView = lazy(() => import('@/components/swarm/swarm-view').then((m) => ({ default: m.SwarmView })))
 const LinesView = lazy(() => import('@/components/workstream/lines-view').then((m) => ({ default: m.LinesView })))
 
 type Scope = 'me' | 'all'
-type View = 'org' | 'list' | 'timeline' | 'lines' | 'files'
+type View = 'org' | 'list' | 'timeline' | 'lines' | 'files' | 'swarm'
 const ANYONE = '__all'
 
 /** #/tasks: tasks across all my groups. */
@@ -42,7 +43,9 @@ export function Tasks() {
   const [people, setPeople] = useState<Map<string, TaskPerson>>(() => new Map())
   const [draft, setDraft] = useState<TaskDraft | null>(null)
   const [reload, setReload] = useState(0)
-  const [view, setView] = useState<View>('org')
+  const swarm = useStore(s => s.route.name === 'tasks' ? s.route.swarm : undefined)
+  const [normalView, setView] = useState<View>('org')
+  const view = !__PICHAT_DEMO__ && swarm !== undefined ? 'swarm' : normalView
   const [chart, setChart] = useState<{ orgs: { id: string; name: string }[]; chart: ChartAgent[] } | null>(null)
   const { ask, dialog } = useConfirm()
 
@@ -156,22 +159,32 @@ export function Tasks() {
   }
 
   return (
-    <Page title={t('任务')} back="#/" className="gap-3">
+    <Page title={t('任务')} back="#/" className={view === 'swarm' ? 'max-w-[1080px] gap-3 py-3' : 'gap-3'}>
       <div className="max-w-full shrink-0 overflow-x-auto">
         <Segmented
           label={t('显示方式')}
           value={view}
-          onValueChange={(v) => setView(v as View)}
+          onValueChange={(v) => {
+            if (v === 'swarm') navigate('#/tasks/swarm')
+            else {
+              setView(v as View)
+              if (swarm !== undefined) navigate('#/tasks')
+            }
+          }}
           options={[
             { value: 'org', label: t('按组织') },
             { value: 'list', label: t('列表') },
             { value: 'timeline', label: t('时间线') },
             { value: 'lines', label: t('主线') },
-            ...(__PICHAT_DEMO__ ? [] : [{ value: 'files', label: t('项目文件') }]),
+            ...(__PICHAT_DEMO__ ? [] : [{ value: 'swarm', label: 'Swarm' }, { value: 'files', label: t('项目文件') }]),
           ]}
         />
       </div>
-      {view === 'files' ? (
+      {view === 'swarm' ? (
+        <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
+          {membership !== null && <SwarmView key={`${meId}:${membership}`} runId={swarm || ''} onJump={jumpTo} />}
+        </Suspense>
+      ) : view === 'files' ? (
         <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
           <ProjectFiles key={`${meId}:${membership}`} jump={jumpTo} />
         </Suspense>
@@ -179,6 +192,7 @@ export function Tasks() {
         <TimelineView />
       ) : view === 'lines' ? (
         <Suspense fallback={<LoaderCircle className="size-4 animate-spin self-center" aria-label={t('加载中')} />}>
+          {!__PICHAT_DEMO__ && <a href="#/tasks/swarm" className="w-fit text-[13px] font-medium text-brand hover:underline">{t('查看本次协作')} · Swarm ↗</a>}
           <LinesView key={`${meId}:${membership}`} onJump={jumpTo} />
         </Suspense>
       ) : (

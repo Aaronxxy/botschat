@@ -184,7 +184,7 @@ func (s *Server) toolTeamReport(a *actor, args toolArgs) obj {
 		s.db.R.QueryRow(`SELECT COUNT(*),COALESCE(SUM(ok=0),0),COALESCE(SUM(input_tokens+output_tokens+cache_tokens),0) FROM runs WHERE agent_id=? AND created_at>=?`, id, since).Scan(&runs, &failed, &tok)
 		tokens += tok
 		b.WriteString(i18n.T(lang, "\n## %s：运行 %d 次（失败 %d），%d token\n", name, runs, failed, tok))
-		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE t.assignee_id=? AND (t.status IN ('doing','blocked','todo') OR t.done_at>=?)`+taskOrder+` LIMIT 30`, id, since))
+		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND t.assignee_id=? AND (t.status IN ('doing','blocked','todo') OR t.done_at>=?)`+taskOrder+` LIMIT 30`, id, since))
 		if err != nil {
 			continue
 		}

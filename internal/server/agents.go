@@ -591,12 +591,30 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		if req.UntilSeq > 0 {
 			inRange, lo, hi = "mn.seq BETWEEN ?3 AND ?4 AND m.created_at>?5", max(req.FromSeq, 1), req.UntilSeq
 		}
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
+		notices, err := tx.Query(`SELECT mn.seq,coalesce(json_extract(m.meta,'$.type'),'') FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
 			JOIN messages m ON m.group_id=mn.group_id AND m.seq=mn.seq
 			WHERE mn.target_id=?1 AND mn.group_id=?2 AND `+inRange+` AND m.recalled_at IS NULL
 			AND ((m.author_id IS NOT NULL AND `+viaCommandsSQL("m")+` AND `+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(canCommandSQL, "?1", "m.author_id"), "?2", "?1"), "?3", "?2")+`)
-			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1 AND m.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=?1))))`,
-			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds()).Scan(&commander); err != nil {
+			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1 AND m.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=?1)))`,
+			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds())
+		if err != nil {
+			return nil, err
+		}
+		commander = false
+		for notices.Next() {
+			var seq int64
+			var kind string
+			if err = notices.Scan(&seq, &kind); err != nil {
+				notices.Close()
+				return nil, err
+			}
+			if kind != "swarm" || s.swarmCommand(tx, req.GroupID, seq, c.a.ID) {
+				commander = true
+				break
+			}
+		}
+		notices.Close()
+		if err = notices.Err(); err != nil {
 			return nil, err
 		}
 	}

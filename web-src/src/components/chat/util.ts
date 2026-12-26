@@ -55,7 +55,7 @@ const JOIN = /^(.+)( 加入了群| joined the group)$/
 
 export type Row =
   | { type: 'msg'; key: string; m: Message; grouped: boolean; pending?: Pending }
-  | { type: 'sys'; key: string; seqs: number[]; text: string; createdAt: number }
+  | { type: 'sys'; key: string; seqs: number[]; text: string; createdAt: number; meta?: Message['meta'] }
   | { type: 'divider'; key: string }
 
 /** Turn the message list into render rows: unread divider, grouped runs, collapsed join notices. */
@@ -79,7 +79,7 @@ export function buildRows(msgs: Message[], firstUnread: number | null, keyOf: (s
         last.text = `${names}${join[2] === ' joined the group' ? ', ' : '、'}${join[1]}${join[2]}`
         last.createdAt = m.createdAt
       } else {
-        rows.push({ type: 'sys', key: `m${m.seq}`, seqs: [m.seq], text: m.text, createdAt: m.createdAt })
+        rows.push({ type: 'sys', key: `m${m.seq}`, seqs: [m.seq], text: m.text, createdAt: m.createdAt, ...(m.meta?.swarmId ? { meta: m.meta } : {}) })
       }
       prev = m
       continue

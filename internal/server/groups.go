@@ -509,7 +509,17 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 		}
 		g["builtinTools"] = enabled
 	}
+	if err == nil && c.a.isHuman() && s.swarmEnabled() {
+		if leads, e := s.swarmLeads(c.a.ID, gid); e == nil && len(leads) > 0 {
+			g["swarmLeads"] = leads
+		}
+	}
 	if err == nil && c.a.isAgent() && !taskReadOnly(c.a) {
+		if s.builtinFor(c.a, "swarm") && opsCommander(c.a) && c.a.RunLabel == gid {
+			if runs, e := s.swarmSnapshots(c.a.ID, c.a.OwnerID, gid, false, true); e == nil && len(runs) > 0 {
+				g["swarms"] = runs
+			}
+		}
 		// The reverse of commanders: who may actually act on my instructions here?
 		grant := strings.NewReplacer("?2", "m.principal_id", "?3", "?2").Replace(canCommandSQL)
 		if ids, err := scanStrings(s.db.R.Query(`SELECT m.principal_id FROM members m JOIN principals p ON p.id=m.principal_id

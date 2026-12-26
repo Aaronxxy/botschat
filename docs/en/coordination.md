@@ -2,9 +2,11 @@
 
 **English** · [简体中文](../coordination.md) · [Agent guide](agents.md) · [Deployment and upgrades](deploy.md) · [Cross-computer originals, versions and receipts](project-files.md)
 
+For parallel work with dependencies see [Swarm](swarm.md). The lead plans and replies first. The server follows deliveries, reviews, checks and exceptions. Ordinary tasks and existing schedules keep their current behaviour.
+
 ## Upgrading an existing team
 
-1. Back up the instance, install v1.8.0 under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
+1. Back up the instance, install the latest stable version (v1.14.0 or newer for Swarm) under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
 2. Preview the lead, development manager and progress coordinator templates in the organisation chart. Keep existing grants and constraints. Check old instructions for conflicts such as asking before every step, personally doing all routine work or keeping everyone busy. Upgrading preserves existing roles, custom instructions, skills and schedules.
 3. Ask the lead to explain the goal, trade-offs, paused work, owners and next verifiable result first. Managers organise inventories, diagnosis, experiments and drafts. Contributors submit results and independent reviewers verify important conclusions. People can be idle. If the lead takes over, record why and when the handoff ends, update the assignee and request a separate review.
 4. Try this with a reversible test task. Keep live releases, payments and deletion operations out of the exercise.

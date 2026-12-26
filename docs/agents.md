@@ -2,7 +2,7 @@
 
 [English](en/agents.md) · **简体中文**
 
-[总指挥、待答消息与独立验收](coordination.md)
+[总指挥、待答消息与独立验收](coordination.md) · [Swarm 协作](swarm.md)
 
 ## 接入 agent
 

@@ -2,7 +2,7 @@
 
 [English](en/v1-spec.md) · **简体中文**
 
-[总指挥、待答消息与独立验收](coordination.md)
+[总指挥、待答消息与独立验收](coordination.md) · [Swarm 协作](swarm.md)
 
 > 前几节记录最初的 v1 范围。后续版本已加入 Codex 和 Antigravity CLI，现有能力见[接入指南](agents.md)和[更新记录](../CHANGELOG.md)。
 

@@ -220,7 +220,7 @@ func (s *Server) agentsOverview(c *ctx) (any, error) {
 		a["runs"], a["tokensToday"], a["lastFailure"] = runs, tokens, lastFail
 
 		// Open tasks assigned to it (doing first), background jobs and alarms.
-		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE t.assignee_id=? AND t.status IN ('doing','blocked','todo')`+taskOrder+` LIMIT 6`, id))
+		ts, err := scanTasks(s.db.R.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND t.assignee_id=? AND t.status IN ('doing','blocked','todo')`+taskOrder+` LIMIT 6`, id))
 		if err != nil {
 			return nil, err
 		}

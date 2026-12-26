@@ -11,6 +11,8 @@ export interface TaskPerson {
 
 export interface Task {
   id: string
+  swarmId?: string
+  swarmStep?: string
   groupId: string
   groupName: string
   title: string
@@ -102,6 +104,7 @@ export function normalizeTask(raw: unknown): Task | null {
   const seq = num(r.sourceSeq)
   return {
     id,
+    ...(str(r.swarmId) ? { swarmId: str(r.swarmId), swarmStep: str(r.swarmStep) } : {}),
     groupId: str(r.groupId),
     groupName: str(r.groupName),
     title: str(r.title),

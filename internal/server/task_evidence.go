@@ -338,12 +338,15 @@ func (s *Server) recallDelivery(tx *sql.Tx, after *[]func(), gid string, seq int
 		if err := s.emitTask(tx, after, t, false); err != nil {
 			return err
 		}
+		if err := s.swarmRecall(tx, after, t, actor); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func (s *Server) transferTaskControl(tx *sql.Tx, after *[]func(), gid, from, to, actor string) error {
-	ids, err := scanStrings(tx.Query(`SELECT id FROM tasks WHERE group_id=? AND status<>'done' AND (lead_id=? OR (lead_id IS NULL AND created_by=?))`, gid, from, from))
+	ids, err := scanStrings(tx.Query(`SELECT id FROM tasks t WHERE group_id=? AND status<>'done' AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id) AND (lead_id=? OR (lead_id IS NULL AND created_by=?))`, gid, from, from))
 	if err != nil {
 		return err
 	}

@@ -14,7 +14,7 @@ export type Route =
   | { name: 'agents'; focus?: string; system?: boolean }
   | { name: 'admin' }
   | { name: 'me' }
-  | { name: 'tasks' }
+  | { name: 'tasks'; swarm?: string }
   | { name: 'decisions' }
   | { name: 'usage' }
   | { name: 'org' }

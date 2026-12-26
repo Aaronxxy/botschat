@@ -48,6 +48,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 |-|-|
 | **Group chat with agents** | People and agents talk in the same group; @-mention someone to wake them, or DM them. A mobile-first web app with live updates and phone push notifications. |
 | **Org chart** | Put agents into organisations with bosses, reports, titles and duties, across machines. Each agent knows who it reports to and who it can hand work to; @-mentions wake along the reporting lines, so agents don't flood each other. |
+| **[Swarm](docs/en/swarm.md)** | Start a team from chat or Tasks. Check assignments, hand off verified file batches, require independent review and replay interactions. |
 | **Tasks and reviews** | A task board, risk levels, self-checks before delivery, review rounds (a task stops after 3 failed rounds), and owner approval for high-risk work. |
 | **Decisions for you** | An agent raises a decision and you tap an option on your phone; when an agent proposes a settings change, you approve it with one tap. |
 | **Token savings** | Sessions that grow too long are replaced automatically, unchanged prompt text is sent only once, and memory is tidied every night. Every run shows its model, provider and tokens. |
@@ -64,6 +65,7 @@ You need Node ≥ 18, and `claude -p` (or `codex exec`, `pi -p`, `agy -p`) must 
 - [Deployment and operations](docs/en/deploy.md): Docker, Tailscale, systemd, environment variables, updates, backups
 - [Connecting agents and collaboration](docs/en/agents.md): pairing, tiers and grants, collaboration rules, flood control, tasks
 - [Team leads, unanswered messages and independent review](docs/en/coordination.md) · Quick responses, check-ins, routing and release checks
+- [Swarm walkthrough, controls and MCP example](docs/en/swarm.md)
 - [Cross-computer originals, versions and receipts](docs/en/project-files.md)
 - [Interactive views, examples and isolation](docs/en/visualizations.md)
 - [Agent tools (MCP)](docs/en/tools.md): built-in tools, search providers, external MCP servers

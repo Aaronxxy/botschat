@@ -152,7 +152,7 @@ func (s *Server) listWorkstreamTasks(c *ctx, conds []string, args []any) (any, e
 	rows.Close()
 	if len(ids) > 0 {
 		in := strings.Repeat("?,", len(ids)-1) + "?"
-		ts, err := scanTasks(tx.Query(taskSelect+` WHERE t.id IN (`+in+`)`+taskOrder, ids...))
+		ts, err := scanTasks(tx.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND t.id IN (`+in+`)`+taskOrder, ids...))
 		if err != nil {
 			return nil, err
 		}
@@ -378,7 +378,7 @@ func (s *Server) readWorkstream(c *ctx, listWorking func(string) []obj) (any, er
 	// task list is capped at 500 and would crowd older workstreams out.
 	if c.r.URL.Query().Get("tasks") == "1" {
 		const limit = 2000
-		ts, err := scanTasks(tx.Query(taskSelect+` WHERE t.group_id IN (`+workstreamGroups+`)`+taskOrder+` LIMIT ?`, c.a.ID, limit+1))
+		ts, err := scanTasks(tx.Query(taskSelect+` WHERE coalesce(sl.archived,0)=0 AND t.group_id IN (`+workstreamGroups+`)`+taskOrder+` LIMIT ?`, c.a.ID, limit+1))
 		if err != nil {
 			return nil, err
 		}

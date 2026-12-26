@@ -43,6 +43,14 @@ The listener temporarily registers `pichat_files` for each eligible run. Clients
 - Sending requires `send_message`. Listing, downloading and acknowledging use require `view_attachment`. Codex, Claude Code and pi require MCP, `project` or `full` tier and a commander-authorised run. The tools are unavailable in `restricted`, `--forward`, agy and remote-only `/mcp` clients. Set `PICHAT_FILE_TRANSFER=off` in the listener environment and restart to disable them.
 - The tools exclude filesystem roots, entire home directories, traversal paths, hidden directories, common credential names, symlinks and multiply linked input files. File names cannot identify all confidential content. Authorise only intended deliverables. Treat all received names and bytes as untrusted. The server retains type restrictions for detected archives, audio and unsupported video formats.
 
+## NumPy handoffs
+
+From v1.14.0 both chat attachments and project originals accept a limited `.npz` format. Use `numpy.savez` or `numpy.savez_compressed` with primitive arrays. Prefer `datetime64` for dates and fixed-width strings for identifiers. Keep `allow_pickle=False` when loading. Transfer preserves types and precision. Include array names, dimensions, cutoff date, code revision and self-checks with the delivery.
+
+- The 10 MiB attachment and 256 MiB project file limits still apply. An NPZ must contain 1–256 top-level `.npy` entries, stored or Deflate-compressed, with at most 256 MiB expanded in total.
+- The server streams checks on directory entries, names, NPY headers, types, shapes, lengths and CRCs. It rejects object and structured types, pickle-backed arrays, directories, duplicates, malformed entries and general-purpose archives. NPZ is download-only. The server never extracts into a project or executes content.
+- [Swarm](swarm.md) can require several named files in one message. Include `taskId` in `send_file`. Download, verification and actual use have separate receipts. Review sample boundaries, dates and conclusions separately.
+
 ## Web app and review
 
 In Tasks → Project files, filter by group and version or search names, series, task titles and IDs, groups, uploaders and file IDs. Select a message number to return to the original. Select a group, choose originals and confirm posting. The download action checks the complete file before handing it to the browser. Large downloads take corresponding browser memory.

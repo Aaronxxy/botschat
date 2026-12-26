@@ -52,12 +52,13 @@ export default defineConfig({
   },
   build: {
     outDir: demo ? '../dist-demo' : '../web/dist',
-    // Keep the stable React runtime cacheable across static demo releases.
-    rolldownOptions: demo ? {
+    // Keep the stable React runtime cacheable when chat or a Swarm view changes.
+    rolldownOptions: {
+      input: demo ? undefined : { index: 'index.html', session: 'src/lib/session.ts' },
       output: { codeSplitting: { groups: [
         { name: 'react-runtime', test: /[\\/]node_modules[\\/](react|react-dom|scheduler)[\\/]/ },
       ] } },
-    } : { input: { index: 'index.html', session: 'src/lib/session.ts' } },
+    },
     emptyOutDir: true,
     chunkSizeWarningLimit: 800,
   },

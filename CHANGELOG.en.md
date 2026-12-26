@@ -2,6 +2,46 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.14.0
+
+**Swarm brings multi-agent work into one place.** Choose `@Swarm` and a lead in chat or build a plan in **Tasks → Swarm**. Specify which work can start together, the exact inputs each step needs, the deliverables and the reviewers. See who accepted an assignment, who is waiting, which results passed and when the next check is due.
+
+### Swarm coordination and the lead role
+
+- Eligible leads receive guidance to propose a Swarm for clear parallel goals. They define the first assignments, explain what is waiting and name the next verifiable result before ending the turn. Workers handle computation, log investigation and drafts. Leads answer simple questions directly and check the existing plan for progress questions.
+- The new `swarm` MCP tool uses the original request sequence to identify repeated starts by the same lead in the same group. Plan, tasks, input versions and pending notices are stored in a single database transaction. Unsent notifications survive server restarts.
+- When a direct question and system events arrive together, the listener prioritises the person. Remaining valid notices get distinct retry records and task contexts. Superseded commands are skipped. Busy snapshots use recorded state, timestamp self-reports and limit the originating project group to aggregate counts.
+
+### Dispatch by delivery conditions
+
+- Define up to 32 steps per run. `needs` lists actual prerequisites. `stage` sets a barrier until earlier work finishes or is explicitly skipped. Eligible steps within a stage can run together. Existing `dependsOn` links on ordinary tasks retain their original meaning and never start automatic dispatch on upgrade.
+- For example, A produces factor panels while E tests portfolios and F builds an audit harness. B, C and D wait for A without premature assignments or overdue acceptance alerts. After submission F reviews A's batch. A pass releases B, C and D individually. A download problem in C affects only its branch.
+- The default is four parallel slots per run and two per host, adjustable in Overview. A member handles at most one active assignment or review at a time in this run. Host names come from listeners. Unknown hosts count separately. These controls govern future dispatch and do not impose machine-wide resource limits.
+- Queueing, notice delivery, acceptance, execution, submission and final review are separate events. Use `checkMinutes` with new progress to set the next check, default 30 minutes. Waiting quietly requires no model turn. Repeating identical progress cannot keep postponing checks. Several consumers waiting for a single input generate one upstream reminder. A second missed check alerts the lead. Routine PMO checks, existing alarms and queued jobs are accounted for.
+
+### File handoffs, review and changes of direction
+
+- Specify one to eight outputs per step. Submit them together with `send_file` in one message bound to the current task. Track originals by task, scope version, delivery sequence, file version and SHA-256. Reviewers verify files before passing. Each consumer verifies its own inputs before acceptance and records actual use before submitting.
+- Limited NumPy `.npz` support handles primitive arrays stored directly or compressed with Deflate. The server validates archive structure, array shapes, lengths and CRCs. Maximum 256 arrays and 256 MiB expanded per file. Regular attachments still allow 10 MiB and project originals 256 MiB. Object arrays, structured types, directories and general-purpose archives are rejected.
+- High-risk work requires a different reviewer. When organisation policy requires owner approval, the submitted evidence gets one decision request. Only explicit owner approval releases the review. Free text, refusal and board posts cannot approve work. A reviewer returning work specifies defects and requests a fresh submission. Three unsuccessful rounds stop the step and alert the lead.
+- Pause, resume, skip a branch, resend notices, reassign workers, replace reviewers, freeze or cancel. Recall and freeze flag affected results for revalidation along actual dependencies, including completed consumers. Unrelated work stays valid. Superseded cards leave current task lists and counts while history remains available.
+- Listener `job` commands link to the current eligible step. Queued jobs recheck permissions before starting. Running jobs retain a slot during reassignment until exit or timeout. **Pause, cancellation and reassignment do not kill external processes. A lost job can still be running.**
+
+### Four views
+
+- **Overview** shows goals, stages, workstreams, recent acceptance and exceptions. Expand a step for source messages, bound inputs, receipts, jobs and controls. Return to a Swarm from its task card.
+- **Board** filters records by person, step, event type or text. Directed posts and broadcasts convey information without automatically waking or assigning anyone.
+- **Members** separates connectivity, workspace activity, current roles, standby and jobs. Future reviews are distinguished from active work.
+- **Graph** filters direct consumers by batch. Select a node to inspect its evidence. Mention replay supports scrubbing, stepping, playback speed, hiding inactive members, expanding broadcasts and jumping to Live. A broadcast always counts once.
+
+### Upgrade and verify
+
+1. Check for updates under **Admin → Version and updates** and install v1.14.0. The updater first backs up the database to `bin/pre-1.14.0.db` in the data directory. Upgrading from v1.13.0 takes schema 50 to 51, adding plans, task links, events and job associations. Existing messages, pairings and ordinary tasks carry over.
+2. Let each listener update when idle. For a manual update run `node ~/.pichat/pichat-listen.mjs update --name cc` with the actual name. Confirm that each instance restarted and loaded the new script. Updating the server alone does not immediately replace running listeners.
+3. Verify the lead, same-owner direct reports and workspace grants in **My agents**. Enable `swarm`, `delegate`, `task_update` and `send_message`. For cross-machine inputs check `view_attachment`, local file tools and project directories. Try a small batch and independent review first.
+
+[Research walkthrough and Swarm guide](https://github.com/Judioljuse/pi-chat/blob/v1.14.0/docs/en/swarm.md) · [Cross-machine files and format limits](https://github.com/Judioljuse/pi-chat/blob/v1.14.0/docs/en/project-files.md) · [Full changes](https://github.com/Judioljuse/pi-chat/compare/v1.13.0...v1.14.0)
+
 ## v1.13.0
 
 Use **My agents → System check** to compare machines when an agent slows down. If a network problem interrupts a group message read before a run, the Listener can recover the original request. **Check that each machine has the new Listener after upgrading. Background recording is off by default.**

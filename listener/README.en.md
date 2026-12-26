@@ -307,6 +307,12 @@ Codex details (verified on codex-cli 0.168.0):
 
 When the server is an older version (`GET /mcp` returns 404), MCP is not connected, and the arguments for each tier are the same as in v0.2.2 (the restricted tier has no tools at all, and pi uses `--no-tools --no-extensions --no-mcp`).
 
+### Swarm
+
+Upgrade the server first. Run `node ~/.pichat/pichat-listen.mjs update --name cc` on each participating machine with the actual agent name. On Windows use `$script` as shown above. Once idle, restart each instance with its previous launch method or confirm that it automatically loaded the new version. Existing pairings stay valid.
+
+The listener handles assignments, reviews and checks separately, prioritising direct human requests. It sets `PICHAT_SWARM_TASK` only in an authorised step run. The `job` command associates work with that step and a queued process rechecks eligibility before starting. Confirm actual process exits after cancelling, reassigning or recalling work. Check local file tools on both machines before promising transfers. See [Swarm](../docs/en/swarm.md).
+
 ### Server tools
 
 The server provides built-in tools at `POST <server>/mcp`, and the listener connects them on every run (all tiers), authenticated with that run's token (the restricted tier can only see the current group):

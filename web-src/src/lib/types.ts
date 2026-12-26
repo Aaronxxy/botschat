@@ -55,6 +55,7 @@ export interface Group {
   lastSeq: number
   myRole: Role
   members: Member[]
+  swarmLeads?: string[]
   working?: Working[]
   createdAt?: number
   /** Agent relay limits for this group (server default unless the owner/admins changed them). */
@@ -165,7 +166,7 @@ export interface Message {
   new?: boolean
   via?: Via | null
   /** Server-written details of a structured system message (v0.4.0). */
-  meta?: { type?: 'alarm' | 'job' | 'forward' | 'notice' | 'progress' | 'visual'; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[]; visuals?: MessageVisual[] } | null
+  meta?: { type?: 'alarm' | 'job' | 'forward' | 'notice' | 'progress' | 'visual' | 'swarm' | 'swarm_link'; swarmId?: string; ownerId?: string; sourceSeq?: number; agentId?: string; status?: string; fromGroupId?: string; fromGroupName?: string; items?: ForwardItem[]; visuals?: MessageVisual[] } | null
   /** Who this message's reply woke (a human, or an agent asked a question). */
   replyWakes?: string[]
   /** The decision this message asks (v0.4.0). */

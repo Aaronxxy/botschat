@@ -1610,3 +1610,33 @@ test('polling cannot replace a pending read batch with its last human receipt', 
   assert.equal(a.l.state.retries['g:12'], pending);
   assert.equal(pending.fromSeq, 11);
 });
+
+// A busy coordinator may receive an alert, a direct question and a final
+// summary together. Every notice needs its own execution and task context.
+test('Swarm gives the human priority, isolates deferred jobs and ignores retired notices', async () => {
+  let retired = false;
+  const a = await readFailFixture({ cursor: 9, msgs: x => [
+    x.msg(10, {new:true,kind:'system',author:null,meta:{type:'swarm',agentId:'a_me',commander:!retired,inactive:retired,taskId:'t_old',action:'assign',step:'A',swarmId:'sw_1'},text:'prior-step'}),
+    x.msg(11, {new:true,requests:[{agentId:'a_me',seq:11}],text:'@rf Who is actually working?'}),
+    x.msg(12, {new:true,kind:'system',author:null,meta:{type:'swarm',agentId:'a_me',commander:true,taskId:'t_new',action:'review',review:true,step:'E',swarmId:'sw_2'},text:'new-review'}),
+  ]});
+  const queued = [], calls = [];
+  a.l.enqueue = (gid,item) => queued.push(item.retry);
+  a.l.runWithSession = async ({env,prompt}) => {
+    calls.push({task:env.PICHAT_SWARM_TASK,text:prompt.full});
+    return {ok:true,text:'done'};
+  };
+  await a.capture(() => a.l.runJob(wakeJob()));
+  assert.deepEqual(a.posts.map(x => x.replyTo), [11]);
+  assert.deepEqual(queued.map(r => [r.fromSeq,r.lastSeq,r.deferredSystem]), [[10,10,true],[12,12,true]]);
+  assert.notEqual(queued[0].executionId,queued[1].executionId);
+  assert.deepEqual(calls.map(v=>v.task),[undefined]);
+  assert.doesNotMatch(calls[0].text,/prior-step|new-review/);
+  retired = true;
+  for (const retry of queued) {
+    assert.equal(a.l.state.retries[`g:${retry.lastSeq}`],retry);
+    await a.capture(() => a.l.runJob({groupId:'g',lastSeq:retry.lastSeq,retry}));
+  }
+  assert.deepEqual(calls.map(v=>v.task),[undefined,'t_new']);
+  assert.deepEqual(a.l.state.retries,{});
+});

@@ -21,6 +21,7 @@ import { RISK_LABEL, STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } f
 import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
+import { navigate } from '@/lib/router'
 
 const CHIP: Record<TaskStatus, string> = {
   doing: 'bg-brand-light text-brand',
@@ -46,7 +47,7 @@ function StatusMenu({ task, disabled }: { task: Task; disabled?: boolean }) {
     <button
       type="button"
       disabled={disabled}
-      aria-label={t('状态：{status}，点击修改', { status: t(STATUS_LABEL[task.status]) })}
+      aria-label={disabled ? t(STATUS_LABEL[task.status]) : t('状态：{status}，点击修改', { status: t(STATUS_LABEL[task.status]) })}
       className={cn(
         'inline-flex h-5 shrink-0 items-center gap-1 rounded-chip px-1.5 text-[11.5px] leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-80 disabled:cursor-default disabled:hover:opacity-100',
         CHIP[task.status],
@@ -106,7 +107,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
     <li className="group/task rounded-control px-2 py-1.5 hover:bg-accent/60">
       <div className="flex min-w-0 items-start gap-2">
         <span className="pt-px">
-          <StatusMenu task={task} disabled={!!task.freezeReason} />
+          <StatusMenu task={task} disabled={!!task.freezeReason || !!task.swarmId} />
         </span>
         <div className="min-w-0 flex-1">
           <button
@@ -179,6 +180,9 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             <span className="tabular-nums" title={who ? t('{who} 更新于 {time}', { who, time: fmtTime(task.updatedAt) }) : t('更新于 {time}', { time: fmtTime(task.updatedAt) })}>
               {fmtShort(task.updatedAt)}
             </span>
+            {task.swarmId && <button type="button" onClick={() => navigate('#/tasks/swarm/' + encodeURIComponent(task.swarmId!))} className="max-w-full truncate font-medium text-brand hover:underline">
+              Swarm · {task.swarmStep}
+            </button>}
             {!!task.deliverySeq && <button type="button" onClick={() => onJump({ ...task, sourceSeq: task.deliverySeq! })} className="text-brand tabular-nums hover:underline">
               {t('交付 #{n} · {name}', { n: task.deliverySeq, name: task.deliveredName || task.deliveredBy || '' })}
             </button>}
@@ -192,7 +196,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             <p className="mt-1.5 rounded-control bg-accent/70 px-2.5 py-2 text-[12.5px] leading-relaxed break-words whitespace-pre-wrap text-body">{task.note}</p>
           )}
         </div>
-        <DropdownMenu onOpenChange={(o) => o && onMenu?.(task)}>
+        {!task.swarmId && <DropdownMenu onOpenChange={(o) => o && onMenu?.(task)}>
           <DropdownMenuTrigger>
             <button
               type="button"
@@ -243,7 +247,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
               </>
             )}
           </DropdownMenuContent>
-        </DropdownMenu>
+        </DropdownMenu>}
       </div>
     </li>
   )

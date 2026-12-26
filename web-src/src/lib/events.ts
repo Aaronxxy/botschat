@@ -84,6 +84,7 @@ export function connectEvents() {
   on<import('./types').Working & { groupId: string }>('working', (w) => {
     if (w.groupId && w.agentId) setWorking(w.groupId, w.agentId, w.startedAt || 0, w)
   })
+  on<{ id?: string }>('swarm', (e) => window.dispatchEvent(new CustomEvent('pichat:swarm', { detail: e.id })))
   on<AgentEvent>('agent', (e) => {
     if (e.agentId && e.state) applyAgentEvent(e)
   })

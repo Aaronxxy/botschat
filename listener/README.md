@@ -307,6 +307,12 @@ Codex 的细节（codex-cli 0.168.0 上验证）：
 
 服务端是旧版本（`GET /mcp` 返回 404）时不接 MCP，各档位参数和 v0.2.2 一样（restricted 档完全没有工具，pi 用 `--no-tools --no-extensions --no-mcp`）。
 
+### Swarm 协作
+
+先升级服务器，再在每台参与机器上运行 `node ~/.pichat/pichat-listen.mjs update --name cc`，把 `cc` 换成实际名称，Windows 使用上面的 `$script`。共享脚本更新后，等各实例空闲，按原启动方式逐一重启或确认已自动加载新版本。原配对继续有效。
+
+有效的工作区派工、独审和检查会分开处理，用户直接提问优先。Listener 只在对应步骤的授权轮次设置 `PICHAT_SWARM_TASK`。本轮 `job` 命令自动绑定任务，队列在起跑前复核许可。结束、改派或撤回后，已有外部进程仍需确认退出。文件工具在本机实际可用时才可承诺跨机交接。详见 [Swarm](../docs/swarm.md)。
+
 ### 服务端工具
 
 服务端在 `POST <server>/mcp` 提供内置工具，listener 每次 run（所有档位）都接上，用本次 run 的 token 认证（restricted 档只能看本群）：

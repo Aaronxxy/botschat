@@ -229,7 +229,11 @@ function Rows({
               className={cn('my-3 bg-transparent px-2 py-0.5 text-[12px]', r.seqs[0] > (baseline.current ?? 0) && 'animate-fade-up')}
             >
               {/* Job results carry output lines: show the first line, the rest on hover. */}
-              <span title={r.text.includes('\n') ? r.text : undefined}>{r.text.split('\n')[0]}</span>
+              {r.meta?.swarmId && (r.meta.type === 'swarm_link' ? r.meta.ownerId === meId : r.meta.type === 'swarm') ? (
+                <a className="min-w-0 truncate font-medium text-brand hover:underline" href={`#/tasks/swarm/${encodeURIComponent(r.meta.swarmId)}`} title={r.text}>
+                  {r.meta.type === 'swarm_link' ? t('Swarm 协作已启动，查看进度') : t('查看本次协作')} ↗
+                </a>
+              ) : <span title={r.text.includes('\n') ? r.text : undefined}>{r.text.split('\n')[0]}</span>}
               <span className="tabular-nums opacity-70">{fmtTime(r.createdAt)}</span>
             </MessageMarker>
           )

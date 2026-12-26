@@ -1,6 +1,6 @@
 import { tabStore } from '@/lib/storage'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Shapes, Square, X } from 'lucide-react'
+import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Shapes, Network, Square, X } from 'lucide-react'
 import { PromptInput } from '@/components/agents/prompt-input'
 import {
   DropdownMenu,
@@ -22,6 +22,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { api, errorText } from '@/lib/api'
 import { randId } from '@/lib/format'
 import { VISUAL_REQUEST } from '@/lib/visuals'
+import { requestLead } from '@/lib/swarm'
 import { agentStateOf, terminalModeOf, notify } from '@/lib/store'
 import type { FileRef, Group, Member, Message } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -53,7 +54,7 @@ interface ComposerProps {
   workingIds: Set<string>
 }
 
-type Candidate = { id: string; nick: string; all?: boolean; visual?: boolean; member?: Member }
+type Candidate = { id: string; nick: string; all?: boolean; visual?: boolean; swarm?: boolean; member?: Member }
 type Pop = { q: string; start: number }
 
 const draftKey = (meId: string, gid: string) => 'draft:' + meId + ':' + gid
@@ -65,6 +66,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [text, setText] = useState(() => tabStore.getItem(draftKey(meId, gid)) || '')
   const visualKey = draftKey(meId, gid) + ':visualize'
   const [visualize, setVisualize] = useState(() => tabStore.getItem(visualKey) === '1')
+  const swarmKey = draftKey(meId, gid) + ':swarm'
+  const [swarm, setSwarm] = useState(() => tabStore.getItem(swarmKey) || '')
+  const leads = useMemo(() => info.members.filter(m => info.swarmLeads?.includes(m.id)), [info.members, info.swarmLeads])
+  const chooseSwarm = () => {
+    setSwarm(requestLead(leads, text, reply?.author?.id))
+  }
+  useEffect(() => {
+    if (swarm) tabStore.setItem(swarmKey, swarm)
+    else tabStore.removeItem(swarmKey)
+  }, [swarmKey, swarm])
   const hasAgent = info.members.some(m => m.kind === 'agent')
   const [items, setItems] = useState<AttachmentUploadItem[]>([])
   const uploaded = useRef(new Map<string, FileRef>())
@@ -191,7 +202,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     focus: () => ta.current?.focus(),
     offerDraft: prompt => {
       const el = ta.current
-      if (!el || el.value || itemsRef.current.length || reply || visualize) {
+      if (!el || el.value || itemsRef.current.length || reply || visualize || swarm) {
         notify(t('请先处理输入框中的草稿、回复或附件'))
         return false
       }
@@ -200,7 +211,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       setPop(null)
       return true
     },
-  }), [addFiles, reply, visualize])
+  }), [addFiles, reply, visualize, swarm])
 
   // ---- @ mentions ----
 
@@ -216,9 +227,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (hasAgent && !visualize && ('visualize'.startsWith(q) || t('交互视图').toLowerCase().includes(q))) {
       list.push({ id: '*visualize', nick: 'Visualize', visual: true })
     }
+    if (leads.length && !swarm && ('swarm'.startsWith(q) || t('多智能体协作').includes(q))) list.push({ id: '*swarm', nick: 'Swarm', swarm: true })
     // All matches: the list scrolls (its height follows the room above the keyboard).
     return list.slice(0, 100)
-  }, [pop, info.members, meId, canAll, hasAgent, visualize])
+  }, [pop, info.members, meId, canAll, hasAgent, visualize, leads, swarm])
 
   useEffect(() => {
     if (candidates.length && !candidates.some((c) => c.id === sel)) setSel(candidates[0].id)
@@ -235,9 +247,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const el = ta.current
     if (!el || !pop) return
     const end = el.selectionStart
-    const ins = c.visual ? '' : `@${c.nick} `
+    const ins = c.visual || c.swarm ? '' : `@${c.nick} `
     const v = el.value.slice(0, pop.start) + ins + el.value.slice(end)
     if (c.visual) setVisualize(true)
+    else if (c.swarm) chooseSwarm()
     else if (!c.all) picked.current.set(c.nick, c.id)
     // Update the DOM synchronously so keys typed right after picking land after the mention.
     el.value = v
@@ -316,7 +329,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
     if (!body && !ready.length) return
     const mentions = [...picked.current].filter(([nick]) => body.includes('@' + nick)).map(([, id]) => id)
-    const request = visualize && hasAgent ? (VISUAL_REQUEST + ' ' + body).trim() : body
+    let request = body
+    if (swarm) {
+      const target = leads.find(m => m.id === swarm)
+      if (!target) return void notify(t('请选择本次协作的主管'))
+      if (mentions.some(id => id !== swarm) || (reply?.author?.kind === 'agent' && reply.author.id !== swarm) || /(?:^|\s)@all\b/i.test(body)) {
+        return void notify(t('请只点名一名主管，由主管统一派工'))
+      }
+      const tag = '@' + (target.nick || target.displayName)
+      if (info.kind === 'group' && !body.includes(tag)) request = tag + ' ' + body
+      if (!mentions.includes(swarm)) mentions.push(swarm)
+      request = '[Swarm] ' + request
+    }
+    if (visualize && hasAgent) request = (VISUAL_REQUEST + ' ' + request).trim()
     onSend({ text: request, mentions, replyTo: reply?.seq, files: ready.map((x) => uploaded.current.get(x.id)!) })
     for (const it of items) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl)
     uploaded.current.clear()
@@ -324,6 +349,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setItems([])
     setText('')
     setVisualize(false)
+    setSwarm('')
     setPop(null)
     onClearReply()
   }
@@ -349,7 +375,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     }
     if (e.key === 'Escape' && reply) onClearReply()
-    if (e.key === 'Backspace' && !text && !e.nativeEvent.isComposing) setVisualize(false)
+    if (e.key === 'Backspace' && !text && !e.nativeEvent.isComposing) {
+      if (swarm) setSwarm('')
+      else setVisualize(false)
+    }
   }
 
   const agents = info.members.filter((m) => m.kind === 'agent')
@@ -359,6 +388,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const replyTo = t('回复 {name}：', { name: '\u0000' }).split('\u0000')
   const header = (
     <>
+      {swarm && (
+        <div className="mx-1 mb-1 flex items-center gap-2 text-xs">
+          <span className="flex min-w-0 items-center gap-1 rounded-full bg-mention-me-light pl-2 text-mention-me">
+            <Network className="size-3.5 shrink-0" /> Swarm
+            <select aria-label={t('协作主管')} className="max-w-36 min-w-0 bg-transparent py-1" value={leads.some(m => m.id === swarm) ? swarm : '*'} onChange={e => setSwarm(e.target.value)}>
+              <option value="*" disabled>{t('选择主管')}</option>
+              {leads.map(m => <option key={m.id} value={m.id}>{m.nick || m.displayName}</option>)}
+            </select>
+            <Button type="button" variant="ghost" size="icon-xs" aria-label={t('移除协作请求')} onClick={() => setSwarm('')}><X /></Button>
+          </span>
+        </div>
+      )}
       {visualize && hasAgent && (
         <div className="mx-1 mb-1 flex items-center gap-2 text-xs">
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-mention-me-light pl-2 text-mention-me">
@@ -452,10 +493,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               actions={[
                 { value: 'file', label: t('上传附件'), description: tp('单个 10 MB 以内，最多 {n} 个', MAX_FILES), icon: <Paperclip /> },
                 { value: 'image', label: t('上传图片'), description: t('也可以直接粘贴或拖进来'), icon: <ImageIcon /> },
+                ...(leads.length && !swarm ? [{ value: 'swarm', label: 'Swarm', description: t('由主管分批派工并跟进交付'), icon: <Network /> }] : []),
                 ...(hasAgent && !visualize ? [{ value: 'visualize', label: 'Visualize', description: t('请求交互图表或小工具'), icon: <Shapes /> }] : []),
               ]}
               onAction={(v) => {
-                if (v === 'visualize') {
+                if (v === 'swarm') {
+                  chooseSwarm()
+                  ta.current?.focus()
+                } else if (v === 'visualize') {
                   setVisualize(true)
                   ta.current?.focus()
                 } else (v === 'image' ? imageIn : fileIn).current?.click()
@@ -580,7 +625,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   onMouseDown={(e) => e.preventDefault()}
                   className="gap-2 rounded-control px-2 py-1.5 [&>svg:last-child]:hidden"
                 >
-                  {c.visual ? (
+                  {c.swarm ? (
+                    <>
+                      <span className="grid size-6 place-items-center rounded-[7px] bg-mention-me-light text-mention-me"><Network className="size-3.5" /></span>
+                      <span className="text-[13.5px] font-medium">Swarm</span>
+                      <span className="truncate text-[12px] text-muted-foreground">{t('由主管分批派工并跟进交付')}</span>
+                    </>
+                  ) : c.visual ? (
                     <>
                       <span className="grid size-6 place-items-center rounded-[7px] bg-mention-me-light text-mention-me"><Shapes className="size-3.5" /></span>
                       <span className="text-[13.5px] font-medium">Visualize</span>

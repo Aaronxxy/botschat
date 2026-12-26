@@ -796,4 +796,39 @@ CREATE TABLE system_history (
  PRIMARY KEY(owner_id, host, slot, agent_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_system_history_age ON system_history(sampled_at);
+`,
+	// 51: opt-in Swarm plans. The bounded plan is one atomic revision. Only
+	// released steps have real task cards. The ledger doubles as a durable
+	// outbox until a notice and its inbox mention commit together.
+	`
+CREATE TABLE swarm_runs (
+ id TEXT PRIMARY KEY,
+ group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ lead_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ origin TEXT NOT NULL, source_seq INTEGER NOT NULL,
+ state TEXT NOT NULL, revision INTEGER NOT NULL, plan TEXT NOT NULL CHECK(json_valid(plan)),
+ created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, next_check INTEGER NOT NULL DEFAULT 0
+) STRICT;
+CREATE INDEX ix_swarm_group ON swarm_runs(group_id,updated_at DESC);
+CREATE UNIQUE INDEX ux_swarm_source ON swarm_runs(lead_id,origin,source_seq) WHERE source_seq>0;
+CREATE INDEX ix_swarm_check ON swarm_runs(next_check) WHERE next_check>0;
+CREATE TABLE swarm_links (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ run_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,
+ step TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0 CHECK(archived IN (0,1))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_swarm_links ON swarm_links(run_id,step);
+CREATE TABLE swarm_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id TEXT NOT NULL REFERENCES swarm_runs(id) ON DELETE CASCADE,
+ step TEXT NOT NULL, task_id TEXT NOT NULL, kind TEXT NOT NULL,
+ sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
+ message_seq INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+ dispatch TEXT NOT NULL DEFAULT '', due INTEGER NOT NULL DEFAULT 0, reason TEXT NOT NULL DEFAULT ''
+) STRICT;
+CREATE INDEX ix_swarm_events ON swarm_events(run_id,id);
+CREATE INDEX ix_swarm_notices ON swarm_events(due) WHERE dispatch='pending';
+CREATE INDEX ix_swarm_message ON swarm_events(message_seq,run_id) WHERE message_seq>0;
+ALTER TABLE jobs ADD COLUMN swarm_task TEXT REFERENCES tasks(id) ON DELETE SET NULL;
+CREATE INDEX ix_swarm_job ON jobs(swarm_task,status) WHERE swarm_task IS NOT NULL;
 `}
