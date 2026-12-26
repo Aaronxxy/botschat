@@ -125,6 +125,20 @@ func appendHistory(points []historyPoint, p historyPoint, step int64) []historyP
 	return append(points, p)
 }
 
+func (s *Server) systemHistory(c *ctx) (any, error) {
+	id := c.r.PathValue("id")
+	if err := s.ownAgent(s.db.R, c.a, id); err != nil {
+		return nil, err
+	}
+	var host string
+	var enabled bool
+	if err := s.db.R.QueryRow(`SELECT COALESCE(NULLIF(runtime_host,''),'@'||id),
+ EXISTS(SELECT 1 FROM system_monitors WHERE owner_id=?) FROM principals WHERE id=? AND owner_id=?`, c.a.ID, id, c.a.ID).Scan(&host, &enabled); err != nil {
+		return nil, err
+	}
+	return s.hostHistory(c.r.Context(), c.a.ID, host, c.r.URL.Query().Get("range"), enabled, now())
+}
+
 func (s *Server) hostHistory(ctx context.Context, owner, host, window string, enabled bool, at int64) (obj, error) {
 	var period, step time.Duration
 	switch window {
@@ -189,13 +203,21 @@ type monitorTarget struct {
 	ids []string
 }
 
-// Use the same stable ordering as the foreground batch for each host.
-func (s *Server) monitorTargets(ctx context.Context) ([]monitorTarget, error) {
-	rows, err := s.db.R.QueryContext(ctx, `SELECT a.owner_id,a.runtime_host,a.id FROM principals a
- JOIN system_monitors m ON m.owner_id=a.owner_id
- JOIN principals u ON u.id=m.owner_id AND u.disabled=0 AND u.deleted_at IS NULL
- WHERE a.kind='agent' AND a.deleted_at IS NULL AND a.disabled=0 AND a.runtime_host<>''
- ORDER BY a.owner_id,a.runtime_host,a.created_at,a.id`)
+// Both callers use the same ordering. A foreground request can address any
+// member of the host, including an offline one. The scheduler only visits
+// accounts that opted in.
+func (s *Server) monitorTargets(ctx context.Context, only *monitorHost) ([]monitorTarget, error) {
+	q := `SELECT a.owner_id,a.runtime_host,a.id FROM principals a
+ WHERE a.kind='agent' AND a.deleted_at IS NULL AND a.disabled=0 AND a.runtime_host<>''`
+	var args []any
+	if only == nil {
+		q += ` AND a.owner_id IN (SELECT m.owner_id FROM system_monitors m
+ JOIN principals u ON u.id=m.owner_id AND u.disabled=0 AND u.deleted_at IS NULL)`
+	} else {
+		q += " AND a.owner_id=? AND a.runtime_host=?"
+		args = []any{only.owner, only.host}
+	}
+	rows, err := s.db.R.QueryContext(ctx, q+" ORDER BY a.owner_id,a.runtime_host,a.created_at,a.id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +248,7 @@ type hostReading struct {
 }
 
 // The result is immutable once done is closed. Only host data is shared.
+// Agent summaries are read separately for the caller's selected row.
 type hostCheck struct {
 	done   chan struct{}
 	result hostReading
@@ -303,7 +326,7 @@ func (s *Server) sampleHost(ctx context.Context, t monitorTarget, last string) h
 }
 
 func (s *Server) collectSystemHistory(ctx context.Context) {
-	targets, err := s.monitorTargets(ctx)
+	targets, err := s.monitorTargets(ctx, nil)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.log.Warn("list monitored hosts", "err", err)

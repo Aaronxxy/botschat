@@ -497,6 +497,11 @@ func (s *Server) jobDone(c *ctx) (any, error) {
 
 // endJob records the result and posts it to the agent; output is untrusted text from a command.
 func (s *Server) endJob(id, status string, code *int, tail, errText string) error {
+	// Fork-local: "gone" (jobs_gone.go) is recorded as lost, with its own headline.
+	headKey := status
+	if status == "gone" {
+		status = "lost"
+	}
 	var agent, gid, label string
 	var cmd int
 	var started int64
@@ -522,7 +527,7 @@ func (s *Server) endJob(id, status string, code *int, tail, errText string) erro
 			return nil
 		}
 		dur := time.Duration(now()-started) * time.Millisecond
-		head := s.t(map[string]string{"done": i18n.K("✅ 后台任务完成"), "failed": i18n.K("❌ 后台任务失败"), "lost": i18n.K("⚠️ 后台任务超时没有回报")}[status])
+		head := s.t(map[string]string{"done": i18n.K("✅ 后台任务完成"), "failed": i18n.K("❌ 后台任务失败"), "lost": i18n.K("⚠️ 后台任务超时没有回报"), "gone": i18n.K("⚠️ 后台任务的进程已经不在")}[headKey])
 		text := s.t("%s：%s 的「%s」（%s，用时 %s）", head, s.principalName(tx, gid, agent), label, id, fmtDur(s.instanceLang(), dur))
 		if code != nil {
 			text += s.t("，退出码 %d", *code)
@@ -590,7 +595,7 @@ func (s *Server) getJobs(c *ctx) (any, error) {
 	if !c.a.isAgent() {
 		return nil, errForbidden()
 	}
-	rows, err := s.db.R.Query(`SELECT id,group_id,label,status,exit_code,started_at,ended_at FROM jobs WHERE agent_id=? ORDER BY started_at DESC LIMIT 20`, c.a.ID)
+	rows, err := s.db.R.Query(`SELECT id,group_id,label,status,exit_code,started_at,ended_at FROM jobs WHERE agent_id=? ORDER BY status='running' DESC, started_at DESC LIMIT 20`, c.a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -708,12 +713,12 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			}
 			approvalTask = t
 			opts = []string{s.t("批准此任务"), s.t("不批准")}
-			q = s.t("高风险任务 %s「%s」申请批准。%s", t.ID, t.Title, q)
+			q = s.t("【高风险】%s\n申请批准的任务是「%s」（%s）", q, t.Title, t.ID)
 			if t.Goal != "" {
 				q += "\n" + s.t("业务目标 %s", t.Goal)
 			}
 			if t.DeliverySeq > 0 {
-				q += "\n" + s.t("交付 #%d，作者 %s", t.DeliverySeq, t.DeliveredName)
+				q += "\n" + s.t("结果见消息 #%d，由 %s 提交", t.DeliverySeq, t.DeliveredName)
 			}
 		}
 	}
@@ -723,7 +728,8 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		return nil, errf(409, "conflict", "你已经有 %d 个没回复的决定，先等回复或取消一些", open)
 	}
 	var b strings.Builder
-	b.WriteString(s.t("@%s 【待你决定】%s", s.principalName(s.db.R, gid, to), q))
+	recipient := s.principalName(s.db.R, gid, to)
+	b.WriteString(s.t("@%s 【待你决定】%s", recipient, q))
 	for i, o := range opts {
 		fmt.Fprintf(&b, "\n%d. %s", i+1, o)
 	}
@@ -743,7 +749,9 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		}
 	}
 	if approvalTask != nil {
-		b.WriteString(s.t("\n只有 owner 在审批卡点选批准才会通过，文字说明不算批准。"))
+		b.WriteString(s.t("\n只有 %s 点击「批准此任务」才算同意。只回复文字不算批准。", recipient))
+	} else if changesJSON != "" {
+		b.WriteString(s.t("\n只有 %s 点击「批准，全部生效」才会修改设置。只回复文字不会改动设置。", recipient))
 	} else {
 		b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
 	}

@@ -36,6 +36,8 @@ export interface State {
   route: Route
   groups: GroupSummary[]
   groupsLoaded: boolean
+  /** Membership changes after the first list, including a group access denial. */
+  membershipRevision: number
   info: Record<string, Group>
   chats: Record<string, ChatState>
   /** groupId -> agentId -> startedAt (ms). */
@@ -68,6 +70,7 @@ const initial = (): State => ({
   route: { name: 'home' },
   groups: [],
   groupsLoaded: false,
+  membershipRevision: 0,
   info: {},
   chats: {},
   working: {},
@@ -348,6 +351,7 @@ function forgetGroup(id: string) {
   }
   setState(s => ({
     groups: s.groups.filter(g => g.id !== id),
+    membershipRevision: s.membershipRevision + 1,
     chats: without(s.chats), info: without(s.info), tasks: without(s.tasks),
     working: without(s.working), workingInfo: without(s.workingInfo),
     decisions: s.decisions?.filter(d => d.groupId !== id) ?? null,
@@ -368,6 +372,10 @@ export async function loadGroups() {
   const list = groups ?? []
   const current = new Set(list.map(g => g.id))
   for (const g of state.groups) if (!current.has(g.id)) forgetGroup(g.id)
+  // Removals have already invalidated their snapshots in forgetGroup.
+  // The initial list can arrive after an authorized goal is already open.
+  const joined = state.groupsLoaded && current.size > state.groups.length
+  if (joined) forgetGets()
   setState((s) => {
     // Rebuild both maps together: a removed group must not survive in a different task's activity.
     const working: State['working'] = {}
@@ -381,7 +389,7 @@ export async function loadGroups() {
         if (known) workingInfo[g.id][id] = known
       }
     }
-    return { groups: list, groupsLoaded: true, working, workingInfo }
+    return { groups: list, groupsLoaded: true, membershipRevision: s.membershipRevision + Number(joined), working, workingInfo }
   })
 }
 
@@ -460,6 +468,8 @@ export function receiveMessage(m: Message) {
 }
 
 export function receiveRecall(id: string, seq: number) {
+  // A recalled request also invalidates its goal, even in an unopened chat.
+  setState(s => ({ taskTick: s.taskTick + 1, lastTaskEvent: null }))
   if (!state.chats[id] && !chatLoads.has(id)) return
   patchChat(id, c => ({
     recalls: new Set(c.recalls).add(seq),

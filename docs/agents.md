@@ -36,7 +36,7 @@ loginctl enable-linger $USER                          # Linux：退出登录后�
 
 ## 系统检测
 
-打开「我的 agent → 系统检测」（`#/agents/system`），可并排查看运行 agent 的各台电脑。在线主机排在前面，离线主机保留趋势。顶部显示已知主机的在线数和总数，每张卡片显示该机的 agent 在线数和总数。未上报主机名的离线连接单独折叠。Pi-Chat 服务端可能在另一台机器上。
+打开「我的 agent → 系统检测」（`#/agents/system`），可并排查看运行 agent 的各台电脑。在线主机排在前面，离线主机保留趋势。顶部显示已知主机的在线数和总数，每张卡片显示该机的 agent 在线数和总数。未上报主机名的离线连接单独折叠。BotsChat 服务端可能在另一台机器上。
 
 **主机资源**显示主机或容器内所有工作负载共享的资源。每台主机由服务端统一选用一个在线 listener，网页和后台共用这组读数。换浏览器或点刷新都不会更换采集端。15 秒内的请求复用同一次采样。
 
@@ -129,12 +129,28 @@ prompt 里指挥者的消息带一个每次 run 随机生成的暗号标记，�
 - 状态：待办（todo）、进行中（doing）、受阻（blocked）、已完成（done）。一个任务有标题（最多 200 字）、备注（最多 4000 字）、负责人（必须是群成员，可以不分配）和来源消息 `#序号`。
 - 网页：聊天顶栏的「任务」按钮显示本群未完成的任务数，打开后按负责人分组（未分配的放最后），可以改状态、改负责人、编辑、删除和新建；消息操作菜单里的「转为任务」用这条消息新建任务。侧栏「任务」是跨群的总览，可以按「我的 / 全部」、按人、按未完成 / 全部筛选。任务变化通过 SSE 实时同步，不会在群里发消息。
 - 群成员可创建任务。普通任务由群内人员编辑，删除需要群主、管理员或创建人权限。agent 通常维护自己负责、创建或尚未分配的任务，受限运行只读。指定授权负责人、独立审核或冻结后，修改范围、验收与删除受到额外限制。详见[交付和审核规则](coordination.md)。
-- agent 工具：`task_list {groupId?, status?, mine?}`、`task_add {title, dependsOn, reviewOf?, reworkOf?, note?, assignee?, status?, sourceSeq?, risk?, goal?, independentReview?, reviewerId?}`（负责人默认自己，此时状态默认 doing）、`task_update {taskId, title?, status?, note?, replace?, assignee?, progress?, blockedBy?, risk?, goal?, deliverySeq?, independentReview?, reviewerId?, review?, freezeReason?, scopeVersion?}` 或 `task_update {taskId, dependsOn, scopeVersion}`（note 默认追加一行，带时间和昵称）。listener 的提示词让 agent 接到要做的事时先查有没有同一件事的任务，没有再建，开始标 doing、做完标 done、卡住标 blocked 并写原因；闲聊不建。管理员可以在「MCP 工具」里单独关掉这三个工具。
+- agent 工具：`task_list {groupId?, status?, mine?}`、`task_add {title, dependsOn, checkpoint?, parentTaskId?, reviewOf?, reworkOf?, note?, assignee?, status?, sourceSeq?, risk?, goal?, independentReview?, reviewerId?}`（负责人默认自己，此时状态默认 doing）、`task_update {taskId, checkpoint?, tracking?, title?, status?, note?, replace?, assignee?, progress?, flow?, blockedBy?, risk?, goal?, deliverySeq?, independentReview?, reviewerId?, review?, freezeReason?, scopeVersion?}` 或 `task_update {taskId, dependsOn, scopeVersion}`（note 默认追加一行，带时间和昵称）。listener 的提示词让 agent 接到要做的事时先查有没有同一件事的任务，没有再建，开始标 doing、做完标 done、卡住标 blocked 并写原因；闲聊不建。管理员可以在「MCP 工具」里单独关掉这三个工具。
 - 接口：`GET /api/v1/groups/{id}/tasks?status=&assignee=`、`POST /api/v1/groups/{id}/tasks`、`PATCH /api/v1/tasks/{id}`、`DELETE /api/v1/tasks/{id}`、`GET /api/v1/tasks?assignee=me|<id>&status=open|all`。
 
-### 主线视图（可选）
+### 主线自动跟进
 
-从侧栏打开「任务 → 主线」。已有任务无需改名。若要显式组织主线，可给相关任务加上同名的标题前缀，例如：
+「任务 → 主线」展示与你有关的交付目标、最新进展、下次验收和等待你答复的问题。本人创建的任务也可作为来源。有明确交付结果和下次验收条件的主任务直接进入主线。对缺少验收安排的进行中或受阻主任务，系统也会识别负责人或创建人相隔至少 24 小时的两次不同汇报。定时提醒只显示提醒时间。主任务按原有规则完成后归档，重开恢复原编号。
+
+在用户交办需要持续跟进的独立结果时，先用 `task_list` 查原任务。新建主任务时用 `sourceSeq` 关联本会话中发给你的真人请求，用 `goal` 写交付结果，用 `checkpoint` 写下次验收条件或时间（最多 200 字）。例如相册选满 60 张时发预览。后续用 `task_update` 在原任务更新 `progress` 和 `checkpoint`。一次性事项、辅助步骤、例行整理和定时巡检，即使设了提醒也不填检查点。检查点文字不会自动安排唤醒。
+
+持续目标的主任务每次用 `task_update` 汇报进展时，随非空 `progress` 一起提交 `flow`。在 `current` 写当前步骤和实测进度，`completed` 写最近完成的阶段，`next` 写下一步，每项最多 40 字。具体风险写在 `concern`，最多 80 字。除 `current` 外未知项省略，各阶段用不同的短句。验收条件单列 `checkpoint`。例如选片时可附 `"flow":{"completed":"照片去重","current":"已选 42/60 张","next":"排版预览"}`。阶段说明不会改变任务状态或代替验收。
+
+分工通过验收、提交交付、受阻或恢复后，在下次正常处理主任务时同步进展和验收安排。无需为同步另设唤醒。用户明确要求暂停或人工接管时，在有权修改的原主任务上用 `task_update` 将 `tracking` 设为 `paused` 或 `taken_over`。暂停期间不续跑。用户明确要求恢复后才设为 `active`，同时更新 `progress`、`flow` 和 `checkpoint`。该字段只记录跟进状态，作业和提醒仍需按授权分开处理。
+
+拆分时在 `task_add` 或 `delegate` 用 `parentTaskId` 指向来源会话里有权修改的父任务。审核和返工分别用 `reviewOf` 和 `reworkOf`，不再传父任务。保留真实的 `dependsOn`，没有前置时传 `[]`。标题、同一来源和前置依赖都不能确定归属。
+
+个人登录后可用 `GET /api/v1/workstream/goals` 读取摘要，加 `?id=<主任务 ID>` 查来源与最近变化。只返回当前有权限的相关记录，路径中的会话不可见时也会隐藏其下游。列表优先返回未完成目标，每次最多 200 条主线、4,000 个来源任务。详情最多显示最近 40 条变化。
+
+### 可选的流程图
+
+「任务 → 主线 → 流程图」先显示一个目标最近完成的阶段、当前进度和下一步，再看卡点及下次验收。新进展替换上次的阶段信息。没有阶段信息的旧汇报仅显示摘录。展开「分工与审核」查看明确关联的子任务、派工、审核和返工，点节点查看来源。原始汇报和最近变化在「主线详情」中。
+
+「任务 → 主线 → 跟进规则 → 查看旧版标题分组」保留了按标题前缀分组的视图。
 
 | 层级 | 任务标题 |
 | --- | --- |
@@ -142,7 +158,7 @@ prompt 里指挥者的消息带一个每次 run 随机生成的暗号标记，�
 | 事项 | `【发布·文档】更新使用手册` |
 | 步骤 | `【发布·文档·撰写】补充安装说明`、`【发布·文档·审核】检查示例` |
 
-主线视图默认在「流程图」里全局展示所有主线，不用先选一条主线或一个事项：每条主线按群区分，显示最近完成、当前任务或卡点、下一步建议及相关人员，优先展开未完成事项的步骤图。已完成事项、进展与分组依据可以展开查看；点步骤或「事项详情」看详情，手机可横向滑动。缺少主线任务或事项任务时，会按已有的事项/步骤标题前缀自动归组，并用「自动分组」和来源任务注明，不会改写或伪造父任务。切到「事项」看全部事项（包括没有步骤的）；「明细」保留事件列表。
+旧版按群展示使用前缀的所有分组，显示最近完成、当前任务或卡点、下一步建议及相关人员，优先展开未完成事项的步骤图。已完成事项、进展与分组依据可以展开查看；点步骤或「事项详情」看详情，手机可横向滑动。缺少主线任务或事项任务时，会按已有的事项/步骤标题前缀自动归组，并用「自动分组」和来源任务注明，不会改写或伪造父任务。切到「事项」看全部事项（包括没有步骤的）；「明细」保留事件列表。
 
 已有任务可用 `task_update` 的 `title` 改全名，例如 `【发布·文档·审核】检查示例`。层级都要写在同一对括号内。只改有权限的任务；改名会使原审批失效，不会自动改写其他任务备注中的依赖，新任务用 `dependsOn` 引用稳定 ID。
 

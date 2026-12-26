@@ -75,7 +75,7 @@ func cleanTaskTitle(s string) (string, error) {
 	if n := utf8.RuneCountInString(s); n == 0 || n > maxTaskTitle {
 		return "", badRequest("任务标题 1 到 %d 字", maxTaskTitle)
 	}
-	return s, nil
+	return normalizeWorkPrefix(s), nil
 }
 
 // cleanTaskNote keeps line breaks and tabs, drops other control characters.
@@ -106,7 +106,22 @@ func taskReadOnly(a *actor) bool {
 	return a.TokenKind == "run" && (!a.Commander || a.RunTier == "restricted")
 }
 
+// taskOwnerOnlyChange: fields a restricted run may never write, not even on its own task
+// (they move work around: title, assignee, risk, and the review of someone else's work).
+func taskOwnerOnlyChange(p taskPatch) bool {
+	return p.changesPlan() || p.Title != nil || p.SetAssignee || p.Risk != nil || p.Review != "" || p.DependsOn != nil
+}
+
+// taskSelfReadOnly: a restricted run reporting on the task assigned to itself. v1.5.5:
+// an agent that finished its work under a non-commander @ used to be unable to close the task
+// (the panel stayed open and the dispatcher waited), so status, note and progress on its own
+// task are allowed; everything else still needs a commander run.
+func taskSelfReadOnly(a *actor, t *taskRow) bool {
+	return taskReadOnly(a) && t.AssigneeID == a.ID
+}
+
 type taskRow struct {
+	Checkpoint, Tracking string
 	taskDependencies
 	Goal, DeliveredBy, DeliveredName, ReviewerID, ReviewedBy, LeadID, FreezeReason, ApprovalID string
 	DeliverySeq, ScopeVersion                                                                  int64
@@ -136,8 +151,8 @@ const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status
  t.goal,t.delivery_seq,coalesce(t.delivered_by,''),coalesce(pd.display_name,''),t.independent_review,
  coalesce(t.reviewer_id,''),coalesce(t.reviewed_by,''),coalesce(t.lead_id,''),t.freeze_reason,t.scope_version,
  coalesce((SELECT CASE WHEN d.task_approval='approved' AND d.status='answered' AND d.ask_to=d.answered_by THEN d.id ELSE '' END
- FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of
- FROM tasks t JOIN groups g ON g.id=t.group_id
+ FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of,coalesce(cp.checkpoint,''),CASE WHEN cp.dismissed=0 THEN cp.tracking ELSE '' END
+ FROM tasks t LEFT JOIN task_checkpoints cp ON cp.task_id=t.id JOIN groups g ON g.id=t.group_id
 	LEFT JOIN principals pd ON pd.id=t.delivered_by
 	LEFT JOIN principals pa ON pa.id=t.assignee_id LEFT JOIN members ma ON ma.group_id=t.group_id AND ma.principal_id=t.assignee_id
 	LEFT JOIN principals pc ON pc.id=t.created_by LEFT JOIN members mc ON mc.group_id=t.group_id AND mc.principal_id=t.created_by
@@ -157,7 +172,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var deps sql.NullString
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf, &t.Checkpoint, &t.Tracking); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
@@ -197,6 +212,11 @@ func (t *taskRow) json() obj {
 		"assignee": assignee, "sourceSeq": src, "createdBy": obj{"id": t.CreatedBy, "name": t.CreatedByName},
 		"updatedBy": obj{"id": t.UpdatedBy, "name": t.UpdatedByName}, "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt, "doneAt": done,
 		"risk": t.Risk, "reviewRounds": t.Rounds, "progress": t.Progress, "progressAt": t.ProgressAt, "blockedBy": t.BlockedBy, "blockCount": t.BlockCount, "nextCheckAt": t.NextCheckAt}
+	if onHold(t.Tracking) && t.Status != "done" {
+		j["tracking"] = t.Tracking
+	} else if t.Checkpoint != "" {
+		j["checkpoint"] = t.Checkpoint
+	}
 	t.addTo(j)
 	return j
 }
@@ -276,6 +296,8 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 }
 
 type newTask struct {
+	Checkpoint, ParentTaskID string
+	delegation               bool
 	taskDependencies
 	Goal, ReviewerID, LeadID string
 	IndependentReview        bool
@@ -389,6 +411,9 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID), mustJSON(in.DependsOn), in.ReviewOf, in.ReworkOf); err != nil {
 		return nil, err
 	}
+	if err := s.linkGoalTask(tx, a, gid, id, in); err != nil {
+		return nil, err
+	}
 	row, err := s.loadTask(tx, id)
 	if err != nil {
 		return nil, err
@@ -406,6 +431,9 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 }
 
 type taskPatch struct {
+	Tracking                               *string
+	Flow                                   json.RawMessage
+	Checkpoint                             *string
 	DependsOn                              []string
 	Goal, ReviewerID, LeadID, FreezeReason *string
 	DeliverySeq, ScopeVersion              *int64
@@ -461,8 +489,8 @@ func (s *Server) watchApprovalChange(tx *sql.Tx, after *[]func(), task *taskRow)
 }
 
 func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
-	if taskReadOnly(a) {
-		return nil, errf(403, "forbidden", "这次运行只能查看任务，不能修改")
+	if taskReadOnly(a) && taskOwnerOnlyChange(p) {
+		return nil, errf(403, "forbidden", "这次运行只能更新分给自己任务的进展和状态，不能改标题、负责人、风险等级或审核")
 	}
 	var title, note string
 	var err error
@@ -534,7 +562,11 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if _, err := s.role(tx, a, t.GroupID); err != nil || (a.TokenKind == "run" && t.GroupID != a.RunLabel) {
 			return errf(404, "not_found", "任务不存在或你看不到它")
 		}
-		if p.DependsOn != nil || p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
+		// Fork-local: after the visibility check, so a task out of reach stays a 404.
+		if taskReadOnly(a) && !taskSelfReadOnly(a, t) {
+			return errf(403, "forbidden", "这次运行只能查看任务，不能修改")
+		}
+		if p.changesPlan() || p.DependsOn != nil || p.Review != "" || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Goal != nil || p.ReviewerID != nil || p.IndependentReview != nil || (p.Status != nil && *p.Status == "done") {
 			if err := checkDirections(tx, a); err != nil {
 				return err
 			}
@@ -544,12 +576,35 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if !canEditTask(a, t) && !reviewer {
 			return errf(403, "forbidden", "agent 只能修改分配给自己的、未分配的或自己建的任务（上级可以审核直接下属的任务）")
 		}
-		if reviewer && !canEditTask(a, t) && (p.DependsOn != nil || p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil || p.changesEvidence()) {
+		if reviewer && !canEditTask(a, t) && (p.changesPlan() || p.DependsOn != nil || p.Title != nil || p.SetAssignee || p.Risk != nil || p.BlockedBy != nil || p.Progress != nil || p.changesEvidence()) {
 			return errf(403, "forbidden", "审核下属的任务时只能给结论和备注")
 		}
 		sets, args, err := s.evidenceChanges(tx, after, a, t, p)
 		if err != nil {
 			return err
+		}
+		done := t.Status == "done"
+		if p.Status != nil {
+			done = *p.Status == "done"
+		}
+		trackingChanged := p.Tracking != nil && *p.Tracking != t.Tracking
+		if p.Tracking != nil {
+			if err := updateTracking(tx, a, t, p, done); err != nil {
+				return err
+			}
+			if trackingChanged && *p.Tracking == "active" && p.Flow == nil && (p.Progress == nil || *p.Progress == t.Progress) {
+				sets = append(sets, "report_flow=''", "progress_outdated=1")
+			}
+		}
+		if p.Checkpoint != nil {
+			// A final report often clears the next check. Keep the
+			// evidence of follow-up for archiving and reopening.
+			cp := cleanProgress(cleanTaskNote(*p.Checkpoint))
+			if !(done && cp == "") {
+				if err := putCheckpoint(tx, id, cp); err != nil {
+					return err
+				}
+			}
 		}
 		if p.Title != nil {
 			sets, args = append(sets, "title=?"), append(args, title)
@@ -576,7 +631,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 		if p.Risk != nil {
 			sets, args = append(sets, "risk=?"), append(args, *p.Risk)
 		}
-		if p.Progress != nil && *p.Progress != t.Progress {
+		if p.Progress != nil && (*p.Progress != t.Progress || p.Flow != nil) {
 			sets, args = append(sets, "progress=?", "progress_at=?"), append(args, *p.Progress, now())
 		}
 		if p.BlockedBy != nil {
@@ -609,6 +664,24 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			}
 			sets, args = append(sets, "assignee_id=?"), append(args, nullStr(nextAssignee))
 		}
+		// The latest report and its stage labels form one snapshot.
+		// Review outcomes supersede even a plan supplied in the same patch.
+		if p.Flow != nil {
+			flow, err := reportFlow(p)
+			if err != nil {
+				return err
+			}
+			if done || p.Review != "" {
+				flow = ""
+			}
+			sets, args = append(sets, "report_flow=?"), append(args, flow)
+		} else if (p.Progress != nil && *p.Progress != t.Progress) || done != (t.Status == "done") ||
+			nextAssignee != t.AssigneeID || (p.LeadID != nil && *p.LeadID != t.LeadID) || p.Review != "" {
+			sets = append(sets, "report_flow=''")
+		}
+		if p.Flow != nil || (p.Progress != nil && *p.Progress != t.Progress) {
+			sets = append(sets, "progress_outdated=0")
+		}
 		if a.isAgent() || t.LeadID != "" {
 			risk := t.Risk
 			if p.Risk != nil {
@@ -638,7 +711,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 				sets = append(sets, "done_at=NULL")
 			}
 		}
-		if len(sets) > 0 {
+		if len(sets) > 0 || p.Checkpoint != nil || trackingChanged {
 			if t.Risk == "high" && (p.Title != nil || p.Risk != nil || p.SetAssignee || (p.Status != nil && *p.Status == "done")) {
 				if err := s.watchApprovalChange(tx, after, t); err != nil {
 					return err
@@ -672,9 +745,27 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			if err := logTaskChanges(tx, &before, t, a.ID, p.Review, rejectText); err != nil {
 				return err
 			}
-			// A new progress line on a title-prefixed task goes on the timeline too, so the
-			// workstreams view has the history without asking every task separately. Plain tasks
-			// behave exactly as before: unchanged or cleared progress logs nothing either way.
+			if t.Status == "blocked" && before.Status == t.Status && before.BlockedBy != t.BlockedBy {
+				if err := logTaskEvent(tx, t, a.ID, "blocked", t.BlockedBy); err != nil {
+					return err
+				}
+			}
+			if t.Risk != before.Risk {
+				if err := logTaskEvent(tx, t, a.ID, "risk", t.Risk); err != nil {
+					return err
+				}
+			}
+			if trackingChanged {
+				if err := logTaskEvent(tx, t, a.ID, "tracking", t.Tracking); err != nil {
+					return err
+				}
+			}
+			if before.Checkpoint != t.Checkpoint {
+				if err := logTaskEvent(tx, t, a.ID, "checkpoint", t.Checkpoint); err != nil {
+					return err
+				}
+			}
+			// Keep distinct reports for ongoing goals, linked tasks and legacy groups.
 			if p.Progress != nil && *p.Progress != "" && *p.Progress != before.Progress {
 				if err := logWorkstreamProgress(tx, a, t); err != nil {
 					return err
@@ -811,6 +902,8 @@ func (s *Server) listMyTasks(c *ctx) (any, error) {
 func (s *Server) postTask(c *ctx) (any, error) {
 	var req struct {
 		taskDependencies
+		Checkpoint               string `json:"checkpoint"`
+		ParentTaskID             string `json:"parentTaskId"`
 		Goal, ReviewerID, LeadID string
 		IndependentReview        bool
 		Title                    string  `json:"title"`
@@ -826,7 +919,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 	if req.AssigneeID != nil && *req.AssigneeID == "" {
 		req.AssigneeID = nil
 	}
-	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{taskDependencies: req.taskDependencies, Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
+	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{taskDependencies: req.taskDependencies, Checkpoint: req.Checkpoint, ParentTaskID: req.ParentTaskID, Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
 	if err != nil {
 		return nil, err
 	}
@@ -843,7 +936,7 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 	if depErr != nil {
 		return nil, depErr
 	}
-	p := taskPatch{DependsOn: ids}
+	p := taskPatch{DependsOn: ids, Flow: raw["flow"]}
 	str := func(k string) (*string, error) {
 		b, ok := raw[k]
 		if !ok || string(b) == "null" {
@@ -856,7 +949,7 @@ func (s *Server) patchTask(c *ctx) (any, error) {
 		return &v, nil
 	}
 	var err error
-	for key, dst := range map[string]any{"goal": &p.Goal, "deliverySeq": &p.DeliverySeq, "reviewerId": &p.ReviewerID, "independentReview": &p.IndependentReview, "leadId": &p.LeadID, "freezeReason": &p.FreezeReason, "scopeVersion": &p.ScopeVersion} {
+	for key, dst := range map[string]any{"tracking": &p.Tracking, "checkpoint": &p.Checkpoint, "goal": &p.Goal, "deliverySeq": &p.DeliverySeq, "reviewerId": &p.ReviewerID, "independentReview": &p.IndependentReview, "leadId": &p.LeadID, "freezeReason": &p.FreezeReason, "scopeVersion": &p.ScopeVersion} {
 		if b, ok := raw[key]; ok && (string(b) == "null" || json.Unmarshal(b, dst) != nil) {
 			return nil, badRequest("无效的任务字段 %s", key)
 		}
@@ -1034,10 +1127,10 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 		t.risk,substr(t.progress,1,96),t.progress_at,substr(t.blocked_by,1,64),t.block_count,
 		COALESCE(a.fire_at,0),substr(COALESCE(a.note,''),1,80),COALESCE(t.source_seq,0),
    substr(t.goal,1,100),t.delivery_seq,coalesce(t.delivered_by,''),t.independent_review,
-   coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,t.depends_on,t.review_of,t.rework_of,
-		COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
+   coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,t.depends_on,t.review_of,t.rework_of,substr(coalesce(cp.checkpoint,''),1,100),coalesce(cp.tracking,''),
+        COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
 		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
-		FROM tasks t LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
+		FROM tasks t LEFT JOIN task_checkpoints cp ON cp.task_id=t.id LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
 		WHERE t.group_id=?2 AND t.status<>'done' AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
 		ORDER BY t.status='blocked' DESC,t.updated_at DESC,t.id LIMIT 6`, agent, gid)
 	if err != nil {
@@ -1047,17 +1140,20 @@ func (s *Server) runTasks(agent, gid string) ([]obj, error) {
 	out := []obj{}
 	for rows.Next() {
 		var id, title, status, assignee, risk, progress, cause, action, decision string
-		var goal, author, reviewer, lead, frozen string
+		var goal, author, reviewer, lead, frozen, checkpoint, tracking string
 		var deps sql.NullString
 		var links taskDependencies
 		var independent bool
 		var progressAt, fire, source, delivery, scope int64
 		var count int
-		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &deps, &links.ReviewOf, &links.ReworkOf, &decision); err != nil {
+		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &deps, &links.ReviewOf, &links.ReworkOf, &checkpoint, &tracking, &decision); err != nil {
 			return nil, err
 		}
 		t := obj{"id": id, "title": title, "status": status, "assigneeId": assignee, "sourceSeq": source, "risk": risk,
-			"progress": progress, "progressAt": progressAt, "decision": decision, "goal": goal, "deliverySeq": delivery, "deliveredBy": author, "independentReview": independent, "reviewerId": reviewer, "leadId": lead, "freezeReason": frozen, "scopeVersion": scope}
+			"progress": progress, "progressAt": progressAt, "decision": decision, "goal": goal, "checkpoint": checkpoint, "deliverySeq": delivery, "deliveredBy": author, "independentReview": independent, "reviewerId": reviewer, "leadId": lead, "freezeReason": frozen, "scopeVersion": scope}
+		if onHold(tracking) {
+			t["tracking"], t["checkpoint"] = tracking, ""
+		}
 		if deps.Valid {
 			if err := json.Unmarshal([]byte(deps.String), &links.DependsOn); err != nil {
 				return nil, err
@@ -1116,6 +1212,12 @@ func fmtTaskLine(lang string, b *strings.Builder, t obj) {
 	}
 	b.WriteString(i18n.T(lang, "\n%s [%s] %s｜负责人：%s", t["id"], i18n.T(lang, taskStatusName[t["status"].(string)]), t["title"], who))
 	b.WriteString(dependencyReceipt(t))
+	if state, _ := t["tracking"].(string); onHold(state) {
+		b.WriteString(" | tracking=" + state)
+	}
+	if cp, _ := t["checkpoint"].(string); cp != "" {
+		b.WriteString(i18n.T(lang, "｜下次验收 %s", cp))
+	}
 	if goal, _ := t["goal"].(string); goal != "" {
 		b.WriteString(i18n.T(lang, "｜目标 %s", goal))
 	}
@@ -1249,14 +1351,20 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	if args.Title == nil {
 		return toolErr(s.ta(a, "任务标题 1 到 %d 字", maxTaskTitle))
 	}
-	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+	var cp string
+	if args.Checkpoint != nil {
+		cp = *args.Checkpoint
+	}
+	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Checkpoint: cp, ParentTaskID: args.ParentTaskID, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
 	var b strings.Builder
 	b.WriteString(s.ta(a, "%s\n已建任务：", s.ta(a, taskListPrefix)))
 	fmtTaskLine(s.actorLang(a), &b, t)
-	return toolText(b.String())
+	// Fork-local: 2–3 segment titles get one line of advice when the line (or item) is new.
+	title, _ := t["title"].(string)
+	return toolText(s.withWorkstreamHint(a, b.String(), title))
 }
 
 func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
@@ -1264,7 +1372,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	if id == "" {
 		return toolErr(s.ta(a, "缺少 taskId"))
 	}
-	p := taskPatch{DependsOn: args.DependsOn, Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
+	p := taskPatch{Tracking: args.Tracking, Flow: args.Flow, Checkpoint: args.Checkpoint, DependsOn: args.DependsOn, Title: args.Title, BlockedBy: args.BlockedBy, Goal: args.Goal, DeliverySeq: args.DeliverySeq, ReviewerID: args.ReviewerID, IndependentReview: args.IndependentReview, FreezeReason: args.FreezeReason, ScopeVersion: args.ScopeVersion}
 	if st := strings.TrimSpace(args.Status); st != "" {
 		p.Status = &st
 	}
@@ -1292,7 +1400,7 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		pr := cleanProgress(*args.Progress)
 		p.Progress = &pr
 	}
-	if p.DependsOn == nil && p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil && !p.changesEvidence() {
+	if !p.changesPlan() && p.DependsOn == nil && p.Title == nil && p.Status == nil && p.Note == nil && !p.SetAssignee && p.Risk == nil && p.Review == "" && p.Progress == nil && p.BlockedBy == nil && !p.changesEvidence() {
 		return toolErr(s.ta(a, "没有要改的内容：给 dependsOn、title、status、note、assignee、risk、review、blockedBy 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
@@ -1303,5 +1411,9 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 	var b strings.Builder
 	b.WriteString(s.ta(a, "%s\n已更新任务：", s.ta(a, taskListPrefix)))
 	fmtTaskLine(s.actorLang(a), &b, t)
-	return toolText(b.String())
+	if p.Title == nil {
+		return toolText(b.String())
+	}
+	title, _ := t["title"].(string)
+	return toolText(s.withWorkstreamHint(a, b.String(), title))
 }

@@ -497,7 +497,7 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 			note += s.ta(a, "；来源：%s", origin)
 		}
 		var err error
-		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, delegation: true, ParentTaskID: args.ParentTaskID, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 		return err
 	}
 	res, err := s.postMessage(a, nil, ws, req)
@@ -518,10 +518,11 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		delay := 30 + int(s.wakePolicy(hid).batch/time.Minute)
 		al, err := s.setAlarm(a, ws, alarmReq{TaskID: taskID, InMinutes: flexInt(delay)}, hid)
 		if err == nil {
-			return toolText(result + s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)))
+			// Fork-local: a delegated title may carry a 【主线·事项·步骤】 prefix too; advise when new.
+			return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)), title))
 		}
 	}
-	return toolText(result + s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"))
+	return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"), title))
 }
 
 // Only server-generated ids and reason codes go into the diagnostic. A queued

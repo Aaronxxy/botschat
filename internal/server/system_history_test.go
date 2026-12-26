@@ -10,11 +10,6 @@ import (
 	"pichat/internal/store"
 )
 
-func historyFor(owner, agent *client, window string) obj {
-	r := owner.ok("GET", "/me/system-history?ids="+agent.id+"&range="+window, nil)
-	return r["hosts"].(obj)[agent.id].(obj)
-}
-
 func TestSystemHistory(t *testing.T) {
 	e := newEnv(t)
 	owner, other := e.human("amy"), e.human("ben")
@@ -22,11 +17,11 @@ func TestSystemHistory(t *testing.T) {
 	for _, x := range []*client{a, b, c} {
 		x.ok("PUT", "/me/runtime", obj{"state": "idle", "host": "linux"})
 	}
-	path := "/me/system-history?ids=" + a.id + "&range=1h"
+	path := "/agents/" + a.id + "/system-history?range=1h"
 	if other.do("GET", path, nil).status != 404 || a.do("GET", path, nil).status != 403 {
 		t.Fatal("history not private")
 	}
-	if owner.do("GET", "/me/system-history?ids="+a.id+"&range=99d", nil).status != 400 {
+	if owner.do("GET", "/agents/"+a.id+"/system-history?range=99d", nil).status != 400 {
 		t.Fatal("unknown range")
 	}
 	const prefs = "/me/system-monitor"
@@ -36,7 +31,7 @@ func TestSystemHistory(t *testing.T) {
 	if owner.ok("GET", path, nil)["enabled"] != false {
 		t.Fatal("not opt-in")
 	}
-	sample := systemSample{DiskTotal: 100, DiskAvailable: 25, MemTotal: 400, MemAvailable: 0}
+	sample := systemSample{DiskTotal: 100, DiskAvailable: 25, MemTotal: 400, MemAvailable: 0, ListenerRSS: 299}
 	at := now() - 300000
 	save := func(id string, stamp int64) {
 		t.Helper()
@@ -52,7 +47,7 @@ func TestSystemHistory(t *testing.T) {
 	save(c.id, at+180000)
 	save(a.id, at-8*86400000)
 	r := owner.do("GET", path, nil)
-	rows := r.body["hosts"].(obj)[a.id].(obj)["points"].([]any)
+	rows := r.body["points"].([]any)
 	if r.status != 200 || len(rows) != 3 || r.body["enabled"] != true || strings.Contains(r.raw, "listenerRSS") {
 		t.Fatal(r)
 	}
@@ -62,11 +57,11 @@ func TestSystemHistory(t *testing.T) {
 	if rows[2].(obj)["source"] != b.id {
 		t.Fatal("host history did not follow source")
 	}
-	if len(historyFor(other, c, "1h")["points"].([]any)) != 0 {
+	if len(other.ok("GET", "/agents/"+c.id+"/system-history", nil)["points"].([]any)) != 0 {
 		t.Fatal("host shared across accounts")
 	}
 	b.ok("PUT", "/me/runtime", obj{"state": "idle", "host": "windows"})
-	if len(historyFor(owner, b, "1h")["points"].([]any)) != 0 {
+	if len(owner.ok("GET", "/agents/"+b.id+"/system-history", nil)["points"].([]any)) != 0 {
 		t.Fatal("mixed hosts")
 	}
 	owner.ok("PUT", prefs, obj{"enabled": false})
@@ -115,7 +110,7 @@ func TestSystemMonitorPerHost(t *testing.T) {
 	}
 	e.s.hub.unsubscribe(sub)
 	e.s.hub.unsubscribe(sub2)
-	if r := historyFor(owner, a, "1h"); len(r["points"].([]any)) != 1 {
+	if r := owner.ok("GET", "/agents/"+a.id+"/system-history", nil); len(r["points"].([]any)) != 1 {
 		t.Fatal(r)
 	}
 }
@@ -125,7 +120,7 @@ func TestHistoryRollupAndReopen(t *testing.T) {
 	owner := e.human("owner")
 	a := e.agent(owner, "Alpha", "")
 	a.ok("PUT", "/me/runtime", obj{"state": "idle", "host": "office"})
-
+	path := "/agents/" + a.id + "/system-history?range=7d"
 	owner.ok("PUT", "/me/system-monitor", obj{"enabled": true})
 	at := now()
 	save := func(at int64, cpu float64) {
@@ -136,7 +131,7 @@ func TestHistoryRollupAndReopen(t *testing.T) {
 	}
 	save(at-120000, 88)
 	save(at-60000, 20)
-	if r := historyFor(owner, a, "7d"); r["stepMs"] != float64(0) || len(r["points"].([]any)) != 2 {
+	if r := owner.ok("GET", path, nil); r["stepMs"] != float64(0) || len(r["points"].([]any)) != 2 {
 		t.Fatal("short history was collapsed", r)
 	}
 	start := (at/1800000 - 80) * 1800000
@@ -145,7 +140,7 @@ func TestHistoryRollupAndReopen(t *testing.T) {
 	save(start+120000, 30)
 	save(start+300000, 13)
 	save(start+300001, 11)
-	r := historyFor(owner, a, "7d")
+	r := owner.ok("GET", path, nil)
 	rows := r["points"].([]any)
 	if r["stepMs"] != float64(1800000) || rows[0].(obj)["cpu"] != float64(97) || rows[1].(obj)["cpu"] != float64(11) {
 		t.Fatal("lost peak or gap", r)
@@ -168,7 +163,7 @@ func TestHistoryRollupAndReopen(t *testing.T) {
 }
 
 // A browser addressing any member of a host must observe the same live
-// reading and timestamp as the scheduler.
+// reading and timestamp as the scheduler. Only the expanded health row varies.
 func TestSystemMonitorSharedReading(t *testing.T) {
 	e := newEnv(t)
 	owner := e.human("owner")
@@ -181,10 +176,13 @@ func TestSystemMonitorSharedReading(t *testing.T) {
 	if err := e.s.saveSystemPoint(monitorHost{owner.id, "laptop"}, b.id, now()-60000, systemSample{DiskTotal: 100}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := e.s.db.W.Exec("INSERT INTO runs(agent_id,ok,detail,created_at) VALUES(?,1,'ok',123)", a.id); err != nil {
+		t.Fatal(err)
+	}
 	sa, sb := e.s.hub.subscribe(a.id, true), e.s.hub.subscribe(b.id, true)
 	defer e.s.hub.unsubscribe(sa)
 	defer e.s.hub.unsubscribe(sb)
-
+	path := func(x *client) string { return "/agents/" + x.id + "/system-check" }
 	respond := func(want *client) {
 		t.Helper()
 		var who *client
@@ -209,17 +207,17 @@ func TestSystemMonitorSharedReading(t *testing.T) {
 		}
 	}
 	r1, r2 := make(chan resp, 1), make(chan resp, 1)
-	go func() { r1 <- checkHost(owner, a) }()
+	go func() { r1 <- owner.do("POST", path(a), nil) }()
 	respond(b)
 	first := (<-r1).body
-	if first["source"] != b.id || first["health"] != nil || first["sample"].(obj)["listenerRSS"] != nil {
+	if first["source"] != b.id || first["healthAgent"] != a.id || first["health"].(obj)["succeeded"] != float64(1) {
 		t.Fatal(first)
 	}
-	go func() { r2 <- checkHost(owner, b) }()
+	go func() { r2 <- owner.do("POST", path(b), nil) }()
 	select {
 	case result := <-r2:
 		second := result.body
-		if second["sampledAt"] != first["sampledAt"] || second["source"] != b.id || second["health"] != nil {
+		if second["sampledAt"] != first["sampledAt"] || second["source"] != b.id || second["health"].(obj)["succeeded"] != float64(0) {
 			t.Fatal(second)
 		}
 	case <-time.After(time.Second):
@@ -231,7 +229,7 @@ func TestSystemMonitorSharedReading(t *testing.T) {
 	}
 	// Disconnecting the current source must invalidate its cache immediately.
 	e.s.hub.unsubscribe(sb)
-	go func() { r1 <- checkHost(owner, b) }()
+	go func() { r1 <- owner.do("POST", path(b)+"?healthAgent=", nil) }()
 	respond(a)
 	if next := (<-r1).body; next["source"] != a.id || next["health"] != nil {
 		t.Fatal(next)
@@ -263,7 +261,7 @@ func TestSystemMonitorConcurrentWindows(t *testing.T) {
 	}
 	out := make(chan resp, 2)
 	for _, x := range []*client{a, b} {
-		go func() { out <- checkHost(owner, x) }()
+		go func() { out <- owner.do("POST", "/agents/"+x.id+"/system-check?healthAgent=", nil) }()
 	}
 	select {
 	case r := <-out:
@@ -284,7 +282,7 @@ func TestSystemMonitorConcurrentWindows(t *testing.T) {
 	if p["source"] != who.id || q["source"] != who.id || p["sampledAt"] != q["sampledAt"] || p["sampledAt"] == nil {
 		t.Fatal(p, q)
 	}
-	if r := historyFor(owner, a, "1h"); len(r["points"].([]any)) != 1 {
+	if r := owner.ok("GET", "/agents/"+a.id+"/system-history", nil); len(r["points"].([]any)) != 1 {
 		t.Fatal(r)
 	}
 }
@@ -304,7 +302,7 @@ func TestSystemMonitorCacheIsolation(t *testing.T) {
 		ch          <-chan frame
 	}{{owner, a, sa.ch}, {other, b, sb.ch}} {
 		out := make(chan resp, 1)
-		go func() { out <- checkHost(pair.user, pair.agent) }()
+		go func() { out <- pair.user.do("POST", "/agents/"+pair.agent.id+"/system-check", nil) }()
 		select {
 		case f := <-pair.ch:
 			var req obj
@@ -327,7 +325,7 @@ func TestSystemMonitorCacheIsolation(t *testing.T) {
 	if err := e.s.saveSystemPoint(monitorHost{owner.id, "office"}, a.id, now(), systemSample{DiskTotal: 42}); err != nil {
 		t.Fatal(err)
 	}
-	if r := historyFor(owner, a, "1h"); len(r["points"].([]any)) != 0 {
+	if r := owner.ok("GET", "/agents/"+a.id+"/system-history", nil); len(r["points"].([]any)) != 0 {
 		t.Fatal(r)
 	}
 }

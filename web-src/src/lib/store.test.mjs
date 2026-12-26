@@ -181,3 +181,28 @@ test('a stale page cannot leave a catch-up spinning', async t => {
   await catchUp(gid)
   assert.equal(calls, 1)
 })
+
+test('workstream membership stays stable through initial loading and changes on actual joins and removals', async t => {
+  let ids = ['g_a', 'g_b']
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ groups: ids.map(id => ({ id })) }))
+  const revision = () => getState().membershipRevision
+  const initial = revision()
+  await loadGroups()
+  assert.equal(revision(), initial)
+  ids.reverse()
+  await loadGroups()
+  assert.equal(revision(), initial)
+  ids = ['g_a', 'g_c']
+  await loadGroups()
+  const changed = revision()
+  assert.notEqual(changed, initial)
+  ids = ['g_a']
+  await loadGroups()
+  const removed = revision()
+  assert.notEqual(removed, changed)
+  ids = ['g_a', 'g_d']
+  await loadGroups()
+  assert.notEqual(revision(), removed)
+  resetState()
+  assert.equal(revision(), initial)
+})

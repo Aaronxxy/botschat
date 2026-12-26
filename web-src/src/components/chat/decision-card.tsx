@@ -41,6 +41,17 @@ function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
   )
 }
 
+// Only these two kinds of request have a fixed option order on the server.
+function approvalEffects(d: Decision) {
+  if (d.status !== 'open') return
+  if (d.taskApproval === 'pending') {
+    return [t('记录你对这项任务的批准。任务不会自动完成。'), t('这次申请不通过。已经做的事不会自动撤销。')]
+  }
+  if (d.changes?.length) {
+    return [t('上面列出的改动会立刻一起生效。'), t('这次不修改设置，原来的设置继续生效。')]
+  }
+}
+
 /**
  * A decision an agent asked (v0.4.0): option buttons for the person asked (or a group manager),
  * the answer once given. The question text itself is the message above it.
@@ -53,6 +64,7 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
   const open = d.status === 'open'
   const mayAnswer = canAnswer && (!d.taskApproval || d.askTo.id === meId)
   const canDrop = open && (d.askTo.id === meId || myAgent)
+  const effects = approvalEffects(d)
   const drop = async () => {
     if (busy !== null) return
     setBusy('text')
@@ -102,9 +114,10 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
         )}
       </div>
       {d.taskApproval === 'pending' && open && (
-        <p className="text-xs text-muted-foreground">{t('仅限 owner 点选批准，补充说明不单独生效。')}</p>
+        <p className="text-xs text-muted-foreground">{t('只有 {name} 可以批准。只写补充说明不算批准。', { name: d.askTo.name })}</p>
       )}
       {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
+      {open && mayAnswer && <p className="text-xs text-muted-foreground">{t('点击选项会立即发送答复。')}</p>}
       <div className="flex flex-col gap-1.5">
         {d.options.map((o, i) => {
           // The server appends the note after a full stop in the instance language ('。' or '. ').
@@ -123,7 +136,10 @@ export function DecisionCard({ d, canAnswer, className }: { d: Decision; canAnsw
               className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
             >
               {busy === i ? <LoaderCircle className="animate-spin" /> : chosen ? <Check /> : <span className="w-4 text-center tabular-nums opacity-60">{i + 1}</span>}
-              <span className="min-w-0 flex-1">{o}</span>
+              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                {o}
+                {effects?.[i] && <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{effects[i]}</span>}
+              </span>
             </Button>
           )
         })}

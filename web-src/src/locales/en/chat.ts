@@ -42,7 +42,12 @@ export const chat: Record<string, string> = {
   '待答复': 'Awaiting reply',
   '有进展，待答复': 'Progress update · awaiting reply',
   '处理中，待答复': 'In progress · awaiting reply',
-  '仅限 owner 点选批准，补充说明不单独生效。': 'Only the owner can approve. A note alone cannot grant approval.',
+  '只有 {name} 可以批准。只写补充说明不算批准。': 'Only {name} can approve. A note alone does not count as approval.',
+  '点击选项会立即发送答复。': 'Choosing an option sends your answer immediately.',
+  '记录你对这项任务的批准。任务不会自动完成。': 'Records your approval. The task still needs to be marked complete.',
+  '这次申请不通过。已经做的事不会自动撤销。': 'Declines this request. Previous actions are not automatically undone.',
+  '上面列出的改动会立刻一起生效。': 'All changes listed above take effect immediately.',
+  '这次不修改设置，原来的设置继续生效。': 'Keeps the current settings unchanged.',
   // common
   '保存': 'Save',
   '取消': 'Cancel',
@@ -116,8 +121,8 @@ export const chat: Record<string, string> = {
   // Decisions
   '待决定': 'Needs your decision',
   '没有等你决定的事': 'Nothing needs your decision',
-  'agent 需要你拍板时（用 ask_decision），会出现在这里，你点一个选项就会回复到群里并叫醒它。':
-    'When an agent needs you to decide (with ask_decision), it shows up here. Pick an option and it is posted to the group and wakes the agent.',
+  'Agent 需要你做决定时，问题会出现在这里。点击选项后，答复会发到原来的对话里，并通知提问的 Agent。':
+    'Questions from agents appear here. Choosing an option posts your answer in the original chat and notifies the agent who asked.',
   '私聊': 'DM',
   '去群里看 #{seq}': 'View #{seq} in group',
   '批准后会改这些设置：': 'Approving changes these settings:',

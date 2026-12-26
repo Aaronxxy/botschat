@@ -238,3 +238,52 @@ func checkTaskMigration(t *testing.T, version int) {
 		t.Fatalf("migration: %v, %v", ok, err)
 	}
 }
+
+func TestGoalCheckMigration(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range migrations[:50] {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`
+	PRAGMA user_version=50;
+	INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','me','Me',1);
+	INSERT INTO principals(id,kind,name,display_name,created_at,owner_id,platform) VALUES('a','agent','bot','Bot',1,'u','claude_code');
+	INSERT INTO groups(id,kind,name,owner_id,created_at) VALUES('g','group','test','u',1);
+	INSERT INTO tasks(id,group_id,title,created_by,created_at,updated_by,updated_at,goal,review_of,rework_of) VALUES
+	  ('t','g','release','u',1,'u',1,'book','',''),
+	  ('t2','g','check','a',2,'a',2,'check','t',''),
+	  ('t3','g','fix','a',3,'a',3,'fix','','t2'),
+	  ('t4','g','routine','a',4,'a',4,'','','');
+	INSERT INTO alarms(id,group_id,agent_id,task_id,fire_at,commander,created_at)
+	   SELECT 'al'||id,'g','a',id,100,1,9 FROM tasks;
+	UPDATE tasks SET goal='one-off' WHERE id='t4';
+	UPDATE tasks SET status='doing',progress='proof',progress_at=95000000 WHERE id IN ('t','t2');
+	INSERT INTO task_events(task_id,group_id,kind,actor_id,detail,at)
+	   SELECT id,'g','progress','u','draft',50 FROM tasks WHERE id IN ('t','t2');
+	INSERT INTO task_events(task_id,group_id,kind,actor_id,detail,at)
+	   SELECT id,'g','progress','u','proof',95000000 FROM tasks WHERE id IN ('t','t2');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var ok bool
+	err = db.R.QueryRow(`SELECT (SELECT count(*) FROM task_checkpoints)=1
+	 AND (SELECT count(*) FROM alarms)=4
+	 AND EXISTS(SELECT 1 FROM task_checkpoints WHERE task_id='t' AND group_id='g' AND changed_at=95000000 AND tracking='active' AND tracking_at=0)
+	 AND EXISTS(SELECT 1 FROM task_parents WHERE task_id='t2' AND parent_id='t' AND relation='reviewOf')
+	 AND EXISTS(SELECT 1 FROM task_parents WHERE task_id='t3' AND parent_id='t2' AND relation='reworkOf')`).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}

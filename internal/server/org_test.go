@@ -490,7 +490,11 @@ func TestProposedSettings(t *testing.T) {
 	if r := dev.do("POST", "/groups/"+gid+"/decisions", map[string]any{"question": "x", "options": []string{"a", "b"}, "changes": []map[string]any{{"agentId": bobs.id, "soul": "x"}}}); r.status != 400 {
 		t.Fatalf("someone else's agent: %d", r.status)
 	}
-	d := dev.ok("POST", "/groups/"+gid+"/decisions", body)["decision"].(map[string]any)
+	result := dev.ok("POST", "/groups/"+gid+"/decisions", body)
+	d := result["decision"].(map[string]any)
+	if msg := result["message"].(obj)["text"].(string); !strings.Contains(msg, "只有 alice 点击「批准，全部生效」") || strings.Contains(msg, "或直接回复") {
+		t.Fatalf("settings changes must explain how they take effect: %q", msg)
+	}
 	if d["askTo"].(map[string]any)["id"] != alice.id || d["options"].([]any)[0] != "批准，全部生效" || len(d["changes"].([]any)) != 2 {
 		t.Fatalf("decision: %v", d)
 	}

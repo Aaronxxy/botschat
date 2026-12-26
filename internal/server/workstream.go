@@ -28,6 +28,9 @@ var (
 	maxWorkstreamEvents = 20000
 	// maxWorkstreamJobs bounds the jobs listed (running or queued ones of the caller's groups).
 	maxWorkstreamJobs = 200
+	// maxWorkstreamStructural bounds the lines, items and unfinished steps of the prefixed task
+	// list (fork-local); finished steps are paged separately by maxTaskList.
+	maxWorkstreamStructural = 3000
 )
 
 // prefixedTitleCond and prefixedEventTitleCond match a title that starts with the optional
@@ -67,6 +70,26 @@ func workstreamPrefix(title string) (line string, depth int) {
 	return line, depth
 }
 
+// workstreamItemKey is "line\x00item" of a 2- or 3-segment prefix, as parsePrefix splits it.
+func workstreamItemKey(title string) string {
+	close := "】"
+	if strings.HasPrefix(title, "[") {
+		close = "]"
+	}
+	_, size := utf8.DecodeRuneInString(title)
+	name, _, _ := strings.Cut(title[size:], close)
+	var segs []string
+	for _, part := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune("·・|｜/／", r) }) {
+		if part = strings.TrimSpace(part); part != "" {
+			segs = append(segs, part)
+		}
+	}
+	if len(segs) < 2 {
+		return ""
+	}
+	return segs[0] + "\x00" + segs[1]
+}
+
 // A single square tag is a parent only if the caller can see a child. Never use a
 // private group (or another group under a run token) to classify an ordinary tag.
 func workstreamParents(tx *sql.Tx, a *actor) (map[string]bool, error) {
@@ -95,6 +118,25 @@ func workstreamParents(tx *sql.Tx, a *actor) (map[string]bool, error) {
 }
 
 func logWorkstreamProgress(tx *sql.Tx, a *actor, t *taskRow) error {
+	// Record reports on requested outcomes regardless of title. Reuse
+	// migration 52's indexed predicate for this one task, in the same write.
+	var tracked, candidate bool
+	if err := tx.QueryRow(`SELECT
+		EXISTS(SELECT 1 FROM task_checkpoints WHERE task_id=?1 UNION ALL SELECT 1 FROM task_parents WHERE task_id=?1),
+		EXISTS(SELECT 1 FROM goal_candidates WHERE id=?1)`, t.ID).Scan(&tracked, &candidate); err != nil {
+		return err
+	}
+	if tracked || candidate {
+		if err := logTaskEvent(tx, t, a.ID, "progress", t.Progress); err != nil {
+			return err
+		}
+		if candidate {
+			_, err := tx.Exec(`INSERT INTO task_checkpoints(task_id,group_id,changed_at)
+				SELECT id,group_id,progress_at FROM sustained_goals WHERE id=?`, t.ID)
+			return err
+		}
+		return nil
+	}
 	name, depth := workstreamPrefix(t.Title)
 	if depth == 0 {
 		return nil
@@ -124,30 +166,57 @@ func (s *Server) listWorkstreamTasks(c *ctx, conds []string, args []any) (any, e
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT t.id,t.title FROM tasks t WHERE `+strings.Join(conds, " AND ")+` AND `+prefixedTitleCond+taskOrder, args...)
+	rows, err := tx.Query(`SELECT t.id,t.title,t.status FROM tasks t WHERE `+strings.Join(conds, " AND ")+` AND `+prefixedTitleCond+taskOrder, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []any
-	res := obj{"tasks": []obj{}}
+	// Fork-local: lines, items, unfinished steps and every step of an item still in progress always
+	// come back (up to a generous cap), so an old line never drops out of the board; other finished
+	// steps fill a page of their own, newest first, and the answer says how many were left out.
+	type row struct{ id, title, status, item string }
+	var list []row
+	open := map[string]bool{}
 	for rows.Next() {
-		var id, title string
-		if err := rows.Scan(&id, &title); err != nil {
+		var r row
+		if err := rows.Scan(&r.id, &r.title, &r.status); err != nil {
 			return nil, err
 		}
-		name, depth := workstreamPrefix(title)
-		if depth == 0 || (depth == 1 && strings.HasPrefix(title, "[") && !parents[name]) {
+		name, depth := workstreamPrefix(r.title)
+		if depth == 0 || (depth == 1 && strings.HasPrefix(r.title, "[") && !parents[name]) {
 			continue
 		}
-		if len(ids) == maxTaskList {
-			res["truncated"] = true
-			break
+		if depth == 3 && r.status == "done" {
+			r.item = workstreamItemKey(r.title)
+		} else if depth > 1 && r.status != "done" {
+			open[workstreamItemKey(r.title)] = true
 		}
-		ids = append(ids, id)
+		list = append(list, r)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	var ids []any
+	structural, doneSteps, omitted := 0, 0, 0
+	res := obj{"tasks": []obj{}}
+	for _, r := range list {
+		if r.item != "" && !open[r.item] {
+			if doneSteps == maxTaskList {
+				omitted++
+				continue
+			}
+			doneSteps++
+		} else {
+			if structural == maxWorkstreamStructural {
+				res["truncated"] = true
+				continue
+			}
+			structural++
+		}
+		ids = append(ids, r.id)
+	}
+	if omitted > 0 {
+		res["omittedSteps"] = omitted
 	}
 	rows.Close()
 	if len(ids) > 0 {

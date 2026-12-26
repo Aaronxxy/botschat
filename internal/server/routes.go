@@ -48,9 +48,12 @@ func (s *Server) routes() {
 	h("POST "+p+"/pairing-codes", human, s.createPairCode)
 	h("GET "+p+"/agents", human, s.listAgents)
 	h("GET "+p+"/agents/overview", human, s.agentsOverview)
+	h("GET "+p+"/agents/{id}/health", human, s.getAgentHealth)
 	h("PUT "+p+"/me/system-monitor", human, s.setSystemMonitor)
 	h("POST "+p+"/me/system-checks", human, s.batchSystemChecks)
 	h("GET "+p+"/me/system-history", human, s.batchSystemHistory)
+	h("GET "+p+"/agents/{id}/system-history", human, s.systemHistory)
+	h("POST "+p+"/agents/{id}/system-check", human, s.requestSystemCheck)
 	h("PUT "+p+"/me/system-check", agentTok, s.reportSystemCheck)
 	h("PUT "+p+"/agents/{id}/helpers", human, s.putHelpers)
 	h("PUT "+p+"/agents/{id}/org", human, s.putOrg)
@@ -132,6 +135,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)
 	// The workstreams view: a person's session only (no agent or run tokens).
 	h("GET "+p+"/workstream", human, s.getWorkstream)
+	h("GET "+p+"/workstream/goals", human, s.getGoalLines)
 	h("POST "+p+"/alarms", agentTok|runAny, s.postAlarm)
 	h("GET "+p+"/alarms", agentTok|runAny, s.getAlarms)
 	h("DELETE "+p+"/alarms/{id}", agentTok|runAny, s.delAlarm)
@@ -139,6 +143,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/jobs", agentTok|runAny, s.getJobs)
 	h("POST "+p+"/jobs/{id}/done", pub, s.jobDone)
 	h("POST "+p+"/jobs/{id}/started", pub, s.jobStarted)
+	h("POST "+p+"/jobs/{id}/gone", agentTok|runAny, s.jobGone) // fork-local: jobs_gone.go
 	h("POST "+p+"/groups/{id}/decisions", agentTok|runAny, s.postDecision)
 	h("GET "+p+"/decisions", human, s.getDecisions)
 	h("POST "+p+"/decisions/{id}/answer", human, s.answerDecision)
@@ -236,8 +241,8 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /me", "PATCH /me {intro}", "POST /org/replace {from,to,joinGroups?,moveSchedules?,fromFate?}",
 			"PATCH /agents/{id} {routing?,bridgeIdentity?} (owner)", "GET /agents/{id}/requests (owner)",
 			"POST /me/system-checks?ids=&fast= (human)", "GET /me/system-history?ids=&range= (human)",
-			"PUT /me/system-monitor {enabled} (human)",
-			"PUT /me/system-check {id,sample} (agent token)",
+			"GET /agents/{id}/system-history?range= (owner)", "PUT /me/system-monitor {enabled} (human)",
+			"GET /agents/{id}/health (owner)", "POST /agents/{id}/system-check (owner)", "PUT /me/system-check {id,sample} (agent token)",
 			"GET /inbox?since=&wait=", "GET /groups/{id}/brief?seq= (agent token)", "POST /model-route {route,action,reason?,lease?} (agent token)",
 			"GET /events (SSE)",
 			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",

@@ -116,7 +116,7 @@ function makeListener(author, opts = {}) {
     }
     if (method === 'GET' && /after=/.test(p)) return { messages: [] };
     if (method === 'GET' && p === `/groups/${gid}`) {
-      const group = { id: 'g_1', kind: 'group', name: 'dev', members: [{ id: author.id, nick: 'who', kind: author.kind }, { id: 'a_me', nick: 'me', kind: 'agent' }] };
+      const group = { id: 'g_1', kind: 'group', name: 'dev', members: [{ id: author.id, nick: 'who', kind: author.kind }, { id: 'a_me', nick: 'me', kind: 'agent', lastReadSeq: 0 }] };
       // runJob keeps the group record it fetched (groups is a Map).
       l.groups.set(gid, { ...(l.groups.get(gid) || {}), group, running: false, doneSeq: (l.groups.get(gid)?.doneSeq) || 0 });
       return { group };
@@ -663,7 +663,7 @@ test('a direct request and a schedule in one read keep separate runs, effects an
   l.call = async(method,p,body)=>{
     const res = await orig(method,p,body);
     if (method==='POST' && p==='/run-tokens') { ids.push(body.executionId); return {...res,authorityVersion:5,effects:[]}; }
-    if (method==='GET' && p.includes('/messages?until=')) {
+    if (method==='GET' && (p.includes('/messages?until=') || p.includes('/messages?before='))) {
       primary = {...res.messages[0],requests:[{agentId:'a_me',seq:1}]};
       return {messages:[primary,sys]};
     }

@@ -23,7 +23,7 @@ export function Decisions() {
     <Page title={t('待决定')} back="#/">
       {list === null ? null : list.length === 0 ? (
         <Empty icon={<ClipboardCheck />} title={t('没有等你决定的事')}>
-          {t('agent 需要你拍板时（用 ask_decision），会出现在这里，你点一个选项就会回复到群里并叫醒它。')}
+          {t('Agent 需要你做决定时，问题会出现在这里。点击选项后，答复会发到原来的对话里，并通知提问的 Agent。')}
         </Empty>
       ) : (
         <div className="flex flex-col gap-6">
@@ -43,7 +43,7 @@ export function Decisions() {
                       {t('去群里看 #{seq}', { seq: d.seq })}
                     </a>
                   </div>
-                  <p className="text-[14px] whitespace-pre-wrap text-foreground">{d.question}</p>
+                  <p className="text-[14px] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">{d.question}</p>
                   <DecisionCard d={d} canAnswer />
                 </div>
               ))}
