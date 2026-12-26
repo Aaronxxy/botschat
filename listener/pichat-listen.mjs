@@ -135,6 +135,9 @@ const QUIET_MS = 90e3, INBOX_EVERY = 10 * 60e3, IDLE_MS = 15 * 60e3, MAX_MS = 60
 const SELF_UPDATE_EVERY = 10 * 60e3, SELF_UPDATE_POLL_MS = 15e3, RESTART_EXIT = 75;
 // v1.5.2: a temporary failure (gateway 5xx, 429, network) is tried again 5, 15 and 45 minutes later.
 const TRANSIENT_DELAYS = [5 * 60e3, 15 * 60e3, 45 * 60e3];
+// A read of the group's messages before a run that failed with a network error, a 5xx or a 429 is
+// tried again 15 seconds, 2 minutes, then like a temporary run failure (see readFailed).
+const READ_RETRY_DELAYS = [15e3, 2 * 60e3, ...TRANSIENT_DELAYS];
 // v1.5.2: how many restarts may interrupt the same run before it is dropped.
 const MAX_INTERRUPTS = 2;
 const RETRY_MS = 5 * 60e3, MAX_PARALLEL = 2, DAILY_CAP = 200, MAX_TEXT = 10000, EXIT_GRACE_MS = 1000, EXTERNAL_POLL_MS = 5000;
@@ -1852,6 +1855,14 @@ async function generateBrief(env, cli, choice, question, tasks, lang) {
   return tr(lang, '初步判断（待主会话核实）\n', 'Initial assessment (pending verification)\n') + text;
 }
 
+// A later run can see a lost read only as context. Only the saved attempt
+// can replay it, even if an older timer already made it into the queue.
+function keepRetry(gid, r, g, saved) {
+  if (!r.readFailed) return !!(r.request || r.requestSeq || r.executionId || r.lastSeq > g.doneSeq);
+  const s = saved?.[`${gid}:${r.lastSeq}`];
+  return !!s?.readFailed && !s.gaveUp && s.readFails === r.readFails && s.executionId === r.executionId;
+}
+
 class Listener {
   constructor(a) {
     Object.assign(this, a);
@@ -1917,12 +1928,19 @@ class Listener {
   resumeRetries() {
     for (const { r, wait } of pendingRetries(this.state.retries)) {
       this.log(`接着做上次没重试完的：群 ${r.gid}（到 #${r.lastSeq}），${Math.round(wait / 1000)} 秒后`);
-      setTimeout(() => this.enqueue(r.gid, { retry: { ...replayFields(r), wake: r.wake, lastSeq: r.lastSeq, fromSeq: r.fromSeq, interrupted: !!r.interrupted, interrupts: r.interrupts || 0 } }), wait);
+      this.scheduleRetry(r, wait);
     }
   }
 
+  scheduleRetry(r, wait) {
+    const { gid, lastSeq } = r;
+    setTimeout(() => {
+      if (this.state.retries[`${gid}:${lastSeq}`] === r && !r.gaveUp) this.enqueue(gid, { retry: r });
+    }, wait).unref?.();
+  }
+
   // v1.5.2: runs that were going when the last process stopped (SIGTERM, reboot, kill). Their
-  // messages were marked read when the run token was issued, so nothing else would bring them back:
+  // messages were already fetched and marked read, so nothing else would bring them back:
   // each becomes a retry due now, unless a retry for the same messages is already saved.
   // A run that is interrupted again and again (e.g. it restarts its own listener) is dropped after
   // MAX_INTERRUPTS, and the drop is reported on the owner's My agents page.
@@ -2549,7 +2567,12 @@ class Listener {
     }
     // Inbox-only hits wait briefly so a wake (which carries wakeId -> commander) can merge in.
     // Enqueue direct requests first even on a cold start.
-    for (const r of readRequests) this.queueRequest(r.groupId, r.seq);
+    for (const r of readRequests) {
+      // The unread batch may include other questions or an alarm. Do not
+      // replace its durable recovery with one receipt from the same batch.
+      const saved = this.state?.retries?.[r.groupId + ':' + r.seq];
+      if (!saved?.readFailed || saved.gaveUp) this.queueRequest(r.groupId, r.seq);
+    }
     for (const [gid, t] of targets) {
       if (t.wake || t.direct) this.enqueue(gid, t);
       else setTimeout(() => this.enqueue(gid, t), 2000);
@@ -2599,7 +2622,7 @@ class Listener {
   }
 
   // Normal wakes merge per group; retries keep their own range and run separately.
-  enqueue(groupId, { wake, lastSeq, retry, direct } = {}) {
+  enqueue(groupId, { wake, lastSeq, retry, direct, preflightRetry } = {}) {
     let g = this.groups.get(groupId);
     if (!g) this.groups.set(groupId, (g = { running: false, queued: false, pending: false, retries: [], doneSeq: 0 }));
     if (retry) g.retries.push(retry);
@@ -2607,6 +2630,7 @@ class Listener {
       // keep a commander wake over a later non-commander one
       if (wake && !(g.wake?.commander && !wake.commander)) g.wake = wake;
       if (lastSeq) g.lastSeq = Math.max(g.lastSeq || 0, lastSeq);
+      if (!g.pending) g.preflightRetry = preflightRetry;
       g.pending = true;
       if (direct) g.direct = true;
     }
@@ -2631,7 +2655,11 @@ class Listener {
       if (m.kind !== 'system' || m.meta?.agentId !== me || !['schedule', 'alarm', 'job', 'hook'].includes(m.meta.type) || m.recalled) continue;
       deferred.add(m.seq);
       const key = gid + ':' + m.seq;
-      if (this.state.retries[key]) continue;
+      // A later successful fetch may include the complete unread range
+      // of a lost request. Convert its alarm to a dedicated retry before
+      // settling that range with the answer to the human.
+      const pending = this.state.retries[key];
+      if (pending && !(pending.freshRead && pending.fromSeq >= messages[0].seq)) continue;
       const at = Date.now();
       const retry = { gid, lastSeq: m.seq, fromSeq: m.seq, at, due: at, deferredSystem: true, executionId: crypto.randomUUID(), authorityVersion };
       this.state.retries[key] = retry;
@@ -2672,14 +2700,15 @@ class Listener {
       const [gid] = this.queue.splice(Math.max(urgent, 0), 1);
       const g = this.groups.get(gid);
       g.queued = false;
+      // Discard superseded retries before choosing between a pending
+      // question and a fresh wake. Never strand a wake behind a stale timer.
+      g.retries = g.retries.filter((r) => keepRetry(gid, r, g, this.state.retries));
       let job;
       const pendingRequest = g.retries.findIndex((r) => r.request);
       if (g.pending && (g.direct || pendingRequest < 0)) {
-        job = { groupId: gid, wake: g.wake, lastSeq: g.lastSeq };
+        job = { groupId: gid, wake: g.wake, lastSeq: g.lastSeq, direct: g.direct, preflightRetry: g.preflightRetry };
         g.pending = false; g.wake = undefined; g.lastSeq = undefined; g.direct = false;
       } else {
-        // A later successful run can never settle a different human request.
-        g.retries = g.retries.filter((r) => r.request || r.requestSeq || r.executionId || r.lastSeq > g.doneSeq);
         const [r] = g.retries.splice(Math.max(0, g.retries.findIndex((x) => x.request)), 1);
         if (!r) continue;
         job = { groupId: gid, wake: r.wake, lastSeq: r.lastSeq, retry: r };
@@ -2711,13 +2740,13 @@ class Listener {
   // the same tier: their unread messages go into this run, so a backlog across groups is one run.
   // A group whose token comes back at another tier (a non-commander @ while this run is a
   // commander's) stays queued and runs on its own, so it never borrows this run's permissions.
-  async takeQueued(primary, tier, me) {
+  async takeQueued(primary, tier, me, lang = 'zh') {
     const out = [];
     for (const gid of [...this.queue]) {
       if (out.length >= MERGE_MAX) break;
       const g = this.groups.get(gid);
-      if (!g?.pending || g.running || gid === primary || g.direct || g.retries.some((r) => r.request)) continue;
-      const wakeX = g.wake, through = g.lastSeq;
+      if (!g?.pending || g.running || gid === primary || g.direct || g.retries?.some((r) => r.request)) continue;
+      const job = { groupId: gid, wake: g.wake, lastSeq: g.lastSeq };
       let tok;
       try {
         tok = await this.call('POST', '/run-tokens', { groupId: gid, ...(g.wake?.wakeId ? { wakeId: g.wake.wakeId } : {}), host: HOST, maxTier: tier });
@@ -2725,19 +2754,33 @@ class Listener {
       const drop = () => this.call('DELETE', '/run-tokens', undefined, tok.token).catch(() => {});
       if ((tok.tier || 'restricted') !== tier) { await drop(); continue; }
       try {
-        const q = through ? `?until=${through}` : '';
-        const [mr, gr] = await Promise.all([this.call('GET', `/groups/${gid}/messages${q}`, undefined, tok.token), this.call('GET', `/groups/${gid}`, undefined, tok.token)]);
+        const current = () => g.queued && g.pending && !g.running && !g.direct && !g.retries?.some(r => r.request) && g.wake === job.wake && g.lastSeq === job.lastSeq;
+        const q = job.lastSeq ? `?until=${job.lastSeq}` : '';
+        // The group (read position) first, as in runJob: a lost answer to the plain read below turns
+        // this group's job into a read-failure retry instead of a run that finds nothing new.
+        const gr = await this.call('GET', `/groups/${gid}`, undefined, tok.token);
+        if (!gr?.group || !current()) continue;
+        // Only consume the job we read. A new wake may have arrived during either request.
+        const consume = () => {
+          const i = this.queue.indexOf(gid);
+          if (!current() || i < 0) return;
+          if (!g.retries?.length) { this.queue.splice(i, 1); g.queued = false; }
+          g.pending = false; g.wake = undefined; g.lastSeq = undefined;
+        };
+        let mr;
+        try {
+          mr = await this.call('GET', `/groups/${gid}/messages${q}`, undefined, tok.token);
+          if (!Array.isArray(mr?.messages)) throw new Error('invalid messages response');
+        } catch (e) {
+          consume();
+          await this.readFailed(job, e, gr.group, lang, tok.token, { authorityVersion: tok.authorityVersion });
+          continue;
+        }
         const msgs = mr.messages || [];
         const pick = pickTrigger(msgs, gr.group, me, tok.commander);
         // Read now (the fetch marked them); nothing aimed at me: nothing to answer there.
-        const lastSeqX = Math.max(through || 0, ...msgs.map((m) => m.seq));
-        // A wake can arrive during either await. Never merge its authority or
-        // clear its queue slot until its messages really have been fetched.
-        if ((g.lastSeq || 0) <= lastSeqX && g.wake === wakeX && !g.direct) {
-          this.queue.splice(this.queue.indexOf(gid), 1);
-          g.queued = false; g.pending = false; g.wake = undefined; g.lastSeq = undefined;
-          if (g.retries.length) this.schedule(gid, g);
-        }
+        const wakeX = job.wake, lastSeqX = Math.max(job.lastSeq || 0, ...msgs.map((m) => m.seq));
+        consume();
         if (!pick.trigger) continue;
         // Same rule as the main group: a commander-tier run is driven by a commander's message.
         // Without one this group runs on its own (at its own, lower tier) instead.
@@ -2777,6 +2820,7 @@ class Listener {
       if (replied) {
         const g = this.groups.get(x.gid);
         if (g) g.doneSeq = Math.max(g.doneSeq, x.lastSeq);
+        this.settleReadRetries(x.gid, x.msgs.find((m) => m.new)?.seq, x.lastSeq);
         await this.call('POST', '/runs', { groupId: x.gid, ok: true, detail: `和群 ${primary} 一起处理，已回复` }).catch(() => {});
       } else {
         if (questions.length) {
@@ -2865,9 +2909,7 @@ class Listener {
         await this.call('POST', '/runs', { groupId: gid, ok: false, detail: '原授权已过期，已停止旧任务，请核对最新指挥关系。' }).catch(() => {});
         return;
       }
-      // Not a member any more / bad request: drop. Otherwise (network, 5xx) try again later.
-      if (!(e.status >= 400 && e.status < 500)) setTimeout(() => this.enqueue(gid, { wake, lastSeq: job.lastSeq, retry: job.retry }), RETRY_MS);
-      return;
+      return this.preflightFailed(job, e);
     }
     authorityVersion = rt.authorityVersion;
     const receipts = Array.isArray(rt.effects);
@@ -2900,26 +2942,66 @@ class Listener {
         }
       }
       // A retry re-reads the same range without touching read state (the first attempt already marked it read).
-      const q = job.retry ? `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50` : job.lastSeq ? `?until=${job.lastSeq}` : '';
-      const [msgRes, grpRes, meRes] = await Promise.all([
-        this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken),
-        this.call('GET', `/groups/${gid}`, undefined, runToken),
-        this.call('GET', '/me', undefined, runToken).catch(() => ({})),
-      ]);
+      // The server returns up to 100 unread messages. Anchor long retries at the same upper
+      // bound: the usual five context rows plus the first 45 new rows may miss the trigger.
+      const q = !job.retry ? (job.lastSeq ? `?until=${job.lastSeq}` : '')
+        : job.lastSeq - job.retry.fromSeq >= 45 ? `?before=${job.lastSeq + 1}&limit=100`
+        : `?after=${Math.max(0, job.retry.fromSeq - 6)}&limit=50`;
+      // The group, with this agent's read position, is fetched before the messages: a plain read
+      // marks them read on the server, so when its answer is lost the position from before it says
+      // which messages were new (readFailed). Nothing is read yet if the group fetch fails.
+      const meP = this.call('GET', '/me', undefined, runToken).catch(() => ({}));
+      let grpRes, msgRes;
+      try {
+        grpRes = await this.call('GET', `/groups/${gid}`, undefined, runToken);
+        if (!grpRes?.group) throw new Error('invalid group response');
+      } catch (e) {
+        this.log(`群 ${gid} 读群信息失败：`, e.message);
+        return await this.preflightFailed(job, e, langOf(await meP), runToken);
+      }
+      try {
+        msgRes = await this.call('GET', `/groups/${gid}/messages${q}`, undefined, runToken);
+        if (!Array.isArray(msgRes?.messages)) throw new Error('invalid messages response');
+        if (job.retry?.readFailed) {
+          // A valid final row alone does not establish that all earlier
+          // instructions arrived. Recalled messages retain their sequence.
+          const batch = msgRes.messages.filter(m => m.seq >= job.retry.fromSeq && m.seq <= job.lastSeq);
+          if (batch.length !== job.lastSeq - job.retry.fromSeq + 1 ||
+              batch.some((m, i) => m.seq !== job.retry.fromSeq + i)) throw new Error('incomplete message range');
+          const end = batch.at(-1);
+          // If the original request never reached the server the page is still unread.
+          // The retry is already durable. Confirm only its upper bound before starting the CLI,
+          // or the next inbox poll could run the same request again. /read is monotonic.
+          if (end.new) {
+            const ack = await this.call('POST', `/groups/${gid}/read`, { seq: end.seq }, runToken);
+            if (ack?.seq !== end.seq) throw new Error('invalid read acknowledgement');
+          }
+        }
+      } catch (e) { return await this.readFailed(job, e, grpRes.group, langOf(await meP), runToken, { executionId, authorityVersion, receipts }); }
+      const meRes = await meP;
       let msgs = msgRes.messages || [];
       const group = grpRes.group;
-      const newerRequests = job.retry?.request || job.retry?.requestSeq || job.retry?.deferredSystem ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
-      if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq }));
+      const newerRequests = job.retry?.freshRead || job.retry?.request || job.retry?.requestSeq || job.retry?.deferredSystem ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
+      if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq && !m.recalled }));
       if (job.retry?.request || job.retry?.requestSeq) {
         const requested = msgs.find((m) => m.seq === (job.retry.requestSeq || job.lastSeq));
         const receipt = requested?.requests?.find((r) => r.agentId === me);
         if (!requested || requested.recalled || receipt?.answerSeq || (job.retry.request && receipt?.startedAt)) {
-          if (job.retry.executionId) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
+          if (job.retry.executionId || job.retry.readFailed) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
           return;
         }
       }
+      // An inbox refresh can recover a human request while the read retry
+      // waits. Such a request remains context, never a second instruction.
+      if (job.retry?.freshRead) {
+        for (const m of msgs) {
+          const receipt = m.requests?.find(r => r.agentId === me);
+          if (receipt?.answerSeq || receipt?.startedAt) m.new = false;
+        }
+      }
+      const firstNew = msgs.find((m) => m.new)?.seq;
       const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
-      if (!trigger) {
+      if (!trigger || (job.retry?.readFailed && !aimedFresh.length)) {
         this.log(`群 ${gid} 没有需要处理的新消息`);
         if (job.retry) { delete this.state.retries[`${gid}:${job.lastSeq}`]; this.saveState(); }
         return;
@@ -2935,11 +3017,15 @@ class Listener {
       // so no person is left waiting. Agents are not @'d implicitly (v0.3.3): that woke them into
       // reply ping-pong; the model @'s an agent itself when it needs that agent to answer or act.
       const askers = askerIds(aimedFresh.filter((m) => m === trigger || !m.requests?.length), me, trigger);
-      const deferred = requestSeq && !job.retry ? this.deferSystem(gid, fresh, me, authorityVersion) : null;
+      // The first successful read can contain both a human question and an
+      // automatic task. Retire the read-only placeholder before the latter
+      // takes the same key. The next persisted state is the normal inflight job.
+      if (job.retry?.freshRead) delete this.state.retries[`${gid}:${job.lastSeq}`];
+      const deferred = requestSeq && (!job.retry || job.retry.freshRead) ? this.deferSystem(gid, fresh, me, authorityVersion) : null;
       if (deferred?.size || requestSeq && job.retry) {
         msgs = msgs.filter((m) => !deferred?.has(m.seq) && !(m.new && m.kind === 'system' && m.meta?.agentId === me));
       }
-      const lastSeq = job.retry ? job.lastSeq : deferred?.size ? requestSeq : Math.max(...msgs.map((m) => m.seq));
+      const lastSeq = deferred?.size ? requestSeq : job.retry ? job.lastSeq : Math.max(...msgs.map((m) => m.seq));
       const fromSeq = deferred?.size ? requestSeq : fresh[0].seq;
       // v1.5.2: kept until this job is settled, so a restart in the middle runs it again (recoverInflight).
       // Written as soon as the range is known: these messages are already marked read.
@@ -2980,8 +3066,12 @@ class Listener {
       const humanMsg = aimedFresh.find((m) => m.author?.kind === 'human');
       const humanAsk = !!humanMsg;
       const restrictedUpto = lastSeq ?? trigger.seq;
-      if (tier === 'restricted' && cli === 'codex' && !this.config.forward) return await this.codexRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
-      if (tier === 'restricted' && cli === 'agy' && !this.config.forward) return await this.agyRestricted(gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
+      if (tier === 'restricted' && (cli === 'codex' || cli === 'agy') && !this.config.forward) {
+        const reply = cli === 'codex' ? this.codexRestricted : this.agyRestricted;
+        const ok = await reply.call(this, gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
+        if (ok) this.settleReadRetries(gid, firstNew, lastSeq, job.retry?.freshRead ? null : job.retry);
+        return;
+      }
       this.setRouting(meRes.routing);
       if (typeof meRes.runModel === 'string') this.serverModel = meRes.runModel;
       if (typeof meRes.runEffort === 'string') this.serverEffort = meRes.runEffort;
@@ -3008,7 +3098,7 @@ class Listener {
       // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
       // merge other groups' queued messages: nobody there could be answered (review fix 2).
       extras = main && !requestSeq && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
-        ? await this.takeQueued(gid, tier, me) : [];
+        ? await this.takeQueued(gid, tier, me, lang) : [];
 
       if (extras.length) {
         for (const x of extras) Object.assign(x, { executionId, authorityVersion, receipts });
@@ -3209,7 +3299,13 @@ class Listener {
         if (this.state.daily?.count > 0) this.state.daily.count--;
         this.saveState();
         // (waitExternal is already polling, so this only queues.)
-        this.enqueue(gid, { retry: { wake, lastSeq, fromSeq, ...job.retry, executionId, authorityVersion, possibleWrite, receipts, requestSeq } });
+        // The read succeeded. Requeue the actual run, including any split
+        // range, without the expired read timer's identity or retry budget.
+        const retry = { ...job.retry, wake, lastSeq, fromSeq, executionId, authorityVersion, possibleWrite, receipts, requestSeq };
+        delete retry.readFailed;
+        delete retry.readFails;
+        delete retry.freshRead;
+        this.enqueue(gid, { retry });
         this.requeueExtras(extras, '主会话被终端占用');
         extrasDone = true;
         if (r.started) await this.call('POST', '/runs', { groupId: gid, ok: false, detail: '主会话被终端进程占用，已排队，稍后重试' }).catch(() => {});
@@ -3377,7 +3473,7 @@ class Listener {
         const g = this.groups.get(gid);
         if (g) g.doneSeq = Math.max(g.doneSeq, lastSeq);
         delete this.state.retries[`${gid}:${lastSeq}`];
-        this.saveState();
+        this.settleReadRetries(gid, firstNew, lastSeq);
         this.log(`run 完成：群 ${gid} ${detail}`);
       } else {
         const why = failReason(`${r.error}\n${r.stderr || ''}`);
@@ -3448,6 +3544,72 @@ class Listener {
     const g = this.groups.get(gid);
     if (g) g.doneSeq = Math.max(g.doneSeq, upto);
     await this.call('POST', '/runs', { groupId: gid, ok: true, detail: why.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
+    return true;
+  }
+
+  // No messages have been consumed yet. Retry a fresh wake once before leaving it to inbox
+  // polling. A saved retry must keep its original range and bounded backoff instead.
+  async preflightFailed(job, e, lang, token) {
+    if (job.retry) return this.readFailed(job, e, null, lang, token);
+    if (!job.preflightRetry && (!(e.status >= 400 && e.status < 500) || e.status === 429)) {
+      setTimeout(() => this.enqueue(job.groupId, { wake: job.wake, lastSeq: job.lastSeq, direct: job.direct, preflightRetry: true }), READ_RETRY_DELAYS[0]).unref?.();
+      return;
+    }
+    await this.call('POST', '/runs', { groupId: job.groupId, ok: false, detail: '未能取得运行令牌或群信息，未读取消息' }).catch(() => {});
+  }
+
+  // A lost response may already have advanced lastReadSeq. Save the original unread range
+  // (the server's last 100 unread messages) rather than the text. A retry keeps its range.
+  // Only exhaustion of a temporary error with an explicit wake warrants a group reply.
+  async readFailed(job, e, group, lang, runToken, execution = {}) {
+    const gid = job.groupId, wake = job.wake;
+    const cursor = group?.members?.find((m) => m.id === this.config.agentId)?.lastReadSeq;
+    const known = Number.isSafeInteger(cursor) && cursor >= 0;
+    const lastSeq = job.retry?.lastSeq ?? (known ? job.lastSeq || group.lastSeq : wake?.seq);
+    const fromSeq = job.retry?.fromSeq ?? (known ? Math.max(cursor + 1, lastSeq - 99) : wake?.seq);
+    const range = lastSeq > 0 && fromSeq > 0 && fromSeq <= lastSeq;
+    this.log(`群 ${gid} 读消息失败：`, e.status || e.name);
+    // Never guess the unread interval on older servers: only an explicit wake has a known seq.
+    if (!job.retry && known && cursor >= lastSeq) return;
+    const key = `${gid}:${lastSeq}`;
+    const prev = typeof this.state.retries[key] === 'object' ? this.state.retries[key] : null;
+    const fails = (prev?.readFails || 0) + 1;
+    const temporary = !(e.status >= 400 && e.status < 500) || e.status === 429;
+    const delay = temporary && range ? READ_RETRY_DELAYS[fails - 1] || 0 : 0;
+    if (delay) {
+      const now = Date.now();
+      const rec = this.state.retries[key] = {
+        attempt: 0, ...prev, ...replayFields(job.retry), ...replayFields(execution),
+        ...(job.retry?.request && { request: true }),
+        ...(job.retry?.interrupted && { interrupted: true, interrupts: job.retry.interrupts }),
+        at: now, due: now + delay, gid, wake, lastSeq, fromSeq,
+        freshRead: !job.retry || !!job.retry.freshRead, readFailed: true, readFails: fails,
+      };
+      this.saveState();
+      this.log(`${Math.round(delay / 1000)} 秒后重读群 ${gid} 的 #${fromSeq}–#${lastSeq}`);
+      this.scheduleRetry(rec, delay);
+      return;
+    }
+    if (prev) { prev.gaveUp = true; this.saveState(); }
+    let detail = `读群消息失败${range ? `（#${fromSeq}–#${lastSeq}）` : ''}，不再重试：${e.status ? `HTTP ${e.status}` : '网络或响应异常'}`;
+    if (temporary && range && wake?.seq >= fromSeq && wake.seq <= lastSeq && runToken) {
+      const text = lang === 'en' ? `I couldn't read the messages here (a network or server error, ${fails} attempts), so I haven't run. Please @ me again.` : `我没能读取这里的消息（网络或服务端出错，试了 ${fails} 次），这次没有运行。请再 @ 我一次。`;
+      try {
+        await this.call('POST', `/groups/${gid}/messages`, { text, replyTo: wake.seq, opKey: `${wake.wakeId || 'job'}:${lastSeq}:readfail`, ignoreNew: true }, runToken);
+        detail += '（已在群里说明）';
+      } catch (x) { this.log('发送失败说明出错：', x.message); }
+    }
+    await this.call('POST', '/runs', { groupId: gid, ok: false, detail: detail.slice(0, 1000) }).catch((x) => this.log('上报 run 失败：', x.message));
+  }
+
+  // After a run (or a fixed reply) went through: read-failure retries whose whole range this run saw
+  // as new (from..lastSeq) are settled, and so is the retry this run was. Other retries stay.
+  settleReadRetries(gid, from, lastSeq, retry) {
+    if (retry) delete this.state.retries[`${gid}:${retry.lastSeq}`];
+    for (const [k, r] of Object.entries(this.state.retries)) {
+      if (r?.freshRead && r.gid === gid && from != null && r.fromSeq >= from && r.lastSeq <= lastSeq) delete this.state.retries[k];
+    }
+    this.saveState();
   }
 
   // A non-commander @ of a Codex agent: one fixed reply per trigger (opKey), Codex is not started.
@@ -3504,6 +3666,7 @@ class Listener {
     const g = this.groups.get(gid);
     if (g && ok) g.doneSeq = Math.max(g.doneSeq, upto);
     await this.call('POST', '/runs', { groupId: gid, ok, detail: detail.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
+    return ok;
   }
 
   // v1.6.0: agy (Antigravity CLI) has no confirmed tool-free mode either: a restricted trigger gets
@@ -3525,6 +3688,7 @@ class Listener {
     const g = this.groups.get(gid);
     if (g && ok) g.doneSeq = Math.max(g.doneSeq, upto);
     await this.call('POST', '/runs', { groupId: gid, ok, detail: detail.slice(0, 1000) }).catch((e) => this.log('上报 run 失败：', e.message));
+    return ok;
   }
 
   session(gid, tier, cwd, cli = this.cli()) {
@@ -5841,7 +6005,7 @@ function isMain() {
 }
 
 export { unitInfo, loginShortcut, requestStop, stopRequested, releaseRunLock, windowsService, windowsRunBusy, prepareVisuals };
-export { startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { keepRetry, READ_RETRY_DELAYS, startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
