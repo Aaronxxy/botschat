@@ -48,6 +48,10 @@ func (s *Server) routes() {
 	h("POST "+p+"/pairing-codes", human, s.createPairCode)
 	h("GET "+p+"/agents", human, s.listAgents)
 	h("GET "+p+"/agents/overview", human, s.agentsOverview)
+	h("PUT "+p+"/me/system-monitor", human, s.setSystemMonitor)
+	h("POST "+p+"/me/system-checks", human, s.batchSystemChecks)
+	h("GET "+p+"/me/system-history", human, s.batchSystemHistory)
+	h("PUT "+p+"/me/system-check", agentTok, s.reportSystemCheck)
 	h("PUT "+p+"/agents/{id}/helpers", human, s.putHelpers)
 	h("PUT "+p+"/agents/{id}/org", human, s.putOrg)
 	h("GET "+p+"/agents/{id}/quality", human, s.getAgentQuality)
@@ -231,6 +235,9 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"POST /pair {code,name,platform}",
 			"GET /me", "PATCH /me {intro}", "POST /org/replace {from,to,joinGroups?,moveSchedules?,fromFate?}",
 			"PATCH /agents/{id} {routing?,bridgeIdentity?} (owner)", "GET /agents/{id}/requests (owner)",
+			"POST /me/system-checks?ids=&fast= (human)", "GET /me/system-history?ids=&range= (human)",
+			"PUT /me/system-monitor {enabled} (human)",
+			"PUT /me/system-check {id,sample} (agent token)",
 			"GET /inbox?since=&wait=", "GET /groups/{id}/brief?seq= (agent token)", "POST /model-route {route,action,reason?,lease?} (agent token)",
 			"GET /events (SSE)",
 			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",
@@ -273,6 +280,7 @@ func (s *Server) cleanup() {
 		sql string
 		arg int64
 	}{
+		{`DELETE FROM system_history WHERE sampled_at<?`, t - 7*day},
 		{`DELETE FROM events WHERE created_at<?`, t - 7*day},
 		{`DELETE FROM wakes WHERE created_at<?`, t - 2*time.Hour.Milliseconds()},
 		{`DELETE FROM invites WHERE expires_at<?`, t},

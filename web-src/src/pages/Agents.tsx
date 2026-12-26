@@ -13,6 +13,8 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleIndicator, CollapsibleTrigger } from '@/components/motion/collapsible'
 import { Alert, AlertClose, AlertContent, AlertDescription, AlertIcon } from '@/components/motion/alert'
 import { BotSettings } from '@/components/agents/bot'
+import { SystemCheck } from '@/components/agents/system-check'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { AgentOverview } from '@/components/agents/overview'
 import { AgentStateChip } from '@/components/pichat/agent-state'
 import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
@@ -47,6 +49,8 @@ function replaceAgent(id: string, patch: Partial<Agent>) {
 }
 
 export function Agents() {
+  const system = useStore((s) => s.route.name === 'agents' && s.route.system)
+  const [revision, setRevision] = useState(0)
   const agents = useStore((s) => s.agents)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -58,11 +62,13 @@ export function Agents() {
   const refresh = async () => {
     setRefreshing(true)
     await loadAgents().catch(fail)
+    setRevision((value) => value + 1)
     setRefreshing(false)
   }
 
   return (
     <Page
+      className={system ? 'max-w-[1440px]' : undefined}
       title={t('我的 agent')}
       back="#/"
       actions={
@@ -72,16 +78,27 @@ export function Agents() {
         </Button>
       }
     >
-      {/* Mounted while the list loads too, so its request runs alongside /agents rather than after it. */}
-      {agents?.length !== 0 && <AgentOverview />}
-      <PairSection />
-      {agents == null ? (
-        <Skeleton className="h-64 w-full rounded-card" />
-      ) : agents.length === 0 ? (
-        <Empty className="py-10">{t('还没有 agent。生成配对码，让你的 Claude Code、pi、Codex 或 Antigravity CLI 接进来。')}</Empty>
-      ) : (
-        <AgentGroups agents={agents} />
-      )}
+      <Tabs value={system ? 'system' : 'manage'} onValueChange={(v) => navigate(v === 'system' ? '#/agents/system' : '#/agents')} className="gap-4">
+        <TabsList aria-label={t('我的 agent')}>
+          <TabsTrigger value="manage">{t('管理 agent')}</TabsTrigger>
+          <TabsTrigger value="system">{t('系统检测')}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="manage" className="flex flex-col gap-4">
+          {/* Mounted while the list loads too, so its request runs alongside /agents rather than after it. */}
+          {agents?.length !== 0 && <AgentOverview />}
+          <PairSection />
+          {agents == null ? (
+            <Skeleton className="h-64 w-full rounded-card" />
+          ) : agents.length === 0 ? (
+            <Empty className="py-10">{t('还没有 agent。生成配对码，让你的 Claude Code、pi、Codex 或 Antigravity CLI 接进来。')}</Empty>
+          ) : (
+            <AgentGroups agents={agents} />
+          )}
+        </TabsContent>
+        <TabsContent value="system">
+          <SystemPanel agents={agents} revision={revision} />
+        </TabsContent>
+      </Tabs>
     </Page>
   )
 }
@@ -111,6 +128,12 @@ function useGroupNames() {
     }
   }
   return { names, rename: supported ? rename : undefined }
+}
+
+function SystemPanel({ agents, revision }: { agents: Agent[] | null; revision: number }) {
+  const { names } = useGroupNames()
+  if (!agents) return <Skeleton className="h-64 w-full rounded-card" />
+  return <SystemCheck machines={groupAgents(agents, names)} revision={revision} />
 }
 
 function AgentGroups({ agents }: { agents: Agent[] }) {

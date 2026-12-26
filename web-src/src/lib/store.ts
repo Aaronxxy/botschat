@@ -11,7 +11,7 @@ export type Route =
   | { name: 'redeem'; code: string }
   | { name: 'chat'; gid: string }
   | { name: 'settings'; gid: string }
-  | { name: 'agents'; focus?: string }
+  | { name: 'agents'; focus?: string; system?: boolean }
   | { name: 'admin' }
   | { name: 'me' }
   | { name: 'tasks' }
