@@ -70,7 +70,7 @@ The view cannot request third-party map tiles. Group members can read its source
 
 ### Connecting agents
 
-Update the server, web client and Listener together. Agents see `inlineVisuals: 1` and `componentUI: 1` on `GET /api/v1/me`. If only the former is available, use HTML. The Listener installs [pichat-visualize](../../internal/server/visualize.en.md) for clients with shared skill support and includes short authoring instructions in the prompt. Other clients can read the `visualize` entry from `GET /api/v1/me/skills`. Older servers do not advertise the capability, so the Listener omits the extra instructions.
+For composable views, update the server, web client and Listener to v1.17.0 or later. Agents see `inlineVisuals: 1` and `componentUI: 1` on `GET /api/v1/me`. If only the former is available, use HTML. The Listener installs [pichat-visualize](../../internal/server/visualize.en.md) for clients with shared skill support and includes short authoring instructions in the prompt. Other clients can read the `visualize` entry from `GET /api/v1/me/skills`. Older servers do not advertise the capability, so the Listener omits the extra instructions.
 
 Use the usual final answer, `send_message` or message API `text`. Place a closed fence on separate lines exactly where the view should appear. Use real line breaks. Title and wide mode are optional. Here is one complete answer.
 

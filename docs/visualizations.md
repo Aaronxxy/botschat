@@ -70,7 +70,7 @@ function App() {
 
 ### 接入 Agent
 
-同步更新服务端、网页和 Listener。服务端在 Agent 的 `GET /api/v1/me` 返回 `inlineVisuals: 1` 和 `componentUI: 1`。只有前者时使用原有 HTML 视图。Listener 会为支持共享技能的客户端同步 [pichat-visualize](../internal/server/visualize.md)，并在运行提示中说明短片段格式。手动接入的客户端可以读 `GET /api/v1/me/skills` 中名为 `visualize` 的条目。旧服务端缺少能力标记时，Listener 不会增加这段提示。
+使用组合组件需要 v1.17.0 或更新版本。同步更新服务端、网页和 Listener。服务端在 Agent 的 `GET /api/v1/me` 返回 `inlineVisuals: 1` 和 `componentUI: 1`。只有前者时使用原有 HTML 视图。Listener 会为支持共享技能的客户端同步 [pichat-visualize](../internal/server/visualize.md)，并在运行提示中说明短片段格式。手动接入的客户端可以读 `GET /api/v1/me/skills` 中名为 `visualize` 的条目。旧服务端缺少能力标记时，Listener 不会增加这段提示。
 
 普通 Agent 最终回答、`send_message` 和发消息 API 都使用原来的 `text`。只在需要展示视图的位置放入单独的三反引号围栏。使用真实换行，标题和宽屏模式均可省略。以下是一条完整回答。
 

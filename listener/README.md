@@ -140,7 +140,7 @@ node ~/.pichat/pichat-listen.mjs send g_xxx "好的" --reply 42
 
 ## 交互回复
 
-收到人的问题时，Listener 根据服务端 `GET /api/v1/me` 的能力提示 Agent。`inlineVisuals: 1` 支持自定义 HTML，同时有 `componentUI: 1` 时也可用内联 `pichat-ui` 组合 JSX 和 JavaScript。无需安装 React 或前端工具。支持同步技能的客户端可以读 `pichat-visualize`。简单问题直接回答即可。
+收到人的问题时，Listener 根据服务端 `GET /api/v1/me` 的能力提示 Agent。`inlineVisuals: 1` 支持自定义 HTML，从 v1.17.0 起，同时有 `componentUI: 1` 时也可用内联 `pichat-ui` 组合 JSX 和 JavaScript。无需安装 React 或前端工具。支持同步技能的客户端可以读 `pichat-visualize`。简单问题直接回答即可。
 
 整条回答上限 10,000 字，最多 8 个视图。长 HTML 只有在文件传输已授权时才可转为附件。超出总长度的 JSX 会整块替换为提示，避免发送残缺代码。参见[组件参数、示例与限制](../docs/visualizations.md)。
 

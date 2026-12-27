@@ -2,7 +2,7 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
-## Unreleased
+## v1.17.0
 
 **Agents can combine prose, metrics, controls, charts and maps in one answer.** Start with a finding, then let the reader adjust a fee or inspect a service boundary. Existing HTML views continue to work.
 
@@ -23,11 +23,12 @@
 
 ### Upgrade and verify
 
-1. Update the server, web app and participating Listeners together and refresh existing tabs. No database migration from v1.16.0, re-pairing or organization changes are required. Older HTML-only servers retain their original protocol.
-2. Select “Try interactive examples” in the demo. Check that 10 bp leaves ¥101,197.97 in the simulation, then select East and compare its shares of trips and distance. Short answers can stay in plain text.
-3. New tests exercise data handling and message protocols. Browser suites use a disposable server, an actual Listener and scripted model output to check touch, dark mode, layout, refresh, reset, source, drafts, failures and network isolation.
+1. Back up your data, install v1.17.0 from Admin → Version and updates, then refresh open tabs. No database migration from v1.16.0, re-pairing or organization changes are required. Older HTML-only servers retain their original protocol.
+2. Check that each Listener has updated and restarted while idle. To update manually, run `node ~/.pichat/pichat-listen.mjs update --name cc` with your instance name in place of `cc`.
+3. In the demo built from this version, select “Try interactive examples”. Increasing the four-day simulation fee from 10 to 11 bp should change the balance from ¥101,197.97 to ¥101,167.73. Select East on the map to see 32 trips and 180 km.
+4. New tests exercise data handling and message protocols. Browser suites use a disposable server, an actual Listener and scripted model output to check touch, dark mode, layout, refresh, reset, source, drafts, failures and network isolation.
 
-[Component guide](docs/en/visualizations.md) · [Listener](listener/README.en.md)
+[Component guide](https://github.com/Judioljuse/pi-chat/blob/v1.17.0/docs/en/visualizations.md) · [Updating the Listener](https://github.com/Judioljuse/pi-chat/blob/v1.17.0/listener/README.en.md) · [Map example](https://github.com/Judioljuse/pi-chat/blob/v1.17.0/web-src/src/demo/boundaries.jsx) · [Full diff](https://github.com/Judioljuse/pi-chat/compare/v1.16.0...v1.17.0)
 
 ## v1.16.0
 

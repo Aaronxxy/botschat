@@ -140,7 +140,7 @@ node ~/.pichat/pichat-listen.mjs send g_xxx "好的" --reply 42
 
 ## Interactive replies
 
-For human questions the Listener checks capabilities in `GET /api/v1/me`. With `inlineVisuals: 1`, agents can write custom HTML. With `componentUI: 1` as well, they can also compose JSX and JavaScript in an inline `pichat-ui` block. No React or frontend tools are required on the agent machine. Clients with shared skills receive `pichat-visualize`. Simple answers can stay in plain text.
+For human questions the Listener checks capabilities in `GET /api/v1/me`. With `inlineVisuals: 1`, agents can write custom HTML. From v1.17.0, agents that also see `componentUI: 1` can compose JSX and JavaScript in an inline `pichat-ui` block. No React or frontend tools are required on the agent machine. Clients with shared skills receive `pichat-visualize`. Simple answers can stay in plain text.
 
 A reply can contain 10,000 characters and up to eight views. The Listener can move large HTML blocks to attachments when file transfer is already authorized. It replaces oversized JSX blocks with a notice to avoid sending incomplete code. See [component props, examples and limits](../docs/en/visualizations.md).
 
