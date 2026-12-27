@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vite'
+import { build as bundle } from 'rolldown'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
@@ -17,6 +18,27 @@ export default defineConfig({
     react(),
     tailwindcss(),
     {
+      // The chat application imports *text*. Only the inner opaque frame
+      // parses the agent's JSX, owns the component library and runs the code.
+      name: 'visual-ui-sandbox',
+      resolveId(id) {
+        if (id === 'virtual:pichat-ui') return '\0pichat-ui'
+      },
+      async load(id) {
+        if (id !== '\0pichat-ui') return
+        const { output } = await bundle({
+          input: path.resolve(import.meta.dirname, 'src/components/chat/visual/ui/index.js'),
+          write: false, platform: 'browser',
+          transform: { jsx: { runtime: 'automatic', importSource: 'preact' } },
+          output: { format: 'iife', minify: true },
+        })
+        const [entry] = output
+        if (output.length !== 1 || entry.type !== 'chunk' || entry.imports.length) this.error('Expected a self-contained UI sandbox')
+        for (const file of entry.moduleIds) this.addWatchFile(file)
+        return 'export default ' + JSON.stringify(entry.code)
+      },
+    },
+    {
       name: 'visualization-licenses',
       // The sandbox loads pinned UMD files as plain text. Include their
       // notices in the embedded app and in the static demo, even offline.
@@ -26,7 +48,9 @@ export default defineConfig({
         const modules = Object.keys(JSON.parse(read('d3', 'package.json')).dependencies)
         const notices = new Map<string, string[]>()
         for (const pkg of ['@observablehq/plot', 'd3', ...modules.sort(), 'internmap', 'delaunator',
-          'robust-predicates', 'interval-tree-1d', 'binary-search-bounds', 'isoformat', 'lucide']) {
+          'robust-predicates', 'interval-tree-1d', 'binary-search-bounds', 'isoformat', 'lucide',
+          'preact', 'sucrase', 'ts-interface-checker', 'lines-and-columns', '@jridgewell/gen-mapping',
+          '@jridgewell/sourcemap-codec', '@jridgewell/trace-mapping', '@jridgewell/resolve-uri']) {
           const license = read(pkg, 'LICENSE')
           notices.set(license, [...(notices.get(license) ?? []), pkg])
         }

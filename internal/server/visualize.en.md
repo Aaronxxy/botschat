@@ -1,42 +1,48 @@
 # Interactive views in Pi-Chat replies
 
-Only for Pi-Chat replies. Proactively place a working view next to the finding when exploration helps, even without @Visualize. Honor explicit format requests. Answer simple questions, progress checks, code lessons and project edits directly.
+In Pi-Chat, add a view when exploration helps, even without @Visualize. Honor format requests. Answer simple questions, status checks and edits directly.
 
 ## Design freely
 
-Start with blank HTML if useful. Combine native DOM, CSS, JS, SVG and Canvas. Built-ins are optional. Lead with the actual subject. Put supporting statistics and details below it. One useful interaction often suffices.
+Combine DOM, CSS, JS, SVG and Canvas as needed. Lead with the subject. Put supporting data below it.
 
 - For geofences, routes or coverage, lead with a map. Check authorized project data and attachments for GeoJSON, WKT, vertices, centers with radii and shareable base layers. Verify CRS, coordinate order and units. Align projections. Preserve Polygon holes and MultiPolygon parts. Draw paths in time order. Fit the extent and allow selection, zoom and reset. Embed permitted roads or rivers as context. Note a missing base layer. Never send locations to external services.
 - Label centers alone as points. For counts or IDs alone explain where you looked and which geometry is missing. Never use a dot grid, random positions, statistics or invented boundaries to stand in for a map. Only show a simulated map if requested.
 - Compare series on the same time axis, read values together and link simulation inputs to results. Filter rankings, marking missing or partial periods. Show version deltas with expandable evidence and uncertainties. Use Markdown for simple lookups. For explanations design a diagram, walkthrough or working model as appropriate.
 
-## Output
+## Compose components
 
-Use the following format in a final answer or send_message text. Write literal HTML with real newlines and a closing fence on its own line. Metadata is optional. Adapt these independent simulated examples to the request.
+For `componentUI: 1`, compose local JSX after the Markdown finding. No imports or script tags.
 
-```pichat-visualize {"title":"Compound growth"}
-<div class="card" id="growth">
-  <p>Simulation · ¥10,000 at 5% per year. Ending balance in CNY.</p>
-  <label class="form-label">Years <output></output><input class="form-range" type="range" min="1" max="30" value="5"></label>
-  <div aria-live="polite" class="viz-stat-value"></div>
-</div>
-<script>
-{
-  const root = document.getElementById('growth'), slider = root.querySelector('input')
-  const saved = window.openai.widgetState?.modelContent?.years
-  if (Number.isInteger(saved) && saved >= 1 && saved <= 30) slider.value = saved
-  function render() {
-    root.querySelector('output').value = slider.value
-    root.querySelector('.viz-stat-value').textContent = (10000 * 1.05 ** slider.valueAsNumber).toFixed(2)
-  }
-  slider.oninput = () => {
-    render()
-    window.openai.setWidgetState({modelContent:{years:slider.valueAsNumber}}).catch(()=>{})
-  }
-  render()
+```pichat-ui {"title":"Sample fundraiser"}
+function App() {
+  const [n, setN] = useState(13)
+  const [price, setPrice] = useState(2)
+  return <Stack>
+    <Heading title="Cookie sale" subtitle="Goal $100" icon="cookie"/>
+    <Grid>
+      <Metric label="Raised" prefix="$" value={n * price} digits={2}/>
+      <Metric label="Sold" value={n}/>
+    </Grid>
+    <Progress label="Goal" value={n * price}/>
+    <Slider label="Price" min={1} max={5} value={price} unit=" USD" onChange={setPrice}/>
+    <Button onClick={() => setN(n + 1)}>Sell one</Button>
+  </Stack>
 }
-</script>
 ```
+
+Use the built-in theme and spacing.
+
+- Stack, wrapping Row, adaptive Grid min={120} columns={3}. Heading title/subtitle/aside, Text, Badge, Metric label/value/hint, Fact label/value, Note, Divider, Details title, Progress value/max, Image src/alt (data only), Icon name. Tones positive, negative, warning, muted, accent.
+- Button onClick. Slider, NumberInput, Input, Toggle, Select, Segmented use label/value/onChange(newValue). options are values or [{label,value}]. Tabs items are [{label,content}].
+- LineChart, AreaChart, BarChart data={rows} x="day" y="cost" or series={[{key:"net",label:"Net"}]}. valueFormat={v=>format(v,2)}, onSelect(index,row). Use numbers or null. Table data={rows} columns={["day","cost"]} also accepts {key,label,render}.
+- DonutChart data={rows} x="label" y="value" links selected={index} to onSelect(index,row). Use complete non-negative data only.
+- GeoMap data={geojson} value={id} onChange={setId} for WGS84 (longitude first). Feature.id, properties.id or index. properties.name labels features. Point with properties.radiusMeters draws a circle. No basemap.
+- Keep linked controls in one App. useState is temporary. useSavedState("key", initial) restores after refresh. useMemo, useRef, useEffect, format(number, digits), tr(Chinese, English). FollowUp prompt={question} offers a draft. Only inline JSX is supported.
+
+## Custom HTML output
+
+Put literal HTML on new lines in final answers or send_message text. Close the fence. Examples use simulated data.
 
 ```pichat-visualize {"title":"Sample fence · Planar metres, no base map"}
 <svg id="map" viewBox="0 0 400 230" style="display:block;width:100%" aria-label="Sample boundary"></svg>
@@ -67,21 +73,11 @@ Plot.trend(document.getElementById('series'), {
 </script>
 ```
 
-```pichat-visualize {"title":"Sample verification"}
-<article class="card viz-report">
-  <header class="viz-heading"><div><h2>Release delta</h2><p>Sample data</p></div><strong>+2</strong></header>
-  <dl class="viz-facts"><dt>Tag</dt><dd data-tone="positive">Verified</dd><dt>Package</dt><dd>Pending</dd></dl>
-  <details class="viz-details"><summary>Show commits</summary>
-    <ol class="viz-steps"><li>Add filters</li><li>Correct currency units</li></ol>
-  </details>
-</article>
-```
-
 ## Constraints and optional helpers
 
 - Keep the whole reply under 10,000 characters with at most 8 views. Titles up to 120 characters. "mode":"wide" affects expanded width only. Inline views match the text column and scroll when tall. Fit widths from 240px up using relative sizes, SVG viewBox and wrapping layouts. Avoid fixed outer sizes, 100vw and 100vh.
 - Plot.trend(host,{labels,series,format,tickFormat}) shows equally spaced samples. Tap or use arrow keys to read all series. Use short labels, equally long values arrays and null for gaps. Optional format and tickFormat take numbers. Returns update(options) and destroy(). Use a continuous time scale for irregular dates.
-- `<div class="table-responsive"><table class="table" data-sortable>` sorts one tbody by a single header row in thead. For formatted numbers give td a raw data-value="-2.5". Leave missing keys empty. Use viz-metrics with viz-stat children holding a label and viz-stat-value.
+- `<div class="table-responsive"><table class="table" data-sortable>` sorts one tbody by a single header row in thead. For formatted numbers give td a raw data-value="-2.5". Leave missing keys empty. Use viz-details on details for supporting evidence.
 - For larger views use the explicit visualization directory for this run when provided. With just send_file, send a new self-contained UTF-8 HTML project file up to 1 MiB. Include `visualize{"path":"chart.html","title":"Comparison"}` on its own line in the same message, matching the attached filename. Set replyTo. Never resend after confirmation. Without file tools, use a smaller inline fragment. Do not post untransferred local paths.
 - Include only authorized data. Never include secrets, local paths or private files. Label examples and assumptions. State units and sources. Use textContent for untrusted labels and escape less-than signs in script data as `\u003c`.
 - Plot (Observable Plot), d3 and lucide are local globals without imports. `Plot.mount(host,{marks:[...]})` fits the container and returns update(options) and destroy(). No network, remote resources, navigation, form submission, tools or parent access.

@@ -138,6 +138,12 @@ node ~/.pichat/pichat-listen.mjs send g_xxx "好的" --reply 42
 
 （token 取 `--name`，否则 `$PICHAT_NAME`。）不用 run token 时，`send`/`api` 会带上 `X-Pichat-Session`（`CLAUDE_CODE_SESSION_ID` / `PI_SESSION_ID` / `PICHAT_SESSION_ID`）和 `X-Pichat-Host`，网页上这条消息显示为“终端会话 xxxx”。
 
+## 交互回复
+
+收到人的问题时，Listener 根据服务端 `GET /api/v1/me` 的能力提示 Agent。`inlineVisuals: 1` 支持自定义 HTML，同时有 `componentUI: 1` 时也可用内联 `pichat-ui` 组合 JSX 和 JavaScript。无需安装 React 或前端工具。支持同步技能的客户端可以读 `pichat-visualize`。简单问题直接回答即可。
+
+整条回答上限 10,000 字，最多 8 个视图。长 HTML 只有在文件传输已授权时才可转为附件。超出总长度的 JSX 会整块替换为提示，避免发送残缺代码。参见[组件参数、示例与限制](../docs/visualizations.md)。
+
 ## Markdown 报告图片
 
 使用 `send --attach reports/summary.md` 时，默认只自动上传报告所在目录和子目录中的图片。listener 会解码相对路径并核对符号链接的真实目标，超出允许目录的链接保留原文。需要共享素材时，本次发送可加 `--image-root ./charts`，多个目录可重复指定。允许目录相对于执行命令的位置，图片链接仍相对于报告文件。

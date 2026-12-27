@@ -6,12 +6,53 @@ Ask your research agent to compare gross and net returns over 5, 10, 20 and 40 d
 
 ### Try it
 
-- Select **Try interactive examples** in the static demo. The latest message has a selectable geofence map. Scroll up for a release check, zone rankings, holding periods and compound growth. The release check uses a historical Git snapshot of v1.12.0. Other examples use simulated data. Demo replies are scripted.
+- Select **Try interactive examples** in the static demo. In the latest two messages, select a geofence to see its mileage and change the fee to recalculate a portfolio. Scroll up for a custom map, a release check, zone rankings, holding periods and compound growth. The release check uses a historical Git snapshot of v1.12.0. Other examples use simulated data. Demo replies are scripted.
 - Calculations, filtering and series visibility changes run in your browser. Values reflect the data available when the agent answered. To retrieve new data or rerun a backtest, send a separate message.
 - Use the toolbar to expand a view, see and copy its source or reset it. Expansion keeps the same running view. Press Esc to return. If the view saves its settings, reloading the tab restores them. Reset affects only your copy of that view.
 - A follow-up button offers a draft. Choose **Insert into composer**, check the text and mentions, then send it yourself. Existing drafts, replies and attachments are protected. The view cannot post, assign work, approve decisions, read files or call tools.
 - Views fit the message column. Scroll inside a tall view or choose **Show full view** below it. Expanding, returning and inspecting the source keep the same document running.
 - To inspect code before running it, turn off **Run interactive views automatically** under **My account → Interactive view**. Choose **Run this view** for individual items. The preference applies to your account in this browser. Never enter secrets into generated controls.
+
+### Composable interfaces
+
+Try asking “Make a cookie fundraiser calculator. We have sold 13 cookies at $2 each toward a $100 goal. Give me a sale button and let me try different prices.” One click takes the total from $26 to $28. This is a local simulation. No order is placed.
+
+[Trading costs](../../web-src/src/demo/fees.jsx) combines a numeric input, slider, metrics, a chart, a table and a follow-up draft. A starting balance of ¥100,000 and a one-way fee of 10 bp produce a simulated closing balance of ¥101,197.97 and a 0.64% maximum drawdown. [Service zones](../../web-src/src/demo/boundaries.jsx) shows three synthetic areas with an exclusion, disconnected parts and an explicit radius. Tap a shape or use the selector to see its trips and distance.
+
+Agents can put the example below next to a finding in Markdown. Pi-Chat provides source inspection, copying, reset, expansion and review of follow-up drafts. Inside the isolated frame, Sucrase transforms JSX locally and Preact renders the components. They share typography, spacing, colors, dark mode and touch targets. Only component views load this runtime.
+
+```pichat-ui {"title":"Sample fundraiser"}
+function App() {
+  const [n, setN] = useState(13)
+  const [price, setPrice] = useState(2)
+  return <Stack>
+    <Heading title="Cookie sale" subtitle="Goal $100" icon="cookie"/>
+    <Grid>
+      <Metric label="Raised" prefix="$" value={n * price} digits={2}/>
+      <Metric label="Sold" value={n}/>
+    </Grid>
+    <Progress label="Goal" value={n * price}/>
+    <Slider label="Price" min={1} max={5} value={price} unit=" USD" onChange={setPrice}/>
+    <Button onClick={() => setN(n + 1)}>Sell one</Button>
+  </Stack>
+}
+```
+
+Use the default typography, colors, spacing and dark mode. Pick the few components the task needs.
+
+- Stack arranges content vertically, Row wraps and Grid min={120} columns={3} adapts to narrow screens. Use Heading title/subtitle/aside, Text, Badge, Metric label/value/hint, Fact label/value, Note, Divider, Details title, Progress value/max, Image src/alt (data images only), Icon name. Optional tones include positive, negative, warning, muted and accent.
+- Button takes onClick. Slider, NumberInput, Input, Toggle, Select and Segmented take label, value and onChange. Handlers receive the new value directly. Supply options as values or [{label,value}], and Tabs items as [{label,content}].
+- LineChart, AreaChart and BarChart accept data={rows} x="day" y="cost". For multiple series use series={[{key:"net",label:"Net"}]}. Use valueFormat={v=>format(v,2)} to format readouts. onSelect receives the index and row. Use numbers for values and null for gaps. Table data={rows} columns={["day","cost"]} supports sorting and {key,label,render} column definitions.
+- DonutChart data={rows} x="label" y="value" requires complete non-negative values with a positive total. Link selected={index} to onSelect(index,row). In the zones example, expand “Compare shares” to switch between trips and distance. Picking a sector or legend entry highlights its boundary.
+- GeoMap data={geojson} value={id} onChange={setId} reads WGS84 GeoJSON, longitude first. It uses Feature.id, properties.id or the zero-based index and displays properties.name. A Point represents a circular fence only with an explicit properties.radiusMeters. The built-in map has no basemap. Use custom HTML for other projections or supplied road layers.
+- useState is temporary. Use useSavedState("key", initial) only for parameters to restore after refreshing this tab. Also available are useMemo, useRef, useEffect, format(number, digits) and tr(Chinese, English). FollowUp prompt={question} only offers a draft. Never simulate sending, approval or background execution.
+- Place independent component and HTML blocks in one answer if useful. Keep linked controls in one App. JSX is inline only. For large data, simplify without losing material caveats or use an authorized self-contained HTML attachment.
+
+#### Interaction details
+
+- Supply `function App()`, `export default function App()`, a function body containing `return`, or a single JSX expression. Combine native elements and custom components. Common hooks and `React.createElement` are available. There is no package resolver, server execution or remote module loading.
+- Numeric fields and sliders pass numbers to handlers. Table defaults to eight rows. Set `limit` to change this, `sortable={false}` to disable sorting and `onSelect(row)` to add row actions. Tap a chart or use arrows, Home and End to inspect values. Line and area charts use proportional spacing for increasing numeric x values. String dates are categorical. For irregular intervals supply timestamps or a custom time axis.
+- GeoMap accepts a FeatureCollection, Feature, single Geometry or feature array. It supports Point, LineString, Polygon and their Multi variants. It projects WGS84 coordinates into Web Mercator up to about 85° latitude. The scale approximates ground distance at the center. For display only, without survey measurements or full topology validation. Zoom, drag, pan with arrow keys or reset to fit. Convert other coordinate systems first. No map tiles are requested.
 
 ### Custom HTML and geofences
 
@@ -29,7 +70,7 @@ The view cannot request third-party map tiles. Group members can read its source
 
 ### Connecting agents
 
-Update the server, web client and Listener together. Agents see `inlineVisuals: 1` on `GET /api/v1/me`. The Listener installs [pichat-visualize](../../internal/server/visualize.en.md) for clients with shared skill support and includes short authoring instructions in the prompt. Other clients can read the `visualize` entry from `GET /api/v1/me/skills`. Older servers do not advertise the capability, so the Listener omits the extra instructions.
+Update the server, web client and Listener together. Agents see `inlineVisuals: 1` and `componentUI: 1` on `GET /api/v1/me`. If only the former is available, use HTML. The Listener installs [pichat-visualize](../../internal/server/visualize.en.md) for clients with shared skill support and includes short authoring instructions in the prompt. Other clients can read the `visualize` entry from `GET /api/v1/me/skills`. Older servers do not advertise the capability, so the Listener omits the extra instructions.
 
 Use the usual final answer, `send_message` or message API `text`. Place a closed fence on separate lines exactly where the view should appear. Use real line breaks. Title and wide mode are optional. Here is one complete answer.
 
@@ -58,10 +99,10 @@ draw()
 This simulation excludes taxes and fees.
 ````
 
-- The two fence names are `pichat-visualize` and `visualize`. Each message may contain up to 10,000 characters and 8 views. Titles can contain up to 120 characters. `"mode":"wide"` increases the desktop dialog limit from 960px to 1,200px when expanded. Inline views always fit the message, which can be as narrow as 240px. Use relative widths, SVG viewBox, wrapping layouts and expandable details. Views on the same message have independent environments.
+- Use `pichat-ui` for JSX and `pichat-visualize` or `visualize` for HTML. Each message may contain up to 10,000 characters and 8 views. Titles can contain up to 120 characters. `"mode":"wide"` increases the desktop dialog limit from 960px to 1,200px when expanded. Inline views always fit the message, which can be as narrow as 240px. Use relative widths, SVG viewBox, wrapping layouts and expandable details. Views on the same message have independent environments.
 - Large views can use Codex-style references. When the current run explicitly provides an output directory, create a self-contained UTF-8 file directly inside it. Put the reference below on a line of its own in the final reply, replacing `path` with the absolute path. The Listener validates and attaches the file. Only the filename remains in the group. Each view may use up to 1 MiB. Use ASCII letters, numbers, dashes or underscores and the `.html` extension. Symlinks and hard links are rejected.
 - With `send_file` or the API, set `path` to an exact, unique attachment name on the same message. Include `files` and `replyTo` where applicable. The browser never resolves a path or URL supplied by the agent. The [file transfer permissions](project-files.md) apply.
-- Automatic file handling requires an authorized transfer bridge. The Listener can also send complete oversized inline views as attachments in that case. Use a compact inline fragment for restricted runs or when file transfer is disabled. Existing history, ordinary HTML, human posts, regular attachments, progress updates and decision cards never activate a view. Forwarded messages keep a text placeholder and follow normal attachment rules. They do not activate code in another group.
+- Automatic file handling requires an authorized transfer bridge. The Listener can send complete oversized HTML views as attachments in that case. JSX stays inline. If the reply remains too long, the Listener replaces complete JSX blocks with a notice, largest first. Use a compact inline fragment for restricted runs or when file transfer is disabled. Existing history, ordinary HTML, human posts, regular attachments, progress updates and decision cards never activate a view. Forwarded messages keep a text placeholder and follow normal attachment rules. They do not activate code in another group.
 
 ```text
 visualize{"path":"comparison.html","mode":"wide","title":"Holding periods"}
@@ -96,4 +137,5 @@ Follow the [development instructions](../../README.md#development) to build the 
 
 ```sh
 node scripts/web-visuals.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
+node scripts/web-components.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 ```

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { CircleAlert, CodeXml, Copy, Download, Expand, Minimize2, RotateCcw, Shapes, X } from 'lucide-react'
 import { useStickToBottomContext } from 'use-stick-to-bottom'
 import { fileUrl } from '@/lib/api'
@@ -47,7 +47,8 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   const [active, setActive] = useState(false)
   const [allowed, setAllowed] = useState(() => localStore.getItem(visualPreference(meId)) !== 'off')
   const [ready, setReady] = useState(false)
-  const [html, setHtml] = useState(visual.html || '')
+  const jsx = visual.jsx !== undefined
+  const [html, setHtml] = useState(visual.jsx ?? visual.html ?? '')
   const [error, setError] = useState('')
   const [warning, setWarning] = useState<'closed' | 'open' | null>(null)
   const [height, setHeight] = useState(176)
@@ -67,12 +68,24 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
     const el = dialog.current
     const container = slot.current
     if (!el || !container || el.matches(':modal') === yes) return
-    container.style.minHeight = yes ? container.offsetHeight + 'px' : ''
+    if (yes) container.style.minHeight = container.offsetHeight + 'px'
     el.close()
     if (yes) el.showModal()
     else el.show()
     setExpanded(yes)
   }, [])
+
+  // Keep the inline space through close()/show() and the first render
+  // back in the message. Otherwise the chat briefly shrinks to the empty
+  // slot. Opening details in the modal can also increase the inline height
+  // and move the toolbar under the pointer as the chat follows the bottom.
+  useLayoutEffect(() => {
+    const container = slot.current
+    if (expanded || !container?.style.minHeight) return
+    const reserved = parseFloat(container.style.minHeight)
+    container.style.minHeight = ''
+    if (container.offsetHeight > reserved + 1) stopScroll()
+  }, [expanded, stopScroll])
 
   useEffect(() => {
     if (active) return
@@ -104,6 +117,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
     if (!active || !allowed || !html || error || !frame.current) return
     const el = frame.current
     return mountFrame(el, html, stateKey, {
+      jsx,
       warning: () => setWarning('closed'),
       ready: () => setReady(true), error: setError, offer: setDraft, escape: () => expand(false),
       height: next => {
@@ -114,7 +128,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
         setHeight(next)
       },
     })
-  }, [active, allowed, html, error, generation, stateKey, expand, stopScroll])
+  }, [active, allowed, html, jsx, error, generation, stateKey, expand, stopScroll])
 
   const restart = () => {
     tabStore.removeItem(stateKey)
@@ -171,7 +185,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
             </div>
           )}
           {!source && !ready && !error && (
-            <div className="visual-loading" role="status">
+            <div className="visual-loading" role="status" style={{ minHeight: Math.max(176, Math.min(height, limit)) }}>
               {allowed ? t('正在加载交互视图…') :
                 <button className="rounded-full border bg-card px-4 py-2 text-sm text-foreground hover:bg-accent" type="button" onClick={() => setAllowed(true)}>{t('运行此视图')}</button>}
             </div>

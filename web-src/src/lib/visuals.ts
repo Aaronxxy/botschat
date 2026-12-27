@@ -18,9 +18,9 @@ export function visualParts(m: Message): (string | MessageVisual)[] | null {
     if (!v || typeof v.marker !== 'string' || !v.marker || v.marker.length > 100 || /[\r\n]/.test(v.marker)
       || (v.mode !== undefined && v.mode !== 'wide')
       || (v.title !== undefined && (typeof v.title !== 'string' || /[\r\n\0]/.test(v.title) || Array.from(v.title).length > 120))
-      || ((v.file !== undefined) === (v.html !== undefined))
+      || [v.file, v.html, v.jsx].filter(x => x !== undefined).length !== 1
       || (v.file !== undefined && (typeof v.file !== 'string' || !v.file))
-      || (v.html !== undefined && (typeof v.html !== 'string' || !v.html.trim() || v.html.length > 20000))) return null
+      || [v.html, v.jsx].some(x => x !== undefined && (typeof x !== 'string' || !x.trim() || x.length > 20000))) return null
     const i = m.text.indexOf(v.marker, start)
     const end = i + v.marker.length
     if (i < 0 || (i && m.text[i-1] !== '\n') || (end < m.text.length && m.text[end] !== '\n')

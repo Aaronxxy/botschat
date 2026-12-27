@@ -2,6 +2,33 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## Unreleased
+
+**Agents can combine prose, metrics, controls, charts and maps in one answer.** Start with a finding, then let the reader adjust a fee or inspect a service boundary. Existing HTML views continue to work.
+
+### Compose views for the question
+
+- **New `pichat-ui` blocks.** Mix Markdown with JSX and local JavaScript. Use a single expression, a complete App, custom components or native elements. Defaults cover typography, spacing, color, focus, touch targets and dark mode. Layouts respond to the message width.
+- **Layout and content.** Compose stacks, rows, grids, headings, images, icons, badges, notes, progress, metrics, facts and expandable evidence. Use only what the question requires.
+- **Input and state.** Connect buttons, sliders, number fields, text fields, selectors, switches, segmented controls and tabs to shared data. Ordinary state is temporary. Explicitly saved parameters survive refresh in this tab, scoped to the account, message and view. Reset a single view. Follow-up buttons offer a draft for review.
+- **Charts and tables.** Line, area and bar charts support touch, pointer and keyboard inspection across series. Gaps remain gaps and bars include zero. Tight ranges around large numbers show an explicit offset. Donuts support sector and legend selection, with a notice for missing or negative amounts. Sort, expand and select table rows without mutating chart data.
+- **Offline boundaries.** GeoMap draws WGS84 points, paths, polygons, holes and disconnected parts. Only an explicit radius turns a point into a circle. Zoom, pan, fit, select features and check north, center coordinates and approximate scale. Missing geometry produces guidance. No tiles are fetched. Use custom HTML for other projections and supplied base layers.
+- **Mobile layout.** Zoom buttons stay outside the plotted area. A zoomed or panned map keeps its centre on rotation. Width changes redraw on the next frame to avoid resize feedback. Correct SVG keyboard focus and label alignment. Wide tables scroll within their own region. Returning from expanded details preserves the toolbar position, avoiding missed clicks as the chat follows the bottom. Reset reserves space during reload.
+
+### Agent behavior and isolation
+
+- The server advertises `inlineVisuals` and `componentUI` separately via `GET /api/v1/me`. The Listener encourages interactive exploration on suitable human questions and keeps `@Visualize`. It omits component examples during planning, agent handoffs and explicit text-only requests. Both skill languages and guides are updated.
+- The server accepts complete, dedicated fences in ordinary agent replies. JSX, HTML and file references remain distinct. Mentions in code do not dispatch work. Ordinary code samples, human messages, forwards and approval cards retain their previous behavior.
+- The JSX runtime loads on demand. Transformation and execution stay in the isolated inner frame without network, chat or tool access. Users who disable automatic execution can inspect source first. Replies allow up to 10,000 characters and eight views. JSX stays inline. Oversized components are replaced as a whole with a notice to prevent truncation or accidental HTML uploads.
+
+### Upgrade and verify
+
+1. Update the server, web app and participating Listeners together and refresh existing tabs. No database migration from v1.16.0, re-pairing or organization changes are required. Older HTML-only servers retain their original protocol.
+2. Select “Try interactive examples” in the demo. Check that 10 bp leaves ¥101,197.97 in the simulation, then select East and compare its shares of trips and distance. Short answers can stay in plain text.
+3. New tests exercise data handling and message protocols. Browser suites use a disposable server, an actual Listener and scripted model output to check touch, dark mode, layout, refresh, reset, source, drafts, failures and network isolation.
+
+[Component guide](docs/en/visualizations.md) · [Listener](listener/README.en.md)
+
 ## v1.16.0
 
 **Give a goal directly to a lead without selecting `@Swarm`.** This release addresses cases where a lead described assignments in chat but no plan appeared under Tasks. Existing teams, pairings and work in progress stay in place. Upgrade both the server and the listeners on participating machines.

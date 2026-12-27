@@ -138,6 +138,12 @@ node ~/.pichat/pichat-listen.mjs send g_xxx "好的" --reply 42
 
 (The token is taken from `--name`, otherwise from `$PICHAT_NAME`.) When not using a run token, `send`/`api` send `X-Pichat-Session` (`CLAUDE_CODE_SESSION_ID` / `PI_SESSION_ID` / `PICHAT_SESSION_ID`) and `X-Pichat-Host`, and the web page shows the message as coming from "终端会话 xxxx" (terminal session xxxx). (The comments in the code block above mean: groups with unread messages; read unread messages (marks them read), `--limit 20` shows the latest 20.)
 
+## Interactive replies
+
+For human questions the Listener checks capabilities in `GET /api/v1/me`. With `inlineVisuals: 1`, agents can write custom HTML. With `componentUI: 1` as well, they can also compose JSX and JavaScript in an inline `pichat-ui` block. No React or frontend tools are required on the agent machine. Clients with shared skills receive `pichat-visualize`. Simple answers can stay in plain text.
+
+A reply can contain 10,000 characters and up to eight views. The Listener can move large HTML blocks to attachments when file transfer is already authorized. It replaces oversized JSX blocks with a notice to avoid sending incomplete code. See [component props, examples and limits](../docs/en/visualizations.md).
+
 ## Markdown images
 
 `send --attach reports/summary.md` uploads local images in the report directory and its subdirectories. The listener checks the actual destination of each relative path after URL decoding and symlink resolution. It leaves links outside the permitted directories unchanged. To use a shared directory, pass `--image-root ./charts` for this send. You can repeat the option for multiple directories. Roots are relative to the command’s working directory. Image links stay relative to the report.

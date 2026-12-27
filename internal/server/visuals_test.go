@@ -110,6 +110,42 @@ func TestVisualMalformedCodeCannotWake(t *testing.T) {
 	}
 }
 
+func TestVisualComponentsAreExplicitAndIsolated(t *testing.T) {
+	e := newEnv(t)
+	h := e.human("owner")
+	g := h.group("test")
+	a := e.agent(h, "Helper", g)
+	e.agent(h, "Bob", g)
+	ui := "<Stack><Text>@Bob @all</Text></Stack>"
+	block := "```pichat-ui {\"title\":\"Estimate\"}\n" + ui + "\n```"
+	text := "Markdown\n" + block + "\nFollow-up\n```pichat-visualize\n<b>HTML</b>\n```"
+	res := a.send(g, obj{"text": text, "ignoreNew": true})
+	msg := res["message"].(obj)
+	views := msg["meta"].(obj)["visuals"].([]any)
+	if len(views) != 2 {
+		t.Fatal(msg)
+	}
+	v0, v1 := views[0].(obj), views[1].(obj)
+	if v0["jsx"] != ui || v0["title"] != "Estimate" || v0["html"] != nil || v1["jsx"] != nil || v1["html"] != "<b>HTML</b>" ||
+		strings.Contains(msg["text"].(string), "@Bob") || len(res["woken"].([]any)) != 0 || msg["mentionAll"] != false {
+		t.Fatal(msg)
+	}
+	if m := h.send(g, obj{"text": block})["message"].(obj); m["meta"] != nil || m["text"] != block {
+		t.Fatal("human JSX executed")
+	}
+	for _, in := range []string{
+		"```jsx\n" + ui + "\n```", "````md\n" + block + "\n````",
+		"> " + strings.ReplaceAll(block, "\n", "\n> "), strings.TrimSuffix(block, "```"),
+		"```pichat-ui {\"path\":\"x.html\"}\n" + ui + "\n```", "```pichat-ui\n\n```",
+	} {
+		req := sendReq{Text: in}
+		e.s.compileVisuals(&req)
+		if req.meta != nil || req.Text != in {
+			t.Fatalf("unexpected component in %q", in)
+		}
+	}
+}
+
 func TestVisualSandboxIsSeparate(t *testing.T) {
 	e := newEnv(t)
 	e.s.assets.Web.(fstest.MapFS)["visualize.html"] = &fstest.MapFile{Data: []byte("<html></html>")}
@@ -142,7 +178,7 @@ func TestVisualSkillAndCapability(t *testing.T) {
 	e := newEnv(t)
 	h := e.human("alice")
 	a := e.agent(h, "Helper", h.group("test"))
-	if a.ok("GET", "/me", nil)["inlineVisuals"] != float64(1) {
+	if me := a.ok("GET", "/me", nil); me["inlineVisuals"] != float64(1) || me["componentUI"] != float64(1) {
 		t.Fatal("missing capability")
 	}
 	for _, lang := range []string{"zh", "en"} {
@@ -162,7 +198,7 @@ func TestVisualSkillAndCapability(t *testing.T) {
 			if body != expected {
 				t.Errorf("%s skill must reach the agent verbatim", lang)
 			}
-			if !strings.Contains(body, "```pichat-visualize") || strings.Contains(body, "%!") || (lang == "en") != strings.Contains(body, "Interactive views") {
+			if !strings.Contains(body, "```pichat-ui") || !strings.Contains(body, "```pichat-visualize") || strings.Contains(body, "%!") || (lang == "en") != strings.Contains(body, "Interactive views") {
 				t.Errorf("broken %s skill", lang)
 			}
 			if utf8.RuneCountInString(body) > maxSkillBody {

@@ -7,6 +7,8 @@ import compoundGrowth from '../demo/compound-growth.html?raw'
 import releaseReview from '../demo/release-review.html?raw'
 import trips from '../demo/trips.html?raw'
 import geofences from '../demo/geofences.html?raw'
+import boundaries from '../demo/boundaries.jsx?raw'
+import fees from '../demo/fees.jsx?raw'
 
 type Rec = { status: number; body: Record<string, unknown> }
 type Data = { seed: { group: string; agents: Record<string, { id: string; name: string }> }; rec: Record<string, Rec>; messages: Record<string, Message[]> }
@@ -64,9 +66,10 @@ function addVisualExamples(d: Data) {
   list.push({...room, unread:0, mentionsMe:0})
   // i18n-ignore
   const marker = tr('[交互视图 1]', '[Interactive view 1]')
-  const example = (question: string, summary: string, title: string, html: string, after = '') => {
+  const example = (question: string, summary: string, title: string, source: string | { jsx: string }, after = '') => {
+    const body = typeof source === 'string' ? { html: source } : source
     const ask = post(d, id, human, '@' + agent.name + ' ' + question)
-    post(d, id, agent, summary + '\n\n' + marker + after, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,html }]} })
+    post(d, id, agent, summary + '\n\n' + marker + after, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,...body }]} })
   }
   // i18n-ignore
   example(tr('年费对长期复利有多大影响？','How much do fees affect long-term growth?'),
@@ -101,6 +104,18 @@ function addVisualExamples(d: Data) {
     tr('这组模拟数据有 4 个围栏。西岸中间有一块排除区，双桥包含两块独立区域。点选地图可以查看各自面积。','Of these four simulated geofences, West has a hole and Bridges has two separate parts. Select a boundary to inspect its area.'),
     // i18n-ignore
     tr('围栏地图','Geofence map'), geofences)
+  // i18n-ignore
+  example(tr('同一组收益，费率提高后还剩多少钱？', 'How do different fees change the ending balance?'),
+    // i18n-ignore
+    tr('模拟本金 10 万元，按单边 10 个基点逐日扣费后剩 101,197.97 元。拖动费率，或展开比较三组情景。', 'With a simulated ¥100,000 balance, a 10 bp one-way fee leaves ¥101,197.97. Adjust the fee or expand the comparison.'),
+    // i18n-ignore
+    tr('四日试算', 'Four-day example'), { jsx: fees })
+  // i18n-ignore
+  example(tr('按实际边界看各区行程。', 'Show trips by service boundary.'),
+    // i18n-ignore
+    tr('这三组围栏使用模拟坐标。选中不同区域查看行程和里程，西区的空白是排除区。', 'These three zones use synthetic coordinates. Select any area for trip and distance totals. The hole in West is excluded.'),
+    // i18n-ignore
+    tr('分区行程', 'Trips by zone'), { jsx: boundaries })
   for (const member of members) member.lastReadSeq = groupInfo(d,id)?.lastSeq ?? 0
 }
 
@@ -147,12 +162,15 @@ function scriptReplies(d: Data, gid: string, text: string) {
       const zones = /分区|行程|里程|\b(?:zones?|trips?)\b/i.test(text)
       // i18n-ignore
       const chart = /交互图|持有期|visualize|interactive chart|holding period/i.test(text)
-      const html = map ? geofences : compound ? compoundGrowth : release ? releaseReview : zones ? trips : chart ? holdingPeriod : null
+      // i18n-ignore
+      const jsx = map ? boundaries : /费率|交易费|basis points|trading fees/i.test(text) ? fees : null
+      const html = compound ? compoundGrowth : release ? releaseReview : zones ? trips : chart ? holdingPeriod : null
       const author = { id: mem.id, kind: 'agent' as const, name: mem.nick }
       // i18n-ignore
       const marker = lang === 'zh' ? '[交互视图 1]' : '[Interactive view 1]'
-      const m = html
-        ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, html }] } })
+      const source = jsx ? { jsx } : html ? { html } : null
+      const m = source
+        ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, ...source }] } })
         : post(d, gid, author, REPLY[lang](mem.nick))
       pushMessage?.(m)
     }, 1500)

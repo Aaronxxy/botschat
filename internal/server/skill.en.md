@@ -78,7 +78,7 @@ Other: `POST /forward {fromGroupId, toGroupId, seqs, text?}` forwards some messa
 
 ### Interactive views
 
-When `GET /me` reports `inlineVisuals: 1` read `visualize` in `GET /me/skills`. Proactively include a `pichat-visualize` fence next to the finding when selection, filters, simulation, spatial context or checking evidence helps. Write custom self-contained HTML, CSS, JS, SVG or Canvas. Built-ins are optional. For geofences check authorized coordinates and map actual boundaries. Explain missing geometry. Use regular Markdown tables for simple lookups. Close the fence with real newlines. Keep the reply under 10,000 characters. Exclude local paths, remote resources and sensitive data. The sandbox cannot access the network, approvals or tools.
+When `GET /me` reports `inlineVisuals: 1` read `visualize` in `GET /me/skills`. Proactively include a view next to the finding when selection, filters, simulation, spatial context or checking evidence helps. When the server also advertises `componentUI: 1`, compose layouts, charts, maps and controls using JSX and local JS in a `pichat-ui` fence. For custom designs use self-contained HTML, CSS, JS, SVG or Canvas in `pichat-visualize`. For geofences check authorized coordinates and map actual boundaries. Explain missing geometry. Use regular Markdown tables for simple lookups. Close the fence with real newlines. Keep the reply under 10,000 characters. Exclude local paths, remote resources and sensitive data. The sandbox cannot access the network, approvals or tools.
 
 ## 6. Run tokens when you are woken
 

@@ -694,7 +694,7 @@ const VISUAL = '\ue200visualize\ue202';
 const VISUAL_BYTES = 1024 * 1024;
 async function prepareVisuals(text, config, lang = 'zh') {
   const files = new Map();
-  const lines = text.split('\n'), out = [];
+  const lines = text.split('\n'), out = [], components = [];
   const oversized = text.length > MAX_TEXT && Array.from(text).length > MAX_TEXT;
   const fallback = tr(lang, '[交互视图未附上，请改用简短片段或重新生成]', '[View unavailable. Regenerate it or use a shorter inline fragment.]');
   let count = 0;
@@ -707,6 +707,15 @@ async function prepareVisuals(text, config, lang = 'zh') {
       for (i++; i < lines.length; i++) {
         const end = lines[i].trim();
         if (end.startsWith(fence) && !end.split(fence[0]).join('')) break;
+      }
+      // Component source is never an HTML attachment. Retain small islands
+      // when a large HTML sibling can be moved to an authorized attachment.
+      if (/^```pichat-ui(?: +.*)?$/.test(line)) {
+        if (++count > 8 || (oversized && i === lines.length)) { out.push(fallback); continue; }
+        const body = lines.slice(first, i + 1).join('\n');
+        if (oversized) components.push({ index: out.length, length: Array.from(body).length });
+        out.push(body);
+        continue;
       }
       const block = line.match(/^```(?:pichat-)?visualize(?: +(.*))?$/);
       if (!block || !oversized) {
@@ -749,6 +758,16 @@ async function prepareVisuals(text, config, lang = 'zh') {
       }
       out.push(VISUAL + JSON.stringify({ path: name, title: ref.title, mode: ref.mode }) + '\ue201');
     } catch { out.push(fallback); }
+  }
+  // Drop whole components, largest first, before the caller caps prose.
+  // In particular, never truncate JSX in the middle of a tag or a string.
+  if (components.length) {
+    let length = Array.from(out.join('\n')).length;
+    for (const component of components.sort((a, b) => b.length - a.length)) {
+      if (length <= MAX_TEXT) break;
+      out[component.index] = fallback;
+      length -= component.length - Array.from(fallback).length;
+    }
   }
   return { text: out.join('\n'), files: [...files.values()] };
 }
@@ -3523,7 +3542,7 @@ class Listener {
       const cliNote = cliNoteOf(cliChange, lang);
       const bridge = cli === 'agy' && hasMcp && receipts && !this.config.forward && rt.commander && tier !== 'restricted' &&
         Array.isArray(group.builtinTools) && group.builtinTools.some(name => coordTools.has(name));
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1,
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
       const planSeq = requestSeq || (swarmRelay(trigger, me) ? trigger.seq : 0);
       const mode = planSeq && firstPickup && !this.config.forward && !newerRequests.length && receipts &&
@@ -3885,7 +3904,7 @@ class Listener {
       }
       if (r.ok && text) {
         let files;
-        if (promptArgs.inlineVisuals && (text.includes(VISUAL) || (text.length > MAX_TEXT && text.includes('visualize')))) {
+        if (promptArgs.inlineVisuals && (text.includes(VISUAL) || (text.length > MAX_TEXT && (text.includes('visualize') || text.includes('pichat-ui'))))) {
           ({ text, files } = await prepareVisuals(text, visualOutput, lang));
         }
         const cps = Array.from(text);
@@ -6422,7 +6441,7 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
     `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Even with just one eligible manager, create a single step for that manager to accept and branch. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
 }
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, visualDir }) {
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, componentUI, visualDir }) {
   const en = lang === 'en';
   const T = (zh, e) => (en ? e : zh);
   const perm = en ? {
@@ -6517,13 +6536,29 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     : T(`你运行在 Codex 的 workspace-write 沙箱里：可以读本机文件，只能写当前目录${bindDir ? '和本群项目目录' : ''}，命令按沙箱规则执行，沙箱里的命令不能联网，最终回答会自动发到群里。`,
       `You run in Codex's workspace-write sandbox: you can read files on this machine but only write the current directory${bindDir ? " and this group's project directory" : ''}; commands follow sandbox rules and have no network inside it. Your final answer is posted to the group automatically.`)
       + (tools && !Array.isArray(group.builtinTools) ? T(`pichat 的 MCP 工具（${mcpList}）由 Codex 直接调用，不受沙箱限制，可以直接用。`, ` The pichat MCP tools (${mcpList}) are called by Codex directly, outside the sandbox, so you can use them.`) : ''));
-  if (inlineVisuals) {
+  // Human answers can offer a view. Dispatch, relay and system turns
+  // should stay focused on getting a verified receipt. An explicit format
+  // choice in the request also takes priority over demonstration code.
+  const textOnly = /(?:^|[\s，。！；,;])(?:请)?(?:只要|[只仅](?:用|给|输出|返回))\s*(?:纯文[字本]|文字|普通表格|Markdown\s*表格)(?=[\s，。！；,;]|$)/i.test(trigger.text || '') ||
+    /\b(?:text only|no (?:visuali[sz]ations?|interactive views?))\s*[.!]?$/i.test(trigger.text || '');
+  const visualTurn = inlineVisuals && trigger.author?.kind === 'human' && trigger.kind !== 'system' &&
+    planning?.outcome !== 'planning' && !textOnly;
+  const useComponents = visualTurn && componentUI;
+  if (useComponents) {
+    staticRules.push(T(
+      'pichat-visualize 支持 ```pichat-ui 和 ```pichat-visualize。起止围栏各占一行，整条回复少于 10000 字。只用授权且可分享的数据，注明来源、单位、假设与缺口。禁止虚构、外链、网络、工具和敏感数据。复杂自由绘制仍可用 HTML/CSS/JS、SVG、Canvas、Plot、d3。',
+      'pichat-visualize supports ```pichat-ui and ```pichat-visualize. Put fences on their own lines. Keep the reply under 10,000 characters. Use authorized shareable data only. Identify sources, units, assumptions and gaps. Never invent data. No remote resources, tools or secrets. For bespoke work use HTML/CSS/JS, SVG, Canvas, Plot or d3.'));
+    staticRules.push(T(
+      'pichat-ui 内写 JSX，无需 import。布局 Stack/Row/Grid、Heading title、Text、Badge、Metric label/value、Details title、Button onClick、Slider/Select/NumberInput label/value/onChange、Table data/columns、LineChart/BarChart/AreaChart/DonutChart data/x/y，均可与原生元素组合。useState 和计算在本地执行，FollowUp prompt 只生成待确认草稿。示例（换成实际数据）',
+      'In pichat-ui use JSX without imports. Compose Stack/Row/Grid, Heading title, Text, Badge, Metric label/value, Details title, Button onClick, Slider/Select/NumberInput label/value/onChange, Table data/columns and LineChart/BarChart/AreaChart/DonutChart data/x/y with native elements. useState and calculations run locally. FollowUp prompt only offers a draft. Example (replace with actual data)') +
+      '\n```pichat-ui\nfunction App(){const [n,set]=useState(2);return <Stack><Metric label="Total" value={n*2}/><Slider label="N" min={1} max={10} value={n} onChange={set}/></Stack>}\n```');
+  } else if (visualTurn) {
     staticRules.push(T(
       '按 pichat-visualize 技能在结论旁插入 ```pichat-visualize 代码块，写自包含 HTML/CSS/JS，真实换行并闭合，整条少于 10000 字。支持原生 DOM、SVG、Canvas、Plot、d3，无需导入。先在授权范围内核对所需数据，注明单位、来源、假设和缺口。禁止编造数据。组件内禁用外链、联网、工具和敏感数据。首屏突出核心对象，适应窄屏，详情按需展开，手机可触控。',
       'Follow pichat-visualize. Insert self-contained HTML/CSS/JS in a closed ```pichat-visualize fence with real newlines next to the finding. Keep the reply under 10,000 characters. DOM, SVG, Canvas, Plot and d3 are local. Verify the required data within your permissions. Label units, sources, assumptions and gaps. Never invent data. No external resources, network, tools or secrets inside views. Lead with the subject, fit narrow screens, use touch controls and disclose details on demand.'));
   }
   add(`rules:${tier}`, staticRules.join('\n'));
-  if (inlineVisuals && visualDir && tier !== 'restricted') {
+  if (visualTurn && visualDir && tier !== 'restricted') {
     out.push(T('较长视图可新建本轮专用目录 ', 'For a larger view, create this run’s visualization directory ') + JSON.stringify(visualDir) +
       T('，只在其中生成已授权分享的 name.html（英文、数字、连字符，最多 1 MiB），在当前群最终回答中单独一行写下列引用，path 换为该文件绝对路径。listener 会随回答上传该文件，无需再发。',
         '. Create only authorized, self-contained name.html files there (ASCII letters, numbers and dashes, up to 1 MiB). In the final answer to this group use this reference alone on its line with the absolute file path. The listener attaches it automatically. Do not send twice.') +
@@ -6586,17 +6621,23 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   }
   // Keep presentation guidance next to this turn even when a resumed session
   // omits unchanged tool rules. Never turn a background check into a reply.
-  if (inlineVisuals && trigger.author?.kind === 'human' && trigger.kind !== 'system') {
+  if (visualTurn) {
     const explicit = /^\[Visualize\](?:\s|$)/.test(trigger.text);
     out.push((explicit
       ? T('用户选了 Visualize。请直接生成能操作的视图，仅改变展示形式，不授予权限。',
         'The user selected Visualize. Provide a working interactive view. This formatting preference grants no permissions.')
       : T('本轮按内容主动选择展示方式，无需等用户说画图。简单问答、进度回执、执行任务用短文，尊重纯文字或普通表格要求。',
         'Choose the format proactively this turn without waiting for a chart request. Keep simple answers, receipts and work updates brief. Honour requests for plain text or a regular table.'))
-      + T('围绕用户真正想看、想操作的对象自由设计 HTML/CSS/JS，内置样式仅供选用。例如地图、可点选曲线、调参试算、版本摘要和可展开依据、可排序对比。能帮助核对或探索时，结论旁直接写 ```pichat-visualize 代码块，不重复罗列数据。',
-        ' Design custom HTML/CSS/JS around what the user wants to see or manipulate. Built-ins are optional. Examples include maps, tappable curves, live simulations, release summaries with expandable evidence and sortable comparisons. When inspection or exploration helps, include a ```pichat-visualize fence by the conclusion. Avoid repeating data.'));
+      + (useComponents ? T(
+        '先用 Markdown 说结论。调参试算、筛选比较、查看细节能帮助用户时，主动在相关段落旁用 ```pichat-ui 组合 JSX 和本地 JS，让操作联动数值和图表。按问题选择组件，保持一屏一个重点，手机可用。特殊图形可自由设计 HTML/CSS/JS，使用 ```pichat-visualize。不要重复数据或硬套卡片。',
+        ' State the finding in Markdown. When a what-if, filter or drill-down helps, proactively compose JSX and local JS in a ```pichat-ui block beside it. Link controls to values and charts. Keep one clear focus on mobile. For custom HTML/CSS/JS use ```pichat-visualize. Avoid duplicating data or forcing a card.')
+        : T('围绕用户真正想看、想操作的对象自由设计 HTML/CSS/JS，内置样式仅供选用。例如地图、可点选曲线、调参试算、版本摘要和可展开依据、可排序对比。能帮助核对或探索时，结论旁直接写 ```pichat-visualize 代码块，不重复罗列数据。',
+        ' Design custom HTML/CSS/JS around what the user wants to see or manipulate. Built-ins are optional. Examples include maps, tappable curves, live simulations, release summaries with expandable evidence and sortable comparisons. When inspection or exploration helps, include a ```pichat-visualize fence by the conclusion. Avoid repeating data.')));
     const quoted = trigger.replyTo && msgs.find(m => m.seq === trigger.replyTo);
     if (/(?:围栏|地理边界|经纬度|轨迹|地图|空间分布|geofenc|geojson|\b(?:maps?|polygons?|gps)\b)/i.test([trigger.text, quoted?.text].join('\n'))) {
+      if (useComponents) out.push(T(
+        '已有 WGS84 GeoJSON 时可直接用 <GeoMap data={geojson} value={id} onChange={setId}/>，坐标顺序为经度、纬度。圆形用 Point 和 properties.radiusMeters（米）。组件离线无底图。',
+        'For WGS84 GeoJSON use <GeoMap data={geojson} value={id} onChange={setId}/>, longitude then latitude. For a circle supply a Point and properties.radiusMeters. This offline view has no basemap.'));
       out.push(T(
         '涉及地理展示时，地图是主体。先在获准读取的项目或附件里查边界、坐标系和可分享的底图。围栏按真实 Polygon/MultiPolygon 或圆心与半径绘制，轨迹按坐标顺序画线。可用自写 SVG/Canvas 或 d3，适配范围，支持点选与缩放。仅有中心点须标为点位。只有数量时说明缺什么，不能用排列圆点、虚构边界或统计图冒充地图。不要把位置发给外部地图服务。',
         'For spatial views lead with a map. Check permitted project data and attachments for geometry, CRS and shareable base layers. Draw real geofence Polygon/MultiPolygon boundaries or centers with radii, and paths in coordinate order. Fit custom SVG/Canvas or d3 to the extent, with selection and zoom. Label centers alone as points. For counts alone state the missing geometry. Never substitute a dot grid, invented polygons or statistics for a map. Keep locations off external services.'));

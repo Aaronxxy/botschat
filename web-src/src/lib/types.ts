@@ -130,6 +130,7 @@ export interface ForwardItem {
 
 /** Only the server can create these entries on an agent's regular reply. */
 export interface MessageVisual {
+  jsx?: string
   marker: string
   title?: string
   mode?: 'wide'

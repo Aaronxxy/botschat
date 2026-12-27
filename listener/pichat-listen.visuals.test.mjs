@@ -155,3 +155,48 @@ test('two different interactive replies with the same visible summary are not co
   assert(repeatsReply(text+'\n','before\n[Interactive view 1]',meta));
   assert(!repeatsReply(text.replace('One','Two'),'before\n[Interactive view 1]',meta));
 });
+
+test('component guidance is negotiated separately, including on a resumed human turn', () => {
+  const user = {id:'u_h',kind:'human',nick:'Human',name:'Human'};
+  const bot = {id:'a_me',nick:'Bot',kind:'agent'};
+  const group = {id:'g_1',name:'Test',kind:'group',members:[user,bot]};
+  const trigger = {seq:1,text:'可视化围栏',kind:'text',author:user,new:true,createdAt:Date.now()};
+  for (const lang of ['zh','en']) {
+    const p = {group,trigger,msgs:[trigger],me:bot.id,myNick:bot.nick,nonce:'abc',tier:'restricted',
+      cwd:'/project',agent:'agy',lang,inlineVisuals:true,componentUI:true,seen:{}};
+    const first = buildPrompt(p);
+    assert.match(first, /function App\(\)/);
+    assert.match(first, /<Slider /);
+    const resumed = buildPrompt(p);
+    assert.doesNotMatch(resumed,/function App\(\)/);
+    for (const prompt of [first,resumed]) {
+      assert.match(prompt,/```pichat-ui/);
+      assert.match(prompt,/```pichat-visualize/);
+      assert.match(prompt,/GeoMap data=/);
+      assert.match(prompt,/properties\.radiusMeters/);
+      assert.match(prompt,/普通表格|regular table/);
+      assert.doesNotMatch(prompt,/pichat-visuals\//);
+    }
+    for (const override of [{componentUI:false},{inlineVisuals:false},{trigger:{...trigger,author:bot}},
+      {planning:{outcome:'planning'}},{trigger:{...trigger,text:'给我两组费率对比，只要普通表格。'}},
+      {trigger:{...trigger,text:'Please compare fees. Plain text only.'}}]) {
+      assert.doesNotMatch(buildPrompt({...p,...override,seen:{}}), /```pichat-ui|<GeoMap /);
+    }
+  }
+});
+
+test('never upload JSX as HTML or cut an overlong component in half', async t => {
+  const config = setup(t);
+  config.freshToken = () => assert.fail('no file bridge for JSX');
+  const ui = body => '```pichat-ui\n' + body + '\n```';
+  const small = ui('<Metric label="A" value={1}/>');
+  const large = ui('<Text>' + 'z'.repeat(10500) + '</Text>');
+  assert.deepEqual(await prepareVisuals(small,config),{text:small,files:[]});
+  const mixed = await prepareVisuals('First\n' + small + '\n' + large + '\nLast',config,'en');
+  assert.deepEqual(mixed,{text:'First\n' + small + '\n[View unavailable. Regenerate it or use a shorter inline fragment.]\nLast',files:[]});
+  assert.deepEqual(await prepareVisuals(large.slice(0,-3),null,'en'),{text:'[View unavailable. Regenerate it or use a shorter inline fragment.]',files:[]});
+  const unicode = ui('<Text>' + '😀'.repeat(5200) + '</Text>');
+  assert.deepEqual(await prepareVisuals(unicode,config),{text:unicode,files:[]});
+  const example = '````md\n' + small + '\n````';
+  assert.deepEqual(await prepareVisuals(example,config),{text:example,files:[]});
+});

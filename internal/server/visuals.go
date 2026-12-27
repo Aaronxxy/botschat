@@ -19,6 +19,7 @@ type messageVisual struct {
 	Title  string `json:"title,omitempty"`
 	Mode   string `json:"mode,omitempty"`
 	HTML   string `json:"html,omitempty"`
+	JSX    string `json:"jsx,omitempty"`
 	File   string `json:"file,omitempty"`
 }
 
@@ -53,7 +54,7 @@ func visualOptions(raw string, reference bool) (messageVisual, bool) {
 // Markdown code fences. The return value is the text for routing and push.
 // Keep invalid or unfinished blocks readable, but never wake someone from JS.
 func (s *Server) compileVisuals(req *sendReq) string {
-	if !strings.Contains(req.Text, "visualize") {
+	if !strings.Contains(req.Text, "visualize") && !strings.Contains(req.Text, "pichat-ui") {
 		return req.Text
 	}
 	lines := strings.Split(strings.ReplaceAll(req.Text, "\r\n", "\n"), "\n")
@@ -84,13 +85,20 @@ func (s *Server) compileVisuals(req *sendReq) string {
 				}
 			}
 			kind, options, _ := strings.Cut(rest, " ")
-			if trimmed != line || fence != "```" || (kind != "pichat-visualize" && kind != "visualize") {
+			if trimmed != line || fence != "```" || (kind != "pichat-visualize" && kind != "visualize" && kind != "pichat-ui") {
 				continue
 			}
 			if i < len(lines) {
 				v, ok = visualOptions(strings.TrimSpace(options), false)
-				v.HTML = strings.Join(lines[first+1:i], "\n")
-				ok = ok && strings.TrimSpace(v.HTML) != ""
+				src := strings.Join(lines[first+1:i], "\n")
+				ok = ok && strings.TrimSpace(src) != ""
+				// Keep JSX separate so an older browser cannot interpret code
+				// or a quoted closing tag as ordinary executable HTML.
+				if kind == "pichat-ui" {
+					v.JSX = src
+				} else {
+					v.HTML = src
+				}
 			}
 		}
 		out = append(out, lines[start:first]...)

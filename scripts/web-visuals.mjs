@@ -1,154 +1,28 @@
 // Run with the same arguments as scripts/web-perf.mjs (optionally a screenshot directory last).
 // Uses a real embedded web build and a disposable loopback instance. No model or external account.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { tmpdir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { runViews } from './visual-test.mjs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { pathToFileURL } from 'node:url'
 
-const [binary, playwright, chrome, output] = process.argv.slice(2)
-assert(binary && playwright && chrome, 'node scripts/web-visuals.mjs ./pichat /path/to/playwright-core/index.mjs /path/to/chrome [output-dir]')
-const engines = await import(pathToFileURL(resolve(playwright)))
-const engine = process.env.PICHAT_TEST_BROWSER || 'chromium'
-const socket = createServer().listen(0, '127.0.0.1')
-await once(socket, 'listening')
-const host = '127.0.0.1:' + socket.address().port
-await new Promise(done => socket.close(done))
-const base = 'http://' + host
-const dir = mkdtempSync(join(tmpdir(), 'pichat-visuals-'))
-const env = { PATH: process.env.PATH, HOME: dir, TMPDIR: dir, LANG: 'C.UTF-8' }
-const args = ['--data', dir, '--listen', host, '--public-url', base, '--update', 'off']
 const fence = (html, meta = {}) => '```pichat-visualize ' + JSON.stringify(meta) + '\n' + html + '\n```'
 const example = name => readFileSync(new URL('../web-src/src/demo/' + name + '.html', import.meta.url), 'utf8')
 const sample = example('holding-period')
 const growth = example('compound-growth')
-let server, browser, page, cookie, token
-async function api(path, body, agent = false, method = 'POST') {
-  const multipart = body instanceof FormData
-  const r = await fetch(base + '/api/v1' + path, {
-    method,
-    headers: {
-      ...(agent ? { Authorization: 'Bearer ' + token } : { Origin: base, Cookie: cookie || '' }),
-      ...(!multipart && body ? { 'Content-Type': 'application/json' } : {}),
-    },
-    body: multipart ? body : JSON.stringify(body),
-  })
-  if (r.headers.has('set-cookie') && !agent) cookie = r.headers.get('set-cookie').split(';')[0]
-  assert(r.ok, path + ' ' + r.status + (!r.ok ? ' ' + await r.text() : ''))
-  return r.json()
-}
-async function screenshot(name) {
-  if (output) await page.screenshot({ path: join(output, name + '.png') })
-}
-const messages = []
 
-// Exercise real run tokens, skill prompting, transfer, final-answer delivery
-// and the server-side parser. Only the model itself is replaced by a fixture.
-async function runFixture(gid, msg, agentId, respond) {
-  const state = join(dir, 'listener'), root = join(dir, 'working')
-  process.env.PICHAT_HOME = state
-  process.env.PICHAT_CODEX_BIN = process.execPath
-  process.env.CODEX_HOME = join(dir, 'codex')
-  const { Listener } = await import('../listener/pichat-listen.mjs')
-  const config = { server:base, agentId, agent:'codex', maxTier:'project', dir:root, binds:{[gid]:root} }
-  mkdirSync(join(state,'runs'),{recursive:true})
-  mkdirSync(root,{recursive:true})
-  writeFileSync(join(state,'config.json'),JSON.stringify(config))
-  const listener = new Listener({ name:'sample', dir:state, token, config })
-  listener.refreshModels = () => {}
-  let received
-  listener.runWithSession = async ({ prompt }) => {
-    received = prompt.full
-    assert.match(received,/pichat-visualize/)
-    return { ok:true, text:respond(received,root) }
-  }
-  await listener.runJob({ groupId:gid, lastSeq:msg.seq })
-  assert(received,'listener did not start')
-  const reply = (await api('/groups/' + gid + '/messages',undefined,false,'GET')).messages.at(-1)
-  assert.equal(reply.replyTo,msg.seq)
-  assert.equal(reply.meta?.type,'visual')
-  assert(!JSON.stringify(reply).includes(root))
-  return reply
-}
-try {
-  const code = execFileSync(resolve(binary), ['admin-link', ...args], { env, encoding: 'utf8' }).trim().split('/').at(-1)
-  server = spawn(resolve(binary), ['serve', ...args], { env, stdio: 'ignore' })
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(base + '/healthz').then(r => r.ok, () => false)) break
-    await sleep(100)
-  }
-  await api('/auth/redeem', { code, name: 'tester', displayName: '研究员', password: 'local-test-only123' })
-  const gid = (await api('/groups', { name: '策略研究' })).group.id
-  const invite = await api('/pairing-codes', { groupId: gid })
-  token = (await api('/pair', { code: invite.code, name: '研究助手', platform: 'codex' })).token
-  const route = '/groups/' + gid + '/messages'
-  const post = async (text, extras = {}) => (await api(route, { text, ignoreNew: true, ...extras }, true)).message
+await runViews(async ({
+  engine, browser, name, value, output, page, base, gid, api, route, post, runFixture,
+  input, row, shell, waitView, settled, aligned, screenshot, messages, network, desktop,
+}) => {
   const ask = await api(route, { text: '@研究助手 对比一下不同持有期的收益，以及交易成本的影响。' })
   const item = await post('扣费后，**20 天**的收益率最高。切换费用口径，点选持有期可以比较差异。\n\n' +
     fence(sample, { title: '持有期与交易成本' }) + '\n\n以上为模拟数据，仅用于展示交互效果。', { replyTo: ask.message.seq })
   assert(item.meta?.visuals?.length === 1 && !item.text.includes('<script>'))
 
-  browser = await engines[engine].launch({ executablePath: resolve(chrome), env,
-    args: engine === 'chromium' ? ['--disable-dev-shm-usage', '--disable-background-networking'] : [] })
-  const desktop = { width: 1440, height: 1100 }
-  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: desktop })
-  const [name, value] = cookie.split('=')
-  await ctx.addCookies([{ url: base, name, value, httpOnly: true }, { url:base, name:'visible-test', value:'host-only' }])
-  page = await ctx.newPage()
-  page.setDefaultTimeout(12000)
-  page.on('pageerror', e => messages.push(e.message))
-  const network = []
-  page.on('request', r => network.push(r.url()))
-  await page.addInitScript(() => {
-    if (self === top) {
-      localStorage.setItem('pichat:session','1')
-      localStorage.setItem('pichat:lang','zh')
-    }
-  })
-  const row = seq => page.locator('main [data-seq="' + seq + '"]')
-  const shell = seq => row(seq).frameLocator('iframe.visual-frame').frameLocator('iframe')
-  const input = page.locator('main textarea').first()
   const bar = row(item.seq)
   const view = shell(item.seq)
   const selected = view.locator('button.row[aria-pressed=true]')
-  // Playwright checks stability relative to the target's own iframe.
-  // The chat may still be following a newly inserted or resized message.
-  const settled = seq => row(seq).locator('iframe.visual-frame').first().evaluate(async el => {
-    let previous, stable = 0
-    for (let i=0;i<120;i++) {
-      await new Promise(resolve => requestAnimationFrame(resolve))
-      const box = el.getBoundingClientRect()
-      const current = [box.x,box.y,box.width,box.height].join(',')
-      if (current !== previous) stable = 0
-      else if (++stable >= 4) return
-      previous = current
-    }
-    throw new Error('Chat did not finish positioning the view')
-  })
-  const waitView = async seq => {
-    await row(seq).locator('.visual-slot').first().scrollIntoViewIfNeeded()
-    await row(seq).locator('iframe.visual-frame:not([data-pending])').first().waitFor()
-    await settled(seq)
-  }
-  const aligned = async seq => {
-    const bounds = await row(seq).locator('.visual-slot').evaluate(el => ({
-      text:el.parentElement.querySelector('.msg-text').getBoundingClientRect().toJSON(),
-      frame:el.querySelector('.visual-frame').getBoundingClientRect().toJSON(),
-      // WebKit can report the new window size a frame before relayout.
-      height:document.documentElement.clientHeight,
-      width:document.documentElement.clientWidth,
-      content:document.documentElement.scrollWidth,
-    }))
-    const {text,frame,height,width,content} = bounds
-    assert(Math.abs(frame.left - text.left) < 1 && Math.abs(frame.right - text.right) < 1 &&
-      frame.left >= 0 && frame.right <= width && content <= width &&
-      frame.height <= Math.max(180,Math.min(640,height*.62)) + 1,
-      'Inline frame exceeds its message ' + JSON.stringify(bounds))
-  }
   await page.goto(base + '/#/g/' + gid)
   await waitView(item.seq)
   await selected.waitFor()
@@ -413,8 +287,22 @@ try {
   await grid.locator('svg').first().waitFor()
   assert.equal(await grid.locator('svg').count(),6)
   await row(report.seq).getByRole('button', { name:'展开交互视图' }).click()
-  await sleep(800)
-  assert(await grid.evaluate(el => el.getBoundingClientRect().bottom <= el.ownerDocument.documentElement.clientHeight + 1))
+  // The modal, nested frame and Plot reflow on different animation frames.
+  // Wait for the actual geometry and retain the final sizes on failure.
+  const reportBounds = await grid.evaluate(async el => {
+    let bottom, height, stable = 0
+    for (let i = 0; i < 180; i++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const y = el.getBoundingClientRect().bottom
+      const h = el.ownerDocument.documentElement.clientHeight
+      stable = y === bottom && h === height && y <= h + 1 ? stable + 1 : 0
+      bottom = y
+      height = h
+      if (stable >= 4) break
+    }
+    return { bottom, height, stable }
+  })
+  assert(reportBounds.stable >= 4, 'Expanded chart grid exceeds its frame ' + JSON.stringify(reportBounds))
   await screenshot('charts')
   const screen = await grid.innerText()
   assert.match(screen,/70\.0%/)
@@ -616,19 +504,4 @@ try {
   </script>`)
   await blank.host.getByText(/交互脚本运行出错/).waitFor()
   console.log('PASS: mobile redacted events, real ResizeObserver, retained controls, blank and blocked views')
-} catch (e) {
-  if (page && !page.isClosed()) {
-    await screenshot('error')
-    console.error(messages, await page.locator('iframe').evaluateAll(els=>els.map(e=>e.outerHTML.slice(0,250))))
-    for (const f of page.frames().slice(1)) console.error(f.url().slice(0,80),await f.evaluate(()=>[document.readyState,document.visibilityState, document.body?.innerText.slice(0,220),typeof window.openai,typeof window.lucide,document.body?.clientHeight]).catch(()=>null))
-    console.error((await page.locator('body').innerText()).slice(-730))
-  }
-  throw e
-} finally {
-  await browser?.close()
-  if (server && server.exitCode === null && server.signalCode === null) {
-    server.kill('SIGTERM')
-    await once(server, 'exit')
-  }
-  rmSync(dir, { recursive: true, force: true })
-}
+})

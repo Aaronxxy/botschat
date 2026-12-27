@@ -6,12 +6,53 @@
 
 ### 怎么体验
 
-- 试用静态演示时，点顶部的 **体验交互视图**。最新一条是可点选的围栏地图，往上滑可以查看版本核验、分区排名、持有期对比和复利试算。版本示例使用 v1.12.0 的 Git 历史快照，其余使用模拟数据。演示版的回答是预先写好的。
+- 试用静态演示时，点顶部的 **体验交互视图**。最新两条能点选围栏看里程、拖动费率看净值。继续往上有自定义地图、版本核验、分区排名、持有期对比和复利试算。版本示例使用 v1.12.0 的 Git 历史快照，其余使用模拟数据。演示版的回答是预先写好的。
 - 滑动、筛选和图例切换直接在当前浏览器计算，不需要等待模型。数据是回答时的快照。需要重新取数或运行回测时，另行发消息。
 - 工具栏支持展开、查看和复制源码、重置。展开和返回复用同一视图，按 Esc 可退出大图。组件主动保存的选择可以在同一标签页刷新后恢复。重置只影响自己的这一个视图。
 - 追问按钮先显示待确认的文字。点 **填入输入框** 后，可以修改问题和 @ 对象，再手动发送。已有草稿、正在回复的消息和附件都会保留。组件不能直接发消息、派工、审批、读文件或调用工具。
 - 视图跟正文对齐。较长的内容可以在卡片中滚动，也可以点下方的 **展开完整视图**。展开、退出和切换源码复用同一个运行中的页面。
 - 在 **我的账号 → 交互视图** 关闭自动运行后，可先查看源码，再点 **运行此视图**。此偏好按账号保存在当前浏览器。不要在生成的表单里输入密码、密钥或其他敏感信息。
+
+### 让 Agent 组合界面
+
+可以直接问“做一个曲奇义卖小工具，已卖 13 块，每块 2 元，目标 100 元。给我一个卖出按钮，还想试试不同定价。” 点一次从 26 元变为 28 元。只在浏览器里试算，不生成订单。
+
+[四日试算](../web-src/src/demo/fees.jsx)同时使用数字输入、滑块、指标、曲线、表格和追问。10 万元本金和 10 个基点单边费率下，模拟期末资产为 101,197.97 元，最大回撤为 0.64%。[围栏覆盖](../web-src/src/demo/boundaries.jsx)用三个模拟区域展示排除区、多个独立片区和圆形围栏。点选边界或使用下拉框，行程和里程随之变化。
+
+以下代码由 Agent 写在普通回答中，正文用 Markdown。聊天页负责源码、重置、展开、复制和追问确认。视图内部的 JSX 在隔离环境中由本地 Sucrase 转换，用 Preact 渲染，组件共用间距、字号、配色、深浅主题和触屏布局。仅使用新格式的消息按需加载这套运行库。普通 HTML 视图和 JSX 视图各自独立。
+
+```pichat-ui {"title":"义卖试算 · 示例"}
+function App() {
+  const [n, setN] = useState(13)
+  const [price, setPrice] = useState(2)
+  return <Stack>
+    <Heading title="曲奇义卖" subtitle="目标 100 元" icon="cookie"/>
+    <Grid>
+      <Metric label="已筹金额" prefix="¥" value={n * price} digits={2}/>
+      <Metric label="已售出" value={n} unit="块"/>
+    </Grid>
+    <Progress label="目标进度" value={n * price}/>
+    <Slider label="单价" min={1} max={5} value={price} unit=" 元" onChange={setPrice}/>
+    <Button onClick={() => setN(n + 1)}>卖出一块</Button>
+  </Stack>
+}
+```
+
+按需组合，沿用内置排版、颜色、间距和暗色模式。不要为每段文字都加卡片。
+
+- Stack 纵排，Row 自动换行，Grid min={120} columns={3} 自动减列。Heading title/subtitle/aside、Text、Badge、Metric label/value/hint、Fact label/value、Note、Divider、Details title、Progress value/max、Image src/alt（只用 data 图片）、Icon name。tone 可选 positive、negative、warning、muted、accent。
+- Button 用 onClick。Slider、NumberInput、Input、Toggle、Select、Segmented 均用 label、value、onChange，新值直接传回。选项 options 是值数组或 [{label,value}]。Tabs 的 items 是 [{label,content}]。
+- LineChart、AreaChart、BarChart 用 data={rows} x="day" y="cost"。多个系列改用 series={[{key:"net",label:"净值"}]}，可设 valueFormat={v=>format(v,2)}，onSelect 收到下标和行。数值用数字，缺测用 null。Table data={rows} columns={["day","cost"]} 可排序，列也可写 {key,label,render}。
+- DonutChart data={rows} x="label" y="value" 需要完整、非负且合计大于零的数值。用 selected={下标} 和 onSelect(下标,行) 双向联动。围栏示例中，展开“比较分区占比”可切换行程数和里程，选择扇区或图例会高亮相应边界。
+- GeoMap data={geojson} value={id} onChange={setId} 接收 WGS84 GeoJSON，经度在前。取 Feature.id 或 properties.id，缺省为从 0 开始的下标。properties.name 用于展示。Point 只有明确给了 properties.radiusMeters 才表示圆形围栏。内置地图无底图，复杂投影或自备路网可用自定义 HTML。
+- useState 只在当前视图运行。需要本标签页刷新保留参数才用 useSavedState("key", 初始值)。还可用 useMemo、useRef、useEffect、format(数值, 小数位)、tr(中文, 英文)。FollowUp prompt={问题} 只打开追问草稿。不要把消息发送、审批或后台工作的假按钮放在视图中。
+- 组件和普通 HTML 可分块穿插在同一回答，状态彼此独立。需联动的内容放在同一个 App。JSX 仅限内联。数据过大时用授权的自包含 HTML 附件，或在保留结论和数据局限的前提下精简。
+
+#### 交互细节
+
+- 支持 `function App()`、`export default function App()`、带 `return` 的函数体或单个 JSX 表达式。可自定义子组件并混用原生标签。运行库提供常用钩子和 `React.createElement`，不提供 npm 包解析、服务器执行或远程模块。
+- 数字输入和滑块把数值交给回调。表格默认按行展示 8 条，`limit` 可调，`sortable={false}` 关闭排序，`onSelect(row)` 增加选择按钮。点击图表或使用方向键、Home、End 查看同一位置的数值。数值型严格递增的横坐标按比例绘制。日期字符串按顺序等距排列。时间间隔不等时请传时间戳或使用自定义时间轴。
+- GeoMap 支持 FeatureCollection、Feature、单个 Geometry 或要素数组。支持点、线、面和各自的 Multi 类型。按 WGS84 经纬度做 Web Mercator 投影，范围约为南北纬 85°，比例尺取视图中心的近似地面距离。仅做展示，不进行地籍测算或完整拓扑校验。缩放、拖动和键盘方向键可查看局部，复位回到全图。请先转换其他坐标系。内置地图不会在线请求瓦片。
 
 ### 自由设计与围栏地图
 
@@ -29,7 +70,7 @@
 
 ### 接入 Agent
 
-同步更新服务端、网页和 Listener。服务端在 Agent 的 `GET /api/v1/me` 返回 `inlineVisuals: 1`。Listener 会为支持共享技能的客户端同步 [pichat-visualize](../internal/server/visualize.md)，并在运行提示中说明短片段格式。手动接入的客户端可以读 `GET /api/v1/me/skills` 中名为 `visualize` 的条目。旧服务端缺少能力标记时，Listener 不会增加这段提示。
+同步更新服务端、网页和 Listener。服务端在 Agent 的 `GET /api/v1/me` 返回 `inlineVisuals: 1` 和 `componentUI: 1`。只有前者时使用原有 HTML 视图。Listener 会为支持共享技能的客户端同步 [pichat-visualize](../internal/server/visualize.md)，并在运行提示中说明短片段格式。手动接入的客户端可以读 `GET /api/v1/me/skills` 中名为 `visualize` 的条目。旧服务端缺少能力标记时，Listener 不会增加这段提示。
 
 普通 Agent 最终回答、`send_message` 和发消息 API 都使用原来的 `text`。只在需要展示视图的位置放入单独的三反引号围栏。使用真实换行，标题和宽屏模式均可省略。以下是一条完整回答。
 
@@ -58,10 +99,10 @@ draw()
 以上为模拟情景，未计税费。
 ````
 
-- `pichat-visualize` 和 `visualize` 两种围栏都可用。每条消息最多 10,000 个字符和 8 个视图。标题最多 120 个字符。`"mode":"wide"` 只在展开时将桌面弹窗宽度上限从 960px 增至 1,200px。内嵌视图始终和消息同宽，手机留给内容的宽度可能只有 240px。建议采用相对宽度、SVG viewBox 和可换行布局，把次要信息放进展开项。一个回答内的多个视图彼此隔离。
+- JSX 使用 `pichat-ui`，HTML 使用 `pichat-visualize` 或 `visualize`。每条消息最多 10,000 个字符和 8 个视图。标题最多 120 个字符。`"mode":"wide"` 只在展开时将桌面弹窗宽度上限从 960px 增至 1,200px。内嵌视图始终和消息同宽，手机留给内容的宽度可能只有 240px。建议采用相对宽度、SVG viewBox 和可换行布局，把次要信息放进展开项。一个回答内的多个视图彼此隔离。
 - 大视图可使用 Codex 风格的引用。若运行提示明确给出本轮专用目录，在其中生成自包含的 UTF-8 文件，最终回答里把下面的引用单独放一行，`path` 替换为该文件的绝对路径。Listener 校验并附上文件，发到群里的引用只保留文件名。每个文件最多 1 MiB，只收该目录直接下的普通文件，文件名使用英文字母、数字、连字符或下划线，扩展名 `.html`。拒绝符号链接和硬链接。
 - 使用 `send_file` 或 API 时，将引用里的 `path` 设为同一条消息里唯一匹配的附件名，随原消息携带 `files` 和需要的 `replyTo`。不会按 URL 或任意本机路径取文件。原有[文件与授权规则](project-files.md)继续适用。
-- 仅在本轮允许传文件时，Listener 才会自动附上专用目录中的文件，或把过长回答里的完整视图转为附件。受限运行、关闭文件传输等情况下，请使用短片段。服务端不会回溯执行旧消息。普通 HTML、人的消息、引用、普通附件、进展和审批卡都不会自动变成交互视图。转发保留文字占位和原有附件规则，不会在目标群自动执行组件。
+- 仅在本轮允许传文件时，Listener 才会自动附上专用目录中的文件，或把过长回答里的完整 HTML 转为附件。内联 JSX 不会被当作 HTML 上传。总长度仍然超限时会先将较大的 JSX 整块替换为文字提示。受限运行、关闭文件传输等情况下，请使用短片段。服务端不会回溯执行旧消息。普通 HTML、人的消息、引用、普通附件、进展和审批卡都不会自动变成交互视图。转发保留文字占位和原有附件规则，不会在目标群自动执行组件。
 
 ```text
 visualize{"path":"comparison.html","mode":"wide","title":"持有期对比"}
@@ -96,4 +137,5 @@ draw()
 
 ```sh
 node scripts/web-visuals.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
+node scripts/web-components.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 ```

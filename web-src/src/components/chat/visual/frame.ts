@@ -6,6 +6,7 @@ import { visualDocument } from './document'
 
 export type Draft = { prompt: string; title: string }
 interface Events {
+  jsx: boolean
   ready: () => void
   height: (px: number) => void
   warning: () => void
@@ -83,7 +84,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
     channel.onmessage = receive
     bridge.port1.close()
   }
-  visualDocument(html, tabStore.getItem(key)).then(doc => {
+  visualDocument(html, tabStore.getItem(key), events.jsx).then(doc => {
     if (stopped) return
     frame.onload = () => {
       if (stopped) return

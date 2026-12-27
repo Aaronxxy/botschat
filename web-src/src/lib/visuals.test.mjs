@@ -50,3 +50,12 @@ test('interaction state is bounded by UTF-8 bytes and cannot select host actions
     assert.equal(validSnapshot(bad), false)
   }
 })
+
+test('component source is explicit and mutually exclusive with HTML and file references', () => {
+  const view = { marker: first.marker, jsx: '<Stack><Button>Test</Button></Stack>' }
+  const parts = v => visualParts({ ...message, meta: { type: 'visual', visuals: [v, last] } })
+  assert.deepEqual(parts(view), ['Before\n', view, '\nBetween\n', last, '\nAfter'])
+  for (const bad of [{ html: '<b>x</b>' }, { file: 'x.html' }, { jsx: {} }, { jsx: '' }, { jsx: '  ' }, { jsx: 'x'.repeat(20001) }]) {
+    assert.equal(parts({ ...view, ...bad }), null)
+  }
+})

@@ -10,33 +10,40 @@
 - 只有中心点就明确标注点位。只有数量、ID 或汇总时，写清缺什么、在哪里查过、拿到什么就能画。不能用圆点阵、柱图、随机位置或臆造边界代替地图。没有实际地理信息时，未经请求不要生成模拟地图。
 - 走势用共同时间轴，同一时间点并列各系列值。试算让输入与结果联动。分组排名可以筛选、排序并标记缺测与未跑满的区间。核验版本可突出增量，用展开项展示已核对的提交和未核实的部分。两列静态对照直接用 Markdown。解释过程可以自由设计流程图、分步演示或可操作的模型。
 
-## 输出
+## 组合组件
+
+当服务端支持 `componentUI: 1`，优先用 `pichat-ui` 做联动试算、比较和按需展开的分析。先给一句可独立阅读的 Markdown 结论，再在合适位置用独占行的代码围栏，写有实际作用的 JSX 和浏览器本地 JavaScript。不要写 import、外层 HTML、脚本标签或第二层代码围栏。
+
+```pichat-ui {"title":"义卖试算 · 示例"}
+function App() {
+  const [n, setN] = useState(13)
+  const [price, setPrice] = useState(2)
+  return <Stack>
+    <Heading title="曲奇义卖" subtitle="目标 100 元" icon="cookie"/>
+    <Grid>
+      <Metric label="已筹金额" prefix="¥" value={n * price} digits={2}/>
+      <Metric label="已售出" value={n} unit="块"/>
+    </Grid>
+    <Progress label="目标进度" value={n * price}/>
+    <Slider label="单价" min={1} max={5} value={price} unit=" 元" onChange={setPrice}/>
+    <Button onClick={() => setN(n + 1)}>卖出一块</Button>
+  </Stack>
+}
+```
+
+按需组合，沿用内置排版、颜色、间距和暗色模式。不要为每段文字都加卡片。
+
+- Stack 纵排，Row 自动换行，Grid min={120} columns={3} 自动减列。Heading title/subtitle/aside、Text、Badge、Metric label/value/hint、Fact label/value、Note、Divider、Details title、Progress value/max、Image src/alt（只用 data 图片）、Icon name。tone 可选 positive、negative、warning、muted、accent。
+- Button 用 onClick。Slider、NumberInput、Input、Toggle、Select、Segmented 均用 label、value、onChange，新值直接传回。选项 options 是值数组或 [{label,value}]。Tabs 的 items 是 [{label,content}]。
+- LineChart、AreaChart、BarChart 用 data={rows} x="day" y="cost"。多个系列改用 series={[{key:"net",label:"净值"}]}，可设 valueFormat={v=>format(v,2)}，onSelect 收到下标和行。数值用数字，缺测用 null。Table data={rows} columns={["day","cost"]} 可排序，列也可写 {key,label,render}。
+- DonutChart data={rows} x="label" y="value" 用于占比，使用完整非负数，支持 selected={下标} 和 onSelect(下标,行) 与其他组件联动。
+- GeoMap data={geojson} value={id} onChange={setId} 接收 WGS84 GeoJSON，经度在前。取 Feature.id 或 properties.id，缺省为从 0 开始的下标。properties.name 用于展示。Point 只有明确给了 properties.radiusMeters 才表示圆形围栏。内置地图无底图，复杂投影或自备路网可用自定义 HTML。
+- useState 只在当前视图运行。需要本标签页刷新保留参数才用 useSavedState("key", 初始值)。还可用 useMemo、useRef、useEffect、format(数值, 小数位)、tr(中文, 英文)。FollowUp prompt={问题} 只打开追问草稿。不要把消息发送、审批或后台工作的假按钮放在视图中。
+- 组件和普通 HTML 可分块穿插在同一回答，状态彼此独立。需联动的内容放在同一个 App。JSX 仅限内联。数据过大时用授权的自包含 HTML 附件，或在保留结论和数据局限的前提下精简。
+
+## 自定义 HTML 输出
 
 在最终回答或 send_message 的 text 中，单独一行写三个反引号和 pichat-visualize，后接可选的 JSON 标题。中间写原样 HTML 片段和真实换行，独立一行三个反引号结束。不要把这段再包一层代码块。以下都是独立的模拟示例，实际回答请按任务选择数据和交互。
-
-```pichat-visualize {"title":"复利试算"}
-<div class="card" id="growth">
-  <p>模拟本金 1 万元，年收益率 5%，下方为期末金额（元）。</p>
-  <label class="form-label">年数 <output></output><input class="form-range" type="range" min="1" max="30" value="5"></label>
-  <div aria-live="polite" class="viz-stat-value"></div>
-</div>
-<script>
-{
-  const root = document.getElementById('growth'), slider = root.querySelector('input')
-  const saved = window.openai.widgetState?.modelContent?.years
-  if (Number.isInteger(saved) && saved >= 1 && saved <= 30) slider.value = saved
-  function render() {
-    root.querySelector('output').value = slider.value
-    root.querySelector('.viz-stat-value').textContent = (10000 * 1.05 ** slider.valueAsNumber).toFixed(2)
-  }
-  slider.oninput = () => {
-    render()
-    window.openai.setWidgetState({modelContent:{years:slider.valueAsNumber}}).catch(()=>{})
-  }
-  render()
-}
-</script>
-```
 
 ```pichat-visualize {"title":"模拟围栏 · 平面坐标（米），无底图"}
 <svg id="map" viewBox="0 0 400 230" style="display:block;width:100%" aria-label="模拟边界"></svg>
@@ -67,17 +74,9 @@ Plot.trend(document.getElementById('series'), {
 </script>
 ```
 
-```pichat-visualize {"title":"模拟核验记录"}
-<article class="card viz-report">
-  <header class="viz-heading"><div><h2>版本变动</h2><p>模拟数据</p></div><strong>+2</strong></header>
-  <dl class="viz-facts"><dt>标签</dt><dd data-tone="positive">已核对</dd><dt>安装包</dt><dd>待验证</dd></dl>
-  <details class="viz-details"><summary>查看提交</summary>
-    <ol class="viz-steps"><li>增加筛选</li><li>修正金额单位</li></ol>
-  </details>
-</article>
-```
-
 ## 约束和可选接口
+
+- 需要原始依据时可用 <details class="viz-details"> 展示。
 
 - 整条消息最多 10000 字。每条最多 8 个视图。`"mode":"wide"` 只影响放大后的宽度。标题最多 120 字。内嵌视图与消息同宽，按约 240px 到桌面布局，长内容可滚动。用相对宽度、SVG viewBox 和可换行布局，避免固定画布、100vw 或 100vh。
 - `Plot.trend(host,{labels,series,format,tickFormat})` 按等间距排列，点选或方向键查看同一位置的全部数值。labels 用短标签，每组 values 等长，缺测用 null。format 和 tickFormat 是可选数值格式函数。返回 update(options) 和 destroy()。时间不等距用实际日期连续轴。
