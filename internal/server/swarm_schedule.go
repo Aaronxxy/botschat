@@ -121,7 +121,11 @@ func (s *Server) swarmRelease(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarm
 		return nil
 	}
 	lead := &actor{ID: r.Lead, Kind: "agent", OwnerID: r.Owner, TokenKind: "agent", AuthorityVersion: r.Authority}
-	task, err := s.createTaskTx(tx, after, lead, r.Group, newTask{
+	var origin taskOrigin
+	if r.Source > 0 {
+		origin = taskOrigin{r.Origin, r.Source}
+	}
+	task, err := s.createTaskTx(tx, after, lead, r.Group, newTask{origin: origin,
 		swarmID: r.ID, swarmStep: v.Key,
 		taskDependencies: taskDependencies{DependsOn: deps}, Title: v.Title, Note: v.Brief, Assignee: &v.Worker,
 		IndependentReview: v.Reviewer != "", ReviewerID: v.Reviewer, Goal: r.Goal, Risk: v.Risk,

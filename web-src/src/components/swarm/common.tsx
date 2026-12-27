@@ -58,7 +58,7 @@ export function eventLabel(kind: string) {
     channel_create:t('创建频道'), channel_subscribe:t('加入频道'), channel_unsubscribe:t('移出频道'), channel_archive:t('归档频道'),
     helper_queued:t('临时执行者排队'), helper_started:t('临时执行者启动'), helper_done:t('临时结果返回'), helper_failed:t('临时执行失败'),
     helper_stopping:t('临时执行者等待退出'), helper_cancelled:t('临时分工取消'), helper_unknown:t('临时执行者失联'), helpers:t('临时分工汇总'),
-    start: t('启动协作'), assign: t('派工'), check: t('定时检查'), accepted: t('已接单'),
+    start: t('启动协作'), adopt: t('接管已有任务'), assign: t('派工'), check: t('定时检查'), accepted: t('已接单'),
     progress: t('进度自报'), post: t('留言'), delivery: t('提交交付'), review: t('请求独审'),
     reject: t('审核退回'), done: t('验收完成'), complete: t('请求汇总'),
     rework: t('返工'), blocked: t('受阻'), invalidated: t('结果失效'), attention: t('通知主管'),

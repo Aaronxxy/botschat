@@ -71,6 +71,9 @@ func (s *Server) swarmNotify(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarmS
 	} else {
 		from = "" // Scheduled escalation and completion are system records, not worker posts.
 	}
+	if r.Urgent && (kind == "assign" || kind == "review" || kind == "rework" || kind == "return" || kind == "continue") {
+		delay = 0
+	}
 	if kind == "check" {
 		from = ""
 	}

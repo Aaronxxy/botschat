@@ -20,6 +20,7 @@ export interface Task {
   status: TaskStatus
   assignee: TaskPerson | null
   sourceSeq: number | null
+  origin?: { groupId: string; seq: number }
   createdBy: TaskPerson | null
   updatedBy: TaskPerson | null
   createdAt: number
@@ -102,6 +103,8 @@ export function normalizeTask(raw: unknown): Task | null {
   if (!id) return null
   const status = (TASK_STATUSES as string[]).includes(str(r.status)) ? (r.status as TaskStatus) : 'todo'
   const seq = num(r.sourceSeq)
+  const origin = r.origin as Record<string, unknown> | undefined
+  const originGroup = str(origin?.groupId), originSeq = num(origin?.seq)
   return {
     id,
     ...(str(r.swarmId) ? { swarmId: str(r.swarmId), swarmStep: str(r.swarmStep) } : {}),
@@ -111,6 +114,7 @@ export function normalizeTask(raw: unknown): Task | null {
     note: str(r.note),
     status,
     assignee: person(r.assignee),
+    ...(originGroup && Number.isSafeInteger(originSeq) && originSeq > 0 ? { origin: { groupId: originGroup, seq: originSeq } } : {}),
     sourceSeq: Number.isInteger(seq) && seq > 0 ? seq : null,
     createdBy: person(r.createdBy),
     updatedBy: person(r.updatedBy),

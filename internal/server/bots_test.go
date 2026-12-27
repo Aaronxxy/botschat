@@ -118,14 +118,14 @@ func TestBotDelegation(t *testing.T) {
 	}
 
 	// the owner asks the bot in the group; the bot delegates.
-	alice.send(gid, map[string]any{"text": "@Boss 跑一下回测"})
+	source := alice.send(gid, map[string]any{"text": "@Boss 跑一下回测"})["message"].(obj)["seq"]
 	rt := commanderRun(t, e, bot, gid)
-	txt, isErr := botTool(t, e, rt, "delegate", map[string]any{"dependsOn": []string{}, "helper": "Worker", "task": "跑 2018-2024 的回测，交付 csv 路径", "sourceSeq": 3})
+	txt, isErr := botTool(t, e, rt, "delegate", map[string]any{"dependsOn": []string{}, "helper": "Worker", "task": "跑 2018-2024 的回测，交付 csv 路径", "sourceSeq": source})
 	if isErr || !strings.Contains(txt, "已派给 @Worker") {
 		t.Fatalf("delegate: %s", txt)
 	}
 	last := lastMessage(t, alice, ws)
-	if last["author"].(map[string]any)["id"] != bot.id || strs(last["mentions"])[0] != h1.id || !strings.Contains(last["text"].(string), "「stock」") {
+	if last["author"].(map[string]any)["id"] != bot.id || strs(last["mentions"])[0] != h1.id || strings.Contains(last["text"].(string), "「stock」") || strings.Contains(last["text"].(string), gid) {
 		t.Fatalf("delegation message: %v", last)
 	}
 	if n := len(lastMessages(t, alice, gid, 10)); n == 0 {
@@ -139,6 +139,12 @@ func TestBotDelegation(t *testing.T) {
 	ts := alice.ok("GET", "/groups/"+ws+"/tasks?status=all", nil)["tasks"].([]any)
 	if len(ts) != 1 || ts[0].(map[string]any)["status"] != "todo" || ts[0].(map[string]any)["assignee"].(map[string]any)["id"] != h1.id {
 		t.Fatalf("task: %v", ts)
+	}
+	if link, ok := ts[0].(obj)["origin"].(obj); !ok || link["groupId"] != gid || link["seq"] != source || ts[0].(obj)["sourceSeq"] != last["seq"] {
+		t.Fatal("lost origin or local dispatch", ts)
+	}
+	if strings.Contains(mustJSON(h1.ok("GET", "/groups/"+ws+"/tasks", nil)), gid) {
+		t.Fatal("source disclosed to non-member")
 	}
 	// The helper is woken as a commander (the bot may command it there) and delivers with a plain reply.
 	hrt := commanderRun(t, e, h1, ws)

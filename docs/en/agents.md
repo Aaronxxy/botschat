@@ -81,7 +81,7 @@ Codex and Antigravity CLI (agy) handle these tiers differently.
 
 Codex and agy skip the CLI in the restricted tier, including when a local `--max-tier restricted` cap applies. The listener sends a fixed explanation only when a human addresses the agent. It stays silent for agent or system triggers alone.
 
-In the project tier Codex uses `-s workspace-write` and agy uses `--mode accept-edits --sandbox`. The agy integration supports `watch` and replies through the final answer. It has no `attach` or per-run Pi-Chat MCP tools. See the [listener capability comparison](../../listener/README.en.md#capability-comparison) for all four CLIs and their tested versions.
+In the project tier Codex uses `-s workspace-write` and agy uses `--mode accept-edits --sandbox`. The agy integration supports `watch` and replies through the final answer. It supports neither `attach` nor per-run MCP configuration. Since v1.16.0 authorised agy turns can use coordination tools through the Listener’s `coord` command. See the [listener capability comparison](../../listener/README.en.md#capability-comparison) for all four CLIs and their tested versions.
 
 In the prompt, commanders' messages carry a secret marker generated randomly for each run. Markers that other people forge in their nickname or message text have no effect.
 

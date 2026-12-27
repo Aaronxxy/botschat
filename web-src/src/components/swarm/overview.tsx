@@ -102,7 +102,7 @@ export function StepDetail(props: Details & { step: SwarmStep }) {
       <span>{t('执行者')} · {name(v.worker)}</span>
       {v.reviewer && <span>{t('独审')} · {name(v.reviewer)}</span>}
       {v.risk === 'high' && <strong className="text-amber-700 dark:text-amber-400">{t('高风险')}</strong>}
-      {v.scopeVersion && <span>v{v.scopeVersion} · {t('第 {n} 次派工', { n: v.attempt })}</span>}
+      {v.scopeVersion && <span>v{v.scopeVersion} · {v.imported ? t('接管已有任务') : t('第 {n} 次派工', { n: v.attempt })}</span>}
     </div>
     {v.taskId && <div className={cn(sub, 'flex flex-wrap items-center gap-x-3')}>
       <span className="font-mono">{v.taskId}</span>

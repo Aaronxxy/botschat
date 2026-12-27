@@ -186,6 +186,9 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             {!!task.deliverySeq && <button type="button" onClick={() => onJump({ ...task, sourceSeq: task.deliverySeq! })} className="text-brand tabular-nums hover:underline">
               {t('交付 #{n} · {name}', { n: task.deliverySeq, name: task.deliveredName || task.deliveredBy || '' })}
             </button>}
+            {task.origin && <button type="button" className="text-brand hover:underline" onClick={() => onJump({ ...task, groupId: task.origin!.groupId, sourceSeq: task.origin!.seq })}>
+              {t('原始指令 #{seq}', { seq: task.origin.seq })}
+            </button>}
             {task.sourceSeq && (
               <button type="button" onClick={() => onJump(task)} className="font-mono tabular-nums hover:text-brand hover:underline" title={t('跳到来源消息')}>
                 #{task.sourceSeq}

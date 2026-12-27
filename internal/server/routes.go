@@ -96,6 +96,7 @@ func (s *Server) routes() {
 	h("POST "+p+"/model-route", agentTok, s.modelRoute)
 	h("POST "+p+"/run-tokens", agentTok, s.createRunToken)
 	h("GET "+p+"/run-effects", runAny, s.runEffects)
+	h("POST "+p+"/me/swarm-intent", runAny, s.planIntent)
 	h("DELETE "+p+"/run-tokens", runAny, s.deleteRunToken)
 	h("POST "+p+"/runs/start", agentTok|runAny, s.startRun)
 	h("POST "+p+"/runs/beat", agentTok|runAny, s.beatRun)
@@ -250,11 +251,11 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
 			"POST /chats {with}", "GET /contacts", "GET /principals/{id}", "GET /project-files?groupId=&taskId=&q=&version=&before=", "POST /groups/{id}/file-uploads {name,size,sha256}", "PUT /file-uploads/{id}?offset= (bytes, X-Pichat-Chunk SHA-256)", "GET /groups/{id}/files/{file}[/content]", "POST /groups/{id}/files/{file}/receipts {state,sha256?}", "POST /files (multipart file)", "GET /files/{id}",
 			"GET /groups/{id}/search?q=&from=&before=&after=&limit=",
-			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,dependsOn:[],reviewOf?,reworkOf?,note?,assigneeId?,status?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
+			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,dependsOn:[],reviewOf?,reworkOf?,note?,assigneeId?,status?,sourceGroupId?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?,risk?,goal?,leadId?,independentReview?,reviewerId?,deliverySeq?,review?,freezeReason?,scopeVersion?} or {dependsOn:[],scopeVersion}",
 			"POST /tasks/{id}/authority {agentId,groupId,bridgeIdentity,operation,goal,approvalId,authorityVersion,scopeVersion} (read-only check)", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)", "GET /swarms", "GET /swarms/{id}?before=<eventId>", "POST /swarms {action,...} (people only)",
 			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, wake_me, ask_decision, memory_write, memory_list, memory_forget, delegate, send_message, forward_messages, swarm (authorised runs), team_report, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
-			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?,executionId?}", "GET /run-effects", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId,requestSeq?}", "POST /runs {groupId,ok,detail}", "DELETE /token",
+			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?,executionId?}", "GET /run-effects", "POST /me/swarm-intent {sourceSeq,mode,transport,urgent?,finish?} (Listener)", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId,requestSeq?}", "POST /runs {groupId,ok,detail}", "DELETE /token",
 		},
 		"tools": s.toolsInfo(),
 		"limits": obj{"sendPerMinute": 30, "hopLimit": hopLimit, "agentWakesPerOwnerPerHour": agentWakesPerHour, "agentWakesPerAgentPerHour": agentWakesPerAgentHour, "maxAgentWakesPerAgentPerHour": maxAgentWakesPerAgentHour, "maxHopLimit": maxHopLimit, "maxAgentWakesPerHour": maxAgentWakesHour, "humanWakesPerAgentPerHour": 10,

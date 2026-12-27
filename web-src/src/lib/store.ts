@@ -348,7 +348,9 @@ function forgetGroup(id: string) {
   }
   setState(s => ({
     groups: s.groups.filter(g => g.id !== id),
-    chats: without(s.chats), info: without(s.info), tasks: without(s.tasks),
+    chats: without(s.chats), info: without(s.info),
+    tasks: Object.fromEntries(Object.entries(without(s.tasks)).map(([gid, rows]) =>
+      [gid, rows.map(row => row.origin?.groupId === id ? { ...row, origin: undefined } : row)])),
     working: without(s.working), workingInfo: without(s.workingInfo),
     decisions: s.decisions?.filter(d => d.groupId !== id) ?? null,
     focus: s.focus?.gid === id ? null : s.focus,
@@ -633,13 +635,27 @@ export function dropTask(gid: string, id: string) {
   setState((s) => (s.tasks[gid] ? { tasks: { ...s.tasks, [gid]: removeTask(s.tasks[gid], id) } } : {}))
 }
 
+// Private origins are not part of shared events. Coalesce the follow-up
+// read and only refresh the open board or task panel for this viewer.
+let refreshOrigins: ReturnType<typeof setTimeout> | undefined
+function refreshTaskOrigins() {
+  if (refreshOrigins) return
+  refreshOrigins = setTimeout(() => {
+    refreshOrigins = undefined
+    const gid = routeGid()
+    if (gid && state.tasks[gid]) loadTasks(gid).catch(() => {})
+    if (state.route.name === 'tasks') setState(s => ({ taskTick: s.taskTick + 1, lastTaskEvent: null }))
+  }, 250)
+}
+
 /** SSE 'task' {groupId, task}; a delete carries `deleted: true` (or only a taskId). */
-export function applyTaskEvent(e: { groupId?: string; task?: unknown; taskId?: string; id?: string; deleted?: boolean }) {
+export function applyTaskEvent(e: { refresh?: boolean; groupId?: string; task?: unknown; taskId?: string; id?: string; deleted?: boolean }) {
   const t = normalizeTask(e.task)
   const gid = e.groupId || t?.groupId || ''
   const id = t?.id || e.taskId || e.id || ''
   if (!gid || !id || outsideGroups(gid)) return
   const deleted = !!e.deleted || !t || (e.task as { deleted?: boolean } | undefined)?.deleted === true
+  if (e.refresh && !deleted) refreshTaskOrigins()
   if (deleted) dropTask(gid, id)
   else applyTask({ ...t!, groupId: gid })
   setState((s) => ({ taskTick: s.taskTick + 1, lastTaskEvent: { groupId: gid, task: deleted ? null : { ...t!, groupId: gid }, taskId: id } }))

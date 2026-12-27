@@ -290,7 +290,7 @@ The pichat allow entries on the project / full tiers are `mcp__pichat mcp__picha
 | restricted tier (including a local `--max-tier restricted` cap) | Runs with Pi-Chat’s read-only tools | Runs with Pi-Chat’s read-only tools | No CLI run. Only a direct question from a human gets a fixed explanation | Same as Codex |
 | project tier | Core tools and your own MCP without confirmation, not a sandbox | All tools, not a sandbox | `-s workspace-write`: can read local files, can only write the working directory (and group-bound directories), and commands in the sandbox have no network access | `--mode accept-edits --sandbox`: commands run in a terminal sandbox and the working directory can be edited |
 | full tier | `--dangerously-skip-permissions` | Same as project | `--dangerously-bypass-approvals-and-sandbox`, fully open | `--dangerously-skip-permissions`, fully open |
-| pichat MCP tools | Temporary `--mcp-config` file | Temporary extension | `-c mcp_servers.pichat.*`, with the run token kept only in the environment variable `PICHAT_MCP_TOKEN`, never written to a file | Not connected: agy manages its MCP servers with `agy mcp`, not per run |
+| pichat MCP tools | Temporary `--mcp-config` file | Temporary extension | `-c mcp_servers.pichat.*`, with the run token kept only in the environment variable `PICHAT_MCP_TOKEN`, never written to a file | No per-turn MCP configuration. Authorised coordination tools can use `coord` |
 | Messages midway (`send` / `api`) | project / full | project / full | full only (the project-tier sandbox has no network, so it replies through its final answer) | No pichat tools; replies through its final answer |
 | Terminal mode | `attach`, `watch` | `attach`, `watch` | `attach` (`codex resume <主会话>`, sandbox per commander tier), `watch` | No `attach` (`watch` works) |
 | Detecting outside use | Session registration + command line | Command line only (`pi -c` is not visible) | Command line only (`codex resume <id>`, `codex exec resume <id>`; `--last` and the session picker are not visible) | Not supported |
@@ -308,6 +308,10 @@ Codex details (verified on codex-cli 0.168.0):
 When the server is an older version (`GET /mcp` returns 404), MCP is not connected, and the arguments for each tier are the same as in v0.2.2 (the restricted tier has no tools at all, and pi uses `--no-tools --no-extensions --no-mcp`).
 
 ### Swarm
+
+Since v1.16.0 you can address a parallel assignment or an independent review request directly to a lead. The lead checks existing plans and cards, uses direct reports and replies with the server’s plan ID. Owners can check **Tasks → Swarm → Planning history**. Ordinary conversation, discussion-only requests, opt-outs and status checks do not trigger the extra prompt for a new plan.
+
+On an authorised turn above the restricted tier with execution receipts, Antigravity CLI (`agy`) can run `node <current script> coord <tool>`. Pass a single JSON object on stdin, for example `{"action":"status"}` to `coord swarm`. The allowed names are `swarm`, `task_list`, `task_update`, `delegate`, `send_message` and `team_report`. Server-side grants and tool switches still apply. The command uses connection details and credentials from that turn. It accepts no `--name` and requires no global MCP settings. Keep tokens out of chat and command lines. If command execution is unavailable, a new plan can use the single structured proposal described in the prompt. The Listener checks source and effects before submitting.
 
 Upgrade the server first. Run `node ~/.pichat/pichat-listen.mjs update --name cc` on each participating machine with the actual agent name. On Windows use `$script` as shown above. Once idle, restart each instance with its previous launch method or confirm that it automatically loaded the new version. Existing pairings stay valid.
 

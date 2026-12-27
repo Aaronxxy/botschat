@@ -535,8 +535,9 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const crypto = await import('node:crypto');
   const zh = l10nRender(mod, 'zh');
   assert.equal(zh, l10nRender(mod));
-  // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), 'a83175b8c06c63c7f00fc88b301f0bdcd02306544a6974b21c3a8e4c23f1cd7a');
+  // Reviewed prompt for delivery, task, approval and cross-group coordination rules.
+  assert.match(zh, /sourceGroupId 和 sourceSeq/);
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '9a04f2031dbaa84d76c5b94071e728b0995e8d480d950b1cd53cbf036657986f');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {

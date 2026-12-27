@@ -9,6 +9,7 @@ import { button, card, input, primary, stateLabel, sub, timestamp } from './comm
 import { Controls, Plan } from './plan'
 import { Board, Members } from './board'
 import { Graph } from './graph'
+import { Adopt, Decisions } from './planning'
 import { Overview } from './overview'
 
 type Tab = 'overview' | 'board' | 'members' | 'graph'
@@ -37,6 +38,8 @@ function Panel({ data, index, control, busy, jump, older, loading }: {
       <span className={cn('inline-flex items-center gap-1.5 font-medium', run.state === 'running' && 'text-emerald-700 dark:text-emerald-400')}>
         <span className="size-1.5 rounded-full bg-current" />{stateLabel(run.state)}
       </span>
+      {run.urgent && <span className="font-medium text-amber-700 dark:text-amber-400">{t('紧急派工')}</span>}
+      <span className="font-mono select-all">{run.id}</span>
       <span>{t('更新于 {time}',{time:timestamp(run.updatedAt)})}</span>
       {run.parent && <button className="inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => open(run.parent!.id)}>{t('上级协作 · 步骤 {key}',{key:run.parent.step})}<ArrowUpRight className="size-3.5" /></button>}
       {run.origin && !!run.sourceSeq && <button className="ml-auto inline-flex items-center gap-1 py-1 text-brand hover:underline" onClick={() => jump(run.origin!,run.sourceSeq!)}>{t('回到原请求')} #{run.sourceSeq}<ArrowUpRight className="size-3.5" /></button>}
@@ -63,7 +66,9 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
   const [index, setIndex] = useState<SwarmIndex>()
   const [data, setData] = useState<SwarmViewData>()
   const [pinned, setPinned] = useState('')
-  const [creating, create] = useState(false)
+  const [form, setForm] = useState<''|'start'|'adopt'>('')
+  const creating = !!form
+  const create = (active: boolean) => setForm(active ? 'start' : '')
   const [busy, setBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
@@ -136,14 +141,15 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
     } finally { setLoading(false) }
   }
   const control: SwarmControl = async req => {
-    if (writing.current || (req.action !== 'start' && !active)) return false
+    const starting = req.action === 'start' || req.action === 'adopt'
+    if (writing.current || (!starting && !active)) return false
     writing.current = true
     setBusy(true)
     setProblem('')
     try {
-      const body = req.action === 'start' ? req : {...req,id,revision:active?.run.revision}
+      const body = starting ? req : {...req,id,revision:active?.run.revision}
       const next = await api<SwarmViewData>('POST','/swarms',body)
-      if (req.action === 'start' || req.action === 'branch') {
+      if (starting || req.action === 'branch') {
         setPinned(next.run.id)
         open(next.run.id)
       }
@@ -169,6 +175,7 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
   return <div className="@container min-w-0" data-swarm>
     {problem && <p role="alert" className="sticky top-1 z-10 mb-3 rounded-control border bg-card p-3 text-[13px] text-destructive shadow-sm">{problem}</p>}
     {!index.enabled && <p className="mb-3 text-[13px] text-muted-foreground">{t('协作派工已停用。请在管理设置中检查协作与任务工具。')}</p>}
+    <Decisions items={index.decisions || []} jump={onJump} open={open} disabled={busy || creating} />
     <div className="grid min-w-0 gap-4 @min-[790px]:grid-cols-[220px_minmax(0,1fr)] @min-[790px]:gap-6">
       <aside className="flex min-w-0 flex-wrap items-center gap-2 @min-[790px]:sticky @min-[790px]:top-2 @min-[790px]:flex-col @min-[790px]:items-stretch @min-[790px]:self-start">
         <div className="flex min-w-0 flex-1 items-center gap-2 @min-[790px]:mb-1">
@@ -177,6 +184,7 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
           <button className="ml-auto rounded-md p-1.5 text-muted-foreground hover:bg-accent" onClick={reload} aria-label={t('刷新')}><RefreshCw className="size-3.5" /></button>
         </div>
         <button type="button" className={button} disabled={busy || creating || !index.enabled} onClick={() => { create(true); setProblem('') }}><Plus className="size-4" />{t('新建协作')}</button>
+        {!!index.teams.length && <button type="button" className={button} disabled={busy || creating || !index.enabled} onClick={() => {setForm('adopt');setProblem('')}}>{t('接管任务')}</button>}
         {!!index.runs.length && <>
           {index.runs.length > 1 && <select className={cn(input,'basis-full @min-[790px]:hidden')} aria-label={t('选择协作')} disabled={busy || creating} value={id} onChange={e => open(e.target.value)}>
             {index.runs.map(r => <option value={r.id} key={r.id}>{stateLabel(r.state)} · {r.goal}</option>)}
@@ -191,7 +199,8 @@ export function SwarmView({ runId, onJump }: { runId: string; onJump: SwarmJump 
           {index.clipped && <span className={sub}>{t('仅列出最近的 100 次协作')}</span>}
         </>}
       </aside>
-      {creating ? <Plan teams={index.teams} control={control} busy={busy} close={() => {create(false);setProblem('')}} />
+      {form === 'adopt' ? <Adopt teams={index.teams} control={control} busy={busy || !index.enabled} close={() => {create(false);setProblem('')}} />
+        : creating ? <Plan teams={index.teams} control={control} busy={busy} close={() => {create(false);setProblem('')}} />
         : active ? <Panel key={id} data={active} index={index} control={control} busy={busy} jump={onJump} older={older} loading={loading} />
         : id ? <LoaderCircle className="size-5 animate-spin self-center" aria-label={t('加载中')} />
         : <div className={cn(card,'space-y-3 px-5 py-10 text-center')}>

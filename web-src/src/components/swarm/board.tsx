@@ -9,7 +9,7 @@ import { Channels } from './channels'
 import { ModelPolicy } from './models'
 
 const groups: Record<string, string[]> = {
-  dispatch: ['assign', 'accepted', 'review', 'rework', 'continue', 'reassign', 'retry', 'branch', 'return', 'peer', 'helpers'],
+  dispatch: ['adopt', 'assign', 'accepted', 'review', 'rework', 'continue', 'reassign', 'retry', 'branch', 'return', 'peer', 'helpers'],
   progress: ['progress', 'check', 'job_queued', 'job_started', 'job_done', 'job_skipped', 'summary', 'helper_started', 'helper_done', 'helper_queued'],
   evidence: ['delivery', 'done', 'reject', 'invalidated', 'complete'],
   alert: ['blocked', 'attention', 'invalidated', 'authority', 'reject', 'job_lost', 'job_failed', 'quota', 'stall', 'helper_failed', 'helper_unknown'],

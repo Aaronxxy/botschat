@@ -8,6 +8,7 @@ import { useConfirm } from '@/components/pichat/confirm'
 import { Button } from '@/components/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { errorText } from '@/lib/api'
+import { navigate } from '@/lib/router'
 import { EASE_OUT } from '@/lib/ease'
 import { deleteTask, fail, loadTasks, setState, useStore } from '@/lib/store'
 import { openCount, sectionTasks, type Task, type TaskSection } from '@/lib/tasks'
@@ -127,8 +128,9 @@ function TasksBody({ info, meId, onPicked, onNew }: { info: Group; meId: string;
 
   const jump = (t: Task) => {
     if (!t.sourceSeq) return
-    setState({ focus: { gid, seq: t.sourceSeq } })
+    setState({ focus: { gid: t.groupId, seq: t.sourceSeq } })
     onPicked?.()
+    if (t.groupId !== gid) navigate(`#/g/${encodeURIComponent(t.groupId)}`)
   }
   const remove = async (task: Task) => {
     if (!(await ask({ title: t('删除这个任务？'), description: t('「{title}」会从任务列表里删除，不能恢复。', { title: task.title }), confirmText: t('删除'), destructive: true }))) return

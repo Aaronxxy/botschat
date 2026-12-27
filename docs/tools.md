@@ -17,7 +17,9 @@
 
 ### 协作工具
 
-授权运行可用 `swarm` 规划和查询本轮分工。`start` 仅供有直接人类指令的主管使用，执行者和审核人用 `status` 检查当前版本，`post` 只留协作记录。改派、暂停和其他控制都需要最新 `revision`。用 `task_update` 提交进度时可附 `checkMinutes`。管理员关闭 `swarm`、`delegate`、`task_update` 或 `send_message` 中任一项会停止新派发。详细参数和完整示例见 [Swarm](swarm.md)。
+授权运行可用 `swarm` 规划和查询本轮分工。`start` 要求本群的有效人类指令或服务端核实的直属主管转交，`sourceSeq` 使用本群消息号。已有正式父任务时接单后用 `branch`。Antigravity 通过 Listener 的 `coord` 访问本轮获准的工具，执行者和审核人用 `status` 检查当前版本，`post` 只留协作记录。改派、暂停和其他控制都需要最新 `revision`。用 `task_update` 提交进度时可附 `checkMinutes`。管理员关闭 `swarm`、`delegate`、`task_update` 或 `send_message` 中任一项会停止新派发。详细参数和完整示例见 [Swarm](swarm.md)。
+
+`task_add` 和 `delegate` 跨群时可用 `sourceGroupId`、`sourceSeq` 绑定本轮原消息。工作区派工号与原号分别保存。原卡接管仅供 owner 在任务页操作，Agent 无法自行更改原任务的归属。
 
 ## 管理页「MCP 工具」
 

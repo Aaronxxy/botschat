@@ -109,6 +109,7 @@ func taskReadOnly(a *actor) bool {
 type taskRow struct {
 	SwarmID, SwarmStep string
 	SwarmArchived      bool
+	HasOrigin          bool
 	taskDependencies
 	Goal, DeliveredBy, DeliveredName, ReviewerID, ReviewedBy, LeadID, FreezeReason, ApprovalID string
 	DeliverySeq, ScopeVersion                                                                  int64
@@ -139,7 +140,7 @@ const taskSelect = `SELECT t.id,t.group_id,g.kind,g.name,t.title,t.note,t.status
  coalesce(t.reviewer_id,''),coalesce(t.reviewed_by,''),coalesce(t.lead_id,''),t.freeze_reason,t.scope_version,
  coalesce((SELECT CASE WHEN d.task_approval='approved' AND d.status='answered' AND d.ask_to=d.answered_by THEN d.id ELSE '' END
  FROM decisions d WHERE d.task_id=t.id AND d.task_approval IS NOT NULL AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),''),t.depends_on,t.review_of,t.rework_of,
- coalesce(sl.run_id,''),coalesce(sl.step,''),coalesce(sl.archived,0)
+ coalesce(sl.run_id,''),coalesce(sl.step,''),coalesce(sl.archived,0),EXISTS(SELECT 1 FROM task_origins o WHERE o.task_id=t.id)
  FROM tasks t JOIN groups g ON g.id=t.group_id
  LEFT JOIN swarm_links sl ON sl.task_id=t.id
 	LEFT JOIN principals pd ON pd.id=t.delivered_by
@@ -161,7 +162,7 @@ func scanTasks(rows *sql.Rows, err error) ([]taskRow, error) {
 		var deps sql.NullString
 		if err := rows.Scan(&t.ID, &t.GroupID, &t.GroupKind, &t.GroupName, &t.Title, &t.Note, &t.Status,
 			&t.AssigneeID, &t.AssigneeName, &t.AssigneeKind, &t.SourceSeq,
-			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf, &t.SwarmID, &t.SwarmStep, &t.SwarmArchived); err != nil {
+			&t.CreatedBy, &t.CreatedByName, &t.UpdatedBy, &t.UpdatedByName, &t.CreatedAt, &t.UpdatedAt, &t.DoneAt, &t.Risk, &t.Rounds, &t.Progress, &t.ProgressAt, &t.BlockedBy, &t.BlockCount, &t.NextCheckAt, &t.Goal, &t.DeliverySeq, &t.DeliveredBy, &t.DeliveredName, &t.IndependentReview, &t.ReviewerID, &t.ReviewedBy, &t.LeadID, &t.FreezeReason, &t.ScopeVersion, &t.ApprovalID, &deps, &t.ReviewOf, &t.ReworkOf, &t.SwarmID, &t.SwarmStep, &t.SwarmArchived, &t.HasOrigin); err != nil {
 			return nil, err
 		}
 		if deps.Valid {
@@ -211,6 +212,7 @@ func (t *taskRow) json() obj {
 // tasksJSON renders tasks for viewer: a dm's groupName is the other member's display name.
 func (s *Server) tasksJSON(q querier, viewer string, ts []taskRow) []obj {
 	peers := map[string]string{}
+	var sourced []obj
 	out := make([]obj, 0, len(ts))
 	for i := range ts {
 		t := &ts[i]
@@ -222,8 +224,13 @@ func (s *Server) tasksJSON(q querier, viewer string, ts []taskRow) []obj {
 			}
 			t.GroupName = name
 		}
-		out = append(out, t.json())
+		item := t.json()
+		out = append(out, item)
+		if t.HasOrigin {
+			sourced = append(sourced, item)
+		}
 	}
+	visibleTaskOrigins(q, viewer, sourced)
 	return out
 }
 
@@ -235,6 +242,9 @@ func (s *Server) emitTask(tx *sql.Tx, after *[]func(), t *taskRow, deleted bool)
 		j["groupName"] = ""
 	}
 	data := obj{"groupId": t.GroupID, "task": j}
+	if t.HasOrigin {
+		data["refresh"] = true
+	} // Credentials on the next GET determine visible links.
 	if deleted || t.SwarmArchived {
 		data["deleted"] = true
 	}
@@ -284,6 +294,8 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 
 type newTask struct {
 	taskDependencies
+	SourceGroupID            string
+	origin                   taskOrigin
 	swarmID, swarmStep       string // set by the scheduler only
 	Goal, ReviewerID, LeadID string
 	IndependentReview        bool
@@ -351,6 +363,20 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 	if status == "" {
 		status = "todo"
 	}
+	// A run writing outside its source chat defaults to the instruction's
+	// namespace. Internal dispatches explicitly use the local sequence.
+	if in.SourceSeq != 0 && in.SourceGroupID == "" && in.origin.Group == "" && in.swarmID == "" && a.TokenKind == "run" {
+		in.SourceGroupID = a.RunLabel
+	}
+	if in.SourceGroupID != "" {
+		if in.SourceSeq <= 0 {
+			return nil, badRequest("跨群来源必须同时指定有效的来源群和消息序号")
+		}
+		if in.SourceGroupID != gid {
+			in.origin = taskOrigin{in.SourceGroupID, in.SourceSeq}
+			in.SourceSeq = 0
+		}
+	}
 	var src any
 	if in.SourceSeq != 0 {
 		if err := s.checkSourceSeq(tx, gid, in.SourceSeq); err != nil {
@@ -395,6 +421,9 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 	id := store.NewID("t_")
 	if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk,goal,independent_review,reviewer_id,lead_id,depends_on,review_of,rework_of)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID), mustJSON(in.DependsOn), in.ReviewOf, in.ReworkOf); err != nil {
+		return nil, err
+	}
+	if err := s.bindTaskOrigin(tx, a, id, in.origin); err != nil {
 		return nil, err
 	}
 	if in.swarmID != "" {
@@ -845,6 +874,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 		AssigneeID               *string `json:"assigneeId"`
 		Status                   string  `json:"status"`
 		SourceSeq                int64   `json:"sourceSeq"`
+		SourceGroupID            string  `json:"sourceGroupId"`
 		Risk                     string  `json:"risk"`
 	}
 	if err := c.decode(&req); err != nil {
@@ -853,7 +883,7 @@ func (s *Server) postTask(c *ctx) (any, error) {
 	if req.AssigneeID != nil && *req.AssigneeID == "" {
 		req.AssigneeID = nil
 	}
-	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{taskDependencies: req.taskDependencies, Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
+	t, err := s.createTask(c.a, c.r.PathValue("id"), newTask{taskDependencies: req.taskDependencies, Title: req.Title, Note: req.Note, Status: req.Status, Assignee: req.AssigneeID, SourceGroupID: req.SourceGroupID, SourceSeq: req.SourceSeq, Risk: req.Risk, Goal: req.Goal, ReviewerID: req.ReviewerID, IndependentReview: req.IndependentReview, LeadID: req.LeadID})
 	if err != nil {
 		return nil, err
 	}
@@ -1281,7 +1311,7 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	if args.Title == nil {
 		return toolErr(s.ta(a, "任务标题 1 到 %d 字", maxTaskTitle))
 	}
-	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceGroupID: args.SourceGroupID, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

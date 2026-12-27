@@ -111,7 +111,14 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 			}
 		}
 		woken = append(woken, t.id)
-		w.scheduleIn(t.id, gid, t.reason, seq, hop, commander, pol.delayFor(author, w.s.WakeDelay))
+		delay := pol.delayFor(author, w.s.WakeDelay)
+		if commander && opsCommander(author) && delay > w.s.WakeDelay {
+			var urgent bool
+			if s.db.R.QueryRow(`SELECT urgent FROM swarm_intents WHERE relay_group=? AND relay_seq=? AND recipient=? AND lead_id=?`, gid, seq, t.id, author.ID).Scan(&urgent) == nil && urgent {
+				delay = w.s.WakeDelay
+			}
+		}
+		w.scheduleIn(t.id, gid, t.reason, seq, hop, commander, delay)
 		s.terminalOfflineNotice(gid, t.id, m.nick)
 	}
 	return woken, notWoken

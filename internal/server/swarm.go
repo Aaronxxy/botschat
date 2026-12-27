@@ -37,6 +37,8 @@ type swarmSpec struct {
 	Fork         string   `json:"fork,omitempty"`
 }
 type swarmRequest struct {
+	Tasks     []adoptTask  `json:"tasks,omitempty"`
+	Urgent    bool         `json:"urgent,omitempty"`
 	Model     string       `json:"model,omitempty"`
 	Allowed   []string     `json:"allowed,omitempty"`
 	MaxTurns  *int         `json:"maxTurns,omitempty"`
@@ -74,6 +76,7 @@ type swarmInput struct {
 }
 type swarmStep struct {
 	swarmSpec
+	Imported   bool         `json:"imported,omitempty"`
 	Task       string       `json:"taskId,omitempty"`
 	State      string       `json:"state"`
 	Reason     string       `json:"reason,omitempty"`
@@ -90,6 +93,8 @@ type swarmStep struct {
 	Child      string       `json:"child,omitempty"`
 }
 type swarmRun struct {
+	Urgent       bool                     `json:"urgent,omitempty"`
+	RelaySeq     int64                    `json:"relaySeq,omitempty"`
 	Policies     map[string]swarmModel    `json:"policies,omitempty"`
 	Narrative    *swarmNarrative          `json:"narrative,omitempty"`
 	Pulse        int64                    `json:"pulse,omitempty"`
@@ -189,7 +194,7 @@ func (s *Server) swarmLocalLeader(q querier, r *swarmRun) bool {
 	var ok bool
 	return q.QueryRow(`SELECT EXISTS(SELECT 1 FROM principals a JOIN groups g ON g.work_of=a.id JOIN members m ON m.group_id=g.id AND m.principal_id=a.id
   JOIN principals o ON o.id=a.owner_id WHERE g.id=? AND a.id=? AND a.owner_id=? AND a.handoff_note_seq=? AND a.deleted_at IS NULL AND a.successor_id IS NULL AND a.disabled=0 AND o.disabled=0 AND o.deleted_at IS NULL
-  AND EXISTS(SELECT 1 FROM members WHERE group_id=g.id AND principal_id=o.id))`, r.Group, r.Lead, r.Owner, r.Authority).Scan(&ok) == nil && ok && s.swarmSource(q, r)
+  AND EXISTS(SELECT 1 FROM members WHERE group_id=g.id AND principal_id=o.id))`, r.Group, r.Lead, r.Owner, r.Authority).Scan(&ok) == nil && ok && s.swarmSource(q, r) && s.relayLive(q, r)
 }
 func (s *Server) swarmWorker(q querier, r *swarmRun, id string) bool {
 	if id == "" || id == r.Lead || !directBoss(q, id, r.Lead) || !ownerAgentInGroup(q, r.Owner, r.Group, id) || !s.canCommand(q, r.Lead, id, r.Group) {
@@ -246,7 +251,7 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 	if req.Limit < 1 || req.Limit > 10 || req.PerHost < 1 || req.PerHost > req.Limit {
 		return nil, badRequest("并行上限为 1 到 10，同机上限不能超过并行上限")
 	}
-	r := &swarmRun{ID: store.NewID("sw_"), Created: now(), State: "running", Goal: goal, Limit: req.Limit, PerHost: req.PerHost, Lead: req.Lead}
+	r := &swarmRun{Urgent: req.Urgent, ID: store.NewID("sw_"), Created: now(), State: "running", Goal: goal, Limit: req.Limit, PerHost: req.PerHost, Lead: req.Lead}
 	if req.branch != nil {
 		r.Parent = req.branch
 		r.Origin = req.branch.Group
@@ -371,6 +376,10 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 			if err != sql.ErrNoRows {
 				return err
 			}
+			if handled, plan, err := s.resolveIntent(tx, after, a, &req); handled || err != nil {
+				r = plan
+				return err
+			}
 		}
 		var err error
 		r, err = s.swarmPlan(tx, a, req)
@@ -380,10 +389,8 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 		if err = s.registerSwarm(tx, after, a, r); err != nil {
 			return err
 		}
-		if r.Source > 0 {
-			if _, err = s.systemMessageFor(tx, after, r.Origin, s.ta(a, "Swarm 协作已启动，可在任务中查看进度。"), obj{"type": "swarm_link", "swarmId": r.ID, "ownerId": r.Owner, "sourceSeq": r.Source}, ""); err != nil {
-				return err
-			}
+		if err = s.swarmLink(tx, after, a, r); err != nil {
+			return err
 		}
 		return s.swarmAdvance(tx, after, r)
 	})

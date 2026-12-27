@@ -77,6 +77,16 @@ func (r *swarmRun) currentDirection(q querier) bool {
 func (s *Server) swarmBranch(a *actor, req swarmRequest) (*swarmRun, error) {
 	var child *swarmRun
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		var err error
+		child, err = s.branchTx(tx, after, a, req)
+		return err
+	})
+	return child, err
+}
+
+func (s *Server) branchTx(tx *sql.Tx, after *[]func(), a *actor, req swarmRequest) (*swarmRun, error) {
+	var child *swarmRun
+	err := func() error {
 		parent, err := swarmLoad(tx, req.ID)
 		if err != nil {
 			return err
@@ -109,6 +119,7 @@ func (s *Server) swarmBranch(a *actor, req swarmRequest) (*swarmRun, error) {
 		if err := s.allowSwarmChild(tx, parent, v); err != nil {
 			return err
 		}
+		req.Urgent = parent.Urgent
 		req.Lead = v.Worker
 		req.branch = &swarmParent{ID: parent.ID, Group: parent.Group, Step: v.Key, Task: v.Task, Version: v.Version, Depth: parent.depth() + 1}
 		child, err = s.swarmPlan(tx, a, req)
@@ -143,7 +154,7 @@ func (s *Server) swarmBranch(a *actor, req swarmRequest) (*swarmRun, error) {
 			return err
 		}
 		return s.swarmAdvance(tx, after, child)
-	})
+	}()
 	return child, err
 }
 

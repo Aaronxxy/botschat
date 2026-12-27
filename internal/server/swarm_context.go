@@ -158,6 +158,13 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 
 func swarmNotified(tx *sql.Tx, r *swarmRun, v *swarmStep, agent string) bool {
 	var ok bool
+	// Only the original assignment is inherited. Once review, rework or
+	// continuation begins, require a sent receipt for that new handoff.
+	if v.Imported {
+		return agent != "" && v.active() == agent && tx.QueryRow(`SELECT recipient=? AND (kind='adopt' OR dispatch='sent')
+		 FROM swarm_events WHERE run_id=? AND step=? AND task_id=? AND kind IN ('adopt','assign','review','rework','continue','return')
+		 ORDER BY id DESC LIMIT 1`, agent, r.ID, v.Key, v.Task).Scan(&ok) == nil && ok
+	}
 	return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND step=? AND task_id=? AND recipient=? AND kind IN ('assign','review','rework','continue','return') AND dispatch='sent')`, r.ID, v.Key, v.Task, agent).Scan(&ok) == nil && ok
 }
 

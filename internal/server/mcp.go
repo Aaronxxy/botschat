@@ -126,6 +126,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"note":              obj{"type": "string", "maxLength": maxTaskNote, "description": s.ta(a, "备注（最多 4000 字）")},
 				"assignee":          obj{"type": "string", "description": s.ta(a, "负责人：群昵称或 id；默认你自己；none 表示不分配")},
 				"status":            obj{"type": "string", "enum": taskStatuses, "description": s.ta(a, "默认：分给自己时 doing，否则 todo")},
+				"sourceGroupId":     obj{"type": "string", "description": s.ta(a, "来源消息所在群，跨群时使用本轮指令所在群")},
 				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "来源消息的序号")},
 				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
@@ -219,6 +220,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"reworkOf":          obj{"type": "string", "description": s.ta(a, "返工时填已交付的审核任务 ID，自动加入原任务和审核任务。")},
 				"helper":            obj{"type": "string", "description": s.ta(a, "手下的昵称或 id")},
 				"task":              obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
+				"sourceGroupId":     obj{"type": "string", "description": s.ta(a, "来源消息所在群，跨群时使用本轮指令所在群")},
 				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "这件事来自原来群里哪条消息的 #序号")},
 				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
@@ -474,6 +476,7 @@ type toolArgs struct {
 	TaskID            string  `json:"taskId"`
 	CheckMinutes      *int    `json:"checkMinutes"`
 	SourceSeq         flexInt `json:"sourceSeq"`
+	SourceGroupID     string  `json:"sourceGroupId"`
 	Mine              bool    `json:"mine"`
 	Replace           bool    `json:"replace"`
 	// wake_me / ask_decision (v0.4.0)

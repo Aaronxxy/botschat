@@ -2,6 +2,39 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.16.0
+
+**Give a goal directly to a lead without selecting `@Swarm`.** This release addresses cases where a lead described assignments in chat but no plan appeared under Tasks. Existing teams, pairings and work in progress stay in place. Upgrade both the server and the listeners on participating machines.
+
+### Planning and dispatch through the organisation
+
+- **Recognise work that needs a team.** Direct requests for parallel work, separate investigations and independent review enter a planning check. Instructions to reply early, avoid unnecessary check-ins or leave production untouched can coexist with delegation. Discussion-only requests, status questions, instructions to work alone and explicit approval gates suppress prompts to start a new run. Existing production and approval constraints still apply.
+- **Verify the plan ID.** Leads check existing work before assigning direct reports, deliverables, dependencies and acceptance criteria. A lead with one eligible manager can assign a single step for that manager to accept and split further. Dispatch, pending acceptance, work in progress and review have separate states. For an empty promise with no sign of a write, the Listener can ask once more in the same session. If it cannot verify a new ID it explains the outcome.
+- **Link manager handoffs.** When a lead starts by addressing one direct manager in the lead’s workspace during an eligible planning turn, the server can link that assignment to the original human request. The receiving manager uses the local handoff number. Parent and child are saved together and reuse the original assignment. Quoted instructions, broadcasts, replies, forwarded messages and attachments grant no extra authority.
+- **Avoid duplicate assignments.** Check recalls, changes of identity, grants and newer instructions. An ordinary task or another plan operation recorded during the same planning turn blocks a duplicate start. Retrying a successful start returns the same plan. Failure at either level rolls back both. An untouched request recovered from the inbox gets an initial planning check. Uncertain side effects are never automatically replayed.
+
+### Antigravity and lead tools
+
+- **New `coord` command.** Authorised Antigravity CLI turns can use `swarm`, `task_list`, `task_update`, `delegate`, `send_message` and `team_report`. The same server switches, turn-scoped grants and execution receipts apply. No global MCP change or persistent pairing credential is needed. Claude Code, pi and Codex retain their existing MCP integrations.
+- **Fallback for limited command execution.** For a new plan, Antigravity can return one structured proposal following instructions for that turn. The Listener binds the source, validates the request and submits it. Internal directives stay out of chat. A possible prior write or an unknown result prevents resubmission. A restricted turn can only record its limitation through the planning endpoint.
+- **Earlier urgent dispatch.** Mark a new run urgent or include a clear timing instruction in the request. Verified urgent handoffs, assignments, reviews, rework, continuation and child returns can bypass message batching, including after reconnect. Regular messages keep their batching settings. Availability, capacity, concurrency, budgets and approval checks still apply.
+
+### Planning history, imports and source messages
+
+- **Tasks → Swarm → Planning history.** Owners can inspect up to 30 recent visible decisions. Check the lead, trigger, tool connection, urgency and outcome. Open the original message or verified plan. Distinguish a pending manager handoff, restricted permissions, unavailable or disabled tools, no eligible reports, a missing plan ID and other recorded actions. Older messages are left unchanged.
+- **Tasks → Swarm → Import tasks.** Owners can select 1–32 ordinary cards in one lead’s workspace. Keep the original task IDs, status, assignees, progress, blockers, prerequisites, deliveries and review requirements. Import creates no duplicate card, sends no assignment and restarts no calculation. Subsequent checks, rework and acceptance follow Swarm rules.
+- **Validate the selection.** Changed, frozen or archived cards, incomplete review arrangements, missing required evidence or unresolved dependencies block import. Include all completed prerequisites. Resubmitting the same imported set returns the existing plan.
+- **Open the correct source.** `task_add` and `delegate` support `sourceGroupId` and `sourceSeq`. Original messages and local assignments keep separate numbers. Only human members of both groups can retrieve the source link. Shared events and task notes no longer automatically include private chat identifiers.
+
+### Upgrading and verifying
+
+1. Back up your data, install v1.16.0 under **Admin → Version and updates** and refresh the browser. From v1.15.1 the database migrates from schema 52 to 53. The online updater keeps `bin/pre-1.16.0.db`. Existing tasks are imported only on request.
+2. Check that each participating listener loads the new script once idle. To update manually, run `node ~/.pichat/pichat-listen.mjs update --name cc` with the correct name. When several instances share one script, verify each restart. Existing pairings stay valid.
+3. Enable `swarm`, `delegate`, `task_update` and `send_message` in Admin. Check direct reports and grants. Try a small new parallel assignment, then verify its planning record, ID, acceptance and independent review. Chat-based planning still requires the model to submit a valid assignment.
+4. New automated tests exercise manager handoffs, independent review, opt-outs and plan IDs against a temporary server with real listeners and tools and scripted model responses. Additional checks cover upgrades, importing in-flight work and desktop and narrow-screen interactions.
+
+[Swarm guide](https://github.com/Judioljuse/pi-chat/blob/v1.16.0/docs/en/swarm.md) · [Listener updates and capabilities](https://github.com/Judioljuse/pi-chat/blob/v1.16.0/listener/README.en.md) · [Cross-machine delivery](https://github.com/Judioljuse/pi-chat/blob/v1.16.0/docs/en/project-files.md) · [Full comparison](https://github.com/Judioljuse/pi-chat/compare/v1.15.1...v1.16.0)
+
 ## v1.15.1
 
 **Upgrade directly from v1.14.0 or v1.15.0.** This patch includes all Swarm features from v1.15.0 and fixes a case where an incoming message could interrupt work on a task opened from a link.

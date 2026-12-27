@@ -112,7 +112,7 @@ func (s *Server) guardSwarm(tx *sql.Tx, r *swarmRun, v *swarmStep, a *actor, t *
 		return swarmConflict()
 	}
 	if p.DeliverySeq != nil {
-		if v.State != "doing" || t.Status != "doing" || *p.DeliverySeq <= t.SourceSeq.Int64 || t.SourceSeq.Int64 <= 0 {
+		if v.State != "doing" || t.Status != "doing" || *p.DeliverySeq <= t.SourceSeq.Int64 || !v.Imported && t.SourceSeq.Int64 <= 0 || v.Imported && !adoptedDelivery(tx, t, *p.DeliverySeq) {
 			return errf(409, "swarm_delivery", "先接单，再绑定本轮派工后的新交付消息")
 		}
 		var bound bool
@@ -131,7 +131,7 @@ func (s *Server) guardSwarm(tx *sql.Tx, r *swarmRun, v *swarmStep, a *actor, t *
 		return errf(409, "swarm_delivery", "先接单，再绑定本轮派工后的新交付消息")
 	}
 	if p.Status != nil && *p.Status == "doing" || p.DeliverySeq != nil || closing {
-		if t.SourceSeq.Int64 <= 0 {
+		if t.SourceSeq.Int64 <= 0 && !v.Imported {
 			return swarmConflict()
 		}
 		for _, key := range v.Needs {

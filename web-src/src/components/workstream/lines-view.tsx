@@ -486,6 +486,9 @@ function TaskCard({
       </span>
       <span className="flex min-w-0 flex-wrap gap-x-2 gap-y-0.5 pl-3 text-[11.5px] text-muted-foreground">
         <span>{t(STATUS_LABEL[task.status])}</span>
+        {task.origin && <button type="button" onClick={() => onJump(task.origin!.groupId, task.origin!.seq)} className="text-brand hover:underline">
+          {t('原始指令 #{seq}', { seq: task.origin.seq })}
+        </button>}
         {task.sourceSeq ? (
           <button type="button" onClick={() => onJump(task.groupId, task.sourceSeq!)} className="text-brand hover:underline">
             {t('来源 #{seq}', { seq: task.sourceSeq })}

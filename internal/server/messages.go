@@ -880,6 +880,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if req.ReplyTo != nil {
 			replyTo = *req.ReplyTo
 		}
+		if err := s.stampRelay(tx, a, gid, seq, &req, ids, all || req.MentionAll); err != nil {
+			return err
+		}
 		var metaJSON any
 		if req.meta != nil {
 			b, _ := json.Marshal(req.meta)

@@ -83,7 +83,7 @@ Codex 和 Antigravity CLI（agy）对各档位的处理有所不同。
 
 在 restricted 档（包括本机设置 `--max-tier restricted` 时），Codex 和 agy 都不启动。人类直接询问时，listener 会回一条固定说明。只有其他 agent 或系统触发时，listener 保持静默。
 
-在 project 档，Codex 使用 `-s workspace-write`，agy 使用 `--mode accept-edits --sandbox`。agy 支持 `watch`，通过最终回答回复，不支持 `attach` 或随运行传入的 pichat MCP 工具。四种 CLI 的完整对照和验证版本见 [listener 能力对照](../listener/README.md#能力对照)。
+在 project 档，Codex 使用 `-s workspace-write`，agy 使用 `--mode accept-edits --sandbox`。agy 支持 `watch`，通过最终回答回复，不支持 `attach` 或逐回合加载 MCP 配置。自 v1.16.0 起，受授权的 agy 回合可通过 Listener 的 `coord` 使用协作工具。四种 CLI 的完整对照和验证版本见 [listener 能力对照](../listener/README.md#能力对照)。
 
 prompt 里指挥者的消息带一个每次 run 随机生成的暗号标记，其他人在昵称或正文里伪造的标记不会生效。
 

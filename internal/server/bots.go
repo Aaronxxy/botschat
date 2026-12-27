@@ -449,17 +449,12 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	}
 	hid := helper["id"].(string)
 	nick := s.principalName(s.db.R, ws, hid)
-	origin := ""
-	if a.TokenKind == "run" && a.RunLabel != "" && a.RunLabel != ws {
-		var gname, gkind string
-		s.db.R.QueryRow(`SELECT name,kind FROM groups WHERE id=?`, a.RunLabel).Scan(&gname, &gkind)
-		if gkind == "dm" {
-			gname = s.ta(a, "私聊")
-		}
-		origin = s.ta(a, "「%s」（%s）", gname, a.RunLabel)
-		if args.SourceSeq > 0 {
-			origin += fmt.Sprintf("#%d", args.SourceSeq)
-		}
+	if args.SourceGroupID != "" && (args.SourceGroupID != a.RunLabel || args.SourceSeq <= 0) || args.SourceSeq < 0 {
+		return toolErr(s.ta(a, "跨群来源必须同时指定有效的来源群和消息序号"))
+	}
+	var origin taskOrigin
+	if args.SourceSeq > 0 {
+		origin = taskOrigin{a.RunLabel, int64(args.SourceSeq)}
 	}
 	if !validRisk(strings.TrimSpace(args.Risk)) {
 		return toolErr(s.ta(a, "risk 只能是 low、medium 或 high"))
@@ -479,9 +474,6 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		riskLine += "\n" + s.ta(a, "需要独立审核。请用 deliverySeq 关联你实际发出的交付消息，交由另一人审核。")
 	}
 	text := "@" + nick + " " + task + riskLine + s.ta(a, "\n\n做完后在这里回复交付（写清楚改了什么、结果在哪、怎么验证）。")
-	if origin != "" {
-		text += s.ta(a, "\n来源：%s", origin)
-	}
 	title := strings.SplitN(task, "\n", 2)[0]
 	if utf8.RuneCountInString(title) > 80 {
 		title = string([]rune(title)[:79]) + "…" // i18n-ignore: ellipsis
@@ -493,11 +485,8 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 			return errForbidden()
 		}
 		note := s.ta(a, "派活：#%d", seq)
-		if origin != "" {
-			note += s.ta(a, "；来源：%s", origin)
-		}
 		var err error
-		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceGroupID: ws, origin: origin, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
 		return err
 	}
 	res, err := s.postMessage(a, nil, ws, req)

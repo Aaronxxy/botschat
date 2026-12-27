@@ -4,8 +4,11 @@ import "pichat/internal/i18n"
 
 func init() {
 	i18n.Add(map[string]string{
-		"本次协作需要更新 Listener，更新后将继续处理未读通知":            "Update the Listener for this Swarm. Unread assignments will remain queued.",
-		"Swarm %s 的模型调用已恢复。请核实待处理提醒、依赖和作业状态，决定下一步。": "Model calls resumed for Swarm %s. Check open notices, dependencies and jobs before deciding the next action.",
+		"请选同一主管工作区内的直属任务。需保留原审核人、有效交付和已完成的前置任务，任务不能冻结或已被接管": "Select direct assignments from one lead’s workspace. Include completed prerequisites and retain valid deliveries and the original reviewer. Frozen or linked tasks cannot be imported.",
+		"跨群来源必须同时指定有效的来源群和消息序号":                             "Specify a valid source group and message number together",
+		"来源消息所在群，跨群时使用本轮指令所在群":                              "Original group for sourceSeq. Use the current instruction's group for cross-group tasks.",
+		"本次协作需要更新 Listener，更新后将继续处理未读通知":                    "Update the Listener for this Swarm. Unread assignments will remain queued.",
+		"Swarm %s 的模型调用已恢复。请核实待处理提醒、依赖和作业状态，决定下一步。":         "Model calls resumed for Swarm %s. Check open notices, dependencies and jobs before deciding the next action.",
 		"无效的协作工作目录模式":                                       "Invalid Swarm workspace mode",
 		"上下文来源必须是已声明的前置步骤":                                  "Fork a declared dependency only",
 		"频道名称须为 1 到 32 位字母、数字、下划线或连字符，主频道已保留":               "Channel names need 1–32 letters, digits, underscores or hyphens. The main channel is reserved",

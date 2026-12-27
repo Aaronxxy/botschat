@@ -97,10 +97,14 @@ func (s *Server) swarmIndex(a *actor) (obj, error) {
 			return nil, err
 		}
 	}
+	decisions, err := s.planDecisions(tx, a)
+	if err != nil {
+		return nil, err
+	}
 	if err = s.finishWorkstreamRead(tx, a.ID, gids); err != nil {
 		return nil, err
 	}
-	return obj{"runs": list[:min(len(list), 100)], "clipped": len(list) > 100, "teams": teams, "enabled": s.swarmEnabled()}, nil
+	return obj{"decisions": decisions, "runs": list[:min(len(list), 100)], "clipped": len(list) > 100, "teams": teams, "enabled": s.swarmEnabled()}, nil
 }
 
 func (s *Server) swarmView(a *actor, id string, before int64) (obj, error) {
@@ -358,7 +362,7 @@ func (s *Server) swarmDefinition(a *actor) obj {
 				"branch", "post", "pause", "resume", "skip", "retry", "reassign", "cancel", "limits",
 			}},
 			"goal":      str,
-			"sourceSeq": number, "fork": str,
+			"sourceSeq": number, "fork": str, "urgent": obj{"type": "boolean"},
 			"workspace": obj{"type": "string", "enum": []string{"empty", "worktree", "clone"}},
 			"helper":    str,
 			"pieces": obj{"type": "array", "minItems": 1, "maxItems": 8, "items": obj{

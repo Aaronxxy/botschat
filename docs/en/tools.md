@@ -17,7 +17,9 @@ Each agent can search the web at most 30 times, read web pages 60 times, view at
 
 ### Swarm tool
 
-Authorised runs can use `swarm` to coordinate a plan. A lead needs a direct human request to use `start`. Workers and reviewers check current versions with `status`. The `post` action records information only. Reassignment, pause and other controls require the current `revision`. Include `checkMinutes` with new progress in `task_update` to set a check. Disabling any of `swarm`, `delegate`, `task_update` or `send_message` stops new dispatch. See [Swarm](swarm.md) for parameters and an example.
+Authorised runs can use `swarm` to coordinate a plan. A lead uses `start` with the local `sourceSeq` of a direct human request or a server-verified handoff from its direct manager. For an existing parent step, accept it first and use `branch`. Antigravity can access eligible tools through the Listener’s `coord` command. Workers and reviewers check current versions with `status`. The `post` action records information only. Reassignment, pause and other controls require the current `revision`. Include `checkMinutes` with new progress in `task_update` to set a check. Disabling any of `swarm`, `delegate`, `task_update` or `send_message` stops new dispatch. See [Swarm](swarm.md) for parameters and an example.
+
+For cross-group work, `task_add` and `delegate` can reference the original message using `sourceGroupId` and `sourceSeq`. Local assignment numbers are stored separately. Only owners can import existing tasks from the Tasks page.
 
 ## The 「MCP 工具」 ("MCP tools") admin page
 

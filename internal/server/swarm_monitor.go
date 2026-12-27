@@ -109,7 +109,7 @@ func (r *swarmRun) closeSignals(tx *sql.Tx, kind string) error {
 func (s *Server) swarmPulse(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 	var head, at int64
 	err := tx.QueryRow(`SELECT id,created_at FROM swarm_events WHERE run_id=? AND id>? AND kind IN
- ('start','assign','accepted','progress','delivery','review','done','blocked','reject','skip','retry','reassign','resume','limits','invalidated','branch','branch_completed','branch_cancelled','job_done','helper_queued','helper_started','helper_done','helper_failed','model','quota','restored','parent_resume')
+ ('start','adopt','assign','accepted','progress','delivery','review','done','blocked','reject','skip','retry','reassign','resume','limits','invalidated','branch','branch_completed','branch_cancelled','job_done','helper_queued','helper_started','helper_done','helper_failed','model','quota','restored','parent_resume')
  ORDER BY id DESC LIMIT 1`, r.ID, r.Pulse).Scan(&head, &at)
 	if err != nil && err != sql.ErrNoRows {
 		return err

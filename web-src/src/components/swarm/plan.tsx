@@ -62,6 +62,7 @@ const initial = (n: number, worker: string, stage = 1): Draft => ({
 export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmStep; teams: SwarmTeam[]; busy: boolean; control: SwarmControl; close: () => void }) {
   const [lead, setLead] = useState(parent?.worker || teams[0]?.lead || '')
   const [goal, setGoal] = useState(parent?.title || '')
+  const [urgent, setUrgent] = useState(false)
   const [narrator, setNarrator] = useState('auto')
   const [limits, setLimits] = useState<Limits>({maxParallel:4,perHost:2})
   const available = teams.filter(m => m.lead === lead)
@@ -96,7 +97,7 @@ export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmSt
       setError(t('请选择独立的进度协调人'))
       return
     }
-    const start = parent ? {action:'branch',step:parent.key,taskId:parent.taskId} : {action:'start',lead}
+    const start = parent ? {action:'branch',step:parent.key,taskId:parent.taskId} : {action:'start',lead,urgent}
     if (await control({...start,narrator,goal:goal.trim(),...limits,steps:plan})) close()
   }
   return <form className="space-y-4 text-[13px]" onSubmit={e => { e.preventDefault(); void submit() }}>
@@ -117,6 +118,10 @@ export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmSt
             {[...new Map(teams.map(m => [m.lead,m.name])).entries()].map(([id,name]) => <option key={id} value={id}>{name}</option>)}
           </select>
         </label>
+        {!parent && <label className="flex items-start gap-2">
+          <input className="mt-1 shrink-0 accent-current" type="checkbox" checked={urgent} onChange={e => setUrgent(e.target.checked)} />
+          <span>{t('紧急派工')}<span className={cn(sub,'block')}>{t('跳过消息合并等待，仍遵守权限、额度和并行上限。')}</span></span>
+        </label>}
         <label className="block space-y-1.5"><span>{t('进度协调人')}</span>
           <select value={narrator} onChange={e => setNarrator(e.target.value)} className={input}>
             <option value="auto">{t('自动选择独立 PMO')}</option>

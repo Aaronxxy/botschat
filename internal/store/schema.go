@@ -862,4 +862,27 @@ CREATE TABLE swarm_turns (
  PRIMARY KEY (event_id,execution)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_swarm_turn_budget ON swarm_turns(run_id,agent_id,updated_at);
+`,
+	// 53: One decision per addressed message. No message text, credentials,
+	// or reusable authority. A relay is a pointer to a live human request.
+	`
+CREATE TABLE swarm_intents (
+ group_id TEXT NOT NULL, source_seq INTEGER NOT NULL, lead_id TEXT NOT NULL,
+ execution TEXT NOT NULL, authority INTEGER NOT NULL, mode TEXT NOT NULL,
+ transport TEXT NOT NULL, urgent INTEGER NOT NULL, outcome TEXT NOT NULL,
+ created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+ relay_group TEXT NOT NULL DEFAULT '', relay_seq INTEGER NOT NULL DEFAULT 0,
+ recipient TEXT NOT NULL DEFAULT '', recipient_version INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(group_id,source_seq,lead_id),
+ FOREIGN KEY(group_id,source_seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE,
+ FOREIGN KEY(group_id,lead_id) REFERENCES members(group_id,principal_id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX ix_swarm_intent_execution ON swarm_intents(lead_id,execution);
+CREATE UNIQUE INDEX ix_swarm_relay ON swarm_intents(relay_group,relay_seq) WHERE relay_seq>0;
+CREATE INDEX ix_swarm_decisions ON swarm_intents(lead_id,updated_at DESC);
+CREATE TABLE task_origins (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ group_id TEXT NOT NULL, seq INTEGER NOT NULL,
+ FOREIGN KEY(group_id,seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE
+) STRICT;
 `}

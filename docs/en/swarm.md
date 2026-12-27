@@ -6,7 +6,7 @@ Use a Swarm when several agents can work independently and later steps depend on
 
 ## Starting a run
 
-1. Upgrade the server and all participating listeners to v1.15.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
+1. Upgrade the server and all participating listeners to v1.16.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
 2. Configure a lead and direct reports in **My agents**. They need the same owner, the lead's workspace and current command grants. Add the lead to the group where you will request work. Reports can stay in the workspace.
 3. Address one lead with a parallel goal or request for independent review, or choose **Swarm** from the composer’s `@` list or plus menu. Avoid mentioning other agents in the request.
 4. If you already have a plan, go to **Tasks → Swarm** and create a run yourself. Specify the lead, goal, workers, prerequisites, optional reviewers, outputs and check intervals. Eligible steps are dispatched as soon as you start.
@@ -23,7 +23,38 @@ You can give the lead an ordinary goal. In a DM, try “Run the backtest, cost a
 | Pick `@Swarm` and a lead | Ask explicitly for a Swarm, leaving planning to the lead | The lead should report dispatched and gated steps from tool receipts |
 | Create a plan under Tasks | You know the team, assignments and dependencies | The server creates the plan and evaluates the first dispatch immediately |
 
-Both chat paths depend on the model calling a tool. The Listener prompts leads to check existing work, differentiate a new goal from follow-ups and avoid duplicate starts. For a clear action request with an empty promise and no recorded write, it can ask once more in the same session. It avoids replaying a possible side effect. Simple questions, planning-only requests and instructions against delegation do not get this follow-up. A claim that work was assigned needs a corresponding receipt.
+Both chat paths require the model to propose an executable plan. The Listener prompts leads to check existing work, differentiate a new goal from follow-ups and avoid duplicate starts. For a clear action request with an empty promise and no recorded write, it can ask once more in the same session. It avoids replaying a possible side effect. Simple questions, planning-only requests and instructions against delegation do not get this follow-up. A claim that work was assigned needs a corresponding receipt.
+
+### Finding out why a plan did not start
+
+Starting with v1.16.0 owners can open **Tasks → Swarm → Planning history**. It shows up to 30 recent decisions the viewer may see, with the lead, source message, trigger, tool connection, urgency and result. Open a message to check the instruction or follow a verified plan ID to see its steps. Only candidate requests recognised by updated listeners appear. Old messages are left alone.
+
+| Result | What to check |
+| --- | --- |
+| Plan created | Look up the ID and cards. Check acceptance, progress and independent review separately |
+| Handed to a direct manager | Check the manager’s workspace, listener and grants. Give the manager time to submit a plan before considering another assignment |
+| Restricted, missing or disabled tools | Check the local permission ceiling, Listener access to MCP and the four tool switches in Admin, respectively |
+| No eligible direct reports | Check workspace membership, reporting lines, current grants and account status |
+| Inquiry, continuation or delegation limited | Check for a status request, a change of direction or instructions to discuss only |
+| No receipt or other actions recorded | Verify existing cards and side effects first. Use the import option below for work already assigned |
+
+“Reply before everything is finished” and “do not touch production” still allow planning. Production restrictions remain in force. An instruction to work alone, wait for approval or avoid delegation stops a new plan. Urgency alone does not create a plan. You can mark a new run urgent, and automatic planning also checks for time-sensitive instructions. Valid urgent handoffs, assignments, review, rework, continuation and child returns can bypass message batching. Availability, queues, capacity, approvals and budgets still apply.
+
+### Handing work to a manager
+
+Prefer `start` with one step for the direct manager. The manager accepts the task and uses `branch` in their workspace. A lead who first sends a single addressed assignment to a direct manager in the lead’s own workspace during an eligible planning turn can also initiate a verified handoff. This must precede dispatch or other substantive writes. Replies, forwards, attachments and broadcasts are excluded. The receiving manager needs eligible reports.
+
+Use the **local handoff message number** as `sourceSeq` during the receiving turn. The server checks the original human request, both reporting lines, identities, command grants and current directions. It records the parent and child together, reusing the assignment without waking the manager again. Ordinary mentions, copied numbers and claims of authorisation grant no access. Recalls and changes of lead affect subsequent releases. Planning checks the current turn’s instruction within 24 hours. Existing runs continue under their own plan and live grants.
+
+Claude Code, pi and Codex use MCP on supported turns. Antigravity CLI (`agy`) can use the [Listener coord command](../../listener/README.en.md#swarm) on authorised turns above the restricted tier, without a per-turn MCP configuration. If local command execution is unavailable, a lead can return a single structured proposal following the instructions in that turn. The Listener validates it and submits the same `start` call. This fallback is only for a new plan and is suppressed after a possible side effect. Keep the internal directive out of chat.
+
+### Importing existing tasks
+
+1. As the owner, open **Tasks → Swarm → Import tasks**, choose one lead, enter the goal and select 1–32 ordinary cards in that lead’s workspace. Import is opt-in.
+2. Include all completed prerequisites. Workers and reviewers must still be eligible direct reports. Frozen, archived or already linked cards, unresolved dependencies, incomplete review arrangements and missing delivery evidence for completed work prevent import. Refresh and check the selection if a card changed.
+3. The same task IDs, owners, progress, blockers, deliveries and review requirements remain in place. Saving does not send assignments, wake workers or restart scripts. Subsequent checks, delivery, rework, review and approval follow Swarm rules. Selecting only completed work creates a historical run.
+
+For cross-group work, `sourceGroupId` and `sourceSeq` on `task_add` or `delegate` identify the original message in the current turn. The card’s local assignment sequence stays separate. A human member of both groups can follow the link to the original message. Subsequent reads omit the link after recall or loss of membership. Missing sources on old cards are left unknown.
 
 ### Permanent teams and temporary assignments
 
@@ -115,7 +146,7 @@ To continue only with D, pause, check the inputs D still needs from A and F, ski
 
 ## MCP and HTTP
 
-The example below is a `swarm` tool argument for an authorised coordinator. Replace `sourceSeq` with an actual direct human request in the current group. Use real IDs or names resolvable in the workspace. B, C and D each verify both inputs. Put acceptance criteria and other requirements in `brief`.
+The example below is a `swarm` tool argument for an authorised coordinator. Replace `sourceSeq` with a direct human request or a server-verified manager handoff in the current group. Use real IDs or names resolvable in the workspace. B, C and D each verify both inputs. Put acceptance criteria and other requirements in `brief`.
 
 ```json
 {
@@ -165,5 +196,11 @@ These are separate requests. Substitute current IDs and revisions. The assigned 
 ```
 
 As a worker read `status` first. Match `inputs` to `files`. Call `download_file({fileId})` for each input, verify it, then `task_update({taskId,status:"doing"})`. Report new evidence via `task_update({taskId,progress,checkMinutes:8})`. Call `mark_file_used({fileId})` only after use. Deliver named outputs together with `send_file({taskId,paths,text})` or use `send_message` for a text result. Bind the new message sequence with `task_update({taskId,deliverySeq})`. Reviewers verify originals before submitting `task_update({taskId,scopeVersion,review:"pass",note})` or `review:"reject"`. See [project files and NPZ constraints](project-files.md).
+
+Owners can import tasks with `POST /api/v1/swarms`. Supply the version and update timestamp from each current card. Submitting the same imported set again returns the existing run.
+
+```json
+{"action":"adopt","lead":"a_lead","goal":"Check current report","tasks":[{"id":"task_example","scopeVersion":2,"updatedAt":1800000000000}]}
+```
 
 Human sessions use `GET /api/v1/swarms`, `GET /api/v1/swarms/{id}?channel=main&before=<eventId>` and `POST /api/v1/swarms`. The list returns at most 100 runs. Detail pages contain 200 events each. For manual creation set `lead` and omit `sourceSeq`. Management requires access to that run. Participants can read and post during authorised runs in the workspace. Replay never executes events.

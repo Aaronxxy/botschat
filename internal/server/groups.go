@@ -508,6 +508,7 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 			}
 		}
 		g["builtinTools"] = enabled
+		g["swarmPlanning"] = 1
 	}
 	if err == nil && c.a.isHuman() && s.swarmEnabled() {
 		if leads, e := s.swarmLeads(c.a.ID, gid); e == nil && len(leads) > 0 {

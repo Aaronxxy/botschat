@@ -17,6 +17,7 @@ export interface SwarmSpec {
   risk?: 'low' | 'medium' | 'high' | ''
 }
 export interface SwarmStep extends SwarmSpec {
+  imported?: boolean
   state: StepState
   child?: string
   taskId?: string
@@ -44,7 +45,11 @@ export interface SwarmSummary {
   revision: number
 }
 export interface SwarmTeam { groupId: string; lead: string; name: string; worker: string; workerName: string; online: boolean }
-export interface SwarmIndex { runs: SwarmSummary[]; teams: SwarmTeam[]; enabled: boolean; clipped: boolean }
+export interface PlanDecision {
+  groupId: string; sourceSeq: number; lead: string; name: string; mode: string; transport: string
+  urgent: boolean; outcome: string; runId?: string; updatedAt: number
+}
+export interface SwarmIndex { decisions?: PlanDecision[]; runs: SwarmSummary[]; teams: SwarmTeam[]; enabled: boolean; clipped: boolean }
 export interface SwarmBranch {
   id?: string; step: string; state: SwarmState; done: number; total: number; blocked: number; skipped: number; at: number
 }
@@ -64,6 +69,7 @@ export interface SwarmHelper {
   startedAt?: number; createdAt: number; updatedAt: number
 }
 export interface SwarmRun extends SwarmSummary {
+  urgent?: boolean
   parent?: { id: string; step: string; depth: number; groupId: string; taskId: string }
   heldByParent?: boolean
   narrator?: string
@@ -128,6 +134,8 @@ export interface SwarmViewData {
   directionPending: boolean
 }
 export interface SwarmAction {
+  tasks?: { id: string; scopeVersion: number; updatedAt: number }[]
+  urgent?: boolean
   action: string; step?: string; to?: string; text?: string; worker?: string; reviewer?: string
   lead?: string; goal?: string; steps?: SwarmSpec[]; maxParallel?: number; perHost?: number
   narrator?: string; taskId?: string; wake?: boolean; channel?: string; op?: string

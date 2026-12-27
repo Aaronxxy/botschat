@@ -149,3 +149,13 @@ test('the board preserves evidence separately from the assignee and the human re
   assert.equal(item.freezeReason, 'evidence required')
   assert.equal(item.scopeVersion, 4)
 })
+
+test('the original instruction is distinct from the local assignment, including equal numbers', () => {
+  const origin = { groupId: 'g_private', seq: 17 }
+  const row = normalizeTask({ id: 'task', groupId: 'g_here', sourceSeq: 17, origin })
+  assert.deepEqual(row.origin, origin)
+  assert.equal(row.groupId, 'g_here')
+  assert.equal(row.sourceSeq, 17)
+  for (const bad of [{ seq: 1 }, { groupId: 'g', seq: -10 }, { groupId: '', seq: 3 }, {}])
+    assert.equal(normalizeTask({ id: 'task', origin: bad }).origin, undefined)
+})

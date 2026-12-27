@@ -258,6 +258,8 @@ func (s *Server) handleSwarm(a *actor, req swarmRequest) (obj, error) {
 	var r *swarmRun
 	var err error
 	switch req.Action {
+	case "adopt":
+		r, err = s.swarmAdopt(a, req)
 	case "start":
 		r, err = s.swarmStart(a, req)
 	case "branch":

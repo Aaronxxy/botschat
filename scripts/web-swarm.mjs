@@ -109,6 +109,55 @@ try {
   await channel.selectOption('research')
   assert.equal(await draft.inputValue(), '')
   console.log(engine + ' PASS membership change clears the modal and prior channel draft')
+
+  // A non-plan decision is still useful in the panel and links to the
+  // instruction in the correct group. Import without creating/waking tasks.
+  const workspace = run.groupId
+  const original = (await api('/groups/' + gid + '/messages', { text: '@Coordinator 只讨论并行方案，不要派工。', ignoreNew: true })).message
+  const { token } = await api('/run-tokens', { groupId: gid, fromSeq: original.seq, untilSeq: original.seq,
+    throughSeq: original.seq, executionId: 'web-planning-intent' }, 'POST', lead.token)
+  const receipt = await api('/me/swarm-intent', { sourceSeq: original.seq, mode: 'declined', transport: 'mcp' }, 'POST', token)
+  assert.equal(receipt.outcome, 'declined')
+  const cards = '/groups/' + workspace + '/tasks'
+  const current = (await api(cards, { title: '第一批已在进行的任务', dependsOn: [], assigneeId: worker.agent.id,
+    status: 'doing', sourceGroupId: gid, sourceSeq: original.seq })).task
+  await api(cards, { title: '缺少审核人', dependsOn: [], status: 'doing', assigneeId: worker.agent.id, independentReview: true })
+  const count = async () => (await api('/groups/' + workspace + '/messages', undefined, 'GET')).messages.length
+  const before = await count()
+  const view = page.locator('[data-swarm]')
+  const fits = async () => assert(await view.evaluate(el => el.scrollWidth <= el.clientWidth + 2), 'panel overflow')
+  await button('刷新').first().click()
+  await view.locator('summary').filter({ hasText: '立项记录' }).click()
+  await view.getByText('Coordinator · 用户限制派工或仅讨论方案', { exact: true }).last().waitFor()
+  await view.getByRole('button', { name: '策略研究 #' + original.seq }).waitFor()
+  await button('接管任务').click()
+  await field('本次目标').fill('继续检查已有成果')
+  await view.getByRole('checkbox', { name: /第一批已在进行的任务/ }).check()
+  assert(await view.getByRole('checkbox', { name: /缺少审核人/ }).isDisabled())
+  for (const width of [320, 390, 768, 1380]) {
+    await page.setViewportSize({ width, height: 850 })
+    await fits()
+  }
+  await button('接管所选任务').click()
+  await page.getByRole('heading', { name: '继续检查已有成果' }).waitFor()
+  const adopted = (await api('/swarms/' + page.url().split('/').at(-1), undefined, 'GET')).run
+  assert.equal(adopted.steps[0].taskId, current.id)
+  assert.equal(adopted.steps[0].state, 'doing')
+  assert.equal(adopted.steps[0].imported, true)
+  assert.equal(await count(), before)
+  console.log(engine + ' PASS planning history, narrow layout and in-place task import')
+
+  // The assignment lives in a private workspace. A shared SSE update
+  // must leave a member of both groups able to follow the original link.
+  await page.goto(base + '/#/g/' + workspace + '?tasks')
+  const origin = button('原始指令 #' + original.seq).first()
+  await origin.waitFor()
+  await api('/tasks/' + current.id, { progress: '已核对原始样本' }, 'PATCH', worker.token)
+  await page.getByText('已核对原始样本', { exact: false }).first().waitFor()
+  await origin.click()
+  await page.waitForURL(base + '/#/g/' + gid)
+  await page.getByText(/只讨论并行方案，不要派工/).first().waitFor()
+  console.log(engine + ' PASS original instruction survives a live task update and opens its source group')
 } finally {
   await browser?.close()
   if (server && server.exitCode === null && server.signalCode === null) {

@@ -340,6 +340,46 @@ async function printCall(fn) {
   catch (e) { console.error(e.message); if (e.data && typeof e.data === 'object') console.log(JSON.stringify(e.data, null, 2)); process.exit(1); }
 }
 
+// Antigravity cannot attach a different MCP server for every turn. Use
+// the same server-side tool handlers without installing a global server,
+// looking up a named agent, or placing credentials in argv or a file.
+const coordTools = new Set(['swarm', 'task_list', 'task_update', 'delegate', 'send_message', 'team_report']);
+export async function coordTool(server, token, name, args) {
+  if (!server || !token || !coordTools.has(name) || !args || Array.isArray(args) || typeof args !== 'object')
+    throw new Error('Invalid coordination request');
+  const base = server.replace(/\/+$/, '');
+  const options = { redirect: 'error', headers: { Authorization: `Bearer ${token}` } };
+  // Long-lived terminal credentials never stand in for a run, even for reads.
+  const probe = await fetch(base + '/api/v1/run-effects', { ...options, signal: AbortSignal.timeout(10000) });
+  if (!probe.ok || !Array.isArray((await probe.json()).effects)) throw new Error('A live PiChat run with receipts is required');
+  const id = crypto.randomUUID();
+  const res = await fetch(base + '/mcp', { ...options, method: 'POST', signal: AbortSignal.timeout(30000),
+    headers: { ...options.headers, 'MCP-Protocol-Version': '2025-06-18', Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }) });
+  if (!res.ok) throw new Error(`PiChat MCP HTTP ${res.status}`);
+  const rpc = await res.json();
+  if (rpc.id !== id || rpc.jsonrpc !== '2.0' || rpc.error || !Array.isArray(rpc.result?.content))
+    throw new Error('PiChat MCP did not confirm this call');
+  const text = rpc.result.content.filter(p => p.type === 'text').map(p => p.text).join('\n');
+  if (rpc.result.isError) throw new Error(text.slice(0, 360).replaceAll(token, '[redacted]') || 'PiChat rejected this operation');
+  return text;
+}
+
+async function cmdCoord({ pos, opt }) {
+  const { PICHAT_SERVER: server, PICHAT_TOKEN: token, PICHAT_GROUP: group } = process.env;
+  if (!token || !server || !group || Object.keys(opt).length || pos.length !== 2 || !coordTools.has(pos[1]))
+    throw new Error('Use coord <tool> with JSON on stdin inside an authorised PiChat run');
+  let raw = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) {
+    raw += chunk;
+    if (raw.length > 65536) throw new Error('coord input too long');
+  }
+  let args;
+  try { args = JSON.parse(raw); } catch { throw new Error('coord expects one JSON object'); }
+  console.log(await coordTool(server, token, pos[1], args));
+}
+
 async function cmdApi({ pos, opt }) {
   const [, method, p, json] = pos;
   if (!method || !p) die('用法: api <METHOD> <path> [json]，例如 api GET /groups');
@@ -3294,6 +3334,10 @@ class Listener {
       }
       const questions = directQuestions(aimedFresh, group, me);
       const requestSeq = questions.includes(trigger) ? trigger.seq : 0;
+      // queueRequest uses the retry queue for an untouched inbox item.
+      // It has no previous execution, and the receipt above excludes a
+      // question already started elsewhere. Never re-plan actual retries.
+      const firstPickup = !job.retry || (job.retry.request && !job.retry.executionId && !job.retry.readFailed);
       const workGroup = this.groups.get(gid);
       if (workGroup) workGroup.requestSeq = requestSeq;
       for (const m of questions) {
@@ -3307,7 +3351,7 @@ class Listener {
       // automatic task. Retire the read-only placeholder before the latter
       // takes the same key. The next persisted state is the normal inflight job.
       if (job.retry?.freshRead) delete this.state.retries[`${gid}:${job.lastSeq}`];
-      const split = requestSeq || fresh.some(m => m.meta?.type === 'swarm' && m.meta.agentId === me && !m.meta.inactive);
+      const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => m.meta?.type === 'swarm' && m.meta.agentId === me && !m.meta.inactive);
       const deferred = split && (!job.retry || job.retry.freshRead)
         ? this.deferSystem(gid, fresh.filter(m => m !== trigger), me, authorityVersion) : null;
       if (deferred?.size || requestSeq && job.retry) {
@@ -3363,6 +3407,11 @@ class Listener {
       const humanMsg = aimedFresh.find((m) => m.author?.kind === 'human');
       const humanAsk = !!humanMsg;
       const restrictedUpto = lastSeq ?? trigger.seq;
+      if (tier === 'restricted' && requestSeq && firstPickup && !newerRequests.length && !this.config.forward && rt.commander && receipts &&
+          group.swarmPlanning === 1 && swarmGoal(trigger, me)) {
+        await this.call('POST', '/me/swarm-intent', { sourceSeq: requestSeq, mode: swarmGoal(trigger, me), transport: 'missing' }, runToken)
+          .catch(() => this.log('协作受限，未写入诊断记录'));
+      }
       if (tier === 'restricted' && (cli === 'codex' || cli === 'agy') && !this.config.forward) {
         const reply = cli === 'codex' ? this.codexRestricted : this.agyRestricted;
         const ok = await reply.call(this, gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
@@ -3418,7 +3467,7 @@ class Listener {
       // v1.2.1: other groups already waiting for this agent come along in the same run.
       // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
       // merge other groups' queued messages: nobody there could be answered (review fix 2).
-      extras = main && !requestSeq && trigger.meta?.type !== 'swarm' && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
+      extras = main && !requestSeq && !swarmRelay(trigger, me) && trigger.meta?.type !== 'swarm' && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me, lang) : [];
 
       if (extras.length) {
@@ -3461,12 +3510,8 @@ class Listener {
         }
       }
 
-      // Every tier gets the server's read-only tools when the server has them (older servers: none);
-      // agy is the exception: it manages its MCP servers apart from a run (`agy mcp`), so its prompt
-      // must not promise tools (review fix 2).
+      // Native MCP and the limited per-turn coord command are separate capabilities.
       const hasMcp = await this.mcpAvailable();
-      // v1.6.0 (review fix 2): the prompt promises pichat tools only to a CLI that actually gets
-      // them; agy's servers are managed with `agy mcp` apart from a run.
       const tools = hasMcp && !NO_MCP_CLIS.has(cli);
       if (meRes.runMaxMinutes > 0) this.runMaxMs = meRes.runMaxMinutes * 60e3;
       this.refreshModels?.(cli);
@@ -3476,8 +3521,24 @@ class Listener {
       // reset does, so the agent knows the earlier details come from its memory and the task records.
       // Only a pick that really switched the CLI (not a fallback to the local one) gets a note.
       const cliNote = cliNoteOf(cliChange, lang);
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1,
+      const bridge = cli === 'agy' && hasMcp && receipts && !this.config.forward && rt.commander && tier !== 'restricted' &&
+        Array.isArray(group.builtinTools) && group.builtinTools.some(name => coordTools.has(name));
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
+      const planSeq = requestSeq || (swarmRelay(trigger, me) ? trigger.seq : 0);
+      const mode = planSeq && firstPickup && !this.config.forward && !newerRequests.length && receipts &&
+        tier !== 'restricted' && rt.commander && (swarmLead(promptArgs.bot) || swarmGoal(trigger, me) === 'explicit') && planningMode(trigger, me);
+      const wantsPlan = mode === 'parallel' || mode === 'explicit';
+      const transport = tools ? 'mcp' : bridge ? 'bridge' : 'missing';
+      const planInput = { sourceSeq: planSeq, mode, transport, urgent: urgentGoal(trigger) };
+      const recordPlan = finish => this.call('POST', '/me/swarm-intent', { ...planInput, finish }, runToken)
+        .catch(e => { this.log(`协作 #${planSeq} 立项核验失败 ${e.status || 'offline'}`); return { outcome: 'unavailable' }; });
+      let planning;
+      if (mode && group.swarmPlanning === 1) {
+        planning = await recordPlan(false);
+        if (wantsPlan && bridge && planning.outcome === 'planning') planning.key = 'PICHAT_PLAN_' + crypto.randomBytes(16).toString('hex');
+        promptArgs.planning = planning;
+      }
       // v0.9.5: the main session already has the stable blocks from an earlier run: send only what
       // changed. Everything again every PROMPT_FULL_EVERY runs (the model may have compacted them).
       const fullSeen = {};
@@ -3524,7 +3585,7 @@ class Listener {
       }
       const extraText = swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
         + (isolated ? '\n' + tr(lang, '独立工作区，只能在本目录操作。汇报分支和提交，保留改动供验收。', 'Isolated workspace. Only work here. Report the branch and commits and keep edits for review.') + ' ' + swarmReport.branch : '')
-        + (fileBridge?.note(lang) || '') + cliNote + authorityNote + requestInstructions(questions, trigger, tools && tier !== 'restricted' && availableTools(group, 'send_message'), lang) + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
+        + (fileBridge?.note(lang) || '') + cliNote + authorityNote + requestInstructions(questions, trigger, (tools || bridge) && tier !== 'restricted' && availableTools(group, 'send_message'), lang) + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
         + (cliMissing ? '\n\n' + cliMissing : '');
       const prompt = buildPrompt({ ...promptArgs, seen: fullSeen }) + extraText;
       const ps = this.state.promptSeen;
@@ -3569,7 +3630,7 @@ class Listener {
       const t0 = Date.now();
       let r, mcp;
       try {
-        // v1.6.0: agy gets no MCP file, so its prompt promises no tools either (review fix 2).
+        // Only native MCP clients receive a configuration file.
         if (hasMcp && !NO_MCP_CLIS.has(cli)) mcp = this.writeMcpFile(runToken, tier, cli, fileBridge);
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart: () => { markWrite(); onStart(); }, lang, authorityVersion, bridgeIdentity: meRes.bridgeIdentity })
@@ -3577,17 +3638,16 @@ class Listener {
         // Acknowledgement without action is a common failure mode. Allow
         // exactly one correction in the existing session, never a replay of
         // work that could have side effects. Same execution and source key.
-        const intent = requestSeq && !job.retry && !this.config.forward && !newerRequests.length && receipts &&
-          tools && tier !== 'restricted' && group.builtinTools?.includes('swarm') &&
-          availableTools(group,'delegate','task_update','send_message') && swarmLead(promptArgs.bot) && swarmGoal(trigger);
+        const intent = wantsPlan && (!planning || planning.outcome === 'planning') && (tools || bridge) &&
+          group.builtinTools?.includes('swarm') && availableTools(group, 'delegate', 'task_update', 'send_message') && mode;
         if (intent && r.ok && !r.repeated && !isHandoffNote(r.text || '')) {
           const readEffects = async () => this.call('GET', '/run-effects', undefined, runToken).then(x => x.effects).catch(() => null);
           let effects = await readEffects();
-          const correct = swarmFollowup(intent, r, possibleWrite, effects);
+          const correct = !hasPlanKey(r.text) && swarmFollowup(intent, r, possibleWrite, effects);
           if (correct && !this.stopping && this.countRun()) {
             const ask = tr(lang,
-              `本次还没有可核实的派工回执。核对原指令 #${requestSeq} 和最新方向。如果已有同目标就续办。确实需要并行或独审且有授权时，现在用 swarm start，sourceSeq=${requestSeq}，只派直属下属。若不适合或不可用，直接说明原因。不要重复其他操作或只说准备开始。按实际回执简短回复。`,
-              `There is no verified dispatch yet. Check request #${requestSeq} and the latest direction. Reuse an existing goal. For authorised parallel work or independent review, call swarm start now with sourceSeq=${requestSeq} and direct reports only. Otherwise explain the constraint. Do not repeat other operations. Briefly report actual receipts.`);
+              `本次还没有可核实的派工回执。核对原指令 #${planSeq} 和最新方向。如果已有同目标就续办。确实需要并行或独审且有授权时，现在用 swarm start，sourceSeq=${planSeq}，只派直属下属。若不适合或不可用，直接说明原因。不要重复其他操作或只说准备开始。按实际回执简短回复。`,
+              `There is no verified dispatch yet. Check request #${planSeq} and the latest direction. Reuse an existing goal. For authorised parallel work or independent review, call swarm start now with sourceSeq=${planSeq} and direct reports only. Otherwise explain the constraint. Do not repeat other operations. Briefly report actual receipts.`) + (planning?.key ? '\n' + planPrompt(planning.key, lang) : '');
             const next = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], mcp, model: runModel, effort, cli, markWrite, checkEffects, route });
             if (next.ok && !isHandoffNote(next.text || '')) {
               const usage = { ...next.usage };
@@ -3598,12 +3658,26 @@ class Listener {
             }
             effects = await readEffects();
           }
-          if (!effects?.some(e => e.kind === 'swarm') &&
+          const proposal = readPlan(r.text, planning?.key, planSeq);
+          if (proposal && !possibleWrite && effects?.every(e => e.kind === 'progress') && !this.stopping && !r.deferred) {
+            markWrite();
+            try {
+              await coordTool(this.config.server, runToken, 'swarm', proposal);
+            } catch (e) {
+              this.log(`协作 #${planSeq} 提交未确认，按服务端回执核对`);
+            }
+            effects = await readEffects();
+          }
+          if (!planning && !effects?.some(e => e.kind === 'swarm') &&
               (/已(?:经)?(?:启动|开启|发起|创建|派发|派工|分派|安排|分配)|\b(?:started|launched|dispatched|assigned|created)\b/i.test(r.text || '') ||
                 correct && (!r.text?.trim() || isSilentReply(r.text)))) {
             r.text = tr(lang,'本轮未核实到 Swarm 派工回执。请以协作面板中的实际任务和接单状态为准。',
               'No Swarm dispatch was verified for this turn. The Swarm panel shows actual assignments and acknowledgements.');
           }
+        }
+        if (wantsPlan && planning && r.ok && !r.repeated && !r.deferred && !isHandoffNote(r.text || '')) {
+          if (planning.outcome === 'planning') planning = await recordPlan(true);
+          r.text = planReply(planning, r.text, lang);
         }
         ranSession = r.session || ranSession;
       } finally {
@@ -3661,6 +3735,8 @@ class Listener {
         else if (!again) this.log(`群 ${gid} 交接笔记追问没有得到回答`);
         else this.log(`群 ${gid} 追问后仍是内部交接笔记，不发送`);
       }
+      if (hasPlanKey(r.text)) r.text = planReply(planning, '', lang);
+      if (planning) detail += ` Swarm ${mode}/${transport} ${planning.outcome}`;
       if (handoff) detail += ' 交接笔记未发送（追问一次仍未写出回复）';
       // Marks the run so the empty-answer follow-up below does not ask a third time.
       r.handoffNote = handoff;
@@ -4757,13 +4833,11 @@ function codexCommand(config, tier, s, addDirs, mcp) {
   return { cmd: BIN.codex, args };
 }
 
-// mcp: { file } from writeMcpFile, or null when the server has no MCP endpoint (agy never gets one:
-// its MCP servers are managed with `agy mcp`, not per run, so its prompt must not promise tools).
+// agy MCP configuration is global. Never install a server or write per-turn credentials there.
 function agyMcpArgs() { return []; }
 
-// v1.6.0 (review fix 2): a CLI that cannot use the server's MCP tools and therefore cannot post a
-// message part-way through a run. agy manages its MCP servers apart from a run (`agy mcp`), so its
-// prompt promises no tools and it never merges other groups' queued messages (they'd wait unanswered).
+// No native per-turn MCP configuration. The opt-in coord path does not
+// imply general tool support, file bridging or multi-group message merging.
 const NO_MCP_CLIS = new Set(['agy']);
 
 // agy (Antigravity CLI, v1.6.0) headless: one process per run, one prompt on stdin as a stream-json
@@ -6153,19 +6227,128 @@ const availableTools = (group, ...names) => !Array.isArray(group.builtinTools) |
 // This only decides when to ask the supervisor for a dispatch receipt.
 // The lead still has to choose real reports and a plan. The server checks
 // the original command, current grants and uniqueness of its source.
-function swarmDeclined(text) {
-  return /(?:不要|不必|无需|别|先不|暂不|禁止|不用|不需要|不许|停止|取消|暂停)\s*(?:再|自动|主动|去|开启|使用|启动|开|启用|组织|发起|用|建|创建)*\s*(?:\[?@?swarm\b|派工|分派|组队|协作|多[个名]?\s*agent)|(?:只(?:需|要)?讨论|只(?:提|给)方案|先别动手)|\b(?:(?:don['’]t|do not|never|avoid|stop|cancel|pause|no)\s+(?:(?:use|run|start|create|launch|a|the|new|any|using)\s+)*@?swarm|plan only|do not delegate)\b/i.test(text);
+function swarmText(trigger) {
+  return String(trigger?.text || '').replace(/```[\s\S]*?(?:```|$)|^\s*>.*$/gm, '').trim();
 }
 
-export function swarmGoal(trigger) {
-  if (trigger?.author?.kind !== 'human' || !trigger.author.canCommandYou || trigger.recalled || trigger.kind !== 'text') return '';
-  const text = (trigger.text || '').replace(/```[\s\S]*?(?:```|$)|^>.*$/gm, '').trim().slice(0,4000);
-  if (!text || swarmDeclined(text) || /(?:不要|不必|无需|别|先不|暂不|禁止|不用|不需要|取消|暂停|停止|仅讨论|只(?:需|要)?(?:回答|分析|说|解释|给方案|建议)|先(?:汇报|讨论|评估)|什么是|怎么用|如何使用|介绍一下|是否(?:要|应该|可以)|什么时候|进展如何|进度如何|进度怎么样|到哪了|还要多久|继续工作|继续之前|改为|改成|接着做)|\b(?:status|progress update|how (?:does|to|is)|what is|should (?:we|I)|don't|do not|no swarm|avoid|stop|cancel|pause|resume|instead|explain|plan only)\b/i.test(text)) return '';
-  if (/(?:^|\s)(?:\[swarm\]|@swarm|\/swarm)(?=[\s,:，：]|$)|(?:开启|使用|启动|开个|启用|组织|用)\s*swarm\b|\b(?:use|run|start|launch) (?:a )?swarm\b/i.test(text)) return 'explicit';
+// Negation applies to the operation, not to unrelated boundaries like
+// "don't touch production" or "不需要事事请示". Always scan the whole request.
+function swarmDeclined(text) {
+  // Preserve negative safety constraints without mistaking a ban on
+  // trading, deployment or paid operations for a ban on delegation.
+  text = text.replace(/(不要|不得|不许|禁止|不能|切勿|严禁|暂不)(?:直接|自动)?执行(?:真实交易|交易|部署|删除|发布|付费|生产|外部操作)/g, '');
+  text = text.replace(/(?:无须|无需|不必|不用|不需要|不要)(?:再)?等我(?:的)?(?:确认|同意|批准)|\b(?:no need to|do not|don't) wait for (?:my )?(?:approval|confirmation)\b/gi, '');
+  text = text.replace(/\b(?:do not|don't|never) execute (?:real |live )?(?:trades?|orders?|payments?|deployments?)\b/gi, '');
+  if (/(?:不要|别|不得|禁止|不许|无需|不用|不需要|不想)(?:再|去|让|找|叫|请|联系|唤醒|通知|安排|交由|交给|给|向|派给|动用|调用|把任务交给){1,4}(?:其[他它]人|别人|任何人|下属|其他\s*agent|团队|成员)|(?:只|仅)(?:讨论|给建议|要方案|制定计划|做方案)|(?:未经我(?:的)?(?:确认|同意)|等我(?:的)?(?:批准|确认))|(?:你自己|单人)(?:独立)?(?:完成|处理|执行)|\b(?:do it (?:alone|yourself)|no delegation|without delegating|do not involve anyone else)\b/i.test(text)) return true;
+  return /(?:不要|不得|不必|无需|别|先不|暂不|禁止|不用|不需要|不许|不能|停止|取消|暂停|严禁|切勿|暂缓)\s*(?:再|自动|主动|去|开启|使用|启动|开|启用|组织|发起|用|建|创建|进行|执行|向下|实际|直接|安排|并行|继续|新的?|任何|其他|团队|多人|其他人|成员|给其他人|让其他人|让下属|给下属){0,5}\s*(?:\[?@?swarm\b|派[工活发]|分派|下发|分工|组队|协作|拆分|并行|多[个名]?\s*agent|交给|分头|开工|动手|执行|立项|开始|做实验|建卡|任务|计划)|(?:只(?:需|要)?(?:讨论|评估方案|出方案|给出?方案|做计划)|只提方案|先别动手|等我(?:确认|同意|批准)再|由你(?:自己|独自)完成)|\b(?:(?:don['’]t|do not|never|avoid|stop|cancel|pause|no)\s+(?:(?:use|run|start|create|launch|a|the|new|any|using|another|more|parallel)\s+){0,6}(?:@?swarm|delegat(?:e|ion|ing)|assign(?:ing)?|dispatch|team|agents?|execute|start work|split|parallelize)|plan(?:ning)? only|wait for (?:my )?(?:approval|confirmation))\b/i.test(text);
+}
+
+// The marker is supplied by the server only for a direct, source-bound
+// manager handoff. Starting from it still requires a fresh server-side check.
+function swarmRelay(trigger, me) {
+  const relay = trigger?.meta?.swarmRelay;
+  return trigger?.kind === 'text' && trigger.author?.kind === 'agent' && trigger.author.canCommandYou &&
+    !trigger.recalled && !!me && relay?.agentId === me && relay?.source === trigger.seq;
+}
+
+const parallelGoal = /并行|分头|分组|兵分|多组|分工|分别|拆派|同时(?:开展|推进|进行|验证|执行)|并发开展|独立(?:审[核计]|复核|验收|交叉验证)|交叉(?:验证|复核)|\b(?:in parallel|independent(?:ly)? (?:review|audit|verify)|split (?:up|into)|parallel teams?)\b/i;
+const explicitGoal = /(?:^|\s)(?:\[swarm\]|@swarm|\/swarm)(?=[\s,:，：]|$)|(?:开启|使用|启动|开个|启用|组织|用)\s*swarm\b|\b(?:use|run|start|launch) (?:a )?swarm\b/i;
+const existingGoal = /(?:仅讨论|只(?:需|要)?(?:回答|分析|说|解释|建议)|先(?:汇报|讨论)|什么是|怎么用|如何使用|介绍一下|是否(?:要|应该|可以)|进展如何|进度如何|进度怎么样|到哪了|还要多久|继续工作|继续之前|改为|改成|接着做|暂停|取消|停止|沿用原|原(?:计划|任务)继续|不要重新开始)|\b(?:status|progress update|how (?:does|to|is)|what is|should (?:we|I)|stop|cancel|pause|resume|instead|explain|plan only)\b/i;
+const goalAction = /审[核计]|复核|验收|协调|调研|研究|实验|回测|开发|编写|排查|修复|核查|验证|实现|交付|测试|优化|整理|检查|完成|分析|评估|制作|执行|推进|立项|派工|\b(?:research|run|build|deliver|prepare|implement|fix|compare|check|review|test|evaluate|investigate)\b/i;
+
+export function swarmGoal(trigger, me) {
+  if (trigger?.kind !== 'text' || !trigger.author?.canCommandYou || trigger.recalled ||
+      trigger.author.kind !== 'human' && !swarmRelay(trigger, me)) return '';
+  const text = swarmText(trigger);
+  if (!text || swarmDeclined(text) || existingGoal.test(text)) return '';
+  if (explicitGoal.test(text)) return 'explicit';
   if (/[?？]$/.test(text)) return '';
-  const split = /并行|分头|分组|兵分|多组|分工|分别|并发开展|独立(?:审[核计]|复核|验收)|\b(?:in parallel|independent(?:ly)? (?:review|audit|verify)|split (?:up|into)|parallel teams?)\b/i;
-  const action = /调研|研究|实验|回测|开发|编写|排查|修复|核查|验证|实现|交付|测试|优化|整理|检查|完成|分析|评估|制作|执行|\b(?:research|run|build|deliver|prepare|implement|fix|compare|check|review|test|evaluate|investigate)\b/i;
-  return split.test(text) && action.test(text) ? 'parallel' : '';
+  return (parallelGoal.test(text) || swarmRelay(trigger, me)) && goalAction.test(text) ? 'parallel' : '';
+}
+
+export function planningMode(trigger, me) {
+  const mode = swarmGoal(trigger, me);
+  if (mode) return mode;
+  if (trigger?.kind !== 'text' || !trigger.author?.canCommandYou || trigger.recalled ||
+      trigger.author.kind !== 'human' && !swarmRelay(trigger, me)) return '';
+  const text = swarmText(trigger);
+  if (!explicitGoal.test(text) && !parallelGoal.test(text) && !swarmRelay(trigger, me)) return '';
+  return swarmDeclined(text) ? 'declined' : 'continuation';
+}
+
+function urgentGoal(trigger) {
+  const text = swarmText(trigger);
+  return !/(?:不急|不紧急|不用急|无需立即|不着急|no rush|not urgent)/i.test(text) &&
+    /紧急|优先派工|立即(?:开始|组织|派工|启动|执行|安排)|现在开始执行|马上(?:执行|安排|派工|启动)|不要等(?:到)?全部工作完成才回复|\b(?:urgent(?:ly)?|immediately|start now|asap)\b/i.test(text);
+}
+
+const planningOutcomes = {
+  missing: ['本轮没有可用的协作工具，请检查 Listener 版本和 MCP 连接。', 'No coordination tools were available. Check the Listener version and MCP connection.'],
+  disabled: ['协作依赖的工具已停用，请核对 swarm、delegate、task_update 和 send_message。', 'Check that swarm, delegate, task_update and send_message are enabled.'],
+  no_team: ['没有可派工的直属下属，请检查工作区成员和指挥权限。', 'No eligible direct reports. Check workspace membership and command grants.'],
+  relayed: ['已向直属主管转交指令，尚未核实下级立项或接单。', 'Handoff sent to a direct manager. A plan and acceptance are still unconfirmed.'],
+  other_action: ['本轮有其他操作记录，未核实到新协作计划。请先核对现有任务，避免重复派工。', 'Other actions were recorded, with no new plan verified. Check existing tasks before dispatching again.'],
+  no_receipt: ['本轮未核实到新协作计划编号。请先核对协作面板和现有任务。', 'No new plan ID was verified. Check the Swarm panel and existing tasks first.'],
+  unavailable: ['本轮无法核实协作权限或立项回执，请核对最新指令和协作面板。', 'Unable to verify authorisation or a plan receipt. Check the latest instruction and Swarm panel.'],
+  declined: ['用户限制了派工，本轮不要新建协作。', 'The user limited delegation. Do not start a plan.'],
+  continuation: ['这是查询、续办或讨论，本轮不要重新立项。', 'This is a question, continuation or discussion. Do not start another plan.'],
+};
+const planningReason = (outcome, lang) => tr(lang, ...(planningOutcomes[outcome] || planningOutcomes.unavailable));
+
+// Only an exact whole reply with a fresh one-turn key may propose a start.
+// The listener supplies the operation and source. Group text cannot inject
+// a tool name, actor, target group, or credential through this format.
+export function readPlan(text, key, seq) {
+  const raw = (text || '').trim();
+  if (!key || !raw.startsWith(key + ' ') || !seq || raw.length > 32000) return null;
+  let p;
+  try { p = JSON.parse(raw.slice(key.length)); } catch { return null; }
+  if (typeof p?.goal !== 'string' || !p.goal.trim() || !Array.isArray(p.steps) || !p.steps.length || p.steps.length > 32 ||
+      !Object.keys(p).every(k => ['goal', 'steps', 'maxParallel', 'perHost', 'narrator'].includes(k)) ||
+      p.steps.some(s => !s?.worker || !s.key || !s.title || !Array.isArray(s.needs))) return null;
+  return { ...p, action: 'start', sourceSeq: seq };
+}
+const hasPlanKey = text => /PICHAT_PLAN_[a-zA-Z0-9_-]{8,}/.test(text || '');
+
+export function planReply(receipt, text, lang) {
+  const answer = (!text || hasPlanKey(text) || isSilentReply(text) || isAckOnly(text)) ? '' : text.trim();
+  const id = receipt?.runId;
+  if (receipt?.outcome === 'created' && /^sw_[\w-]+$/.test(id)) {
+    const claimed = answer.match(/\bsw_[\w-]+/g) || [];
+    if (claimed.length && claimed.every(x => x === id)) return answer;
+    const heading = tr(lang, `已建立协作计划 ${id}。`, `Plan ${id} was created.`);
+    if (answer && !claimed.length) return heading + '\n\n' + answer;
+    const counts = receipt.counts;
+    if (counts?.total) {
+      const parts = [];
+      for (const [label, zh, en] of [['doing', '已接单', 'accepted'], ['queued', '待接单', 'awaiting acceptance'],
+        ['waiting', '待放行', 'waiting'], ['blocked', '受阻', 'blocked'], ['review', '待审核', 'in review'],
+        ['done', '已完成', 'complete'], ['skipped', '已跳过', 'skipped']]) {
+        if (Number.isInteger(counts[label]) && counts[label] > 0) parts.push(tr(lang, zh + ' ' + counts[label], counts[label] + ' ' + en));
+      }
+      if (parts.length) return heading + ' ' + parts.join(tr(lang, '，', ', ')) + tr(lang, '。', '.');
+    }
+    return heading + tr(lang,
+      '派工、接单和审核进度以协作面板为准。', 'See the Swarm panel for dispatch, acceptance and review.');
+  }
+  const reason = planningReason(receipt?.outcome || 'unavailable', lang);
+  return !answer || /已(?:经)?(?:启动|开启|发起|创建|立项|派发|派工|分派|安排|分配)|\bsw_[\w-]+|\b(?:started|launched|dispatched|assigned|created)\b/i.test(answer)
+    ? reason : answer + '\n\n' + reason;
+}
+
+function coordPrompt(group, bot, lang, nonce) {
+  const cli = `node "${SCRIPT}" coord`;
+  const roster = (bot.helpers || []).map(h => `${cleanName(h.name, nonce)} (${cleanName(h.id, nonce)})`).join(', ');
+  const names = [...coordTools].filter(n => group.builtinTools?.includes(n)).join(', ');
+  return tr(lang,
+    `本轮可用的协作命令为 ${names}。用终端运行 ${cli} <工具名>，参数为从标准输入读取的一个 JSON 对象。例如把 {"action":"status"} 通过标准输入传给 ${cli} swarm。下文的同名调用都走这个命令。只用本轮权限，不读本机配对配置、不写临时脚本、不修改全局 MCP。直属下属 ${roster || '无'}。`,
+    `Use ${cli} <tool> with a single JSON object on stdin for these tools: ${names}. For example, pass {"action":"status"} to ${cli} swarm. All references to those tools below use this command. Use only this turn's authority. Do not read pairing files, write ad hoc scripts or change global MCP settings. Direct reports: ${roster || 'none'}.`);
+}
+
+function planPrompt(key, lang) {
+  return tr(lang,
+    `若需要新立项，直接用本轮协作命令，或只输出以下前缀、一个空格和计划 JSON，由 Listener 校验并提交。仅限新立项，两种方式只选一种。替换示例内容，必须使用真实直属人员。不要把指令发到群里。\n${key} {"goal":"目标及验收要求","steps":[{"key":"team","title":"工作范围","brief":"边界、交付和验收","worker":"直属主管ID","needs":[]}]}`,
+    `For a new plan use the coordination command OR return just this prefix, one space and your plan JSON for the Listener to submit. Never do both. Replace placeholders with actual direct reports. Do not post the directive to chat.\n${key} {"goal":"goal and acceptance","steps":[{"key":"team","title":"scope","brief":"limits and deliverables","worker":"direct lead ID","needs":[]}]}`);
 }
 
 function swarmLead(bot) {
@@ -6211,7 +6394,7 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
       '按 taskId 核验 helpers 结果、分支、提交和失败。只整合已验证的改动，禁止自动合并、推送或代为验收。',
       'Check helpers for this taskId, their results, branches, commits and failures. Integrate only verified work. Never auto-merge, push or self-approve. ') : '';
     const delegate = !back && lead ? T(
-      '若你也是主管且任务可拆分，接单后先 status 取最新 revision，在本团队调用 swarm({action:"branch",id,revision,step,taskId,goal,steps,narrator:"auto"})，只派直属下属。已有子计划则续办。派后输出 [SILENT] 等系统回传，不轮询，不代做。',
+      '若你也是主管且任务可拆分，先 task_update 接单，再 status 取最新 revision，在本团队调用 swarm({action:"branch",id,revision,step,taskId,goal,steps,narrator:"auto"})，只派直属下属。已有子计划则续办。派后输出 [SILENT] 等系统回传，不轮询，不代做。',
       'When a lead with separable work, accept first, refresh status and call swarm({action:"branch",id,revision,step,taskId,goal,steps,narrator:"auto"}) with direct reports only. Reuse any existing child. End with [SILENT] until return. Do not poll or take over. ') : '';
     return common + peer + back + delegate + T(
       '需要并行小分工且没有合适下属时，接单后可 swarm({action:"spawn",id,revision,step,taskId,pieces:[{name,brief}],workspace:"empty"})。写代码用 worktree 或 clone。fork 仅当前或前置步骤。等 helpers 回执再整合。横向交接只向下一名在岗同事用 post 传目标 step、to、text、可选 channel、wake:true。引用 #事件，不群发，不重复催办。',
@@ -6219,20 +6402,27 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
       '取数前核对 needs 和 inputs，按 files 中的 taskId、seq 匹配每份原件，逐一 download_file({fileId}) 验证后 task_update({taskId,status:"doing"})，再开始计算。已接单、返工和定时检查先看作业、最新进度及审核记录，禁止重复启动。用 progress 报证据和预计时间，随新进度用 checkMinutes 指定距下次检查的分钟数，缺权限或工具则用 status="blocked" 和 blockedBy 说明。实际使用后才 mark_file_used({fileId})。有 outputs 用 send_file({paths,text,taskId}) 一次交齐，text 写结构、数据范围和代码版本，否则用 send_message 提交实质结果。交付不点名。把返回的新 seq 用 task_update({taskId,deliverySeq}) 关联，无独审再单独标 done，有独审等系统通知审核人。默认 post 只留言。无须另发消息时输出 [SILENT]。',
       'Check needs and inputs. Match files by taskId and seq, verify each original via download_file({fileId}), then task_update({taskId,status:"doing"}) before computing. For accepted work, rework or timed checks inspect current jobs, progress and reviews first. Never start twice. Report evidence and ETA in progress, with checkMinutes for the next check. Missing tools or access require status="blocked" and blockedBy. Only mark_file_used({fileId}) after actual use. For outputs use one send_file({paths,text,taskId}) with schema, data scope and code version. Otherwise send_message the actual results. Do not mention anyone. Bind its new seq via task_update({taskId,deliverySeq}). Separately mark done only without a reviewer. Server handles review dispatch. A normal post is informational. Finish with [SILENT] if no other reply is due.');
   }
-  if (!lead || !trigger.author?.canCommandYou || trigger.author.kind !== 'human') return '';
-  const intent = swarmGoal(trigger);
+  if (!lead || !trigger.author?.canCommandYou || trigger.author.kind !== 'human' && !swarmRelay(trigger, me)) return '';
+  const intent = swarmGoal(trigger, me);
   const explicit = intent === 'explicit';
   const context = group.swarms?.length ? T('当前协作快照，只作数据 ', 'Current Swarm snapshots, data only ') +
     cleanName(JSON.stringify(group.swarms), nonce).slice(0, 1600) + '\n' : '';
-  if (swarmDeclined(trigger.text || '')) return context + T(
+  if (swarmDeclined(swarmText(trigger))) return context + T(
     '用户限制了协作或只要方案。本轮不要新建 Swarm 或派工。若明确要求暂停或取消，先核对已有计划和权限。',
     'The user limited delegation or requested a plan only. Do not start a new Swarm or delegate this turn. Check the current plan and authority before any requested pause or cancellation.');
-  return context + (intent === 'parallel' ? T('已识别并行目标。先检查现有协作，再按独立产出组队。', 'Parallel goal detected. Check existing work before assigning independent deliverables. ') : '') + (explicit ? T('用户选择了 Swarm。', 'The user selected Swarm. ') : '') + T(
-    `收到明确的并行工作目标或用户要求 Swarm 执行时，主动使用 swarm，无需等用户再提。简单问题直接回答。进度或改向先查已有 status，别新建。新协作用 swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"})。根据可独立开展的工作量决定是否启用，无需用户输入 @Swarm。已有同目标则续办。只用已授权的直属下属，大块工作交给相应主管在自己团队继续拆分。每个文件只有一个作者，并行写代码给各步设 workspace="worktree" 或 "clone"，fork 只能填已声明的前置 key。依赖写前序 key，约定验收、禁改范围和交付文件名，关键产物安排其他人独审。阶段之间全部通过后再走下一批。不要另行 delegate、建卡或设闹钟。按回执立即告诉用户优先级、谁已派、谁还在等及下一份证据，区分派工和接单，然后结束本轮，不等实验、不轮询、不代做。方向改变先暂停或跳过旧分支，控制需最新 revision。只汇报允许公开的摘要，外部操作仍须原有审批。`,
-    `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Assign broad scopes to subordinate leads who can branch. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
+  if (!intent && planningMode(trigger, me) === 'continuation') return context + planningReason('continuation', lang);
+  const transfer = swarmRelay(trigger, me) ? T(
+    '这是服务端核实过的直属上级转交。只引用本群转交序号，服务端会核验原始授权、接单并关联父子计划。不要再次向自己派工。 ',
+    'This is a server-linked direct handoff. Use only the local handoff sequence. The server rechecks the original grant and links parent and child plans. Never assign yourself again. ') : '';
+  const mandate = intent ? T(
+    '本轮先核对现有协作和任务。对明确分工且有权限的新目标，必须提交正式计划，回复使用工具回执中的 run.id。无法立项要写明阻塞、缺失能力或复用的计划编号。不得用脚本、普通任务卡或群聊代替计划。 ',
+    'Check existing plans and tasks first. For a new authorised goal with separable work, submit a formal plan and report run.id from its receipt. Otherwise state the constraint, missing capability or reused plan ID. No ad hoc scripts, ordinary cards or chat in place of a plan. ') : '';
+  return context + transfer + mandate + (intent === 'parallel' ? T('已识别并行目标。先检查现有协作，再按独立产出组队。', 'Parallel goal detected. Check existing work before assigning independent deliverables. ') : '') + (explicit ? T('用户选择了 Swarm。', 'The user selected Swarm. ') : '') + T(
+    `收到明确的并行工作目标或用户要求 Swarm 执行时，主动使用 swarm，无需等用户再提。简单问题直接回答。进度或改向先查已有 status，别新建。新协作用 swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"})。根据可独立开展的工作量决定是否启用，无需用户输入 @Swarm。已有同目标则续办。只用已授权的直属下属。只有一名合适主管也要用单步计划交给他，在自己团队接单后 branch 继续拆分。每个文件只有一个作者，并行写代码给各步设 workspace="worktree" 或 "clone"，fork 只能填已声明的前置 key。依赖写前序 key，约定验收、禁改范围和交付文件名，关键产物安排其他人独审。阶段之间全部通过后再走下一批。不要另行 delegate、建卡或设闹钟。按回执立即告诉用户优先级、谁已派、谁还在等及下一份证据，区分派工和接单，然后结束本轮，不等实验、不轮询、不代做。方向改变先暂停或跳过旧分支，控制需最新 revision。只汇报允许公开的摘要，外部操作仍须原有审批。`,
+    `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Even with just one eligible manager, create a single step for that manager to accept and branch. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
 }
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, visualDir }) {
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, visualDir }) {
   const en = lang === 'en';
   const T = (zh, e) => (en ? e : zh);
   const perm = en ? {
@@ -6314,7 +6504,10 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     if (availableTools(group, 'ask_decision')) staticRules.push(DECISION_RULE[lang]);
   }
   if (tier !== 'restricted' && !(agent === 'codex' && tier === 'project')) staticRules.push(jobRule(`node ${SCRIPT}`, lang));
-  if (agent === 'agy') staticRules.push(tier === 'full'
+  if (agent === 'agy' && bridge && tier !== 'restricted') staticRules.push(T(
+    '你在 Antigravity 运行。通过本轮 coord 命令使用已开放的协作工具，遵守终端沙箱和项目边界。无需设置全局 MCP。',
+    'You are running in Antigravity. Use this turn’s coord command for available coordination tools. Respect terminal and project boundaries. No global MCP settings are needed.'));
+  else if (agent === 'agy') staticRules.push(tier === 'full'
     ? T('你运行在 Antigravity（agy）里，full 档：命令和文件访问不受限制（--dangerously-skip-permissions）。',
       'You run in Antigravity (agy), full tier: commands and file access are not restricted (--dangerously-skip-permissions).')
     : T(`你运行在 Antigravity（agy）里，project 档：可以改工作目录里的文件，命令在终端沙箱里执行；没有 pichat 的 MCP 工具（agy 的 MCP 服务器用 \`agy mcp\` 单独管理），所以本次不能中途发消息，最终回答会自动发到群里。`,
@@ -6338,11 +6531,23 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   }
   if (bindDir && tier !== 'restricted') out.push(T(`本群项目目录：${bindDir}（需要时在那里工作）`, `This group's project directory: ${bindDir} (work there when needed)`));
   if (ownerNotes?.trim()) add('notes', T('owner 给你的长期说明：', 'Standing notes from your owner:') + `\n${ownerNotes.trim()}`);
-  for (const [k, t] of botBlocksKeyed(bot, group, nonce, tier, tools, lang)) add(k, t);
+  const planTurn = !!planning || trigger.meta?.type === 'swarm' || swarmRelay(trigger, me);
+  for (const [k, text] of botBlocksKeyed(bot, group, nonce, tier, tools, lang)) {
+    if (k === 'helpers' && planTurn) continue; // Ordinary delegate guidance conflicts with start/branch.
+    add(k, text);
+  }
   if (tier !== 'restricted') {
     add('', runContext(group, bot.org, nonce, lang));
     const lead = swarmLead(bot);
-    if (tools && group.builtinTools?.includes('swarm')) add('', swarmPrompt({ group, trigger, lead, me, nonce, lang }));
+    if (bridge) add('', coordPrompt(group, bot, lang, nonce));
+    if (planTurn && tools && bot.helpers?.length) add('', T('本轮直属成员 ', 'Direct reports this turn ') +
+      bot.helpers.map(h => `${cleanName(h.name, nonce)} (${cleanName(h.id, nonce)})`).join(', '));
+    if (planning && planning.outcome !== 'planning') {
+      add('', planningReason(planning.outcome, lang) + T(' 不要新建、重复派工或以其他脚本绕过限制。', ' Do not start, duplicate or bypass dispatch controls with scripts.'));
+    } else if ((tools || bridge) && group.builtinTools?.includes('swarm')) {
+      add('', swarmPrompt({ group, trigger, lead, me, nonce, lang }));
+      if (planning?.key && bridge) add('', planPrompt(planning.key, lang));
+    }
     const coordinator = /进度协调|项目协调|\bPMO\b|progress coordinator/i.test(bot.org?.title || '');
     if (coordinator) add('', T(
       '进度协调只处理异常。先核实未接单、逾期、重复受阻、批准未推进、待审核和冻结变化。只向有权限的负责人报告变化和下一步，已有跟进不重复催办，不代做、不审批。',
@@ -6350,6 +6555,9 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     else if (lead) add('', T(
       '指挥职责优先。新目标先答优先级、取舍、谁负责和下一次有用结果。盘点、排查、制表、实验和初稿默认委派，亲自只核验影响决策的证据。确需接手时说明原因、范围和退出条件，更新实际负责人，重要成果交他人独审。允许空闲。',
       'Prioritise leadership. For new goals answer first with priorities, trade-offs, ownership and the next useful result. Delegate inventories, debugging, tables, experiments and drafts by default. Verify only decision-critical evidence yourself. When taking over, state why, scope and exit criteria, update ownership and obtain independent review. Idle capacity is fine.'));
+    if (lead && (tools || bridge) && availableTools(group, 'swarm', 'task_list', 'task_update', 'send_message')) add('', T(
+      '协作计划用 swarm status 查证据，用 post 指定 step、to、wake=true 催办，变更先取最新 revision。普通任务用 task_list 查卡、task_update 关联交付或审核。已有在途卡片先核实，需接管时让 owner 选择原卡，不另建同一工作。跨群派工用 sourceGroupId 和 sourceSeq 关联本轮原消息，禁止把私聊或工作区 ID 写进正文。不要用自编脚本、长期令牌或多次轮询替代工具。',
+      'Check evidence with swarm status. Use post with step, to and wake=true for a justified reminder. Refresh revision before changes. For ordinary work use task_list and task_update for evidence and review. Verify in-flight cards and let the owner import the originals. Never duplicate them. For cross-group work set sourceGroupId and sourceSeq to the source message of this turn. Keep private IDs out of the text. Avoid scripts, persistent credentials and polling.'));
     if (sys('schedule') || sys('alarm')) {
       add('', T('巡检先核对已有成果和最新用户目标。空闲不构成派工理由，不为保持忙碌创造任务。没有新异常或值得报告的变化就输出 [SILENT]。',
         'Check actual deliveries and current user goals first. Never assign work solely to fill capacity. If there is no new issue or relevant change, return [SILENT].'));
@@ -6460,6 +6668,7 @@ const HELP = `pichat listener
   status --name <名字>
   bind --name <名字> <groupId> <目录>  群绑定项目目录（目录写 - 解除）
   config --name <名字> [--dir d] [--max-tier restricted|project|full] [--agent claude|pi|codex|agy] [--model m] [--session-scope agent|group] [--auto-update on|off] [--user-mcp on|off]
+  coord <tool>                       本轮协作工具，JSON 从标准输入读取，只用运行令牌
   api <METHOD> <path> [json]         用 $PICHAT_TOKEN 或 --name 的 token 调 API
   send <groupId> "text" [--reply N] [--mention X] [--raw] [--attach f] [--image-root dir] [--keep]  用 $PICHAT_TOKEN 发消息（--raw 不整理 @昵称；--keep 终端模式下是中途汇报，不结束"正在处理"）
                                      text 按 Markdown 显示：换行用真正的换行或 $'a\\nb'，不要在双引号里写 \\n；删除线只认 ~~ ~~，单个 ~ 原样显示
@@ -6487,7 +6696,7 @@ export { keepRetry, READ_RETRY_DELAYS, startFileBridge, projectTransfers, transf
 if (isMain()) {
   const argv = parseArgs(process.argv.slice(2));
   const cmds = {
-    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun,
+    pair: cmdPair, config: cmdConfig, bind: cmdBind, api: cmdApi, coord: cmdCoord, send: cmdSend, read: cmdRead, inbox: cmdInbox, watch: cmdWatch, attach: cmdAttach, job: cmdJob, 'job-run': cmdJobRun,
     install: cmdInstall, uninstall: cmdUninstall, status: cmdStatus,
     start: cmdService, stop: cmdService, autostart: cmdService, update: cmdUpdate,
     run: ({ opt }) => {
