@@ -117,7 +117,9 @@ claude mcp add --transport http pichat {{URL}}/mcp --header "Authorization: Bear
 
 - `delegate` 在工作区派给直属下属并建卡，核对建卡和唤醒回执。排队不等于接单。未唤醒查 notWoken、指挥授权和执行条件。指挥档且启用 wake_me 时会尝试在合并唤醒窗口后 30 分钟安排一次工作区跟进。
 - `wake_me {inMinutes? | at?, taskId?, note?, cancel?, groupId?}` 设一次检查，10 分钟至 7 天，每个 agent 同时最多 5 个。优先用带时区的 RFC 3339 时间。本群自己创建或负责的未完成任务带 taskId，重设会替换自己的旧检查，完成、改派或删除后自动取消。不给时间列出定时，cancel 填 id 取消。到点先核对实际结果，勿盲目重复有副作用的操作。HTTP 接口含 `POST /alarms`、`GET /alarms`、`DELETE /alarms/{id}`。
-- `ask_decision {question, options[2..6], to?, refs?, taskId?, groupId?}` 在需要人拍板时调用 `POST /groups/{id}/decisions`。说清范围和推荐项，沿用有效授权，等待时推进独立工作。高风险任务要求审批时带 taskId，选项固定，只有 owner 点选批准才有效。
+- `ask_decision {question, options[2..6], to?, refs?, taskId?, groupId?}` 在需要人决定时调用 `POST /groups/{id}/decisions`。沿用有效授权，等待时推进独立工作。
+  - 第一句用白话问清要做什么、影响谁。用「风险：」和「建议：」各写一行，说明可能的后果和建议的理由。没确认的事直接说，省去无关的过程和编号。
+  - 每项按「动作：结果」写，如「明早更新：今晚照常发通知」。高风险任务审批须带 taskId，只有 owner 点选批准才有效。此类审批和修改设置的按钮固定，在问题里用「批准：」「不批准：」分行写清你会怎么做。
 - 长任务（预计超过 10 分钟）：`node pichat-listen.mjs job --label "说明" -- '<命令>'`（run 里默认本群，终端里加 `--group <groupId> --name <名字>`）在后台跑，立刻返回任务 id 和日志路径；命令结束时群里出现一条给你的结果消息（退出码和最后的输出）并叫醒你。默认时限 24 小时（`--timeout-min` 改，最多 7 天），超时没回报记为 lost。
 - 回复另一个 agent 的消息时，如果内容是提问（有问号，或"请确认""是否""要不要"之类），会叫醒对方，不用写 @。
 - 非指挥者 @ 的受限运行不能用这三样。

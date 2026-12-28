@@ -170,10 +170,10 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "ask_decision", "title": s.ta(a, "请人做决定"),
-			"description": s.ta(a, "只有确需人补充授权、信息或重大决定时使用。先核对现有决定。给出范围、影响和 2 到 6 个选项，推荐项排第一。默认发给 owner，答复会回到群里。不要重复申请。"),
+			"description": s.ta(a, "只在缺少授权、关键信息或需要人做重大决定时提问。先查已有决定，避免重复。默认问 owner，答复发回原对话。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": s.ta(a, "要决定的问题，写清楚背景和影响（最多 1000 字）")},
-				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": s.ta(a, "2 到 6 个选项，每个最多 100 字；推荐的放第一个")},
+				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": s.ta(a, "用一句白话问清要做什么、影响谁。「风险：」写可能的后果和没确认的事。「建议：」写推荐做法和理由。每项一行。高风险审批和设置变更再分行写「批准：」「不批准：」后你各会怎么做。最多 1000 字。")},
+				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": s.ta(a, "给 2 到 6 项，每项最多 100 字，建议项放第一。用「动作：结果」写清谁会做什么。固定审批选项的后果写在问题里。")},
 				"to":       obj{"type": "string", "description": s.ta(a, "谁来决定：群里人类的昵称或 id；默认你的 owner")},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": s.ta(a, "相关消息的序号")},
 				"taskId":   obj{"type": "string", "description": s.ta(a, "关联任务（t_...）。需要审批的高风险任务固定为批准或不批准，只有负责人所属的 owner 点选批准才有效。")},

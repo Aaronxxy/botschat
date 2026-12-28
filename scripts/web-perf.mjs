@@ -1,5 +1,5 @@
 // Local production binary, Node 22.13+, Chrome and an existing playwright-core installation:
-// node scripts/web-perf.mjs ./pichat /path/to/playwright-core/index.mjs /path/to/chrome [desktop|narrow|receipts|startup]
+// node scripts/web-perf.mjs ./pichat /path/to/playwright-core/index.mjs /path/to/chrome [desktop|narrow|receipts|startup|decisions]
 // Run versions serially. Each invocation uses a new account on a disposable loopback server.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 const [binary, playwright, chrome, mode = 'desktop'] = process.argv.slice(2)
-assert(binary && playwright && chrome && ['desktop', 'narrow', 'receipts', 'startup'].includes(mode))
+assert(binary && playwright && chrome && ['desktop', 'narrow', 'receipts', 'startup', 'decisions'].includes(mode))
 const { chromium } = await import(pathToFileURL(resolve(playwright)))
 const socket = createServer().listen(0, '127.0.0.1')
 await once(socket, 'listening')
@@ -260,6 +260,132 @@ async function startup(me) {
   }
 }
 
+// A real paired agent and owner on a disposable local instance. Reading
+// explanations must never answer, and ordinary choices can be in any order.
+async function decisions(me) {
+  const gid = 'g_perf0'
+  const { code } = await (await post('/pairing-codes', { groupId: gid }, me.cookie)).json()
+  const { token, agent } = await (await post('/pair', { code, name: 'Reviewer', platform: 'pi' })).json()
+  const ask = async body => {
+    const r = await fetch(base + '/api/v1/groups/' + gid + '/decisions', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    assert.equal(r.ok, true, String(r.status))
+    return (await r.json()).decision
+  }
+  const ordinary = await ask({
+    question: '今晚更新吗？\n风险：通知可能延迟。\n建议：等明天通知发完再更新。',
+    options: ['明天更新：今晚照常发通知。', '今晚更新：现在重启。'],
+  })
+  const { task } = await (await post('/groups/' + gid + '/tasks', {
+    title: '同步文档', assigneeId: agent.id, dependsOn: [], risk: 'high', status: 'doing',
+  }, me.cookie)).json()
+  const high = await ask({
+    question: '可以完成吗？\n风险：少了一份记录。\n批准：我会另行补齐。\n不批准：我会先补齐再提交。',
+    options: ['A', 'B'], taskId: task.id,
+  })
+  const settings = await ask({ question: '更改职位吗？', options: ['C', 'D'], changes: [{ agentId: agent.id, title: 'Editor' }] })
+  const ctx = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1280, height: 900 } })
+  const [name, value] = me.cookie.split('=')
+  await ctx.addCookies([{ url: base, name, value, httpOnly: true }])
+  const page = await ctx.newPage()
+  page.setDefaultTimeout(8000)
+  const writes = []
+  page.on('request', r => {
+    if (r.method() !== 'GET' && r.url().includes('/decisions/')) writes.push(r.method())
+  })
+  const card = d => page.locator('main article').filter({ has: page.locator('a[href$="?seq=' + d.seq + '"]') })
+  const answer = async (d, root, label, i, note = '') => {
+    const sent = page.waitForResponse(base + '/api/v1/decisions/' + d.id + '/answer')
+    await root.getByRole('button', { name: label, exact: true }).click()
+    const result = (await (await sent).json()).decision
+    assert.equal(result.answer, d.options[i] + (note ? '。' + note : ''))
+    await root.waitFor({ state: 'hidden' })
+    return result
+  }
+  try {
+    await page.goto(base + '/#/decisions', { waitUntil: 'domcontentloaded' })
+    const row = card(ordinary)
+    await row.getByText('通知可能延迟。', { exact: true }).waitFor()
+    const approval = card(high)
+    assert.equal(await approval.locator('h3').innerText(), '可以完成吗？')
+    assert.ok((await approval.innerText()).includes('同步文档'))
+    assert.ok(!(await approval.innerText()).includes(task.id))
+    const approve = approval.locator('ol > li').first()
+    assert.ok((await approve.innerText()).includes('我会另行补齐。'))
+    assert.ok((await approve.innerText()).includes('还需将任务标为完成'))
+    assert.equal((await approve.innerText()).match(/批准此任务/g)?.length, 1)
+    assert.ok((await card(settings).innerText()).includes('所有改动立即生效'))
+    assert.ok((await card(settings).innerText()).includes('保留原设置'))
+    await row.locator('summary').click()
+    assert.ok((await row.locator('details').textContent()).includes(ordinary.question))
+    await row.locator('summary').click()
+    for (const width of [1280, 320, 390]) {
+      await page.setViewportSize({ width, height: 844 })
+      // The question belongs inside a card, below the page title in the type scale.
+      const layout = await row.evaluate(el => ({
+        title: parseFloat(getComputedStyle(el.querySelector('h3')).fontSize),
+        page: parseFloat(getComputedStyle(document.querySelector('main h1')).fontSize),
+        width: el.getBoundingClientRect().width,
+      }))
+      assert.ok(layout.title <= layout.page, 'decision heading overshadows the page title')
+      assert.ok(layout.width <= 760, 'decision exceeds the shared page column')
+      assert.ok(await page.locator('main article').evaluateAll(cards => cards.length === 3 &&
+        cards.every(c => c.scrollWidth <= c.clientWidth + 1 && c.getBoundingClientRect().right <= innerWidth)))
+    }
+    assert.deepEqual(writes, [])
+    const note = row.getByRole('textbox')
+    assert.equal(await note.isVisible(), false)
+    await row.getByRole('button', { name: '补充说明', exact: true }).click()
+    await note.fill('先做备份')
+    assert.equal(await row.getByRole('button', { name: '收起说明' }).isVisible(), false)
+    assert.deepEqual(writes, [])
+    const description = await row.getByRole('button', { name: '选「今晚更新」' }).evaluate(el =>
+      document.getElementById(el.getAttribute('aria-describedby'))?.innerText)
+    assert.equal(description, '现在重启。')
+    await answer(ordinary, row, '选「今晚更新」', 1, '先做备份')
+    await card(high).locator('a').click()
+    const chat = page.locator('main [data-seq="' + high.seq + '"] article')
+    await chat.getByText('少了一份记录。', { exact: true }).waitFor()
+    assert.equal((await chat.innerText()).match(/可以完成吗？/g)?.length, 1)
+    assert.ok(await chat.evaluate(c => c.scrollWidth <= c.clientWidth + 1 && c.getBoundingClientRect().right <= innerWidth))
+    await chat.locator('summary').click()
+    assert.ok((await chat.locator('details').innerText()).includes('同步文档'))
+    await chat.getByRole('button', { name: '补充说明', exact: true }).click()
+    await chat.getByRole('textbox').fill('等收到通知')
+    await chat.getByRole('textbox').press('Enter')
+    assert.deepEqual(writes, ['POST'])
+    await chat.getByRole('textbox').clear()
+    assert.equal((await answer(high, chat, '不批准', 1)).taskApproval, 'declined')
+    assert.deepEqual(writes, ['POST', 'POST'])
+
+    // The longer English labels can overlap even when the card fits the screen.
+    const another = await ask({ question: 'When should we update?', options: ['Now', 'Later'] })
+    const lang = await ctx.request.patch(base + '/api/v1/me', { headers: { Origin: base }, data: { lang: 'en' } })
+    assert.ok(lang.ok())
+    await page.setViewportSize({ width: 320, height: 760 })
+    await page.goto(base + '/#/decisions')
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    const narrow = card(another)
+    const add = narrow.getByRole('button', { name: 'Add a note' })
+    assert.ok(await add.evaluate(el => {
+      const original = el.closest('article').querySelector('summary').getBoundingClientRect()
+      const button = el.getBoundingClientRect()
+      return original.right <= button.left || original.top >= button.bottom || button.top >= original.bottom
+    }), 'original request overlaps the note button')
+    await add.click()
+    await narrow.getByRole('textbox').fill('After the backup')
+    const sent = page.waitForResponse(base + '/api/v1/decisions/' + another.id + '/answer')
+    await narrow.getByRole('button', { name: 'Send text only' }).click()
+    assert.equal((await (await sent).json()).decision.answer, 'After the backup')
+    assert.deepEqual(writes, ['POST', 'POST', 'POST'])
+    console.log('Decisions passed: ordinary, high risk and settings, option order, chat, notes and narrow layouts')
+  } finally {
+    await ctx.close()
+  }
+}
+
 let server, browser
 try {
   const code = execFileSync(resolve(binary), ['admin-link', ...args], { env, encoding: 'utf8' }).trim().split('/').at(-1)
@@ -277,6 +403,7 @@ try {
   seed(me, reader)
   browser = await chromium.launch({ executablePath: resolve(chrome), env, args: ['--disable-dev-shm-usage', '--disable-background-networking'] })
   if (mode === 'startup') await startup(me)
+  else if (mode === 'decisions') await decisions(me)
   else await measure(me, reader)
 } finally {
   await browser?.close()

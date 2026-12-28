@@ -443,6 +443,9 @@ const MessageRow = memo(function MessageRow({
     visualAttachment(m.files, p.file) === f)) : m.files
   const files = attachments?.length ? <Files files={attachments} align={mine ? 'end' : 'start'} /> : null
   const card = m.meta?.type === 'forward' ? <ForwardCard gid={m.groupId} seq={m.seq} from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
+  // The server's message repeats the question and all options. Keep its
+  // references and formatting accessible in the pending card's disclosure.
+  const inCard = m.decision?.status === 'open' && !parts && !selecting
 
   return (
     <Message
@@ -506,13 +509,13 @@ const MessageRow = memo(function MessageRow({
           <div className="flex w-full min-w-0 flex-col items-start gap-1">
             {m.via && !grouped && <Provenance via={m.via} mainSession={mainSession} />}
             {quote}
-            {parts ? text : text && (
+            {parts ? text : !inCard && text && (
               <StaticMessageBubble variant="ghost" className="max-w-full text-foreground">{text}</StaticMessageBubble>
             )}
             {files}
             {card}
+            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer} original={inCard ? text : undefined} />}
             {!pending && text && <Rating m={m} />}
-            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer} />}
             {(actions || more || readers.count > 0) && (
               <div className="-mt-0.5 -mb-3 -ml-1.5 flex h-7 items-center gap-2 pointer-coarse:my-0">
                 {readers.count > 0 && <Readers readers={readers} className="pl-1.5" />}
