@@ -19,6 +19,18 @@ function Root() {
 
 document.documentElement.lang = getLang() === 'en' ? 'en' : 'zh-CN'
 
+// botschat: an earlier build of this fork had an opt-in per-device cache (IndexedDB "pichat-cache",
+// switch flag "pichat:local-cache"). It was dropped because a message recalled while the browser was
+// closed came back from it after a reload. Remove what it left on devices that had it on.
+try {
+  if (localStorage.getItem('pichat:local-cache') !== null) {
+    localStorage.removeItem('pichat:local-cache')
+    indexedDB.deleteDatabase('pichat-cache')
+  }
+} catch {
+  /* storage unavailable (private mode) */
+}
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <Root />

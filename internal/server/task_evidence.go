@@ -76,7 +76,7 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 	owner := func() bool {
 		return a.isHuman() && ownerControls(tx, a.ID, t.GroupID, t.AssigneeID, t.CreatedBy, t.LeadID)
 	}
-	if t.LeadID != "" && a.ID != t.LeadID && !owner() && (p.DependsOn != nil || p.Risk != nil || p.Title != nil || p.Goal != nil || p.SetAssignee || p.IndependentReview != nil) {
+	if t.LeadID != "" && a.ID != t.LeadID && !owner() && (p.changesPlan() || p.DependsOn != nil || p.Risk != nil || p.Title != nil || p.Goal != nil || p.SetAssignee || p.IndependentReview != nil) {
 		return nil, nil, controlDenied()
 	}
 	if p.FreezeReason != nil {
@@ -87,11 +87,11 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 		if !owner() && !(a.ID == t.LeadID && reason != "" && t.FreezeReason == "") {
 			return nil, nil, controlDenied()
 		}
-		if p.LeadID != nil || p.Goal != nil || p.IndependentReview != nil || p.DeliverySeq != nil || p.ReviewerID != nil || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Review != "" || p.Status != nil {
+		if p.changesPlan() || p.LeadID != nil || p.Goal != nil || p.IndependentReview != nil || p.DeliverySeq != nil || p.ReviewerID != nil || p.SetAssignee || p.Title != nil || p.Risk != nil || p.Review != "" || p.Status != nil {
 			return nil, nil, badRequest("请单独设置冻结状态")
 		}
 		add("freeze_reason", reason)
-	} else if t.FreezeReason != "" && (p.DependsOn != nil || p.changesEvidence() || p.SetAssignee || p.Review != "" || p.Status != nil || p.Title != nil || p.Risk != nil) {
+	} else if t.FreezeReason != "" && (p.changesPlan() || p.DependsOn != nil || p.changesEvidence() || p.SetAssignee || p.Review != "" || p.Status != nil || p.Title != nil || p.Risk != nil) {
 		return nil, nil, errf(409, "frozen", "任务已冻结，先由 owner 核对授权并解除冻结")
 	}
 	if p.DependsOn != nil {
@@ -125,6 +125,12 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 			return nil, nil, err
 		}
 		add("goal", goal)
+		// Scope events also include reviewer changes. Only an actual goal
+		// change without a fresh report retires the previous progress.
+		if goal != t.Goal && t.Progress != "" && p.Flow == nil && (p.Progress == nil || *p.Progress == t.Progress) {
+			add("progress_outdated", 1)
+			add("report_flow", "")
+		}
 	}
 	required := t.IndependentReview
 	if p.IndependentReview != nil {

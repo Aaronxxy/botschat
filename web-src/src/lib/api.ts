@@ -102,27 +102,78 @@ export function errorText(e: unknown): string {
 
 // Last answer to each page GET, so a page opened again shows it at once and refreshes in the
 // background (over a slow link every wait is a full round trip). Cleared on logout.
-let lastGets = new Map<string, unknown>()
+type Kept = { data: unknown; share?: number; at: number }
+type SharedGet = { revision: number; request: Promise<unknown> }
+const lastGets = new Map<string, Kept>()
+const sharedGets = new Map<string, SharedGet>()
+const activeGets = new Set<AbortController>()
+let cacheSession = 0
 
-/** The last answer kept by getAndKeep for this path, if any. */
-export function lastGet<T>(path: string): T | undefined {
-  return lastGets.get(path) as T | undefined
+/** A preview never extends the freshness window used by getAndKeep. */
+export function lastGet<T>(path: string, preview?: { share: number; maxAgeMs: number }): T | undefined {
+  const kept = lastGets.get(path)
+  if (!kept) return
+  if (preview) {
+    const age = Date.now() - kept.at
+    if (kept.share !== preview.share || age < 0 || age >= preview.maxAgeMs) return
+  }
+  return kept.data as T
 }
 
-/** GET path and keep the answer for lastGet. */
-export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal }): Promise<T> {
-  const cache = lastGets
-  const r = await api<T>('GET', path, undefined, opts)
-  cache.set(path, r)
-  return r
+/** Share task-page prefetches with the foreground for the same task revision. */
+export async function getAndKeep<T = Record<string, unknown>>(path: string, opts?: { signal?: AbortSignal; share?: number }): Promise<T> {
+  const signal = opts?.signal
+  signal?.throwIfAborted()
+  const revision = opts?.share
+  if (revision === undefined) {
+    const session = cacheSession
+    const data = await api<T>('GET', path, undefined, opts)
+    if (session === cacheSession) lastGets.set(path, { data, at: Date.now() })
+    return data
+  }
+  let entry = sharedGets.get(path)
+  if (!entry) {
+    const kept = lastGet<T>(path, { share: revision, maxAgeMs: 4000 })
+    if (kept !== undefined) return kept
+  }
+  if (entry?.revision !== revision) {
+    const controller = new AbortController()
+    activeGets.add(controller)
+    const request = api<T>('GET', path, undefined, { signal: controller.signal }).then((data) => {
+      controller.signal.throwIfAborted()
+      if (sharedGets.get(path)?.request === request) lastGets.set(path, { data, share: revision, at: Date.now() })
+      return data
+    }, error => {
+      // A denied refresh must not resurrect a former member's snapshot.
+      if (sharedGets.get(path)?.request === request && error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        lastGets.delete(path)
+      }
+      throw error
+    }).finally(() => {
+      if (sharedGets.get(path)?.request === request) sharedGets.delete(path)
+      activeGets.delete(controller)
+    })
+    entry = { revision, request }
+    sharedGets.set(path, entry)
+  }
+  const data = await entry.request
+  signal?.throwIfAborted()
+  return data as T
 }
 
 // Replace the map so a pending prefetch cannot repopulate it after a membership change.
+// A membership change: drop what is kept; a pending request can no longer repopulate it
+// (cacheSession / the sharedGets identity check), but whoever awaits it still gets its answer.
 export function forgetGets() {
-  lastGets = new Map()
+  cacheSession++
+  sharedGets.clear()
+  lastGets.clear()
 }
 
+// Logout or another user: pending shared requests are also aborted.
 export function resetApiSession() {
   sessionGeneration++
+  for (const controller of activeGets) controller.abort()
+  activeGets.clear()
   forgetGets()
 }

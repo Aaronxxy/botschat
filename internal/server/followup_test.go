@@ -200,9 +200,18 @@ func TestApprovalScopeAndDenial(t *testing.T) {
 		t.Fatal("agent downgraded risk")
 	}
 	for _, answer := range []obj{{"option": 1}, {"text": "approved"}, {"option": 0}} {
-		d := dev.ok("POST", path, ask)["decision"].(obj)
-		if d["taskApproval"] != "pending" || d["options"].([]any)[0] != "批准此任务" {
+		result := dev.ok("POST", path, ask)
+		d := result["decision"].(obj)
+		opts := d["options"].([]any)
+		if d["taskApproval"] != "pending" || len(opts) != 2 || opts[0] != "批准此任务" || opts[1] != "不批准" {
 			t.Fatal(d)
+		}
+		q := d["question"].(string)
+		if !strings.HasPrefix(q, "【高风险】Proceed?\n") || !strings.Contains(q, "「deploy」") || !strings.Contains(q, id) {
+			t.Fatalf("show the question first and retain the task being approved: %q", q)
+		}
+		if msg := result["message"].(obj)["text"].(string); !strings.Contains(msg, q) || !strings.Contains(msg, "只有 alice 点击") {
+			t.Fatalf("chat must identify the actual approver and keep the same question: %q", msg)
 		}
 		if dev.do("POST", path, ask).status != 409 {
 			t.Fatal("duplicate approval")

@@ -179,7 +179,8 @@ type Server struct {
 	search    searchState
 	disabled  map[string]bool // built-in tools switched off on the admin page
 
-	uiLang atomic.Value // string: the instance's default language, zh | en (tool_settings 'ui.lang')
+	uiLang     atomic.Value                 // string: the instance's default language, zh | en (tool_settings 'ui.lang')
+	goalLabels map[string]map[string]string // optional display names by viewer and visible task
 
 	upMu   sync.Mutex
 	upSess map[string]*tools.MCPSession // external MCP server id -> session
@@ -216,6 +217,7 @@ func New(cfg Config, db *store.DB, assets Assets) *Server {
 	s.mcpc = tools.NewMCPClient(s.upstreamBlocked())
 	s.upSess = map[string]*tools.MCPSession{}
 	if cfg.Data != "" {
+		s.loadGoalLabels()
 		if key, err := store.LoadOrCreateSecret(cfg.Data); err != nil {
 			s.secretErr = err.Error()
 			s.log.Error("实例密钥 secret.key 不可用，管理页不能保存搜索 key 和 MCP 服务器的 header：" + err.Error())

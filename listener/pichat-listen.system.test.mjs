@@ -23,7 +23,7 @@ test('CPU measurements use the same scope and a counter delta', async () => {
 test('missing disk still returns a bounded sample', async () => {
   const v = await systemSample('/nonexistent-pichat-test-syscheck');
   assert.ok(v.memTotal > 0 && v.memAvailable >= 0 && v.memAvailable <= v.memTotal);
-  assert.equal('listenerRSS' in v, false);
+  assert.ok(v.listenerRSS > 0);
   assert.ok(v.cpuPct >= 0 && v.cpuPct <= 100);
   assert.equal(v.diskTotal, undefined);
 });
