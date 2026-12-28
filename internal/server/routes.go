@@ -77,6 +77,10 @@ func (s *Server) routes() {
 	h("POST "+p+"/agents/{id}/memories", human, s.postAgentMemory)
 	h("PATCH "+p+"/memories/{id}", human|agentTok|runCmd, s.patchMemory)
 	h("DELETE "+p+"/memories/{id}", human|agentTok|runCmd, s.deleteMemory)
+	h("GET "+p+"/groups/{id}/memories", human|agentTok|runAny, s.getProjectMemories)
+	h("POST "+p+"/groups/{id}/memories", human|agentTok|runCmd, s.postProjectMemory)
+	h("PATCH "+p+"/project-memories/{id}", human|agentTok|runCmd, s.patchProjectMemory)
+	h("DELETE "+p+"/project-memories/{id}", human|agentTok|runCmd, s.deleteProjectMemory)
 	h("PATCH "+p+"/agents/{id}", human, s.patchAgent)
 	h("DELETE "+p+"/agents/{id}", human, s.deleteAgent)
 	h("POST "+p+"/agents/{id}/reset-token", human, s.resetToken)
@@ -251,6 +255,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /inbox?since=&wait=", "GET /groups/{id}/brief?seq= (agent token)", "POST /model-route {route,action,reason?,lease?} (agent token)",
 			"GET /events (SSE)",
 			"GET /groups", "POST /groups {name,topic} (people only)", "GET /groups/{id}",
+			"GET|POST /groups/{id}/memories (shared project memory)", "PATCH|DELETE /project-memories/{id}",
 			"GET /groups/{id}/messages[?until=|before=|after=&limit=]",
 			"POST /groups/{id}/messages {text,mentions,replyTo,opKey,files,fileTaskId?,fileSeries?,ignoreNew,until,covers?,response?,authorityVersion?}", "POST /forward {fromGroupId,toGroupId,seqs,text?,opKey?}",
 			"POST /groups/{id}/read {seq}", "DELETE /groups/{id}/messages/{seq}",
@@ -259,7 +264,7 @@ func (s *Server) describe(c *ctx) (any, error) {
 			"GET /groups/{id}/tasks?status=&assignee=", "POST /groups/{id}/tasks {title,dependsOn:[],reviewOf?,reworkOf?,note?,assigneeId?,status?,sourceGroupId?,sourceSeq?,risk?,goal?,leadId?,independentReview?,reviewerId?}",
 			"PATCH /tasks/{id} {title?,note?,assigneeId?,status?,risk?,goal?,leadId?,independentReview?,reviewerId?,deliverySeq?,review?,freezeReason?,scopeVersion?} or {dependsOn:[],scopeVersion}",
 			"POST /tasks/{id}/authority {agentId,groupId,bridgeIdentity,operation,goal,approvalId,authorityVersion,scopeVersion} (read-only check)", "DELETE /tasks/{id}", "GET /tasks?assignee=me|<id>&status=open|all&prefixed=1", "GET /timeline?days=3|7|14|30&groupId=", "GET /workstream (people only)", "GET /swarms", "GET /swarms/{id}?before=<eventId>", "POST /swarms {action,...} (people only)",
-			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, wake_me, ask_decision, memory_write, memory_list, memory_forget, delegate, send_message, forward_messages, swarm (authorised runs), team_report, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
+			"POST /mcp (MCP Streamable HTTP, Bearer agent/run token; tools: view_attachment, web_fetch, web_search, search_messages, task_list, task_add, task_update, wake_me, ask_decision, memory_write, memory_list, memory_forget, project_memory_write, project_memory_list, project_memory_forget, delegate, send_message, forward_messages, swarm (authorised runs), team_report, plus <server>__<tool> from admin-configured MCP servers for agent tokens and commander runs)",
 			"POST /run-tokens {groupId,wakeId,session,host,fromSeq?,untilSeq?,executionId?}", "GET /run-effects", "POST /me/swarm-intent {sourceSeq,mode,transport,urgent?,finish?} (Listener)", "PUT /me/runtime {state,session,host,name,notice?,listener?:{sha256,version,autoUpdate},dirs?:{main,default,binds:{groupId:dir},repo?:{root,branch,worktree,path},repos?:{dir:{root,branch,worktree,path}}}}", "DELETE /run-tokens", "POST /runs/start {groupId,requestSeq?}", "POST /runs {groupId,ok,detail}", "DELETE /token",
 		},
 		"tools": s.toolsInfo(),

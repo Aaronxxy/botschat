@@ -133,6 +133,15 @@ test('bot prompt: soul, memories, helpers and workspace rules', async () => {
   assert.match(helper, /@Boss 的工作区，你是它的手下/);
   const restricted = botBlocks(bot, { id: 'g_stock' }, 'n1', 'restricted', true).join('\n');
   assert.doesNotMatch(restricted, /delegate|memory_write/);
+
+  const withProject = botBlocks({ ...bot, memories: [{ content: '只属于我的偏好' }] }, {
+    id: 'g_stock', projectMemories: [{ content: '本群共享的项目事实', source: 'human' }],
+  }, 'n1', 'project', true).join('\n');
+  assert.match(withProject, /Agent 长期记忆（只属于你/);
+  assert.match(withProject, /共享项目记忆（与你的 Agent 记忆分开/);
+  assert.match(withProject, /project_memory_write/);
+  assert.match(withProject, /只属于我的偏好/);
+  assert.match(withProject, /本群共享的项目事实/);
 });
 
 test('describeTool turns tool calls into a short activity line', async () => {
@@ -383,6 +392,20 @@ test('memories on demand: the newest and the owner\'s in full, older ones as a s
   assert.equal(memoryBlock([], clean, true), '');
 });
 
+test('project memory has its own block and bounded prompt index', async () => {
+  const { projectMemoryBlock } = await import('./pichat-listen.mjs');
+  const clean = (t) => String(t || '').trim();
+  const mems = [{ id: 'pmem_human', content: '成员约定：周五不发布', source: 'human' }, ...Array.from({ length: 13 }, (_, i) => ({ id: `pmem_${i}`, content: `项目事实 ${i}：${'很长的内容'.repeat(10)}`, source: 'agent' }))];
+  const text = projectMemoryBlock(mems, clean, true);
+  assert.match(text, /共享项目记忆/);
+  assert.doesNotMatch(text, /Agent 长期记忆（只属于你/);
+  assert.match(text, /\[成员写的\] 成员约定：周五不发布/);
+  assert.match(text, /更早的 4 条项目记忆只列开头.*project_memory_list/);
+  assert.ok(text.split('\n').at(-1).endsWith('…'));
+  assert.doesNotMatch(projectMemoryBlock(mems, clean, false), /project_memory_list/);
+  assert.equal(projectMemoryBlock([], clean, true), '');
+});
+
 test('queued groups merged into one run: each listed with its messages and how to reply', async () => {
   const { pickTrigger, extraGroupsBlock } = await import('./pichat-listen.mjs');
   const me = 'a_me';
@@ -488,7 +511,7 @@ function l10nFixture() {
     { id: 'a_sup', nick: 'supervisor', kind: 'agent', ownerName: 'Bob', role: 'admin' },
     { id: 'u_b', nick: 'bob', kind: 'human' },
   ];
-  const group = { id: 'g_1', name: 'Stock', kind: 'group', members, rules: '1. 少说话', commanders: [{ id: 'a_sup', kind: 'agent', nick: 'supervisor' }] };
+  const group = { id: 'g_1', name: 'Stock', kind: 'group', members, rules: '1. 少说话', commanders: [{ id: 'a_sup', kind: 'agent', nick: 'supervisor' }], projectMemories: [{ id: 'pmem_1', content: 'frozen model v4', source: 'human' }] };
   const msgs = [
     { seq: 1, kind: 'text', author: { id: 'u_b', kind: 'human', name: 'bob' }, text: 'hello\nworld', createdAt: 0, files: [{ id: 'f_1', name: 'a.csv', mime: 'text/csv', size: 2048 }] },
     { seq: 2, kind: 'text', author: { id: 'a_sup', kind: 'agent', name: 'supervisor', ownerName: 'Bob', canCommandYou: true }, text: 'run it', replyTo: 1, createdAt: 0, new: true },
@@ -543,7 +566,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const stop = /要停掉一个后台任务，用 `[^`]*job-stop <id>`：命令会停下，任务照常回报结果。/g;
   assert.match(zh, stop);
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '4ff9107257fa546e22f0cb48b222c67fabe209171a1a0ba359f4474be92c5162');
+  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '05b12c927758703d1bdc2be31577281f781909356abc2abf294633fd5138e475');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -553,7 +576,8 @@ test('l10n: an English prompt has no Chinese except quoted user content', async 
   assert.ok(!hasCJK(en.replaceAll('1. 少说话', '')), en.split('\n').filter(hasCJK).join('\n'));
   assert.match(en, /\[commander:abcd\]/);
   assert.doesNotMatch(en, /指挥者/);
-  assert.match(en, /Your memories/);
+  assert.match(en, /Your agent memory/);
+  assert.match(en, /Shared project memory/);
 });
 
 test('l10n: langOf, failReason, fmtInbox follow lang', async () => {

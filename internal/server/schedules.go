@@ -462,12 +462,11 @@ func isTidyName(name string) bool {
 
 // defaultTidyPrompt (a translation key, English in i18n_en_work.go): about what happened in pichat. Bots with their own memory (an external bot in
 // forward mode) keep that; this is only about the groups. i18n-ignore
-const defaultTidyPrompt = `每晚整理你在 pichat 的长期记忆（只管群里的事；你自己平台上的记忆不归这里管）：
-1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
-2. 把新定下的规矩、决定和原因、owner 和群里人的偏好、踩过的坑，用 memory_write 各记成一条。
-3. 用 memory_list 看全部记忆：重复的合并成一条（先写新的，再用 memory_forget 删旧的），过时或记错的删掉。
-4. 最后写一条交接记忆（memory_write，以「交接：」开头）：手上在做什么、做到哪一步、下一步是什么、要注意什么。做完这次整理后会换成新会话，明天靠这条接上。
-5. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
+const defaultTidyPrompt = `每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
+1. 用 memory_list 看一遍：合并重复项，删除过时或记错的内容，清掉进度和临时交接。
+2. 只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
+3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时不要复制或猜群，留给对应项目群的正常运行转存到共享项目记忆，再用 memory_forget 删除。
+4. 合并时先写新的，再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。`
 
 // ensureDefaultSchedule gives agent the nightly memory tidy (02:00, in its owner DM) once.
 func (s *Server) ensureDefaultSchedule(agent string) error {

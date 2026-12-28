@@ -182,6 +182,13 @@ export const settings: Record<string, string> = {
   '协作规则（默认）': 'Collaboration rules (default)',
   '{len} / {max} 字': '{len} / {max} characters',
   '已恢复默认规则': 'Default rules restored',
+  '共享项目记忆': 'Shared project memory',
+  '本群所有 agent 共用的事实、决定和约束。它按群保存，与每个 agent 自己的长期记忆完全分开；成员可以在这里增删改，agent 通过项目记忆工具维护。':
+    'Facts, decisions and constraints shared by every agent in this group. It belongs to this group and is stored separately from each agent\'s own memory. Members can edit it here, and agents maintain it through the project-memory tools.',
+  '成员写的': 'written by member',
+  '记一条项目事实，例如：生产变更只在周二和周四执行': 'Add a project fact, e.g. production changes happen only on Tuesdays and Thursdays',
+  '这个群还没有共享项目记忆。': 'This group has no shared project memory yet.',
+  '记入项目': 'Add to project',
   'owner：{name}': 'owner: {name}',
   ' · 正在处理': ' · working',
   ' · 在线': ' · online',

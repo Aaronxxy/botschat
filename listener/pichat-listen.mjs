@@ -5423,7 +5423,7 @@ function describeTool(name, input = {}) {
   if (/^(WebFetch|web_fetch)$/i.test(tool)) return '读网页';
   if (/^(WebSearch|web_search)$/i.test(tool)) return `搜索网页 ${short(input.query, 40)}`;
   if (/^(Task|Agent)$/.test(tool)) return `派子 agent：${short(input.description || input.prompt, 40)}`;
-  const named = { delegate: '派活给手下', send_message: '发消息', memory_write: '记忆', memory_list: '看记忆', memory_forget: '删记忆', task_add: '建任务', task_update: '更新任务', wake_me: '设定时', ask_decision: '请人决定', view_attachment: '看附件', search_messages: '搜聊天记录' };
+  const named = { delegate: '派活给手下', send_message: '发消息', memory_write: '记自身记忆', memory_list: '看自身记忆', memory_forget: '删自身记忆', project_memory_write: '记项目记忆', project_memory_list: '看项目记忆', project_memory_forget: '删项目记忆', task_add: '建任务', task_update: '更新任务', wake_me: '设定时', ask_decision: '请人决定', view_attachment: '看附件', search_messages: '搜聊天记录' };
   if (named[tool]) return named[tool];
   return `用工具 ${short(tool, 40)}`;
 }
@@ -6384,8 +6384,13 @@ function botBlocksKeyed(bot, group, nonce, tier, tools, lang = 'zh') {
   const offers = (...names) => canWrite && availableTools(group, ...names);
   const mem = memoryBlock(bot.memories, clean, offers('memory_list'), lang);
   if (mem) push('memories', mem);
-  if (offers('memory_write', 'memory_forget')) push('memrule', tr(lang, '长期记忆：以后还用得上的事（owner 的偏好、约定、项目里的坑、做过的决定和原因）用 memory_write 记下来，一条一件事；发现记错或过时的用 memory_forget 删掉。不要记一次性的进度。',
-    "Memory: save things that will matter later (your owner's preferences, agreements, pitfalls in the project, decisions made and why) with memory_write, one thing per memory; delete wrong or outdated ones with memory_forget. Don't save one-off progress."));
+  if (offers('memory_write', 'memory_forget')) push('memrule', tr(lang, 'Agent 长期记忆：只记你自己以后还会用到的稳定偏好、角色约定和做事方式，用 memory_write 记下来，一条一件事；记错或过时的用 memory_forget 删掉。项目事实、决定、路径、共享约束、进度和交接不要写这里，项目内容用共享项目记忆保存。',
+    "Agent memory: only save stable preferences, role agreements and ways of working that belong to you, one thing per memory; delete wrong or outdated ones with memory_forget. Do not put shared project facts, decisions, paths, constraints, progress or hand-offs here; use shared project memory for those."));
+  const projectMem = projectMemoryBlock(group.projectMemories, clean, tools && availableTools(group, 'project_memory_list'), lang);
+  if (projectMem) push(`project-memories:${group.id}`, projectMem);
+  if (offers('project_memory_write', 'project_memory_forget')) push(`project-memrule:${group.id}`, tr(lang,
+    `本群共享项目记忆：项目事实、共同确认的决定及原因、约束和踩过的坑，用 project_memory_write（groupId=${group.id}）记下来，一条一件事；过时或记错的用 project_memory_forget 删掉。只与你本身长期相关的偏好和角色约定才用 memory_write。不要把项目事实、进度或临时交接混进自己的长期记忆；若自己的记忆里有本群项目事实，先查重转存到项目记忆，再用 memory_forget 删除。`,
+    `Shared project memory for this group: save project facts, agreed decisions and why, constraints and pitfalls with project_memory_write (groupId=${group.id}), one thing per memory; delete outdated or wrong entries with project_memory_forget. Use memory_write only for stable preferences and role agreements about you yourself. Do not mix project facts, progress or temporary hand-offs into agent memory; if agent memory contains project facts that belong to this group, first move them to project memory after checking for duplicates, then delete them with memory_forget.`));
   const helpers = (Array.isArray(bot.helpers) ? bot.helpers : []).map((h) => cleanName(h.name, nonce)).filter(Boolean);
   const inWorkspace = bot.workspaceId && group.id === bot.workspaceId;
   if (helpers.length && offers('delegate', 'send_message')) {
@@ -6495,10 +6500,27 @@ function memoryBlock(memories, clean, tools, lang = 'zh') {
   if (!list.length) return '';
   const full = [], index = [];
   for (const m of list) (m.source === 'owner' || full.length < MEMORY_FULL ? full : index).push(m);
-  const lines = [tr(lang, '你的长期记忆（存在服务器上，新→旧）：', 'Your memories (stored on the server, newest first):'), ...full.map((m) => `- ${m.source === 'owner' ? tr(lang, '[owner 写的] ', '[written by owner] ') : ''}${m.text}`)];
+  const lines = [tr(lang, '你的 Agent 长期记忆（只属于你，新→旧）：', 'Your agent memory (yours alone, newest first):'), ...full.map((m) => `- ${m.source === 'owner' ? tr(lang, '[owner 写的] ', '[written by owner] ') : ''}${m.text}`)];
   if (index.length) {
     const cut = (t) => (Array.from(t).length > MEMORY_INDEX_CHARS ? Array.from(t).slice(0, MEMORY_INDEX_CHARS).join('') + '…' : t);
     lines.push(lang === 'en' ? `${index.length} older memories, only their start${tools ? ' (for the full text use memory_list with a keyword in query)' : ''}:` : `更早的 ${index.length} 条只列开头${tools ? '，要看全文用 memory_list（query 填关键词）' : ''}：`, ...index.map((m) => `- ${cut(m.text)}`));
+  }
+  return lines.join('\n');
+}
+
+// Project memory is group-owned and has a separate prompt block and id prefix.
+// Keep it indexed like agent memory so a long-lived project does not grow every
+// prompt to the full history.
+const PROJECT_MEMORY_FULL = 10;
+function projectMemoryBlock(memories, clean, tools, lang = 'zh') {
+  const list = (Array.isArray(memories) ? memories : []).map((m) => ({ ...m, text: clean(m.content).split(/\r?\n/).join(' ') })).filter((m) => m.text);
+  if (!list.length) return '';
+  const full = [], index = [];
+  for (const m of list) (full.length < PROJECT_MEMORY_FULL ? full : index).push(m);
+  const lines = [tr(lang, '当前群的共享项目记忆（与你的 Agent 记忆分开，新→旧）：', 'Shared project memory for this group (separate from your agent memory, newest first):'), ...full.map((m) => `- ${m.source === 'human' ? tr(lang, '[成员写的] ', '[written by member] ') : ''}${m.text}`)];
+  if (index.length) {
+    const cut = (t) => (Array.from(t).length > MEMORY_INDEX_CHARS ? Array.from(t).slice(0, MEMORY_INDEX_CHARS).join('') + '…' : t);
+    lines.push(lang === 'en' ? `${index.length} older project memories, only their start${tools ? ' (use project_memory_list with a keyword in query for the full text)' : ''}:` : `更早的 ${index.length} 条项目记忆只列开头${tools ? '，要看全文用 project_memory_list（query 填关键词）' : ''}：`, ...index.map((m) => `- ${cut(m.text)}`));
   }
   return lines.join('\n');
 }
@@ -7303,7 +7325,7 @@ function isMain() {
 }
 
 export { unitInfo, loginShortcut, requestStop, stopRequested, releaseRunLock, windowsService, windowsRunBusy, prepareVisuals };
-export { keepRetry, READ_RETRY_DELAYS, startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
+export { keepRetry, READ_RETRY_DELAYS, startFileBridge, projectTransfers, transferRoot, checkedLocal, openProjectFile, reconnectDelay, modelPlan, gatewayFailure, gatewayInfo, independentRoute, Listener, pickedCli, attachCliRefusal, localCeiling, groupCliChange, isHandoffNote, agyResumeCounts, NO_MCP_CLIS, TRANSIENT, AGY_MISSING, agyResumeStale, codexResumeUnusable, CODEX_PROVIDER_MISMATCH, codexFailHint, agentKind, langOf, fmtInbox, freeMemory, parseAfter, parseSize, queueTurn, codexContext, agyCommand, agyInput, detectClis, findExe, agentKindWith, cliChangeOf, cliNoteOf, outputParser, sessionRejected, pickTrigger, extraGroupsBlock, MERGE_MAX, memoryBlock, MEMORY_FULL, projectMemoryBlock, pendingRetries, RETRY_MS, retryDelay, TRANSIENT_DELAYS, mdWithUploadedImages, installSkills, skillDirs, blockHash, PROMPT_FULL_EVERY, claudeContext, gatewayModels, tomlSection, splitModel, orgBlock, botBlocksKeyed, sessionFiles, retiredFromLog, SESSION_ID, CONTEXT_FULL, COMPACT_FAILED, MODEL_NOT_SERVED, isPermanent, hostlessEnv, describeTool, agentCommand, botBlocks, listModels, failReason, isSilentReply, isAckOnly, repeatsReply, fmtMessage, fmtForward, stripReplyPrefix, askerIds, rulesBlock, dispatcherLine, buildPrompt, normalizeMentions };
 export { jobWrapperPid, goneJobs, pidFileText, logTail, selfUpdateJitter, SELF_UPDATE_SPREAD, transientHttp };
 
 if (isMain()) {

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -287,5 +288,46 @@ func TestGoalCheckMigration(t *testing.T) {
 	 AND EXISTS(SELECT 1 FROM task_parents WHERE task_id='t3' AND parent_id='t2' AND relation='reworkOf')`).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatal(ok, err)
+	}
+}
+
+func TestOldTidyScheduleUpgradesWithoutTouchingCustomPrompt(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range migrations[:59] {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	legacy := `每晚整理你在 pichat 的长期记忆（只管群里的事；你自己平台上的记忆不归这里管）：
+1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
+2. 把新定下的规矩、决定和原因、owner 和群里人的偏好、踩过的坑，用 memory_write 各记成一条。
+3. 用 memory_list 看全部记忆：重复的合并成一条（先写新的，再用 memory_forget 删旧的），过时或记错的删掉。
+4. 最后写一条交接记忆（memory_write，以「交接：」开头）：手上在做什么、做到哪一步、下一步是什么、要注意什么。做完这次整理后会换成新会话，明天靠这条接上。
+5. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
+	if _, err := old.Exec(`PRAGMA user_version=59;
+		INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','me','Me',1),('a','agent','bot','Bot',1);
+		INSERT INTO groups(id,kind,name,owner_id,created_at) VALUES('g','group','Project','u',1);
+		INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,enabled,next_at,created_at) VALUES
+		  ('old','a','g','整理记忆',?,'02:00',1,1,1),
+		  ('custom','a','g','自定义整理','keep this','02:00',1,1,1);
+	`, legacy); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var upgraded, custom string
+	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='old'`).Scan(&upgraded); err != nil || !strings.HasPrefix(upgraded, "每晚整理你的 Agent 长期记忆") {
+		t.Fatalf("upgraded prompt: %q %v", upgraded, err)
+	}
+	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='custom'`).Scan(&custom); err != nil || custom != "keep this" {
+		t.Fatalf("custom prompt: %q %v", custom, err)
 	}
 }

@@ -372,6 +372,9 @@ export const agents: Record<string, string> = {
   '保存灵魂': 'Save soul',
   '长期记忆（{n}）': 'Long-term memory ({n})',
   '长期记忆': 'Long-term memory',
+  'Agent 长期记忆': 'Agent memory',
+  '只保存这个 agent 自己的稳定偏好、角色约定和做事方式，项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。':
+    'Only this agent\'s stable preferences, role agreements and ways of working belong here, not project facts. Of the latest 50 entries, the newest 15 and personal entries go into the prompt in full; the rest stay searchable on demand.',
   'agent 用 memory_write 记下以后用得上的事，最近 50 条每次运行都会放进提示词。你可以在这里加、改、删。':
     'The agent uses memory_write to note things it will need later; the latest 50 go into the prompt on every run. You can add, edit and delete them here.',
   '已修改': 'Updated',
@@ -380,6 +383,7 @@ export const agents: Record<string, string> = {
   'agent 记的': 'written by the agent',
   '删除这条记忆': 'Delete this memory',
   '还没有记忆。': 'No memories yet.',
+  '还没有个人记忆。': 'No agent memory yet.',
   '已记下': 'Noted',
   '替它记一条，例如：owner 喜欢先看结论再看细节': 'Add one for it, e.g. the owner wants the conclusion before the details',
   '新记忆': 'New memory',
@@ -398,6 +402,10 @@ export const agents: Record<string, string> = {
   '整理记忆': 'Tidy memory',
   '整理你的长期记忆：用 memory_list 看一遍全部记忆，把过时的、重复的、记错的用 memory_forget 删掉；几条说同一件事的，合并成一条新的（memory_write）再删掉旧的；今天新学到的偏好和约定补记下来。做完只回复一句：删了几条、合并了几条、新记了几条。':
     'Tidy your long-term memory: go through all memories with memory_list and delete outdated, duplicate or wrong ones with memory_forget; merge several about the same thing into one new memory (memory_write) and delete the old ones; add preferences and conventions you learned today. When done, reply with one sentence only: how many you deleted, merged and added.',
+  '分别整理两类记忆：用 project_memory_list 检查相关群的共享项目记忆，把项目事实、决定和约束用 project_memory_write 补全并合并，过时的用 project_memory_forget 删除；Agent 长期记忆只留自己的稳定偏好和角色约定，用 memory_list 检查并清掉项目事实、进度和交接。不要混放。做完只回复一句两类记忆各新增、合并、删除几条。':
+    'Tidy two separate kinds of memory. Use project_memory_list on relevant groups, add or merge project facts, decisions and constraints with project_memory_write, and delete outdated entries with project_memory_forget. Agent memory keeps only your stable preferences and role agreements; inspect it with memory_list and remove project facts, progress and hand-offs. Never mix the two. When done, reply with one sentence stating how many entries were added, merged and deleted in each kind.',
+  '整理你的 Agent 长期记忆（只留个人偏好）：用 memory_list 合并重复项、删除过时内容和临时进度。项目事实、决定、约束、路径和群内约定不写进这里；发现时不要猜群或复制，留给对应项目群的正常运行转存到共享项目记忆，再删除。做完只回复新增、合并、删除几条。':
+    'Tidy your Agent memory and keep only personal preferences: inspect it with memory_list, merge duplicates, and delete outdated entries and temporary progress. Do not put project facts, decisions, constraints, paths or group agreements here. If one is already present, do not guess its group or copy it; leave it for a normal run in the relevant project group to move into shared project memory, then delete it. When done, reply only with how many entries were added, merged and deleted.',
   '和 owner 的私聊': 'DM with the owner',
   '已添加定时任务': 'Schedule added',
   '每天 {time}': 'Daily at {time}',
@@ -443,6 +451,7 @@ export const agents: Record<string, string> = {
   '直接下属': 'Direct reports',
   '灵魂': 'Soul',
   '{n} 条（最近 50 条会放进提示词）': '{n} (the latest 50 go into the prompt)',
+  '{n} 条（最近 50 条会进入提示词，其中最新 15 条和个人条目为全文）': '{n} entries (the latest 50 enter the prompt; the newest 15 and personal entries are shown in full)',
   '它收到的提示词': 'The prompt it receives',
   '每次运行时，这些内容会放进它的提示词。在这里确认你改的设定已经生效。': 'These go into its prompt on every run. Check here that your changes have taken effect.',
   '上一次运行发的是精简版（只发有变化的部分，其余沿用本会话前面的），{n} 字。':

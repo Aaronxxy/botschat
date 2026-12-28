@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,73 @@ func TestSoulAndMemories(t *testing.T) {
 	alice.ok("DELETE", "/memories/"+mid, nil)
 	if r := bob.do("GET", "/agents/"+bot.id+"/memories", nil); r.status != 404 {
 		t.Fatalf("bob lists: %d", r.status)
+	}
+}
+
+func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
+	e := newEnv(t)
+	alice, bob := e.human("alice"), e.human("bob")
+	gid := alice.group("research", bob)
+	bot := e.agent(alice, "Bot", gid)
+
+	alice.ok("POST", "/agents/"+bot.id+"/memories", map[string]any{"content": "先给结论，再给细节"})
+	alice.ok("POST", "/groups/"+gid+"/memories", map[string]any{"content": "正式策略只在周五收盘后发布"})
+
+	// The two stores have distinct APIs and never leak into each other.
+	agentMems := alice.ok("GET", "/agents/"+bot.id+"/memories", nil)["memories"].([]any)
+	projectMems := alice.ok("GET", "/groups/"+gid+"/memories", nil)["memories"].([]any)
+	if len(agentMems) != 1 || strings.Contains(agentMems[0].(map[string]any)["content"].(string), "周五") {
+		t.Fatalf("agent memory mixed project data: %v", agentMems)
+	}
+	if len(projectMems) != 1 || projectMems[0].(map[string]any)["source"] != "human" {
+		t.Fatalf("project memory: %v", projectMems)
+	}
+	me := bot.ok("GET", "/me", nil)
+	if len(me["memories"].([]any)) != 1 || strings.Contains(fmt.Sprint(me["memories"]), "周五") {
+		t.Fatalf("agent me leaked project memory: %v", me["memories"])
+	}
+	group := bot.ok("GET", "/groups/"+gid, nil)["group"].(map[string]any)
+	if len(group["projectMemories"].([]any)) != 1 || strings.Contains(fmt.Sprint(group), "先给结论") {
+		t.Fatalf("group prompt data mixed agent memory: %v", group)
+	}
+
+	// A commander run can maintain shared memory through dedicated MCP tools.
+	alice.send(gid, map[string]any{"text": "@Bot 记住项目约束"})
+	token := commanderRun(t, e, bot, gid)
+	txt, isErr := botTool(t, e, token, "project_memory_write", map[string]any{"groupId": gid, "content": "回测结果必须保留冻结版本"})
+	if isErr || !strings.Contains(txt, "共享项目记忆") {
+		t.Fatalf("project write: %s", txt)
+	}
+	list, _ := botTool(t, e, token, "project_memory_list", map[string]any{"groupId": gid, "query": "冻结"})
+	if !strings.Contains(list, "回测结果必须保留冻结版本") || strings.Contains(list, "先给结论") {
+		t.Fatalf("project list: %s", list)
+	}
+	id := strings.Fields(strings.SplitN(list, "\n", 2)[1])[0]
+	if !strings.HasPrefix(id, "pmem_") {
+		t.Fatalf("project id: %q", id)
+	}
+	if _, isErr := botTool(t, e, token, "project_memory_forget", map[string]any{"memoryId": id}); isErr {
+		t.Fatal("project forget failed")
+	}
+
+	// Restricted runs can read shared project memory, but cannot mutate it.
+	bot.ok("POST", "/groups/"+gid+"/read", map[string]any{"seq": 1000})
+	bob.send(gid, map[string]any{"text": "@Bot 看一下项目约束"})
+	time.Sleep(150 * time.Millisecond)
+	rr := bot.ok("POST", "/run-tokens", map[string]any{"groupId": gid})
+	names := toolNames(t, e, rr["token"].(string))
+	if !has(names, "project_memory_list") || has(names, "project_memory_write") || has(names, "project_memory_forget") {
+		t.Fatalf("restricted project tools: %v", names)
+	}
+	run := &client{e: e, hc: bot.hc, token: rr["token"].(string), id: bot.id}
+	if got := run.ok("GET", "/groups/"+gid, nil)["group"].(map[string]any)["projectMemories"].([]any); len(got) != 1 {
+		t.Fatalf("restricted run project memory: %v", got)
+	}
+
+	// DMs are not projects; the explicit API rejects them instead of silently sharing them.
+	dm := alice.ok("POST", "/chats", map[string]any{"with": bot.id})["group"].(map[string]any)["id"].(string)
+	if r := alice.do("GET", "/groups/"+dm+"/memories", nil); r.status != 400 {
+		t.Fatalf("DM project memory: %d", r.status)
 	}
 }
 

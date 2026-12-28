@@ -536,6 +536,18 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 			}
 		}
 	}
+	// The listener already fetches this response for each run. Keeping project
+	// memory here avoids another HTTP round trip while preserving separate
+	// storage and a separate prompt block from the agent's own memory.
+	if err == nil && c.a.isAgent() {
+		if ms, e := s.projectMemories(gid, promptProjectMemories); e == nil {
+			out := []obj{}
+			for _, m := range ms {
+				out = append(out, obj{"id": m.ID, "content": m.Content, "source": m.Source, "updatedAt": m.UpdatedAt})
+			}
+			g["projectMemories"] = out
+		}
+	}
 	return obj{"group": g}, err
 }
 

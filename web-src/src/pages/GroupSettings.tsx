@@ -11,6 +11,7 @@ import { AgentTag, PrincipalAvatar } from '@/components/pichat/avatar'
 import { RoleBadge } from '@/components/pichat/role-badge'
 import { useConfirm } from '@/components/pichat/confirm'
 import { InviteMembers } from '@/components/pichat/invite-members'
+import { MemoryEditor } from '@/components/pichat/memory-editor'
 import { GroupHooks } from '@/components/group/hooks'
 import { Field, Page, Section } from '@/components/pichat/page'
 import { Button } from '@/components/ui/button'
@@ -126,6 +127,20 @@ export function GroupSettings({ gid }: { gid: string }) {
       )}
 
       {!isDm && info.rules !== undefined && <RulesForm key={`${info.rulesDefault}\n${info.rules}`} info={info} manage={manage} />}
+
+      {!isDm && (
+        <Section title={t('共享项目记忆')} description={t('本群所有 agent 共用的事实、决定和约束。它按群保存，与每个 agent 自己的长期记忆完全分开；成员可以在这里增删改，agent 通过项目记忆工具维护。')}>
+          <MemoryEditor
+            endpoint={`/groups/${gid}/memories`}
+            itemEndpoint="/project-memories"
+            humanLabel={t('成员写的')}
+            placeholder={t('记一条项目事实，例如：生产变更只在周二和周四执行')}
+            emptyText={t('这个群还没有共享项目记忆。')}
+            addText={t('记入项目')}
+            maxLength={800}
+          />
+        </Section>
+      )}
 
       {!isDm && manage && !info.workOf && <GroupHooks info={info} />}
 
