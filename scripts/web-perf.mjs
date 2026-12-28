@@ -1,5 +1,5 @@
 // Local production binary, Node 22.13+, Chrome and an existing playwright-core installation:
-// node scripts/web-perf.mjs ./pichat /path/to/playwright-core/index.mjs /path/to/chrome [desktop|narrow|receipts|startup|decisions]
+// node scripts/web-perf.mjs ./pichat /path/to/playwright-core/index.mjs /path/to/chrome [desktop|narrow|receipts|startup|decisions|workstreams]
 // Run versions serially. Each invocation uses a new account on a disposable loopback server.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
@@ -13,7 +13,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 const [binary, playwright, chrome, mode = 'desktop'] = process.argv.slice(2)
-assert(binary && playwright && chrome && ['desktop', 'narrow', 'receipts', 'startup', 'decisions'].includes(mode))
+assert(binary && playwright && chrome && ['desktop', 'narrow', 'receipts', 'startup', 'decisions', 'workstreams'].includes(mode))
 const { chromium } = await import(pathToFileURL(resolve(playwright)))
 const socket = createServer().listen(0, '127.0.0.1')
 await once(socket, 'listening')
@@ -386,6 +386,80 @@ async function decisions(me) {
   }
 }
 
+// Hold real responses to check that a slow first read survives live updates
+// and that returning to the tab renders before a background refresh finishes.
+async function workstreams(me) {
+  const create = title => post('/groups/g_perf0/tasks', {
+    title, goal: 'Publish the map', checkpoint: 'Proof approved', dependsOn: [],
+  }, me.cookie)
+  await create('Atlas')
+  const ctx = await browser.newContext()
+  const [name, value] = me.cookie.split('=')
+  await ctx.addCookies([{ url: base, name, value, httpOnly: true }])
+  const page = await ctx.newPage()
+  await page.addInitScript(() => {
+    localStorage.setItem('pichat:session', '1')
+    localStorage.setItem('pichat:tasks-view', 'lines')
+    window.EventSource = class extends EventSource {
+      constructor(...args) {
+        super(...args)
+        this.addEventListener('hello', () => { window.ready = true })
+        this.addEventListener('task', () => { window.changed = true })
+      }
+    }
+  })
+  const gates = Array.from({ length: 3 }, () => ({ start: Promise.withResolvers(), send: Promise.withResolvers() }))
+  const waitForRead = async i => {
+    const { start } = gates[i]
+    const timer = setTimeout(() => start.reject(new Error(`Workstream request ${i + 1} did not arrive`)), 10_000)
+    try { await start.promise } finally { clearTimeout(timer) }
+  }
+  let reads = 0
+  const other = []
+  page.on('request', r => {
+    if (/\/api\/v1\/(timeline|tasks\?|orgs\/chart)/.test(r.url())) other.push(r.url())
+  })
+  await page.route(base + '/api/v1/workstream/goals', async route => {
+    const gate = gates[reads++]
+    if (!gate) return route.continue()
+    const response = await route.fetch()
+    gate.start.resolve()
+    await gate.send.promise
+    await route.fulfill({ response })
+  })
+  const main = page.locator('main')
+  const text = label => main.getByText(label, { exact: true }).first()
+  try {
+    await page.goto(base + '/#/tasks', { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => window.ready)
+    await text('跟进规则').waitFor()
+    await waitForRead(0)
+    await create('Appendix')
+    await page.waitForFunction(() => window.changed)
+    await sleep(1500)
+    assert.equal(reads, 1, 'a live update replaced a slow first read')
+    gates[0].send.resolve()
+    await text('Atlas').waitFor()
+    await waitForRead(1)
+    gates[1].send.resolve()
+    await text('Appendix').waitFor()
+    assert.deepEqual(other, [])
+    await text('列表').click()
+    await text('跟进规则').waitFor({ state: 'hidden' })
+    await sleep(4100)
+    const start = await page.evaluate(() => performance.now())
+    await text('主线').click()
+    await waitForRead(2)
+    await text('Appendix').waitFor({ timeout: 1500 })
+    const elapsed = Math.round(await page.evaluate(() => performance.now()) - start)
+    gates[2].send.resolve()
+    console.log('Workstreams passed, warm switch in ms', elapsed)
+  } finally {
+    gates.forEach(gate => gate.send.resolve())
+    await ctx.close()
+  }
+}
+
 let server, browser
 try {
   const code = execFileSync(resolve(binary), ['admin-link', ...args], { env, encoding: 'utf8' }).trim().split('/').at(-1)
@@ -404,6 +478,7 @@ try {
   browser = await chromium.launch({ executablePath: resolve(chrome), env, args: ['--disable-dev-shm-usage', '--disable-background-networking'] })
   if (mode === 'startup') await startup(me)
   else if (mode === 'decisions') await decisions(me)
+  else if (mode === 'workstreams') await workstreams(me)
   else await measure(me, reader)
 } finally {
   await browser?.close()

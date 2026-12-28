@@ -32,6 +32,9 @@ func (d taskDependencies) addTo(t obj) {
 // decoding so a null or misspelled link cannot silently turn into a partial edit.
 func dependencyPatch(raw map[string]json.RawMessage, tool bool) ([]string, error) {
 	for key := range raw {
+		if strings.EqualFold(key, "parentTaskId") {
+			return nil, badRequest("只能在创建任务时指定 parentTaskId")
+		}
 		if strings.EqualFold(key, "reviewOf") || strings.EqualFold(key, "reworkOf") {
 			return nil, badRequest("reviewOf 和 reworkOf 只能在创建时声明")
 		}

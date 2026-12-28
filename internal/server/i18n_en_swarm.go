@@ -91,3 +91,21 @@ func init() {
 		"按计划分批派工、交接输入、独立审核和查看协作进度":                                    "Dispatch work in stages, hand off inputs, review independently and monitor progress",
 	})
 }
+
+func init() {
+	i18n.Add(map[string]string{
+		"仅在授权内预设一次技术修复。作业名和退出码匹配时原卡交回执行人修复。verifyLabel 验证作业成功才允许一次主作业续接。仅限 low 或 medium 步骤。": "Preauthorize one technical repair for low or medium risk work. Matching label and exit code route the same task to its worker. Only a successful verifyLabel job permits a single retry.",
+		"\n主作业名 %q，验证作业名 %q。仅在授权范围内使用。": "\nMain job label %q, verification label %q. Stay within the authorized scope.",
+		"\n原作业 %s。": "\nOriginal job %s. ",
+		"原卡接续修复。保留失败记录，核进程、产物与账本，禁止原样重跑。%s 验证作业使用 job --label %q。无法安全接续时提交阻塞原因。": "Repair on this task. Preserve failures and check processes, outputs and ledger. Never blindly rerun. %s Verify using job --label %q. Report blockers if unsafe to proceed.",
+		"核验作业 %s 已退出成功。核对实际验证证据、账本和原授权。已有成功结果只对账。不得重复判负或动用封存机会。":                 "Verification job %s exited successfully. Check its evidence, the ledger and original scope. Only reconcile existing results. Never rerun a negative verdict or consume a holdout.",
+		"仅在验证相符、预算足够时，用新编号按原口径补失败部分一次，作业名 %q。":                                   "Only if verification and budget permit, repeat the failed portion once with the same criteria and a new ID under job label %q.",
+		"已提交续接作业 %s，不得重复提交。":                      "Retry job %s already submitted. Do not repeat.",
+		"步骤 %s 作业 %s 未成功。原卡已停，请核查原因并调整方案，不得原样重跑。": "Step %s job %s did not succeed. The task is blocked. Investigate and revise the plan before trying again.",
+		"先执行原计划指定的修复验证":                           "Run the planned repair verification first",
+		"仅允许一次原计划内的续接":                            "Only one planned retry is allowed",
+		"修复需要低或中风险、不同的主作业与验证作业名、明确退出码和修复范围":       "Repair needs low or medium risk, distinct job and verification labels, an exit code and a repair scope",
+		"先完成原计划指定的修复验证，无法继续时提交阻塞原因":               "Complete the planned verification and submit fresh evidence, or report a blocker",
+		"修复验证或续接作业未成功，已停止自动恢复":                    "Verification or retry unsuccessful. Automatic recovery has stopped",
+	})
+}

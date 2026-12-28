@@ -197,6 +197,9 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 					if v.needsTeam() && !s.planningTeam(tx, &swarmRun{Lead: replacement, Owner: r.Owner}) {
 						return teamUnavailable()
 					}
+					if v.Repair != nil && replacement != repairWorker(r.Lead) {
+						return controlDenied()
+					}
 					v.Worker = replacement
 				}
 			} else if v.State != "stale" && v.State != "blocked" && v.State != "waiting" {

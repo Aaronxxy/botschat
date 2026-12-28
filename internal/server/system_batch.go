@@ -167,6 +167,7 @@ func (s *Server) batchSystemChecks(c *ctx) (any, error) {
 			r := a.reading
 			value := obj{"status": r.status}
 			if r.status == "ok" {
+				r.sample.ListenerRSS = 0
 				value["sample"], value["sampledAt"], value["source"] = r.sample, r.at, r.source
 			}
 			for _, id := range a.group.refs {

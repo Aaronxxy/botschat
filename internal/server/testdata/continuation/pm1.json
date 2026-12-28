@@ -1,0 +1,26 @@
+{
+  "action": "start",
+  "goal": "完成第三轮补测核验并准备已授权的第四轮隔离提案",
+  "urgent": true,
+  "perHost": 1,
+  "steps": [
+    {
+      "key": "R3",
+      "title": "【分轮研究·R3·补测自测】核对已有补测证据",
+      "worker": "Developer-1",
+      "needs": [],
+      "risk": "medium",
+      "brief": "整理已有补测原件，记录阈值、证据和研究判定，正常判负也如实提交。完成交付后才标 done。结论由 PM 裁决。"
+    },
+    {
+      "key": "R4",
+      "title": "【分轮研究·R4·隔离方案】准备下一轮提案",
+      "worker": "Developer-1",
+      "needs": [
+        "R3"
+      ],
+      "risk": "low",
+      "brief": "按原授权整理下一轮候选、基线、资源需求与边界，交 PM 裁决。仅出提案，不启动计算，不切基线。"
+    }
+  ]
+}

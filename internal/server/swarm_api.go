@@ -90,7 +90,11 @@ func (s *Server) swarmIndex(a *actor) (obj, error) {
 				rows.Close()
 				return nil, err
 			}
-			teams = append(teams, obj{"groupId": g, "lead": l, "name": ln, "worker": h, "workerName": hn, "online": s.hub.online(h)})
+			team := obj{"groupId": g, "lead": l, "name": ln, "worker": h, "workerName": hn, "online": s.hub.online(h)}
+			if h == repairWorker(l) {
+				team["repairEnabled"] = true
+			}
+			teams = append(teams, team)
 		}
 		rows.Close()
 		if err = rows.Err(); err != nil {
@@ -349,12 +353,21 @@ func (s *Server) swarmDefinition(a *actor) obj {
 	step := obj{"type": "object", "additionalProperties": false, "required": []string{"key", "title", "worker", "needs"}, "properties": obj{
 		"key": obj{"type": "string", "pattern": swarmKey.String()}, "title": str,
 		"workspace": obj{"type": "string", "enum": []string{"inherit", "worktree", "clone"}},
-		"fork":      str, "brief": str, "worker": str, "reviewer": str,
-		"team":    obj{"type": "boolean", "description": s.ta(a, "要求主管创建直属成员的子计划，核实后汇总。Agent 新建顶层单步计划且只有一位可分工的主管、没有审核人时默认开启。仅本人办理时设 false。")},
+		"team":      obj{"type": "boolean", "description": s.ta(a, "要求主管创建直属成员的子计划，核实后汇总。Agent 新建顶层单步计划且只有一位可分工的主管、没有审核人时默认开启。仅本人办理时设 false。")},
+		"repair": obj{"type": "object", "additionalProperties": false, "required": []string{"label", "verifyLabel", "exitCode", "brief"}, "properties": obj{
+			"label":       obj{"type": "string", "minLength": 1, "maxLength": maxJobLabel},
+			"verifyLabel": obj{"type": "string", "minLength": 1, "maxLength": maxJobLabel},
+			"exitCode":    obj{"type": "integer", "minimum": 1, "maximum": 255},
+			"brief":       obj{"type": "string", "minLength": 1, "maxLength": 1200},
+		}, "description": s.ta(a, "仅在授权内预设一次技术修复。作业名和退出码匹配时原卡交回执行人修复。verifyLabel 验证作业成功才允许一次主作业续接。仅限 low 或 medium 步骤。")},
+		"fork": str, "brief": str, "worker": str, "reviewer": str,
 		"needs":   obj{"type": "array", "items": str, "maxItems": maxSwarmSteps},
 		"outputs": obj{"type": "array", "items": str, "maxItems": 8}, "risk": obj{"type": "string", "enum": []string{"low", "medium", "high"}},
 		"stage": number, "checkMinutes": obj{"type": "integer", "minimum": 1, "maximum": 1440},
 	}}
+	if a == nil || repairWorker(a.ID) == "" {
+		delete(step["properties"].(obj), "repair")
+	}
 	return obj{"name": "swarm", "title": s.ta(a, "协作空间"),
 		"description": s.ta(a, "目标可并行或需独审时主管按组织用 start，传原指令 sourceSeq、goal、steps。步骤按依赖顺序写 key、title、直属 worker、needs（起点 []），可选 brief、reviewer、outputs、stage、checkMinutes、workspace、fork 前置 key。narrator 选 auto 或独立 PMO。派后结束本轮。status 可传 id、channel 和 before。控制用 id 和最新 revision，单步传 step，改派给 worker 或 reviewer。接单后 branch 用 step、taskId、goal、steps 拆给直属下级。spawn 用 step、taskId、pieces、workspace，release 用 step、taskId、helper。post 传 id、text，提醒时另传 step、to、wake=true，频道可选。channel 传 channel、op 和订阅人 to。PMO 用 summary 传 id、through=run.pulse、text。models 查额度记录，model 用 worker 和已授权 model。"),
 		"inputSchema": obj{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": obj{

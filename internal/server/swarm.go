@@ -22,20 +22,28 @@ var swarmKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 
 // Only these fields can be supplied by a user or model. Task IDs, acceptance,
 // version bindings, delivery state and authority always come from the server.
+type swarmRepair struct {
+	VerifyLabel string `json:"verifyLabel"`
+	Label       string `json:"label"`
+	ExitCode    int    `json:"exitCode"`
+	Brief       string `json:"brief"`
+}
+
 type swarmSpec struct {
-	Team         *bool    `json:"team,omitempty"` // Requires an actual child plan before the parent can deliver.
-	Key          string   `json:"key"`
-	Title        string   `json:"title"`
-	Brief        string   `json:"brief,omitempty"`
-	Worker       string   `json:"worker"`
-	Reviewer     string   `json:"reviewer,omitempty"`
-	Needs        []string `json:"needs"`
-	Outputs      []string `json:"outputs,omitempty"`
-	Stage        int      `json:"stage"`
-	Risk         string   `json:"risk,omitempty"`
-	CheckMinutes int      `json:"checkMinutes"`
-	Workspace    string   `json:"workspace,omitempty"`
-	Fork         string   `json:"fork,omitempty"`
+	Team         *bool        `json:"team,omitempty"` // Requires an actual child plan before the parent can deliver.
+	Repair       *swarmRepair `json:"repair,omitempty"`
+	Key          string       `json:"key"`
+	Title        string       `json:"title"`
+	Brief        string       `json:"brief,omitempty"`
+	Worker       string       `json:"worker"`
+	Reviewer     string       `json:"reviewer,omitempty"`
+	Needs        []string     `json:"needs"`
+	Outputs      []string     `json:"outputs,omitempty"`
+	Stage        int          `json:"stage"`
+	Risk         string       `json:"risk,omitempty"`
+	CheckMinutes int          `json:"checkMinutes"`
+	Workspace    string       `json:"workspace,omitempty"`
+	Fork         string       `json:"fork,omitempty"`
 }
 
 func (x swarmSpec) needsTeam() bool { return x.Team != nil && *x.Team }
@@ -80,6 +88,10 @@ type swarmInput struct {
 	Seq     int64  `json:"deliverySeq"`
 }
 type swarmStep struct {
+	FailedJob   string `json:"failedJob,omitempty"`
+	VerifiedSeq int64  `json:"verifiedSeq,omitempty"`
+	VerifiedJob string `json:"verifiedJob,omitempty"`
+	RetryJob    string `json:"retryJob,omitempty"`
 	swarmSpec
 	Imported   bool         `json:"imported,omitempty"`
 	Task       string       `json:"taskId,omitempty"`
@@ -358,6 +370,9 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 			}
 		}
 		r.Steps = append(r.Steps, &swarmStep{swarmSpec: x, State: "waiting", Updated: r.Created})
+	}
+	if err = validateRepairs(r); err != nil {
+		return nil, err
 	}
 	if err = s.chooseNarrator(tx, r, req.Narrator); err != nil {
 		return nil, err

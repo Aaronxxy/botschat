@@ -1,0 +1,22 @@
+{
+  "action": "start",
+  "goal": "在已批准的开发段范围内完成 R3 探针并核验结果",
+  "urgent": true,
+  "perHost": 1,
+  "steps": [
+    {
+      "key": "R3",
+      "title": "【分轮研究·R3·探针开发】交付开发段探针结果",
+      "worker": "Developer-2",
+      "needs": [],
+      "risk": "medium",
+      "brief": "主作业使用 job --label R3-probe。先核原题、口径、基线、预算与成功记录。遇到禁令、授权不明或机会耗尽就停。仅在原授权内执行，回传独立记账和结果证据。",
+      "repair": {
+        "label": "R3-probe",
+        "exitCode": 5,
+        "brief": "确认是否为内存故障。仅在确认且授权内，隔离复用已有低内存方案，按原口径对拍。验证作业只在等价核对通过时返回 0。若已有成功结果则仅核对账本。原因不符、需变更口径或追加授权时停止。",
+        "verifyLabel": "R3-check"
+      }
+    }
+  ]
+}

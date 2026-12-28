@@ -797,7 +797,67 @@ CREATE TABLE system_history (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_system_history_age ON system_history(sampled_at);
 `,
-	// 51: opt-in Swarm plans. The bounded plan is one atomic revision. Only
+	// 51: optional checkpoints and provenance. Neither changes task permissions or approval scope.
+	`
+CREATE TABLE task_checkpoints (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ checkpoint TEXT NOT NULL DEFAULT '',
+ changed_at INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_task_checkpoints_group ON task_checkpoints(group_id);
+CREATE TABLE task_parents (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ relation TEXT NOT NULL CHECK(relation IN ('subtask','delegate','reviewOf','reworkOf'))
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_task_parents_parent ON task_parents(parent_id);
+INSERT INTO task_parents
+ SELECT t.id,p.id,CASE WHEN t.review_of<>'' THEN 'reviewOf' ELSE 'reworkOf' END
+ FROM tasks t JOIN tasks p ON p.id=coalesce(nullif(t.review_of,''),t.rework_of) AND p.group_id=t.group_id
+ WHERE t.review_of<>'' OR t.rework_of<>'';
+INSERT INTO task_checkpoints(task_id,group_id,changed_at)
+ SELECT t.id,t.group_id,max(a.created_at) FROM alarms a JOIN tasks t ON t.id=a.task_id AND t.group_id=a.group_id
+ WHERE t.goal<>'' AND t.status<>'done' AND NOT EXISTS(SELECT 1 FROM task_parents p WHERE p.task_id=t.id)
+ GROUP BY t.id;
+`,
+	// 52: an alarm schedules a wake, never an ongoing outcome. Preserve
+	// actual checkpoints and allow the owner to stop inferred follow-up.
+	`
+DELETE FROM task_checkpoints WHERE checkpoint='';
+ALTER TABLE task_checkpoints ADD COLUMN dismissed INTEGER NOT NULL DEFAULT 0;
+CREATE VIEW goal_candidates AS
+ SELECT t.id,t.group_id,t.status,t.progress,t.progress_at,t.created_by,t.assignee_id,t.lead_id FROM tasks t
+ WHERE t.goal<>'' AND NOT EXISTS(SELECT 1 FROM task_parents WHERE task_id=t.id)
+ AND NOT EXISTS(SELECT 1 FROM task_checkpoints WHERE task_id=t.id)
+ AND (EXISTS(SELECT 1 FROM principals h WHERE h.id=t.created_by AND h.kind='human')
+      OR EXISTS(SELECT 1 FROM direct_requests d WHERE d.group_id=t.group_id AND d.seq=t.source_seq AND d.agent_id=t.created_by));
+-- A group can have years of unrelated activity. Use the task index
+-- for each bounded lookup even when SQLite prefers (group_id, at).
+CREATE VIEW sustained_goals AS
+ SELECT t.id,t.group_id,t.progress_at FROM goal_candidates t
+ WHERE t.status IN ('doing','blocked') AND t.progress<>''
+ AND EXISTS(SELECT 1 FROM task_events e INDEXED BY ix_task_events_task WHERE e.task_id=t.id AND e.group_id=t.group_id
+   AND e.kind='progress' AND e.actor_id IN (t.created_by,t.assignee_id,t.lead_id)
+   AND e.detail<>'' AND e.detail<>t.progress AND e.at<=t.progress_at-86400000)
+ AND EXISTS(SELECT 1 FROM task_events e INDEXED BY ix_task_events_task WHERE e.task_id=t.id AND e.group_id=t.group_id
+   AND e.kind='progress' AND e.actor_id IN (t.created_by,t.assignee_id,t.lead_id)
+   AND e.detail=t.progress AND e.at>=t.progress_at);
+INSERT INTO task_checkpoints(task_id,group_id,changed_at)
+ SELECT id,group_id,progress_at FROM sustained_goals;
+`,
+	// 53: optional phase labels for the latest progress report.
+	`
+ALTER TABLE tasks ADD COLUMN report_flow TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN progress_outdated INTEGER NOT NULL DEFAULT 0;
+`,
+	// 54: Follow-up is separate from execution, alarms and approval.
+	`
+ALTER TABLE task_checkpoints ADD COLUMN tracking TEXT NOT NULL DEFAULT 'active' CHECK(tracking IN ('active','paused','taken_over'));
+ALTER TABLE task_checkpoints ADD COLUMN tracking_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_task_events_transition ON task_events(task_id,id) WHERE kind IN ('status','passed','rejected','withdrawn','scope','delivered','unfrozen','frozen');
+`,
+	// 55: opt-in Swarm plans. The bounded plan is one atomic revision. Only
 	// released steps have real task cards. The ledger doubles as a durable
 	// outbox until a notice and its inbox mention commit together.
 	`
@@ -832,7 +892,7 @@ CREATE INDEX ix_swarm_message ON swarm_events(message_seq,run_id) WHERE message_
 ALTER TABLE jobs ADD COLUMN swarm_task TEXT REFERENCES tasks(id) ON DELETE SET NULL;
 CREATE INDEX ix_swarm_job ON jobs(swarm_task,status) WHERE swarm_task IS NOT NULL;
 `,
-	// 52: A channel is a board filter with a membership cursor. Helpers
+	// 56: A channel is a board filter with a membership cursor. Helpers
 	// never become principals. The host leases a bounded, task-scoped run.
 	`
 ALTER TABLE swarm_events ADD COLUMN channel TEXT NOT NULL DEFAULT '';
@@ -863,7 +923,7 @@ CREATE TABLE swarm_turns (
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_swarm_turn_budget ON swarm_turns(run_id,agent_id,updated_at);
 `,
-	// 53: One decision per addressed message. No message text, credentials,
+	// 57: One decision per addressed message. No message text, credentials,
 	// or reusable authority. A relay is a pointer to a live human request.
 	`
 CREATE TABLE swarm_intents (
@@ -886,7 +946,7 @@ CREATE TABLE task_origins (
  FOREIGN KEY(group_id,seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE
 ) STRICT;
 `,
-	// 54: Optional presentation only. Never infer a selection from an answer's
+	// 58: Optional presentation only. Never infer a selection from an answer's
 	// wording. NULL also covers legacy decisions with no recorded option.
 	`
 ALTER TABLE decisions ADD COLUMN details TEXT;

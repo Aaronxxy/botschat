@@ -87,6 +87,9 @@ func (s *Server) guardSwarm(tx *sql.Tx, r *swarmRun, v *swarmStep, a *actor, t *
 			return errf(409, "swarm_job", "本步骤已有后台作业，请先核实原作业")
 		}
 	}
+	if v.FailedJob != "" && p.DeliverySeq != nil && (v.VerifiedJob == "" || *p.DeliverySeq <= v.VerifiedSeq) {
+		return errf(409, "repair_verify", "先完成原计划指定的修复验证，无法继续时提交阻塞原因")
+	}
 	if p.DeliverySeq != nil && (p.Status != nil || p.Review != "") {
 		return swarmConflict()
 	}
@@ -270,9 +273,13 @@ func (s *Server) swarmBlock(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarmSt
 	if err = s.watchApprovalChange(tx, after, t); err != nil {
 		return err
 	}
+	reason := s.t("协作输入或分工已变化，原结果暂不采信")
+	if v.Reason == "repair_exhausted" {
+		reason = s.t("修复验证或续接作业未成功，已停止自动恢复")
+	}
 	if _, err = tx.Exec(`UPDATE tasks SET status='blocked',blocked_by=?,done_at=NULL,updated_at=?,updated_by=?,
  rejected_seq=max(rejected_seq,delivery_seq),delivery_seq=0,delivered_by=NULL,reviewed_by=NULL WHERE id=?`,
-		s.t("协作输入或分工已变化，原结果暂不采信"), now(), by, v.Task); err != nil {
+		reason, now(), by, v.Task); err != nil {
 		return err
 	}
 	t, err = s.loadTask(tx, v.Task)

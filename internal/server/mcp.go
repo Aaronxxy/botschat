@@ -62,8 +62,10 @@ func (s *Server) builtinFor(a *actor, name string) bool {
 	return !(taskWriteTool[name] && taskReadOnly(a))
 }
 
-// taskWriteTool: tools restricted runs (a non-commander's @) never see.
-var taskWriteTool = map[string]bool{"task_add": true, "task_update": true, "wake_me": true, "ask_decision": true,
+// taskWriteTool: tools restricted runs (a non-commander's @) never see. task_update is not one of
+// them (v1.5.5): a restricted run may still report progress on and close the task assigned to
+// itself, otherwise the panel stays open and whoever dispatched the work keeps waiting.
+var taskWriteTool = map[string]bool{"task_add": true, "wake_me": true, "ask_decision": true,
 	"memory_write": true, "memory_list": true, "memory_forget": true, "delegate": true, "send_message": true, "team_report": true,
 	"forward_messages": true, "swarm": true}
 
@@ -128,6 +130,8 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"status":            obj{"type": "string", "enum": taskStatuses, "description": s.ta(a, "默认：分给自己时 doing，否则 todo")},
 				"sourceGroupId":     obj{"type": "string", "description": s.ta(a, "来源消息所在群，跨群时使用本轮指令所在群")},
 				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "来源消息的序号")},
+				"checkpoint":        obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "仅独立且持续的交付目标填写下次验收条件或时间，同时给出 goal 和原始真人请求 sourceSeq。单次事项、辅助步骤和例行工作即使设置提醒也留空。")},
+				"parentTaskId":      obj{"type": "string", "description": s.ta(a, "拆分任务时填本群的直接父任务 ID。前置依赖不代表拆分。")},
 				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
 				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
@@ -140,11 +144,14 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"taskId":            obj{"type": "string", "description": s.ta(a, "任务 id（t_...）")},
 				"dependsOn":         obj{"type": "array", "items": obj{"type": "string"}, "uniqueItems": true, "maxItems": maxTaskDependencies, "description": s.ta(a, "单独传 taskId、当前 scopeVersion 和完整 dependsOn 替换同群前置，[] 明确为起点。不能修改审核或返工卡。")},
-				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。主线用【主线名】，事项用【主线名·事项名】，步骤用【主线名·事项名·步骤名】。改名会使原审批失效。")},
+				"title":             obj{"type": "string", "minLength": 1, "maxLength": maxTaskTitle, "description": s.ta(a, "新标题（1 到 200 字）。标题前缀只用于流程图分组。改名会使原审批失效。")},
 				"status":            obj{"type": "string", "enum": taskStatuses},
 				"note":              obj{"type": "string", "description": s.ta(a, "要追加的备注（replace:true 时是新的完整备注）")},
 				"replace":           obj{"type": "boolean", "description": s.ta(a, "true：用 note 替换整段备注")},
 				"assignee":          obj{"type": "string", "description": s.ta(a, "新负责人：群昵称或 id；none 取消分配")},
+				"flow":              s.taskFlowSchema(a),
+				"tracking":          obj{"type": "string", "enum": []string{"active", "paused", "taken_over"}, "description": s.ta(a, "仅按真人明确指令更新原主任务。暂停用 paused，人工接管用 taken_over，明确恢复用 active 并补充新进展和验收。此字段只记录跟进状态，不控制作业和提醒。")},
+				"checkpoint":        obj{"type": "string", "maxLength": maxTaskProgress, "description": s.ta(a, "持续目标的下一次验收条件或时间，更新原主任务，留空字符串可取消跟进。")},
 				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
 				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
@@ -224,6 +231,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"task":              obj{"type": "string", "minLength": 1, "maxLength": 8000, "description": s.ta(a, "要做什么、交付什么、验收标准、相关的文件和背景（手下看不到原来的群）")},
 				"sourceGroupId":     obj{"type": "string", "description": s.ta(a, "来源消息所在群，跨群时使用本轮指令所在群")},
 				"sourceSeq":         obj{"type": "integer", "description": s.ta(a, "这件事来自原来群里哪条消息的 #序号")},
+				"parentTaskId":      obj{"type": "string", "description": s.ta(a, "派工属于现有目标时填写本次运行来源会话的父任务 ID。")},
 				"goal":              obj{"type": "string", "maxLength": 300, "description": s.ta(a, "要达成的业务结果和验收条件")},
 				"independentReview": obj{"type": "boolean", "description": s.ta(a, "重要产物要求实际作者以外的人验收")},
 				"reviewerId":        obj{"type": "string", "description": s.ta(a, "指定本群的独立审核人 id")},
@@ -465,22 +473,26 @@ type toolArgs struct {
 	Limit          flexInt `json:"limit"`
 	ExceptionsOnly bool    `json:"exceptionsOnly"`
 	// task_list / task_add / task_update
-	Goal              *string `json:"goal"`
-	IndependentReview *bool   `json:"independentReview"`
-	ReviewerID        *string `json:"reviewerId"`
-	DeliverySeq       *int64  `json:"deliverySeq"`
-	ScopeVersion      *int64  `json:"scopeVersion"`
-	FreezeReason      *string `json:"freezeReason"`
-	Title             *string `json:"title"`
-	Note              string  `json:"note"`
-	Status            string  `json:"status"`
-	Assignee          *string `json:"assignee"`
-	TaskID            string  `json:"taskId"`
-	CheckMinutes      *int    `json:"checkMinutes"`
-	SourceSeq         flexInt `json:"sourceSeq"`
-	SourceGroupID     string  `json:"sourceGroupId"`
-	Mine              bool    `json:"mine"`
-	Replace           bool    `json:"replace"`
+	Flow              json.RawMessage `json:"flow"`
+	Checkpoint        *string         `json:"checkpoint"`
+	Tracking          *string         `json:"tracking"`
+	ParentTaskID      string          `json:"parentTaskId"`
+	Goal              *string         `json:"goal"`
+	IndependentReview *bool           `json:"independentReview"`
+	ReviewerID        *string         `json:"reviewerId"`
+	DeliverySeq       *int64          `json:"deliverySeq"`
+	ScopeVersion      *int64          `json:"scopeVersion"`
+	FreezeReason      *string         `json:"freezeReason"`
+	Title             *string         `json:"title"`
+	Note              string          `json:"note"`
+	Status            string          `json:"status"`
+	Assignee          *string         `json:"assignee"`
+	TaskID            string          `json:"taskId"`
+	CheckMinutes      *int            `json:"checkMinutes"`
+	SourceSeq         flexInt         `json:"sourceSeq"`
+	SourceGroupID     string          `json:"sourceGroupId"`
+	Mine              bool            `json:"mine"`
+	Replace           bool            `json:"replace"`
 	// wake_me / ask_decision (v0.4.0)
 	InMinutes flexInt        `json:"inMinutes"`
 	At        string         `json:"at"`

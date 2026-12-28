@@ -268,6 +268,22 @@ func (s *Server) swarmBrief(tx *sql.Tx, r *swarmRun, v *swarmStep, action string
 	lang := s.langOf(to)
 	var b strings.Builder
 	fmt.Fprintf(&b, "Swarm %s · %s · %s\n%s\n%s\n%s", r.ID, v.Key, v.Task, r.Goal, v.Title, v.Brief)
+	if v.Repair != nil && action == "assign" {
+		b.WriteString(i18n.T(lang, "\n主作业名 %q，验证作业名 %q。仅在授权范围内使用。", v.Repair.Label, v.Repair.VerifyLabel))
+	}
+	if action == "continue" && v.FailedJob != "" {
+		b.WriteString(i18n.T(lang, "\n原作业 %s。", v.FailedJob))
+		if v.VerifiedJob == "" {
+			b.WriteString(i18n.T(lang, "原卡接续修复。保留失败记录，核进程、产物与账本，禁止原样重跑。%s 验证作业使用 job --label %q。无法安全接续时提交阻塞原因。", v.Repair.Brief, v.Repair.VerifyLabel))
+		} else {
+			b.WriteString(i18n.T(lang, "核验作业 %s 已退出成功。核对实际验证证据、账本和原授权。已有成功结果只对账。不得重复判负或动用封存机会。", v.VerifiedJob))
+			if v.RetryJob == "" {
+				b.WriteString(i18n.T(lang, "仅在验证相符、预算足够时，用新编号按原口径补失败部分一次，作业名 %q。", v.Repair.Label))
+			} else {
+				b.WriteString(i18n.T(lang, "已提交续接作业 %s，不得重复提交。", v.RetryJob))
+			}
+		}
+	}
 	if action == "review" {
 		b.WriteString(i18n.T(lang, "\n独审交付 #%d，先核对文件和证据，再用 task_update 提交 review 及 scopeVersion=%d。", v.Seq, v.Version))
 	} else {

@@ -12,13 +12,30 @@ func (s *Server) swarmJobLive(tx *sql.Tx, r *swarmRun, v *swarmStep, gid, agent,
 		swarmNotified(tx, r, v, agent)
 }
 
-func (s *Server) swarmNewJob(tx *sql.Tx, after *[]func(), gid, agent, task, id string, queued bool) error {
+func (s *Server) swarmNewJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, label string, queued bool) error {
 	r, v, err := swarmTask(tx, task)
 	if err != nil {
 		return err
 	}
 	if !s.swarmJobLive(tx, r, v, gid, agent, task) || v.pendingTeam() || v.liveChild(tx) || swarmHasHelpers(tx, task) {
 		return swarmConflict()
+	}
+	if v.State == "doing" && v.Repair != nil && repairWorker(r.Lead) != v.Worker {
+		return controlDenied()
+	}
+	if v.State == "doing" && v.FailedJob != "" {
+		if v.Repair == nil || !repairUnblocked(tx, v.Task) {
+			return swarmConflict()
+		}
+		if v.VerifiedJob == "" && label != v.Repair.VerifyLabel {
+			return errf(409, "repair_verify", "先执行原计划指定的修复验证")
+		}
+		if v.VerifiedJob != "" {
+			if label != v.Repair.Label || v.RetryJob != "" {
+				return errf(409, "repair_once", "仅允许一次原计划内的续接")
+			}
+			v.RetryJob = id
+		}
 	}
 	var running bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM jobs WHERE swarm_task=? AND status='running')`, task).Scan(&running); err != nil {
@@ -49,6 +66,9 @@ func (s *Server) swarmStartJob(tx *sql.Tx, after *[]func(), gid, agent, task, id
 		return false, err
 	}
 	active := s.swarmJobLive(tx, r, v, gid, agent, task)
+	if active && v.State == "doing" && v.Repair != nil {
+		active = repairWorker(r.Lead) == v.Worker && (v.FailedJob == "" || repairUnblocked(tx, task))
+	}
 	kind := "job_started"
 	if !active {
 		kind = "job_skipped"
@@ -77,14 +97,24 @@ func (s *Server) swarmEndJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, 
 	// The existing job wake carries the result. Do not issue a second alarm
 	// or let a result resurrect a retired step, even on a later reconnect.
 	target, dispatch := "", ""
+	repair := ""
 	kind := "job_" + status
 	if meta["commander"] == true && s.swarmJobLive(tx, r, v, gid, agent, task) {
-		target, dispatch = agent, "sent"
+		if v.Repair != nil && repairWorker(r.Lead) == v.Worker {
+			repair, err = s.repairAction(tx, v, id, status, meta)
+		}
+		if err != nil {
+			return 0, err
+		}
+		if repair == "" {
+			target, dispatch = agent, "sent"
+		}
 		if err = r.closeChecks(tx, v); err != nil {
 			return 0, err
 		}
 		v.resetCheck()
-	} else {
+	}
+	if target == "" {
 		meta["inactive"] = true
 		meta["commander"] = false
 	}
@@ -100,6 +130,10 @@ func (s *Server) swarmEndJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, 
 	}
 	if _, err = r.record(tx, nil, swarmEvent{Key: v.Key, Task: task, Kind: kind, To: target, Text: id, Seq: seq, Dispatch: dispatch}); err != nil {
 		return 0, err
+	}
+	if repair != "" {
+		// Record the result once. Only the continuation gets a wake.
+		return 0, s.continueRepair(tx, after, r, v, id, repair, seq)
 	}
 	if target == "" {
 		// Reconsider any work held for this process. An obsolete result
