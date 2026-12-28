@@ -456,7 +456,7 @@ func TestSharedSkills(t *testing.T) {
 		return out
 	}
 	got := names(a1, "/me/skills")
-	for _, n := range []string{"self-check", "review", "independent-check"} {
+	for _, n := range []string{"self-check", "review", "independent-check", "plain-language"} {
 		if got[n] == nil || got[n]["custom"] != false || !strings.Contains(got[n]["body"].(string), "#") {
 			t.Fatalf("default %s: %v", n, got[n])
 		}

@@ -6,7 +6,7 @@ import { updateTask } from '@/lib/store'
 import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
 import {
-  closedStep, dependants, inputFiles, needsAttention, stepCounts, stepOwner, terminal,
+  closedStep, dependants, handoffStage, inputFiles, needsAttention, stepCounts, stepOwner, terminal,
   type SwarmControl, type SwarmJump, type SwarmStep, type SwarmTeam, type SwarmViewData,
 } from '@/lib/swarm'
 import { button, card, clock, dispatchLabel, Files, input, Jobs, names, reason, Status, sub, timestamp } from './common'
@@ -143,6 +143,15 @@ export function Overview(props: Details) {
   const { run, events } = data
   const name = names(data)
   const counts = stepCounts(run.steps)
+  const children = new Map(data.children?.map(c => [c.step, c]))
+  const stagesByKey = new Map(run.steps.map(v => [v.key, handoffStage(v, data.notices, children.get(v.key))]))
+  const inStage = (stage: string) => run.steps.filter(v => stagesByKey.get(v.key) === stage && !needsAttention(v)).length
+  const delayed = inStage('pending'), onHold = inStage('held'), split = inStage('split')
+  const delegated = inStage('delegated'), returned = inStage('returned'), reassign = inStage('reassign'), paused = inStage('paused')
+  const labels = {
+    pending: t('等待通知'), held: t('未唤醒'), supervisor: t('待主管接单'), split: t('已接单，待拆分'),
+    delegated: t('已向下派工'), returned: t('待主管汇总'), reassign: t('待重新分派'), paused: t('子协作已暂停'),
+  }
   const stages = [...new Set(run.steps.map(v => v.stage))].sort((a, b) => a - b)
   const latest = events.findLast(e => e.kind === 'done' && run.steps.some(v => e.taskId === v.taskId && e.seq === v.deliverySeq && v.state === 'done'))
   const upcoming = run.steps.filter(v => v.due && ['doing', 'queued', 'review'].includes(v.state)).sort((a, b) => a.due! - b.due!)[0]
@@ -166,7 +175,7 @@ export function Overview(props: Details) {
         {run.steps.map(v => <span key={v.key} className={cn('flex-1 rounded-sm', needsAttention(v) ? 'bg-amber-500' : v.state === 'done' ? 'bg-emerald-500' : ['doing', 'review'].includes(v.state) ? 'bg-sky-500' : 'bg-muted-foreground/20')} />)}
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-[13px]">
-        {[[t('执行中'), counts.doing], [t('待接单'), counts.queued], [t('等待中'), counts.waiting], [t('待独审'), counts.review], [t('需处理'), counts.blocked], [t('已跳过'), counts.skipped]].map(([label, n], i) =>
+        {[[t('执行中'), counts.doing - split - delegated - returned - reassign - paused], [t('待接单'), counts.queued - delayed - onHold], [t('等待中'), counts.waiting], [t('待独审'), counts.review], [t('需处理'), counts.blocked + onHold], [t('待拆分'), split], [labels.delegated, delegated], [labels.returned, returned], [labels.reassign, reassign], [labels.paused, paused], [labels.pending, delayed], [t('已跳过'), counts.skipped]].map(([label, n], i) =>
           i < 3 || n ? <span key={label} className={cn('text-muted-foreground', i === 4 && 'text-amber-700 dark:text-amber-400')}>{label} <b className="font-semibold text-foreground tabular-nums">{n}</b></span> : null)}
       </div>
       {(latest || (run.state === 'running' && upcoming)) && <div className="space-y-1.5 border-t pt-3 text-[13px]">
@@ -194,6 +203,8 @@ export function Overview(props: Details) {
         {run.steps.filter(v => v.stage === stage).sort((a,b) => priority(a)-priority(b)).map(v => {
           const pending = v.needs.filter(k => run.steps.find(s => s.key === k)?.state !== 'done')
           const waiting = !closedStep(v) ? affected(v) : []
+          const phase = stagesByKey.get(v.key)
+          const pendingNotice = phase === 'pending' && data.notices.findLast(e => e.step === v.key && e.taskId === v.taskId && e.dispatch === 'pending' && ['assign', 'continue'].includes(e.kind))
           return <details key={v.key} className="group/step min-w-0" onToggle={e => {
             if (e.target !== e.currentTarget) return
             const open = e.currentTarget.open
@@ -203,10 +214,12 @@ export function Overview(props: Details) {
               <span className="mt-0.5 min-w-7 max-w-[24%] rounded-md bg-muted px-1.5 py-1 text-center font-mono text-xs font-semibold [overflow-wrap:anywhere]">{v.key}</span>
               <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                  <span className="text-[14px] font-medium">{v.title}</span><Status step={v} />
+                  <span className="text-[14px] font-medium">{v.title}</span><Status step={v} label={phase ? labels[phase] : undefined} />
                 </div>
                 <div className={cn(sub, 'flex flex-wrap gap-x-3')}>
                   <span>@{name(stepOwner(v))}</span>
+                  {pendingNotice && <span>{dispatchLabel(pendingNotice)}</span>}
+                  {v.team && !v.child && v.state === 'queued' && <span>{t('接单后由主管分派给直属成员')}</span>}
                   {v.reason && <span>{reason(v.reason)}{v.reason === 'inputs' ? ' · ' + pending.join(', ') : ''}</span>}
                   {waiting.length > 0 && <span>{t('{keys} 等待此步骤', { keys: waiting.map(x => x.key).join(', ') })}</span>}
                   {v.deliverySeq ? <span>#{v.deliverySeq} · v{v.scopeVersion}</span> : null}

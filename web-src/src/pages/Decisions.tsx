@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { ClipboardCheck } from 'lucide-react'
 import { DecisionCard } from '@/components/chat/decision-card'
 import { Empty, Page } from '@/components/pichat/page'
+import { navigate } from '@/lib/router'
 import { loadDecisions, setState, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
 import { t } from '@/lib/t'
@@ -30,7 +31,10 @@ export function Decisions() {
             <section key={ds[0].groupId} className="flex flex-col gap-2.5">
               <h2 className="text-[13px] font-medium text-muted-foreground">{ds[0].groupName || t('私聊')}</h2>
               {ds.map((d) => (
-                <DecisionCard key={d.id} d={d} canAnswer source={
+                <DecisionCard key={d.id} d={d} canAnswer onExplain={() => {
+                  setState({ focus: { gid: d.groupId, seq: d.seq, explainDecisionId: d.id } })
+                  navigate(`#/g/${encodeURIComponent(d.groupId)}`)
+                }} source={
                   <a
                     href={`#/g/${d.groupId}?seq=${d.seq}`}
                     onClick={() => setState({ focus: { gid: d.groupId, seq: d.seq } })}

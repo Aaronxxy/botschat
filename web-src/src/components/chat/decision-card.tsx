@@ -1,15 +1,18 @@
 import { useId, useState, type ReactNode } from 'react'
-import { Check, CircleAlert, LoaderCircle, Pencil, X } from 'lucide-react'
+import { CircleAlert, LoaderCircle, Pencil, X } from 'lucide-react'
+import { useConfirm } from '@/components/pichat/confirm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { decisionBrief } from '@/lib/decision-brief'
 import { fmtTime } from '@/lib/format'
-import { answerDecision, cancelDecision, fail, notify, useStore } from '@/lib/store'
+import { answerDecision, cancelDecision, fail, notify, setState, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
 import { t, tk } from '@/lib/t'
 import { cn } from '@/lib/utils'
 
 const FIELD: Record<string, string> = { title: tk('职位'), duty: tk('职责'), soul: tk('灵魂'), ownerNotes: tk('长期说明') }
+
+export const explainDecision = () => t('我还没做决定。请用日常用语解释各选项有什么后果、主要风险是什么、你建议选哪项和原因。只解释，请勿执行。')
 
 /** v0.9.6: what an approval would change, per agent, each field folded until opened. */
 function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
@@ -45,7 +48,7 @@ function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
 // Only these two kinds of request have a fixed option order on the server.
 function approvalEffects(d: Decision) {
   if (d.taskApproval === 'pending') {
-    return [t('批准后，Agent 还需将任务标为完成。'), t('已做的操作不会自动撤销。')]
+    return [d.scope?.independentReview ? t('批准后仍需独立审核。') : t('批准后，Agent 还需将任务标为完成。'), t('已做的操作不会自动撤销。')]
   }
   if (d.changes?.length) {
     return [t('所有改动立即生效。'), t('保留原设置。')]
@@ -57,17 +60,19 @@ type DecisionCardProps = {
   canAnswer: boolean
   source?: ReactNode
   original?: ReactNode
+  onExplain?: () => void
 }
 
-export function DecisionCard({ d, canAnswer, source, original }: DecisionCardProps) {
+export function DecisionCard({ d, canAnswer, source, original, onExplain }: DecisionCardProps) {
   const id = useId()
   const [busy, setBusy] = useState<number | 'text' | null>(null)
   const [note, setNote] = useState('')
   const [writing, setWriting] = useState(false)
+  const { ask, dialog } = useConfirm()
   const meId = useStore((s) => s.me?.id)
   const myAgent = useStore((s) => (s.agents ?? []).some((a) => a.id === d.agent?.id))
   const open = d.status === 'open'
-  const mayAnswer = canAnswer && (!d.taskApproval || d.askTo.id === meId)
+  const mayAnswer = canAnswer && ((!d.taskApproval && !d.changes?.length) || d.askTo.id === meId)
   const canDrop = open && (d.askTo.id === meId || myAgent)
   const drop = async () => {
     if (busy !== null) return
@@ -97,11 +102,33 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
   }
 
   const recipient = d.askTo.id === meId ? t('问你') : t('问 {name}', { name: d.askTo.name })
-  if (!open) return <ClosedDecision d={d} recipient={recipient} />
+  if (!open) return <ClosedDecision d={d} recipient={recipient} original={original} />
 
   const brief = decisionBrief(d)
   const effects = approvalEffects(d)
   const high = d.taskApproval === 'pending'
+  const refs = [...new Set([d.scope?.deliverySeq, ...(d.refs ?? [])])].filter((n): n is number => !!n && Number.isSafeInteger(n) && n > 0)
+  const choose = async (i: number) => {
+    if (i === 0 && effects) {
+      const confirmed = await ask({
+        title: high ? t('确认批准本次任务吗？') : t('确认立即应用上面列出的全部设置吗？'),
+        confirmText: t('确认批准'),
+        destructive: true,
+        description: (
+          <span className="block max-h-[45dvh] space-y-2 overflow-y-auto text-left [overflow-wrap:anywhere]">
+            <span className="block font-medium text-foreground">{brief.title}</span>
+            {brief.task && <span className="block">{t('关联任务「{title}」', { title: brief.task })}</span>}
+            {brief.choices[0]?.explanation && <span className="block">{brief.choices[0].explanation}</span>}
+            <span className="block text-foreground">{brief.risk ? t('风险') + '  ' + brief.risk : t('请查看原文，确认风险。')}</span>
+            <span className="block">{effects[0]}</span>
+            {note.trim() && <span className="block">{t('补充说明')} {note.trim()}</span>}
+          </span>
+        ),
+      })
+      if (!confirmed) return
+    }
+    await pick(i)
+  }
   const tag = (
     <span className={cn('rounded-chip px-1.5 py-px text-[11.5px] leading-4 font-medium whitespace-nowrap', high ? 'bg-destructive/10 text-destructive' : 'bg-tag text-brand')}>
       {high ? t('高风险任务') : d.changes?.length ? t('修改设置') : d.askTo.id === meId ? t('请你选择') : t('待决定')}
@@ -125,8 +152,12 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
             {brief.title}
           </h3>
           {brief.task && <p>{t('关联任务「{title}」', { title: brief.task })}</p>}
+          {d.scope?.assignee && <p>{t('负责人 {name}', { name: d.scope.assignee })}</p>}
+          {d.scope?.goal && d.scope.goal !== brief.task && <p className="whitespace-pre-wrap">{t('任务目标 {goal}', { goal: d.scope.goal })}</p>}
           {brief.context && <p className="whitespace-pre-wrap">{brief.context}</p>}
         </div>
+        {!effects && d.brief?.impact && <p className="whitespace-pre-wrap"><span className="mr-2 font-medium text-foreground">{t('影响')}</span>{d.brief.impact}</p>}
+        {!effects && d.brief?.alternative && <p className="whitespace-pre-wrap"><span className="mr-2 font-medium text-foreground">{t('其他选择')}</span>{d.brief.alternative}</p>}
         {brief.risk ? (
           <div className="flex items-start gap-1.5 rounded-control bg-warning/10 px-2 py-1.5 text-foreground">
             <CircleAlert className="mt-0.5 size-3.5 shrink-0 text-warning" />
@@ -141,12 +172,23 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
             <span className="mr-2 font-medium text-brand">{t('建议')}</span>{brief.advice}
           </p>
         )}
+        {refs.length > 0 && (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted-foreground">
+            {t('相关消息')}
+            {refs.map(seq => (
+              <a key={seq} className="font-medium text-brand tabular-nums hover:underline" href={`#/g/${d.groupId}?seq=${seq}`}
+                onClick={() => setState({ focus: { gid: d.groupId, seq } })}>
+                {seq === d.scope?.deliverySeq && d.scope.author ? t('{name} 交付的 #{seq}', { name: d.scope.author, seq }) : '#' + seq}
+              </a>
+            ))}
+          </div>
+        )}
         {!!d.changes?.length && <Changes changes={d.changes} />}
         <div className="border-y border-border">
           {(mayAnswer || effects) && (
             <div className="flex flex-wrap justify-between gap-x-2 gap-y-1 pt-2 text-xs text-muted-foreground">
               {effects && <span>{t('只有 {name} 能批准，文字回复不算批准。', { name: d.askTo.name })}</span>}
-              {mayAnswer && <span>{t('点选后立即回复到原对话。')}</span>}
+              {mayAnswer && !effects && <span>{t('点选后立即回复到原对话。')}</span>}
             </div>
           )}
           <ol className="divide-y divide-border">
@@ -161,14 +203,14 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
                   <div id={`${id}-option-${i}`} className="min-w-0 space-y-0.5">
                     {(!label || !mayAnswer) && <strong className="text-foreground">{i + 1}. {title}</strong>}
                     {detail && <p>{detail}</p>}
-                    {explanation && <p>{explanation}</p>}
+                    {explanation && <p className="whitespace-pre-wrap">{explanation}</p>}
                     {effects?.[i] && <p className={cn(explanation && 'text-[12.5px] text-muted-foreground')}>{effects[i]}</p>}
                   </div>
                   {mayAnswer && (
                     <Button type="button" size="sm" variant="outline"
                       aria-describedby={`${id}-option-${i}`}
                       className="h-auto min-h-8 max-w-full min-w-24 justify-self-end rounded-control px-2 py-1 text-foreground whitespace-normal pointer-coarse:min-h-10 @min-[270px]:max-w-[42cqw]"
-                      disabled={busy !== null} onClick={() => pick(i)}>
+                      disabled={busy !== null} onClick={() => choose(i)}>
                       {busy === i && <LoaderCircle className="animate-spin" />}
                       {label || t('选第 {n} 项', { n: i + 1 })}
                     </Button>
@@ -178,6 +220,7 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
             })}
           </ol>
         </div>
+        {mayAnswer && effects && dialog}
         {mayAnswer && writing && (
           <form className="flex gap-1.5" onSubmit={e => {
             e.preventDefault()
@@ -191,6 +234,12 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
         )}
         <div className="flow-root text-xs text-muted-foreground">
           <div className="float-right flex max-w-full flex-wrap justify-end gap-x-1">
+            {mayAnswer && onExplain && !(source && note) && (
+              <Button type="button" size="xs" variant="ghost" className="px-1.5 text-brand pointer-coarse:h-8" disabled={busy !== null}
+                title={t('把追问放入输入框，不提交决定')} onClick={onExplain}>
+                {t('请解释一下')}
+              </Button>
+            )}
             {/* A note that will be sent with an option must stay visible. */}
             {mayAnswer && !note && (
               <Button type="button" size="xs" variant="ghost" className="px-1.5 pointer-coarse:h-8 @max-[270px]:px-1"
@@ -209,6 +258,11 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
             <div className="mt-3 text-[13px] leading-relaxed text-body">
               {original ?? <>
                 <p className="whitespace-pre-wrap">{d.question}</p>
+                {d.taskId && <p className="text-xs">{d.taskId}</p>}
+                {d.brief?.impact && <p>{t('影响')} {d.brief.impact}</p>}
+                {d.brief?.alternative && <p>{t('其他选择')} {d.brief.alternative}</p>}
+                {d.brief?.risk && <p>{t('风险')} {d.brief.risk}</p>}
+                {d.brief?.recommendation && <p>{t('建议')} {d.brief.recommendation}</p>}
                 <ol className="mt-2 list-decimal pl-4">{d.options.map((o, i) => <li key={i}>{o}</li>)}</ol>
               </>}
             </div>
@@ -219,45 +273,38 @@ export function DecisionCard({ d, canAnswer, source, original }: DecisionCardPro
   )
 }
 
-function ClosedDecision({ d, recipient }: { d: Decision; recipient: string }) {
+// Show the recorded action. A typed reply can literally say "approve" and
+// older approvals may not have recorded an option. Never guess from the answer.
+function outcome(d: Decision) {
+  if (d.status !== 'answered') return t('已取消')
+  if (d.taskApproval === 'approved') return t('已批准此任务')
+  if (d.taskApproval === 'declined') return t('已拒绝')
+  if (d.taskApproval === 'comment') return t('仅文字回复，未批准')
+  if (d.changes?.length && d.answerOption != null)
+    return d.answerOption === 0 ? t('已应用设置') : t('保留原设置。')
+  return d.answerOption != null ? t('已决定') : t('已回复')
+}
+
+function ClosedDecision({ d, recipient, original }: { d: Decision; recipient: string; original?: ReactNode }) {
   return (
-    <div className="flex w-full max-w-md flex-col gap-2 rounded-card border border-border bg-card p-3">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-        <span className="rounded-chip bg-accent px-1.5 py-px text-[11.5px] font-medium text-foreground">
-          {d.status === 'answered' ? t('已决定') : t('已取消')}
-        </span>
+    <div className="w-full max-w-xl space-y-1.5 rounded-card border border-border bg-card p-3 text-[13px] text-body [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span className="rounded-chip bg-accent px-1.5 py-px text-[11.5px] font-medium text-foreground">{outcome(d)}</span>
         <span>{recipient} · {fmtTime(d.createdAt)}</span>
       </div>
-      {d.changes && d.changes.length > 0 && <Changes changes={d.changes} />}
-      <div className="flex flex-col gap-1.5">
-        {d.options.map((o, i) => {
-          // The server appends the note after a full stop in the instance language ('。' or '. ').
-          const chosen = d.taskApproval
-            ? (i === 0 && d.taskApproval === 'approved') || (i === 1 && d.taskApproval === 'declined')
-            // i18n-ignore: punctuation added by older servers
-            : d.status === 'answered' && !!d.answer && (d.answer === o || d.answer.startsWith(o + '。') || d.answer.startsWith(o + '. '))
-          return (
-            <Button
-              key={i}
-              type="button"
-              variant={chosen ? 'default' : 'outline'}
-              size="sm"
-              disabled
-              className="h-auto min-h-8 justify-start py-1.5 text-left whitespace-normal"
-            >
-              {chosen ? <Check /> : <span className="w-4 text-center tabular-nums opacity-60">{i + 1}</span>}
-              <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                {o}
-              </span>
-            </Button>
-          )
-        })}
-      </div>
+      <p className="font-medium text-foreground">{decisionBrief(d).title}</p>
       {d.status === 'answered' && d.answer && (
-        <p className="text-[12.5px] text-body">
+        <p className="whitespace-pre-wrap">
           {t('回复：{answer}', { answer: d.answer })}
-          {d.answeredAt ? <span className="ml-1.5 text-muted-foreground tabular-nums">{fmtTime(d.answeredAt)}</span> : null}
+          {d.answeredAt ? <span className="ml-1.5 text-xs text-muted-foreground tabular-nums">{fmtTime(d.answeredAt)}</span> : null}
         </p>
+      )}
+      {!!d.changes?.length && <Changes changes={d.changes} />}
+      {original && (
+        <details>
+          <summary className="cursor-pointer py-1 text-xs text-muted-foreground hover:text-foreground">{t('查看原消息')}</summary>
+          {original}
+        </details>
       )}
     </div>
   )

@@ -24,7 +24,14 @@ var visualizeSkill string
 //go:embed visualize.en.md
 var visualizeSkillEn string
 
+//go:embed plain-language.md
+var plainLanguageSkill string
+
+//go:embed plain-language.en.md
+var plainLanguageSkillEn string
+
 var builtinSkills = []skillDef{
+	{"plain-language", i18n.K("给人看的审批和报告"), i18n.K("写给用户的决定、进度、研究报告和附件。先写结果和影响，解释选择、风险与建议，把复核依据放在最后。"), plainLanguageSkill},
 	{"visualize", i18n.K("交互视图"), i18n.K("在 Pi-Chat 回答里主动设计自包含 HTML。适用于地图与围栏、趋势、调参推演、数据探索、核验依据和原理演示。"), visualizeSkill},
 	{"self-check", i18n.K("交付前自查"), i18n.K("改代码、配置或报告时使用。按验收目标与风险选择验证，交付时说明结果、证据和限制。"), i18n.K(`# 交付前自查
 

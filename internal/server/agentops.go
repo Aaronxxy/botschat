@@ -663,12 +663,14 @@ func (s *Server) getJobs(c *ctx) (any, error) {
 // ---- decisions ----
 
 type decisionReq struct {
-	GroupID  string   `json:"groupId"`
-	Question string   `json:"question"`
-	Options  []string `json:"options"`
-	To       string   `json:"to"` // person to decide: nick or id; default the agent's owner
-	Refs     []int64  `json:"refs"`
-	TaskID   string   `json:"taskId"` // v0.9.5: the task this decision approves
+	ReplyTo  int64          `json:"replyTo"`
+	Brief    *decisionBrief `json:"brief"`
+	GroupID  string         `json:"groupId"`
+	Question string         `json:"question"`
+	Options  []string       `json:"options"`
+	To       string         `json:"to"` // person to decide: nick or id; default the agent's owner
+	Refs     []int64        `json:"refs"`
+	TaskID   string         `json:"taskId"` // v0.9.5: the task this decision approves
 	// Urgent (v1.3.0): pushed at once. Otherwise the decision waits for the 09:00 / 18:00 digest.
 	Urgent bool `json:"urgent"`
 	// Changes (v0.9.6): settings of the owner's agents this decision proposes; applied when the
@@ -687,6 +689,14 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	q := strings.TrimSpace(r.Question)
 	if q == "" || utf8.RuneCountInString(q) > maxDecisionQ {
 		return nil, badRequest("问题 1 到 %d 字", maxDecisionQ)
+	}
+	details, err := r.details()
+	if err != nil {
+		return nil, err
+	}
+	var replyTo *int64
+	if r.ReplyTo != 0 {
+		replyTo = &r.ReplyTo
 	}
 	var opts []string
 	for _, o := range r.Options {
@@ -752,7 +762,8 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			}
 			approvalTask = t
 			opts = []string{s.t("批准此任务"), s.t("不批准")}
-			q = s.t("高风险任务 %s「%s」申请批准。%s", t.ID, t.Title, q)
+			details.Scope = &decisionScope{IndependentReview: t.IndependentReview, Question: q, Title: t.Title, Goal: t.Goal, Assignee: t.AssigneeName, Delivery: t.DeliverySeq, Author: t.DeliveredName}
+			q += "\n" + s.t("高风险任务「%s」，负责人 %s", t.Title, t.AssigneeName)
 			if t.Goal != "" {
 				q += "\n" + s.t("业务目标 %s", t.Goal)
 			}
@@ -768,14 +779,13 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	}
 	var b strings.Builder
 	b.WriteString(s.t("@%s 【待你决定】%s", s.principalName(s.db.R, gid, to), q))
+	s.writeDecisionBrief(&b, details.Brief)
 	for i, o := range opts {
 		fmt.Fprintf(&b, "\n%d. %s", i+1, o)
 	}
 	var refs []string
-	for _, x := range r.Refs {
-		if x > 0 && len(refs) < 10 {
-			refs = append(refs, fmt.Sprintf("#%d", x))
-		}
+	for _, x := range details.Refs {
+		refs = append(refs, fmt.Sprintf("#%d", x))
 	}
 	if len(refs) > 0 {
 		b.WriteString(s.t("\n相关消息：%s", strings.Join(refs, " ")))
@@ -788,6 +798,9 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 	}
 	if approvalTask != nil {
 		b.WriteString(s.t("\n只有 owner 在审批卡点选批准才会通过，文字说明不算批准。"))
+		b.WriteString("\n" + approvalTask.ID)
+	} else if changesJSON != "" {
+		b.WriteString(s.t("\n只有所有者点选批准才会更改设置。"))
 	} else {
 		b.WriteString(s.t("\n（在网页上点选项回复，或直接回复这条消息）"))
 	}
@@ -799,6 +812,31 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		} else if n == 0 {
 			return badRequest("要做决定的人不在这个群里")
 		}
+		if replyTo != nil {
+			// Only an explicit answer to that person's own request counts as
+			// coverage. A source citation or a different reader grants nothing.
+			var addressed bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM direct_requests d
+ JOIN messages m ON m.group_id=d.group_id AND m.seq=d.seq
+ WHERE d.group_id=? AND d.seq=? AND d.agent_id=? AND m.author_id=? AND m.recalled_at IS NULL)`,
+				gid, *replyTo, a.ID, to).Scan(&addressed); err != nil {
+				return err
+			}
+			if !addressed {
+				return badRequest("决定卡只能回复本群由决定人直接发给你的请求")
+			}
+			var existing int64
+			if err := tx.QueryRow(`SELECT COALESCE(MAX(d.seq),0) FROM decisions d
+ JOIN messages m ON m.group_id=d.group_id AND m.seq=d.seq
+ WHERE d.group_id=? AND d.agent_id=? AND d.ask_to=? AND d.status='open' AND m.reply_to=?
+ AND d.question=? AND d.options=? AND d.task_id IS ? AND d.changes IS ?`,
+				gid, a.ID, to, *replyTo, q, string(optJSON), nullStr(taskID), nullStr(changesJSON)).Scan(&existing); err != nil {
+				return err
+			}
+			if existing > 0 {
+				return errf(409, "conflict", "同一条请求已有相同的待决定卡 #%d，请沿用原卡", existing)
+			}
+		}
 		if taskID != "" {
 			if n, err := countInt(tx, `SELECT COUNT(*) FROM tasks WHERE id=? AND group_id=?`, taskID, gid); err != nil {
 				return err
@@ -809,7 +847,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		var approval any
 		if approvalTask != nil {
 			t, err := s.loadTask(tx, taskID)
-			if err != nil || t.SwarmArchived || t.GroupID != gid || t.Risk != "high" || t.ScopeVersion != approvalTask.ScopeVersion || t.FreezeReason != "" || t.Title != approvalTask.Title || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
+			if err != nil || t.SwarmArchived || t.GroupID != gid || t.Risk != "high" || t.ScopeVersion != approvalTask.ScopeVersion || t.FreezeReason != "" || t.Title != approvalTask.Title || t.Goal != approvalTask.Goal || t.DeliverySeq != approvalTask.DeliverySeq || t.DeliveredBy != approvalTask.DeliveredBy || t.AssigneeID != approvalTask.AssigneeID || t.Status == "done" {
 				return errf(409, "conflict", "任务范围已变，请先核对任务")
 			}
 			n, err := countInt(tx, `SELECT COUNT(*) FROM decisions WHERE task_id=? AND task_approval='pending' AND status='open'`, taskID)
@@ -821,11 +859,11 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			}
 			approval = "pending"
 		}
-		_, err := tx.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent,task_approval) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent), approval)
+		_, err := tx.Exec(`INSERT INTO decisions(id,group_id,seq,agent_id,ask_to,question,options,created_at,task_id,changes,urgent,task_approval,details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, gid, seq, a.ID, to, q, string(optJSON), now(), nullStr(taskID), nullStr(changesJSON), b2i(r.Urgent), approval, details.encode())
 		return err
 	}
-	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, IgnoreNew: true, noPush: !r.Urgent, saveDecision: save})
+	res, err := s.postMessage(a, nil, gid, sendReq{Text: b.String(), Mentions: []string{to}, ReplyTo: replyTo, IgnoreNew: true, noPush: !r.Urgent, saveDecision: save})
 	if err != nil {
 		return nil, err
 	}
@@ -846,7 +884,7 @@ func (s *Server) postDecision(c *ctx) (any, error) {
 }
 
 const decisionSelect = `SELECT d.id,d.group_id,g.name,g.kind,d.seq,d.agent_id,COALESCE(ma.nick,pa.display_name,''),d.ask_to,COALESCE(mt.nick,pt.display_name,''),
-	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,''),COALESCE(d.task_id,''),COALESCE(d.task_approval,'')
+	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,''),COALESCE(d.task_id,''),COALESCE(d.task_approval,''),COALESCE(d.details,''),d.answer_option
 	FROM decisions d JOIN groups g ON g.id=d.group_id
 	LEFT JOIN principals pa ON pa.id=d.agent_id LEFT JOIN members ma ON ma.group_id=d.group_id AND ma.principal_id=d.agent_id
 	LEFT JOIN principals pt ON pt.id=d.ask_to LEFT JOIN members mt ON mt.group_id=d.group_id AND mt.principal_id=d.ask_to`
@@ -858,10 +896,10 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
-		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes, taskID, approval string
+		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes, taskID, approval, details string
 		var seq, created int64
-		var aseq, answered sql.NullInt64
-		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes, &taskID, &approval); err != nil {
+		var aseq, answered, option sql.NullInt64
+		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes, &taskID, &approval, &details, &option); err != nil {
 			return nil, err
 		}
 		var ol []string
@@ -872,6 +910,10 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 		d := obj{"id": id, "groupId": gid, "groupName": gname, "seq": seq, "agent": obj{"id": agent, "name": agentName},
 			"askTo": obj{"id": to, "name": toName}, "question": q, "options": ol, "status": st, "answer": nil, "answeredBy": nil,
 			"answerSeq": nil, "createdAt": created, "answeredAt": nil, "changes": nil}
+		addDecisionDetails(d, details)
+		if st == "answered" && option.Valid {
+			d["answerOption"] = option.Int64
+		}
 		if taskID != "" {
 			d["taskId"] = taskID
 		}
@@ -1041,8 +1083,8 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 				approval = "comment"
 			}
 		}
-		res, err := tx.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=?,answer_seq=?,task_approval=?
-			WHERE id=? AND status='open' AND task_approval IS ?`, ans, c.a.ID, now(), reply, approval, id, d["taskApproval"])
+		res, err := tx.Exec(`UPDATE decisions SET status='answered',answer=?,answered_by=?,answered_at=?,answer_seq=?,task_approval=?,answer_option=?
+			WHERE id=? AND status='open' AND task_approval IS ?`, ans, c.a.ID, now(), reply, approval, r.Option, id, d["taskApproval"])
 		if err != nil {
 			return err
 		}
@@ -1128,7 +1170,7 @@ func (s *Server) toolAskDecision(a *actor, args toolArgs) obj {
 	for _, r := range args.Refs {
 		refs = append(refs, int64(r))
 	}
-	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, Question: args.Question, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes, Urgent: args.Urgent})
+	r, err := s.createDecision(a, decisionReq{GroupID: args.GroupID, ReplyTo: int64(args.ReplyTo), Question: args.Question, Brief: args.Brief, Options: args.Options, To: args.To, Refs: refs, TaskID: args.TaskID, Changes: args.Changes, Urgent: args.Urgent})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

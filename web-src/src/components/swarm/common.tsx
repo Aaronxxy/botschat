@@ -80,12 +80,12 @@ export function dispatchLabel(e: SwarmEvent) {
     case 'cancelled': return t('已撤销')
   }
 }
-export function Status({ step }: { step: SwarmStep }) {
+export function Status({ step, label }: { step: SwarmStep; label?: string }) {
   return <span className={cn('inline-flex max-w-full items-center gap-1.5 text-xs font-medium',
     step.state === 'done' ? 'text-emerald-700 dark:text-emerald-400'
       : ['stale', 'blocked', 'frozen'].includes(step.state) ? 'text-amber-700 dark:text-amber-400'
       : ['doing', 'review', 'queued'].includes(step.state) ? 'text-sky-700 dark:text-sky-400' : 'text-muted-foreground')}>
-    <span className="size-1.5 shrink-0 rounded-full bg-current" />{stepLabel(step)}
+    <span className="size-1.5 shrink-0 rounded-full bg-current" />{label || stepLabel(step)}
   </span>
 }
 export function Files({ files, data, jump }: { files: SwarmFile[]; data: SwarmViewData; jump: SwarmJump }) {

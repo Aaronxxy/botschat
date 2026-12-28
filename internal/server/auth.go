@@ -399,6 +399,7 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	m["fileTransfer"] = 1
 	m["inlineVisuals"] = 1
 	m["componentUI"] = 1
+	m["decisionBrief"] = 1
 	m["soul"] = soul
 	mems, _ := s.memories(a.ID, promptMemories)
 	ml := []obj{}

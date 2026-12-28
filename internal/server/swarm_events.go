@@ -183,6 +183,9 @@ func (s *Server) deliverSwarm(id int64) {
 		}
 		s.rl.allow(agentBudgetKey(ev.To, r.Group), lim.perAgent, time.Hour)
 		meta := obj{"type": "swarm", "protocol": swarmProtocol, "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": ev.Task}
+		if v != nil && v.pendingTeam() && ev.To == v.Worker {
+			meta["team"] = true
+		}
 		if ev.To == r.Lead {
 			meta["coordinator"] = true
 		}
@@ -274,7 +277,11 @@ func (s *Server) swarmBrief(tx *sql.Tx, r *swarmRun, v *swarmStep, action string
 		if len(v.Outputs) > 0 {
 			b.WriteString(i18n.T(lang, "\n必须用 send_file 在同一条消息交付以下文件并关联本任务 %s", strings.Join(v.Outputs, ", ")))
 		}
-		b.WriteString(i18n.T(lang, "\n先读取 swarm 状态，校验全部指定输入后才接单。task_update 标 doing，记录 progress，提交当前任务的新 deliverySeq。"))
+		if v.pendingTeam() {
+			b.WriteString(i18n.T(lang, "\n这是主管分工。先核对 swarm status 和输入，再用 swarm branch（accept=true）接单并派给直属成员。已有子计划请续办，不能用普通卡片替代。口头回复不会接单，上级也不能代接。无法操作请说明阻塞。等子计划回传后核验并提交汇总。"))
+		} else {
+			b.WriteString(i18n.T(lang, "\n先读取 swarm 状态，校验全部指定输入后才接单。task_update 标 doing，记录 progress，提交当前任务的新 deliverySeq。"))
+		}
 		if v.Reviewer != "" {
 			b.WriteString(i18n.T(lang, " 交付后由系统通知独立审核人。"))
 		} else {

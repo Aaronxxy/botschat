@@ -1,4 +1,5 @@
-import { DecisionCard } from './decision-card'
+import { DecisionCard, explainDecision } from './decision-card'
+import { reportEvidence } from '@/lib/report-evidence'
 import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
 import { AlertCircle, Check, Copy, CornerUpLeft, CheckCheck, Ellipsis, FileText, Forward, ListPlus, MessageSquareX, RotateCcw, Shapes, Trash2 } from 'lucide-react'
@@ -416,6 +417,7 @@ const MessageRow = memo(function MessageRow({
     ) : null
 
   const parts = visualParts(m)
+  const report = isAgent && !m.decision && !parts && !selecting ? reportEvidence(m.text) : null
   const wantsVisual = a?.kind === 'human' && (m.text === VISUAL_REQUEST || m.text.startsWith(VISUAL_REQUEST + ' '))
   const text = parts ? (
     <div className="w-full min-w-0 text-foreground">
@@ -426,6 +428,14 @@ const MessageRow = memo(function MessageRow({
           <Visual message={m} visual={part} meId={meId} selecting={selecting} onReply={onReply} />
         </Suspense>
       ))}
+    </div>
+  ) : report ? (
+    <div className="min-w-0">
+      <MarkdownText text={report.summary} mentions={mentions} seqRefs={seqRefs} className="msg-text text-[14px]" />
+      <details className="mt-2 border-t border-border pt-1">
+        <summary className="cursor-pointer py-1 text-[13px] font-medium text-muted-foreground hover:text-foreground">{report.title}</summary>
+        <MarkdownText text={report.evidence} mentions={mentions} seqRefs={seqRefs} className="msg-text text-[13px]" />
+      </details>
     </div>
   ) : m.text ? (
     <Collapsible long={isLong(m.text)} dark={mine} defaultOpen={!!newest}>
@@ -445,7 +455,7 @@ const MessageRow = memo(function MessageRow({
   const card = m.meta?.type === 'forward' ? <ForwardCard gid={m.groupId} seq={m.seq} from={m.meta.fromGroupName || ''} items={m.meta.items || []} /> : null
   // The server's message repeats the question and all options. Keep its
   // references and formatting accessible in the pending card's disclosure.
-  const inCard = m.decision?.status === 'open' && !parts && !selecting
+  const inCard = !!m.decision && !parts && !selecting
 
   return (
     <Message
@@ -514,7 +524,15 @@ const MessageRow = memo(function MessageRow({
             )}
             {files}
             {card}
-            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer} original={inCard ? text : undefined} />}
+            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer && !selecting} original={inCard ? text : undefined}
+              onExplain={() => onReply(m, explainDecision())} />}
+            {!pending && !selecting && !parts && !m.decision && (report || isLong(m.text)) && (
+              <button type="button" className="py-1 text-[12.5px] font-medium text-brand hover:underline"
+                title={t('生成一条追问草稿，由你确认发送')}
+                onClick={() => onReply(m, t('请用三句白话说明结果、对我的影响、还需要我做什么。保留关键数字、风险和没确认的事。只解释，请勿执行。'))}>
+                {t('请简明解释')}
+              </button>
+            )}
             {!pending && text && <Rating m={m} />}
             {(actions || more || readers.count > 0) && (
               <div className="-mt-0.5 -mb-3 -ml-1.5 flex h-7 items-center gap-2 pointer-coarse:my-0">

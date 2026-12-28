@@ -64,6 +64,9 @@ func (s *Server) guardSwarm(tx *sql.Tx, r *swarmRun, v *swarmStep, a *actor, t *
 		}
 	}
 	if p.Review != "" || p.DeliverySeq != nil || p.Status != nil && *p.Status == "done" {
+		if v.needsTeam() && v.Child == "" {
+			return errf(409, "swarm_team", "主管还没有向下派工。请先用 branch 交给直属成员，核对结果后再汇总交付。")
+		}
 		if swarmHasHelpers(tx, v.Task) {
 			return errf(409, "swarm_helpers", "本步骤仍有临时执行者运行、排队或待确认退出")
 		}
@@ -349,8 +352,13 @@ func (s *Server) requestSwarmApproval(a *actor, r *swarmRun, v *swarmStep) {
 	if err != nil || live == nil || live.State != "running" || step.Task != v.Task || step.Version != v.Version || step.Reason != "approval" || !s.swarmLeader(s.db.R, live) || !live.currentDirection(s.db.R) || !s.swarmWorker(s.db.R, live, a.ID) {
 		return
 	}
-	q := s.ta(a, "Swarm %s 步骤 %s 已交付。请核对本次交付范围，明确批准后还需独立审核。", r.ID, v.Key)
-	if _, err := s.createDecision(a, decisionReq{GroupID: r.Group, TaskID: v.Task, Question: q, Options: []string{"Approve", "Decline"}, Refs: []int64{v.Seq}}); err != nil {
+	q := s.t("是否批准这次交付进入独立审核？")
+	brief := &decisionBrief{
+		Impact:      s.t("批准后，系统把本次交付交给审核人。通过审核后，这一步才能完成。"),
+		Alternative: s.t("不批准，这一步会停在审批环节，依赖它的步骤仍需等待。"),
+		Risk:        s.t("本次涉及高风险任务。请先打开交付消息核实具体影响和可撤回范围。"),
+	}
+	if _, err := s.createDecision(a, decisionReq{GroupID: r.Group, TaskID: v.Task, Question: q, Brief: brief, Options: []string{"Approve", "Decline"}, Refs: []int64{v.Seq}}); err != nil {
 		s.log.Warn("swarm approval request", "task", v.Task, "err", err)
 	}
 }

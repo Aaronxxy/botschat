@@ -504,6 +504,12 @@ func (s *Server) watchApprovalChange(tx *sql.Tx, after *[]func(), task *taskRow)
 }
 
 func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
+	return s.updateTaskUsing(a, id, p, s.tx)
+}
+
+// A supervisor can accept and split one assignment atomically. Reuse the
+// ordinary task path, including scope, input receipts, audit and notifications.
+func (s *Server) updateTaskUsing(a *actor, id string, p taskPatch, transact func(func(*sql.Tx, *[]func()) error) error) (obj, error) {
 	if taskReadOnly(a) {
 		return nil, errf(403, "forbidden", "这次运行只能查看任务，不能修改")
 	}
@@ -538,7 +544,7 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 	var res obj
 	var stopped *taskRow
 	var rejectText string // the review round's text, for the timeline
-	err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+	err = transact(func(tx *sql.Tx, after *[]func()) error {
 		t, err := s.loadTask(tx, id)
 		if err != nil {
 			return err
@@ -741,11 +747,11 @@ func (s *Server) updateTask(a *actor, id string, p taskPatch) (obj, error) {
 			}
 		}
 		res = s.tasksJSON(tx, a.ID, []taskRow{*t})[0]
+		if stopped != nil {
+			*after = append(*after, func() { s.reviewStopped(stopped) })
+		}
 		return nil
 	})
-	if err == nil && stopped != nil {
-		s.reviewStopped(stopped)
-	}
 	return res, err
 }
 

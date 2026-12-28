@@ -201,6 +201,8 @@ func TestMigrateFromV9(t *testing.T) {
 func TestMigrateTaskChecksFromV36(t *testing.T)       { checkTaskMigration(t, 36) }
 func TestMigrateTaskDependenciesFromV48(t *testing.T) { checkTaskMigration(t, 48) }
 
+func TestMigrateDecisionDetailsFromV53(t *testing.T) { checkTaskMigration(t, 53) }
+
 func checkTaskMigration(t *testing.T, version int) {
 	dir := t.TempDir()
 	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
@@ -233,7 +235,7 @@ func checkTaskMigration(t *testing.T, version int) {
 	}
 	defer db.Close()
 	var ok bool
-	if err := db.R.QueryRow(`SELECT t.title='release' AND t.scope_version=1 AND t.depends_on IS NULL AND t.review_of='' AND t.rework_of='' AND t.block_count=0 AND t.blocked_by='' AND d.task_approval IS NULL AND d.answer='yes'
+	if err := db.R.QueryRow(`SELECT t.title='release' AND t.scope_version=1 AND t.depends_on IS NULL AND t.review_of='' AND t.rework_of='' AND t.block_count=0 AND t.blocked_by='' AND d.task_approval IS NULL AND d.answer='yes' AND d.details IS NULL AND d.answer_option IS NULL
 		AND a.task_id IS NULL AND a.note='check' AND a.commander=1 FROM tasks t JOIN decisions d ON d.task_id=t.id JOIN alarms a ON a.group_id=t.group_id`).Scan(&ok); err != nil || !ok {
 		t.Fatalf("migration: %v, %v", ok, err)
 	}

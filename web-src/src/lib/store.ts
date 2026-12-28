@@ -44,7 +44,7 @@ export interface State {
   workingInfo: Record<string, Record<string, Working>>
   agents: Agent[] | null
   /** A message to scroll to once its chat is open (desktop notification click). */
-  focus: { gid: string; seq: number } | null
+  focus: { gid: string; seq: number; explainDecisionId?: string } | null
   /** Server version from GET /api/v1. */
   serverVersion: string
   /** Admins: a newer release can be installed (GET /admin/update, SSE 'update'). */

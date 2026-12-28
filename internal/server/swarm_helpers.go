@@ -108,7 +108,7 @@ func (s *Server) helperControl(tx *sql.Tx, after *[]func(), r *swarmRun, a *acto
 		}
 		return s.swarmAdvance(tx, after, r)
 	}
-	if req.TaskID != v.Task || v.State != "doing" || v.Seq != 0 || v.liveChild(tx) || !s.swarmJobLive(tx, r, v, r.Group, v.Worker, v.Task) {
+	if req.TaskID != v.Task || v.State != "doing" || v.Seq != 0 || v.pendingTeam() || v.liveChild(tx) || !s.swarmJobLive(tx, r, v, r.Group, v.Worker, v.Task) {
 		return swarmConflict()
 	}
 	if req.Workspace == "" {

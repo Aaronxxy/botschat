@@ -17,7 +17,7 @@ func (s *Server) swarmNewJob(tx *sql.Tx, after *[]func(), gid, agent, task, id s
 	if err != nil {
 		return err
 	}
-	if !s.swarmJobLive(tx, r, v, gid, agent, task) || v.liveChild(tx) || swarmHasHelpers(tx, task) {
+	if !s.swarmJobLive(tx, r, v, gid, agent, task) || v.pendingTeam() || v.liveChild(tx) || swarmHasHelpers(tx, task) {
 		return swarmConflict()
 	}
 	var running bool

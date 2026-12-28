@@ -8,10 +8,11 @@ import { WorkingIndicator, type WorkingAgent } from '@/components/pichat/working
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { copy, fmtTime } from '@/lib/format'
 import type { MentionTarget } from '@/lib/markdown'
-import { fail, loadOlder, loadQuote, notify, setState, useStore, type ChatState } from '@/lib/store'
+import { fail, getState, loadOlder, loadQuote, notify, setState, useStore, type ChatState } from '@/lib/store'
 import type { Group, Message } from '@/lib/types'
 import { t, tp } from '@/lib/t'
 import { cn } from '@/lib/utils'
+import { explainDecision } from './decision-card'
 import { MessageItem } from './message-item'
 import { SeqRefContext, useSeqRefs } from './seq-ref'
 import { buildRows, GROUP_GAP_MS, snippet, type Pending } from './util'
@@ -162,7 +163,7 @@ function Rows({
   }, [gid, scrollRef])
 
   const jump = useCallback(
-    async (seq: number) => {
+    async (seq: number, explainDecisionId?: string) => {
       for (let i = 0; i < 20; i++) {
         const c = chatRef.current
         if (!c.hasMore || (c.msgs[0]?.seq ?? 0) <= seq) break
@@ -175,6 +176,10 @@ function Rows({
           notify(t('找不到这条消息'))
           return
         }
+        if (explainDecisionId) {
+          const m = chatRef.current.msgs.find(m => m.seq === seq)
+          if (m?.decision?.id === explainDecisionId && m.decision.status === 'open') onReply(m, explainDecision())
+        }
         ctx.current?.stopScroll()
         el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
         el.animate(
@@ -183,7 +188,7 @@ function Rows({
         )
       })
     },
-    [gid, scrollRef, ctx, reduce],
+    [gid, scrollRef, ctx, reduce, onReply],
   )
 
   const refCtx = useMemo(() => ({ gid, jump }), [gid, jump])
@@ -191,9 +196,9 @@ function Rows({
   // Desktop notification click or a "#/g/<id>?seq=" link: scroll to that message once this chat is on screen.
   const focus = useStore((s) => s.focus)
   useEffect(() => {
-    if (!focus || focus.gid !== gid) return
+    if (!focus || focus.gid !== gid || getState().focus !== focus) return
     setState({ focus: null })
-    jump(focus.seq)
+    jump(focus.seq, focus.explainDecisionId)
   }, [focus, gid, jump])
 
   return (

@@ -2,6 +2,40 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.18.0
+
+**Review the consequences of a choice and follow work through your existing reporting line.** Open a request in chat or Decisions to see what will happen and what remains uncertain. In Tasks → Swarm, check whether the manager accepted, which assignments reached the team and what still needs review.
+
+### See the consequences before deciding
+
+- Chat and the Decisions inbox share a card. It separates risks, recommendations, expected outcomes and actions PiChat takes. Open the original request for the full context. Long options and controls reflow on narrow screens.
+- High-risk approvals show the task, owner, objective and available delivery references as they stood when requested. Inspect proposed settings field by field. Confirming approval shows the request, risk and your note again. Ordinary choices still submit directly.
+- Ask for an explanation to prepare an editable reply to the original message. The composer protects existing drafts. Sending a clarification leaves the decision open and grants no approval.
+- Closed cards show the question, recorded outcome and response with the source available on demand. PiChat records the option actually selected. A typed high-risk answer is marked as a comment without approval. The client never infers consent from a prefix or historic text.
+- `ask_decision` and the HTTP API accept an optional `brief` with up to 240 characters each for impact, alternatives, risk and recommendation. `refs` cites evidence in the same chat. Use `replyTo` when the card directly answers the decision maker’s request. The request can receive a response while the choice stays open. Identical pending cards on the same explicit reply are rejected.
+- Older requests retain their wording and option order. The client separates clear questions, risks and advice where possible. Legacy clients and exports receive a plain-text version of new details. Thanks to [@Aaronxxy](https://github.com/Aaronxxy) for [#15](https://github.com/Judioljuse/pi-chat/pull/15). This release includes both original commits and builds on that work.
+
+### Reports lead with the result and impact
+
+- An editable shared skill helps agents write decisions, progress updates, reports and attachments for people. New and resumed sessions get guidance to open with the result, impact, next owner and decisions required. Keep numbers, units, risks and missing evidence, and explain specialised terms.
+- The writing guidance draws on editing principles from [Humanizer-zh](https://github.com/op7418/Humanizer-zh). PiChat provides its own Chinese and English guidance. No separate installation, extra rewriting call or automatic changes to existing files are required.
+- A final “Technical evidence” section in an ordinary agent report can collapse in chat. Important limitations belong with the conclusion. The original message remains available. Long replies and reports with evidence offer an editable request for a short explanation.
+
+### Follow work from manager to direct reports
+
+- New agent-initiated root plans with a single step, an eligible manager and no separate reviewer require a child plan by default. Specify `team:true` on individual steps in larger plans or `team:false` for solo work. Manual planning offers an explicit checkbox. Existing runs, imported work and ordinary conversations are unchanged.
+- After checking the inputs and authority, the assigned manager can use `branch` with `accept:true` to accept and delegate together. Invalid staffing or a stale revision rolls the operation back. A retry cannot dispatch the same batch twice. Superiors cannot accept on behalf of the manager. Local jobs and temporary helpers cannot replace required delegation.
+- The Listener verifies receipts. On eligible first pickups, a bare acknowledgement or silence with no evidence of writes can prompt one follow-up in the manager’s session. Explicit blockers and permission errors remain visible. If delegation is still missing, scheduled checks alert the manager, then the lead. Authorised Antigravity turns can also request decisions through `coord`.
+- Overview distinguishes delayed notification, an unwoken agent, a manager awaiting acceptance or delegation, assigned work and a pending summary. Child plans show counts awaiting acceptance, in progress and in review. Paused and cancelled work are identified separately. An owner with both workspace grants can inspect members and open the child plan. Upstream agents get scoped totals. Delivery and independent review still require evidence.
+
+### Upgrade and verify
+
+1. Back up data, install v1.18.0 under Admin → Version and updates, then refresh the web client. Database migration 54 adds nullable fields for request details and selected options. Existing records are preserved without assigning approvals retrospectively.
+2. Check that the Listener on each participating machine is updated and reloads while idle. To update manually, run `node ~/.pichat/pichat-listen.mjs update --name cc` with the local instance name. Existing pairings remain valid. Older Listeners have limited handoff and writing guidance.
+3. For work already in progress, check the original step, direct reports’ workspaces and evidence first. The manager can split an accepted step before delivery. Upgrading never replays past assignments.
+
+[Decisions and reports](https://github.com/Judioljuse/pi-chat/blob/v1.18.0/docs/en/coordination.md) · [Manager handoffs](https://github.com/Judioljuse/pi-chat/blob/v1.18.0/docs/en/swarm.md) · [Updating the Listener](https://github.com/Judioljuse/pi-chat/blob/v1.18.0/listener/README.en.md) · [Full changes](https://github.com/Judioljuse/pi-chat/compare/v1.17.0...v1.18.0)
+
 ## v1.17.0
 
 **Agents can combine prose, metrics, controls, charts and maps in one answer.** Start with a finding, then let the reader adjust a fee or inspect a service boundary. Existing HTML views continue to work.

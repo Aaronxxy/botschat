@@ -384,8 +384,14 @@ func (s *Server) swarmCheck(tx *sql.Tx, after *[]func(), r *swarmRun, v *swarmSt
 	v.Reminders++
 	if v.Reminders == 1 {
 		text := i18n.T(s.langOf(w), "Swarm %s 步骤 %s（%s）到了约定检查时间。核实实际进度，更新 progress 或说明阻塞。不要重复启动。", r.ID, v.Key, v.Task)
+		if v.pendingTeam() {
+			text = i18n.T(s.langOf(w), "「%s」还没有下属分工记录。请核对接单状态，用 branch 继续派工或说明阻塞。不要重复创建计划。", v.Title)
+		}
 		return s.swarmNotify(tx, after, r, v, "check", w, text)
 	}
 	v.Due = 0
+	if v.pendingTeam() {
+		return s.swarmNotify(tx, after, r, v, "attention", r.Lead, i18n.T(s.langOf(r.Lead), "「%s」仍未收到下属分工回执。请查主管是否已接单、有无权限或工具故障，必要时改派。不要代接单。", v.Title))
+	}
 	return s.swarmNotify(tx, after, r, v, "attention", r.Lead, i18n.T(s.langOf(r.Lead), "Swarm %s 步骤 %s 跟进后仍无新证据，请核对投递和阻塞原因。", r.ID, v.Key))
 }

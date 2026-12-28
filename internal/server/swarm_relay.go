@@ -174,7 +174,7 @@ func (s *Server) acceptRelay(tx *sql.Tx, after *[]func(), a, sender *actor, p *s
 	}
 	title := truncRunes(cleanProgress(text), 100)
 	parent, err := s.swarmPlan(tx, sender, swarmRequest{Goal: title, SourceSeq: p.Source, Urgent: p.Urgent,
-		Steps: []swarmSpec{{Key: "team", Title: title, Worker: a.ID}}})
+		Steps: []swarmSpec{{Key: "team", Title: title, Worker: a.ID, Team: new(true)}}})
 	if err != nil {
 		return nil, err
 	}

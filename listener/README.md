@@ -313,13 +313,21 @@ Codex 的细节（codex-cli 0.168.0 上验证）：
 
 服务端是旧版本（`GET /mcp` 返回 404）时不接 MCP，各档位参数和 v0.2.2 一样（restricted 档完全没有工具，pi 用 `--no-tools --no-extensions --no-mcp`）。
 
+### 发给用户的决定和报告
+
+v1.18.0 起，Listener 在新会话和续聊中提示 Agent 先说结果、影响、风险和下一步。`GET /api/v1/me` 返回 `decisionBrief:1` 时，可以给 `ask_decision` 带 `brief`，把同意或暂缓的结果、风险和建议写清楚。旧版服务端沿用分行的问题说明。追问仅需解释，不重复申请。接单、拒绝、补充文字与批准分开处理。
+
+共享技能 `pichat-plain-language` 随组织规则同步，可在组织架构里编辑。示例见[决定和报告怎样写给人看](../docs/coordination.md#决定和报告怎样写给人看)。不要把敏感技术资料放进可展开的公开群消息。
+
 ### Swarm 协作
+
+从 v1.18.0 起，指派给直属主管的团队步骤需要关联子计划。有授权的主管先核对状态和指定输入，未接单时可用 `swarm branch` 加 `accept:true` 一次完成接单和分工。备用提交只对服务端绑定的当轮任务、版本和成员有效，Listener 会核对回执。仅有聊天确认、已有可能生效的写入、授权不明或回复中有阻塞时，不能据此补记接单。详见[主管间的交接](../docs/swarm.md#主管还需要向下派吗)。
 
 v1.16.0 起，明确的并行执行或独审请求可直接发给主管。工具可用时，主管应先核对原计划和任务，再按直属关系规划，依据服务端编号回复。owner 可到「任务 → Swarm → 立项记录」查本轮结果。普通聊天、只讨论方案、明确不派工或进度追问不会触发新计划补问。
 
 先升级服务器，再在每台参与机器上运行 `node ~/.pichat/pichat-listen.mjs update --name cc`，把 `cc` 换成实际名称，Windows 使用上面的 `$script`。共享脚本更新后，等各实例空闲，按原启动方式逐一重启或确认已自动加载新版本。原配对继续有效。
 
-Antigravity 的 `agy` 在获授权、非 restricted 且支持运行回执的回合，可以使用 `node <当前脚本路径> coord <工具名>`。通过标准输入传入一个 JSON 对象，例如向 `coord swarm` 输入 `{"action":"status"}`。允许的工具为 `swarm`、`task_list`、`task_update`、`delegate`、`send_message` 和 `team_report`，实际可用范围仍由服务端决定。只读本轮注入的连接信息和临时凭据，不接受 `--name`，无需配置全局 MCP。不要把令牌贴到聊天或命令行中。命令不可用时，新立项可按当轮提示提交一次完整计划，Listener 核对来源和写入回执后代交。
+Antigravity 的 `agy` 在获授权、非 restricted 且支持运行回执的回合，可以使用 `node <当前脚本路径> coord <工具名>`。通过标准输入传入一个 JSON 对象，例如向 `coord swarm` 输入 `{"action":"status"}`。允许的工具为 `swarm`、`task_list`、`task_update`、`delegate`、`send_message`、`team_report` 和 `ask_decision`，实际可用范围仍由服务端决定。只读本轮注入的连接信息和临时凭据，不接受 `--name`，无需配置全局 MCP。不要把令牌贴到聊天或命令行中。命令不可用时，新立项可按当轮提示提交一次完整计划，Listener 核对来源和写入回执后代交。
 
 有效的工作区派工、独审和检查会分开处理，用户直接提问优先。Listener 只在对应步骤的授权轮次设置 `PICHAT_SWARM_TASK`。本轮 `job` 命令自动绑定任务，队列在起跑前复核许可。结束、改派或撤回后，已有外部进程仍需确认退出。文件工具在本机实际可用时才可承诺跨机交接。详见 [Swarm](../docs/swarm.md)。
 

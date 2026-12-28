@@ -51,7 +51,7 @@ async function pair(name, agent) {
   return { id, listener, token: res.token };
 }
 
-async function turn(agent, gid, respond) {
+async function turn(agent, gid, respond, expectedTurns = 1) {
   const { listener, token } = agent;
   const inbox = await call('GET', '/inbox', undefined, token);
   const job = inbox.groups.find(x => x.id === gid);
@@ -60,18 +60,19 @@ async function turn(agent, gid, respond) {
   listener.runWithSession = async ({ prompt, env: child, tier, cli, mcp }) => {
     try {
       count++;
+      const body = typeof prompt === 'string' ? prompt : prompt.full;
       assert.equal(tier, 'project');
       assert.equal(child.PICHAT_GROUP, gid);
       if (cli === 'agy') {
         assert(!mcp && !child.PICHAT_MCP_TOKEN);
-        assert.match(prompt.full, /coord <工具名>/);
+        if (count === 1) assert.match(body, /coord <工具名>/);
       }
-      return { ok: true, text: await respond(prompt.full, child, count) };
+      return { ok: true, text: await respond(body, child, count) };
     } catch (e) { error = e; return { ok: true, text: 'Test failed' }; }
   };
   await listener.runJob({ groupId: gid, lastSeq: job.lastSeq, direct: true });
   if (error) throw error;
-  assert.equal(count, 1, 'no missing or duplicate model turns');
+  assert.equal(count, expectedTurns, 'no missing or duplicate model turns');
 }
 
 function command(child, name, body) {
@@ -147,7 +148,16 @@ try {
     return '[SILENT]';
   });
   assert.equal((await status(childID)).run.state, 'completed');
-  console.log('PASS: DM → agy command → direct manager → linked plans → worker → independent review');
+  await turn(manager, top, async (body, child) => {
+    assert.match(body, /不得再建相同子计划/);
+    const taskId = (await status(parent.id)).run.steps[0].taskId;
+    const send = await coordTool(base, child.PICHAT_TOKEN, 'send_message', { groupId: top, text: 'Verified the reviewed delivery.' });
+    await coordTool(base, child.PICHAT_TOKEN, 'task_update', { taskId, deliverySeq: Number(send.match(/#(\d+)/)[1]) });
+    await coordTool(base, child.PICHAT_TOKEN, 'task_update', { taskId, status: 'done' });
+    return '[SILENT]';
+  });
+  assert.equal((await status(parent.id)).run.state, 'completed');
+  console.log('PASS: DM → agy command → direct manager → linked plans → worker → independent review → return');
   await ask('并行核查第二组样例并交付。不要操作生产。立即开始。');
   // Exercise the real headless CLI adapter, stdin framing and result
   // parser as well as the Listener's network path on a sandboxed host.
@@ -175,13 +185,60 @@ console.log(JSON.stringify({event:'result', result:{conversation_id:'${randomUUI
   const replies = (await messages(dm)).filter(m => m.author?.id === lead.id);
   assert(replies.at(-1).text.includes(newPlan.id) && !JSON.stringify(replies).includes('PICHAT_PLAN_'));
   assert(replies.at(-1).text.includes('待接单 1'), 'a queued assignment must not count as accepted');
+  assert(replies.at(-1).text.includes('还没有下属分工'), 'a manager assignment is not a team receipt');
+  // A valid start with only a supervisor must reach their actual team. A
+  // conversational acknowledgment alone must not change the task.
+  assert.equal((await status(newPlan.id)).run.steps[0].team, true);
+  await turn(manager, top, async (body, child, i) => {
+    const key = body.match(/PICHAT_BRANCH_[\da-f]{32}/)?.[0];
+    assert(key && body.includes('branch'), 'no scoped handoff prompt');
+    const { run } = await status(newPlan.id);
+    assert.equal(run.steps[0].state, 'queued');
+    assert(!run.steps[0].child);
+    if (i === 1) return '已接单，已分派。';
+    assert.match(body, /未查到本步骤的子计划/);
+    return key + ' ' + JSON.stringify({ goal: 'Separate checks', steps: [
+      { key: 'one', title: 'Check figures', worker: author.id, needs: [] },
+      { key: 'two', title: 'Check sources', worker: reviewer.id, needs: [] },
+    ] });
+  }, 2);
+  const root = await status(newPlan.id);
+  assert.equal(root.run.steps[0].state, 'doing');
+  assert.equal(root.children.length, 1);
+  assert.deepEqual(root.children[0].workers, ['Analyst', 'Auditor']);
+  const nested = await status(root.children[0].id);
+  assert.equal(nested.run.parent.id, root.run.id);
+  assert.deepEqual(nested.run.steps.map(s => s.state), ['queued', 'queued']);
+  assert.equal(root.children[0].queued, 2);
+  assert.equal(root.children[0].doing, 0);
+  assert(!(await messages(top)).some(m => /PICHAT_BRANCH_|已接单，已分派/.test(m.text)));
+  console.log('PASS: supervisor acknowledgment → one correction → two real child cards, no false receipts');
   await ask('只讨论并行评估方案，不要派工。');
   await turn(lead, dm, async body => {
     assert(!body.includes('PICHAT_PLAN_'));
     return '下面讨论口径。';
   });
-  assert.equal((await index()).runs.length, 3);
+  assert.equal((await index()).runs.length, 4);
   console.log('PASS: signed-in Listener fallback, actual ID, no directive leaks, no dispatch on an opt-out');
+
+  // The Antigravity bridge may request a human choice, never answer for them.
+  const request = await ask('请我决定明天的演示时间，列出影响，先不安排。');
+  await turn(lead, dm, async (body, child) => {
+    assert(body.includes('ask_decision') && body.includes('每张卡只问一件事'));
+    command(child, 'ask_decision', { groupId: dm, replyTo: request.seq, question: '选哪个时间演示？',
+      options: ['上午：预留下午调整', '下午：能看完上午数据'],
+      brief: { risk: '上午的统计可能不全。', recommendation: '建议下午，等数据齐全。' } });
+    return '[SILENT]';
+  });
+  const open = (await call('GET', '/decisions')).decisions;
+  assert.equal(open.length, 1);
+  assert.equal(open[0].brief.risk, '上午的统计可能不全。');
+  assert.equal(open[0].status, 'open');
+  const response = (await messages(dm)).filter(m => m.replyTo === request.seq);
+  assert.equal(response.length, 1);
+  assert.equal(response[0].decision.id, open[0].id);
+  assert.equal((await index()).runs.length, 4);
+  console.log('PASS: authorised agy requests one structured decision without granting it or starting new work');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });

@@ -1,6 +1,6 @@
 import type { Decision } from './types'
 
-type Request = Pick<Decision, 'question' | 'options' | 'changes' | 'taskApproval' | 'taskId'>
+type Request = Pick<Decision, 'question' | 'options' | 'changes' | 'taskApproval' | 'taskId' | 'brief' | 'scope'>
 
 // Presentation only. Keep the original option indices, never infer a system
 // approval or a recommendation from free text, and preserve the full source.
@@ -36,15 +36,31 @@ function taskPrefix(d: Request) {
 
 const caution = /可能|未确认|还不知道|尚不清楚|无法确认|\b(?:risk|might|could|unknown|unverified)\b/i
 
+// Some older requests start with a long history and end with one
+// explicit request. Keep the wording intact and leave conditional or
+// quoted statements where they were. Never invent a shorter question.
+function lead(line: string, legacy: boolean) {
+  const first = line.match(/^.*?(?:[？。！]|[?!](?=\s|$))/)?.[0] || line
+  if (legacy && first.length > 72 && !/[？?]/.test(first)) {
+    const ask = /[。！；，]\s*(请[你您]?(?:单点|单独|明确)?(?:确认|选择|决定|选定)[^。！？“”「」]{2,96}[。！？]?)$/.exec(line)
+    if (ask && !/请[你您]?(?:单点|单独|明确)?(?:确认|选择|决定|选定)/.test(line.slice(0, ask.index))) {
+      const before = line.slice(0, ask.index + 1)
+      const clause = before.split(/[。！；]/).at(-1) ?? ''
+      if (!/(?:如果|若|除非|仅当|只有|待.*后|先.*再|条件|例如|[“「])/.test(clause))
+        return { title: ask[1], rest: before.replace(/，$/, '。') } // i18n-ignore: original Chinese sentence punctuation
+    }
+  }
+  return { title: first, rest: line.slice(first.length).trim() }
+}
+
 export function decisionBrief(d: Request) {
   const fixed = d.taskApproval === 'pending' || !!d.changes?.length
   const choices = d.options.map(choice)
-  const prefix = taskPrefix(d)
-  const source = prefix ? d.question.slice(prefix[0].length) : d.question
+  const prefix = !d.scope && taskPrefix(d)
+  const source = d.scope?.question ?? (prefix ? d.question.slice(prefix[0].length) : d.question)
   const lines = source.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean)
   const first = lines.shift() || d.question
-  const title = first.match(/^.*?(?:[？。！]|[?!](?=\s|$))/)?.[0] || first
-  const rest = first.slice(title.length).trim()
+  const { title, rest } = lead(first, !d.brief && !d.scope)
   if (rest) lines.unshift(rest)
   const context: string[] = [], risks: string[] = [], advice: string[] = []
   for (const line of lines) {
@@ -71,5 +87,17 @@ export function decisionBrief(d: Request) {
       if (background.length) context.push(background.join(/[\u3400-\u9fff]/.test(line) ? '' : ' '))
     }
   }
-  return { title, task: prefix?.[2], context: context.join('\n'), risk: risks.join('\n'), advice: advice.join('\n'), choices }
+  const extra = d.brief
+  if (extra?.risk && !risks.includes(extra.risk)) risks.push(extra.risk)
+  if (extra?.recommendation && !advice.includes(extra.recommendation)) advice.push(extra.recommendation)
+  // Only server-defined actions have a known order. A custom first option
+  // may mean "no", and prefix matching must never stand in for a click.
+  if (fixed && extra) {
+    for (const [i, text] of [extra.impact, extra.alternative].entries()) {
+      const c = choices[i]
+      if (c && text && text !== c.explanation && text !== c.detail)
+        c.explanation = [c.explanation, text].filter(Boolean).join('\n')
+    }
+  }
+  return { title, task: d.scope?.title ?? (prefix ? prefix[2] : undefined), context: context.join('\n'), risk: risks.join('\n'), advice: advice.join('\n'), choices }
 }

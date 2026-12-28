@@ -34,6 +34,12 @@ export function RunBrief({ data }: { data: SwarmViewData }) {
       <span className="font-medium">{t('子协作')} · {c.step} · {name(run.steps.find(s=>s.key===c.step)?.worker)}</span>
       <span className={sub}>{stateLabel(c.state)} {c.blocked > 0 && ' · ' + t('受阻') + ' ' + c.blocked} {c.skipped > 0 && ' · ' + t('已跳过') + ' ' + c.skipped}</span>
       <span className="ml-auto flex items-center gap-1.5 tabular-nums">{c.done} / {c.total}<ArrowUpRight className="size-3.5" /></span>
+      {!!c.workers?.length && <span className="basis-full [overflow-wrap:anywhere]">{c.state === 'cancelled'
+        ? t('原负责人 {names}', { names: c.workers.join(' · ') })
+        : t('已分派给 {names}', { names: c.workers.join(' · ') })}</span>}
+      {c.state === 'running' && c.queued !== undefined && <span className={cn(sub, 'basis-full')}>
+        {t('待接单 {queued} · 执行中 {doing} · 待审核 {review}', { queued: c.queued, doing: c.doing ?? 0, review: c.review ?? 0 })}
+      </span>}
     </a>)}
   </section>
 }
@@ -123,6 +129,7 @@ export function Execution(props: Scope) {
   const canSplit = data.run.state === 'running' && !data.directionPending && !!step.taskId && step.state === 'doing' &&
     !step.deliverySeq && (!child || terminal(child.state)) && !data.jobs.some(j => j.taskId === step.taskId && ['queued','running'].includes(j.state))
   const team = teams.filter(t=>t.lead===step.worker)
+  const mustDelegate = step.team && (!child || child.state === 'cancelled')
   const canBranch = team.length > 0 && (!child || child.state === 'cancelled') && !liveHelpers && (data.run.parent?.depth ?? 0) < 6
   return <>
     {(branch || step.fork || (step.workspace && step.workspace !== 'inherit')) &&
@@ -134,10 +141,10 @@ export function Execution(props: Scope) {
     {canSplit && <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap gap-2">
         {canBranch && <button className={button} disabled={busy} aria-expanded={mode==='branch'} onClick={()=>set(mode==='branch'?'':'branch')}><GitBranch className="size-3.5"/>{t('拆给直属团队')}</button>}
-        <button disabled={busy || (data.helpers?.length || 0) >= 32} className={button} aria-expanded={mode==='spawn'} onClick={()=>set(mode==='spawn'?'':'spawn')}><UsersRound className="size-3.5"/>{t('临时分工')}</button>
+        {!mustDelegate && <button disabled={busy || (data.helpers?.length || 0) >= 32} className={button} aria-expanded={mode==='spawn'} onClick={()=>set(mode==='spawn'?'':'spawn')}><UsersRound className="size-3.5"/>{t('临时分工')}</button>}
       </div>
       {mode==='branch' && canBranch && <Plan teams={team} busy={busy} control={control} parent={step} close={()=>set('')}/>}
-      {mode==='spawn' && <NewHelpers {...props} close={()=>set('')}/>}
+      {mode==='spawn' && !mustDelegate && <NewHelpers {...props} close={()=>set('')}/>}
     </div>}
   </>
 }

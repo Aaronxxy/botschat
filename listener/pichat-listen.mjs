@@ -343,7 +343,7 @@ async function printCall(fn) {
 // Antigravity cannot attach a different MCP server for every turn. Use
 // the same server-side tool handlers without installing a global server,
 // looking up a named agent, or placing credentials in argv or a file.
-const coordTools = new Set(['swarm', 'task_list', 'task_update', 'delegate', 'send_message', 'team_report']);
+const coordTools = new Set(['swarm', 'task_list', 'task_update', 'delegate', 'send_message', 'team_report', 'ask_decision']);
 export async function coordTool(server, token, name, args) {
   if (!server || !token || !coordTools.has(name) || !args || Array.isArray(args) || typeof args !== 'object')
     throw new Error('Invalid coordination request');
@@ -3542,8 +3542,11 @@ class Listener {
       const cliNote = cliNoteOf(cliChange, lang);
       const bridge = cli === 'agy' && hasMcp && receipts && !this.config.forward && rt.commander && tier !== 'restricted' &&
         Array.isArray(group.builtinTools) && group.builtinTools.some(name => coordTools.has(name));
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1,
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1, decisionBrief: meRes.decisionBrief === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
+      const teamGrant = swarmSession && firstPickup && !this.config.forward && !newerRequests.length && rt.commander &&
+        receipts && (tools || bridge) && availableTools(group, 'swarm', 'task_update', 'delegate', 'send_message') &&
+        teamHandoff(swarmTurn, trigger, me);
       const planSeq = requestSeq || (swarmRelay(trigger, me) ? trigger.seq : 0);
       const mode = planSeq && firstPickup && !this.config.forward && !newerRequests.length && receipts &&
         tier !== 'restricted' && rt.commander && (swarmLead(promptArgs.bot) || swarmGoal(trigger, me) === 'explicit') && planningMode(trigger, me);
@@ -3603,6 +3606,7 @@ class Listener {
         } catch (e) { this.log('文件工具未启用', e.code || e.message); }
       }
       const extraText = swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
+        + (teamGrant ? handoffPrompt(teamGrant, lang) : '')
         + (isolated ? '\n' + tr(lang, '独立工作区，只能在本目录操作。汇报分支和提交，保留改动供验收。', 'Isolated workspace. Only work here. Report the branch and commits and keep edits for review.') + ' ' + swarmReport.branch : '')
         + (fileBridge?.note(lang) || '') + cliNote + authorityNote + requestInstructions(questions, trigger, (tools || bridge) && tier !== 'restricted' && availableTools(group, 'send_message'), lang) + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
         + (cliMissing ? '\n\n' + cliMissing : '');
@@ -3654,6 +3658,35 @@ class Listener {
         r = this.config.forward
           ? await this.forwardRun({ gid, tier, env, prompt, trigger, onStart: () => { markWrite(); onStart(); }, lang, authorityVersion, bridgeIdentity: meRes.bridgeIdentity })
           : await this.runWithSession({ gid, swarmSession, tier, cwd, env, prompt: prompts, addDirs: bindDir ? [bindDir] : [], onStart, mcp, model: runModel, effort, cli, markWrite, checkEffects, route });
+        // A supervisor accepting a root step is a different turn from planning
+        // the root. Verify the actual child even if the model claims success.
+        if (teamGrant && r.ok && !r.deferred && !r.repeated && !isHandoffNote(r.text || '')) {
+          const state = async () => {
+            try {
+              const raw = await coordTool(this.config.server, runToken, 'swarm', { action: 'status', id: teamGrant.id });
+              return handoffState(JSON.parse(raw), teamGrant, me);
+            } catch { return ''; }
+          };
+          let status = await state();
+          const pending = () => status === 'queued' || status === 'doing';
+          if (pending() && !this.stopping && needsHandoffFollowup(r.text) &&
+              !await checkEffects() && this.countRun()) {
+            const ask = tr(lang,
+              '未查到本步骤的子计划。只补分工，不重做任何操作。核对最新授权与状态，若还可派工，立即提交 branch；否则报告具体阻塞。不要仅回复“已接单”。',
+              'No child plan was verified. Only address the missing handoff. Check authority and status. Submit branch if still appropriate or explain the blocker. Do not repeat any action or just acknowledge.') + handoffPrompt(teamGrant, lang);
+            const next = await this.runWithSession({ gid, swarmSession, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], mcp, model: runModel, effort, cli, markWrite, checkEffects, route });
+            if (next.ok && !next.deferred && !next.repeated && !isHandoffNote(next.text || '')) r = withFollowupUsage(r, next, cli);
+            status = await state();
+          }
+          const proposal = readBranch(r.text, teamGrant);
+          if (proposal && pending() && !this.stopping && !await checkEffects()) {
+            markWrite();
+            try { await coordTool(this.config.server, runToken, 'swarm', proposal); }
+            catch { this.log('主管派工未确认，按子计划回执核对'); }
+            status = await state();
+          }
+          r.text = handoffReply(status, r.text, lang);
+        }
         // Acknowledgement without action is a common failure mode. Allow
         // exactly one correction in the existing session, never a replay of
         // work that could have side effects. Same execution and source key.
@@ -3669,11 +3702,7 @@ class Listener {
               `There is no verified dispatch yet. Check request #${planSeq} and the latest direction. Reuse an existing goal. For authorised parallel work or independent review, call swarm start now with sourceSeq=${planSeq} and direct reports only. Otherwise explain the constraint. Do not repeat other operations. Briefly report actual receipts.`) + (planning?.key ? '\n' + planPrompt(planning.key, lang) : '');
             const next = await this.runWithSession({ gid, tier, cwd, env, prompt: ask, addDirs: bindDir ? [bindDir] : [], mcp, model: runModel, effort, cli, markWrite, checkEffects, route });
             if (next.ok && !isHandoffNote(next.text || '')) {
-              const usage = { ...next.usage };
-              for (const key of ['inputTokens', 'outputTokens', 'cacheTokens', 'costUsd']) {
-                if (r.usage?.[key] && !(key === 'costUsd' && cli === 'claude')) usage[key] = (usage[key] || 0) + r.usage[key];
-              }
-              r = { ...next, usage, promptInfo: r.promptInfo };
+              r = withFollowupUsage(r, next, cli);
             }
             effects = await readEffects();
           }
@@ -5980,9 +6009,15 @@ function pickTrigger(msgs, group, me, commander) {
 
 // v1.2.3: how a message sent with `send` / send_message must be written (the web shows Markdown).
 // v1.2.4: how to lay a message out, for the final answer and for send / send_message alike.
-const WRITE_RULE_ZH = '写法：先写结论；超过两三句就分段（段与段之间空一行），几件事用 1. 2. 3. 分行列出，不要整条写成一大段。';
+// This short rule travels with every turn, including a warm session and a
+// cross-group handoff. Technical records and tool payloads keep their precision.
+const HUMAN_REPORT = {
+  zh: '给人看的消息、日报和报告附件先用两三句白话交代结果、对他的影响、接下来谁做什么及是否需要他决定。说具体动作，首次解释术语；保留关键数字、单位、时间、否定、风险和不确定性。区分自报、已核实和未完成，别把派出当接单。删套话和内部代号。必要的命令、路径、日志和校验值放文末，聊天可另起一段用独立标题「## 核查依据」。不要把限制或待决定事项藏进附录。用户只要解释时不要执行。内部交接保留必要的准确编号。',
+  en: 'For people, start messages, daily updates and attached reports with two or three plain sentences: result, impact, next owner and any decision needed. Explain jargon on first use. Keep key figures, units, dates, negatives, limits and uncertainty. Distinguish claims, verified facts and pending work. Dispatch does not prove acceptance. Cut filler and internal codes. Put commands, paths, logs and checksums last, in chat optionally after a blank line and a standalone “## Technical evidence” heading. Keep risks and decisions visible. Explanation requests never authorise action. Preserve exact references for internal handoffs. ',
+};
+const WRITE_RULE_ZH = '写法：先写结论；超过两三句就分段（段与段之间空一行），几件事用 1. 2. 3. 分行列出，不要整条写成一大段。' + HUMAN_REPORT.zh;
 const SEND_FORMAT_ZH = WRITE_RULE_ZH + '发出去的消息按 Markdown 显示：换行要用真正的换行（命令里写成多行字符串，或者用 $\'第一行\\n第二行\'），不要在双引号里写 \\n，那样会原样显示成反斜杠加 n；删除线只认 ~~两个波浪号~~，写范围的单个 ~（例如 0.38~0.42）照原样显示；表格和代码块照 Markdown 写。';
-const WRITE_RULE = { zh: WRITE_RULE_ZH, en: 'Layout: lead with the conclusion; past two or three sentences, split into paragraphs (a blank line between them), and list several items on separate lines as 1. 2. 3.; never write the whole message as one big paragraph. ' };
+const WRITE_RULE = { zh: WRITE_RULE_ZH, en: 'Layout: lead with the conclusion; past two or three sentences, split into paragraphs (a blank line between them), and list several items on separate lines as 1. 2. 3.; never write the whole message as one big paragraph. ' + HUMAN_REPORT.en };
 const SEND_FORMAT = { zh: SEND_FORMAT_ZH, en: WRITE_RULE.en + "Sent messages are shown as Markdown: use real line breaks for new lines (a multi-line string in the command, or $'line one\\nline two'), don't write \\n inside double quotes, it shows up literally as a backslash and n; strikethrough needs ~~two tildes~~, a single ~ in a range (e.g. 0.38~0.42) is shown as is; write tables and code blocks in Markdown." };
 
 // v1.2.1: the other queued groups this run also answers. Same trust rules as the main group:
@@ -6113,8 +6148,8 @@ const WAKE_RULE = {
   en: 'Before waiting, record the next action and check time. Check the clock and existing alarms. Inspect overdue items now. Keep one coordinator and one reminder per task. Use wake_me when needed (inMinutes or zoned at, note with the check, taskId for this group) and verify the receipt.',
 };
 const DECISION_RULE = {
-  zh: '只有缺关键输入、授权或重大取舍才用 ask_decision，一次问清范围和推荐项，关联 taskId。区分批准、拒绝和普通回复，不重复请示。',
-  en: 'Use ask_decision only for missing critical input, authority or major tradeoffs. Include scope, recommendation and relevant taskId. Distinguish approval from denial or an ordinary answer. Do not ask twice.',
+  zh: '只有缺关键输入、授权或重大取舍才用 ask_decision。每张卡只问一件事，先问谁想做什么、涉及谁。options 写「动作：实际后果」，不要用字母、编号或“全部批准”代替。brief 里 impact 写同意后的动作、范围、成本，alternative 写不同意或推迟的影响，risk 写最大风险和能否撤回，recommendation 写推荐和理由。各项不超 240 字，只写已知事实，缺证就明说。高风险关联 taskId。若用卡片直接回答决定人发给你的本群请求，replyTo 填原消息号。技术依据用 refs，凭证走安全渠道。区分批准、拒绝和普通回复。追问只解释。先查已有决定，不重复请示。',
+  en: 'Use ask_decision only for missing critical input, authority or major tradeoffs. One plain question per decision. Name the actor and scope. Label options “Action: outcome”, without codes or blanket approval. In brief give impact (action and cost), alternative (delay or decline), risk (including reversibility), recommendation (choice and reason). Limit each field to 240 characters. State unknowns. Link high risk with taskId. Only when the card directly answers a local request by the decision maker, set replyTo to its message number. Cite evidence with refs. Keep credentials out of chat. Distinguish approval from denial or a reply. Explain follow-ups without acting. Check prior decisions and avoid duplicate requests.',
 };
 const jobRule = (cli, lang = 'zh') => lang === 'en' ? `Long tasks: don't wait in this run for a command expected to take over 10 minutes (a full backtest, training, bulk processing); run it in the background with \`${cli} job --label "description" -- '<command>'\` (the whole command inside one pair of quotes). It returns the job id and log path at once; verify startup and continue independent work without waiting here. When the command finishes you are woken and see the exit code and the last output. If it can only run after a certain time, or needs a lot of memory, add \`--after 15:30\` and / or \`--mem 2G\`: the job queues on this machine and starts, in submission order, once the time has come and the memory is free; don't agree start times or report memory to each other in the group.` : `长任务：预计超过 10 分钟的命令（全量回测、训练、大批量处理）不要在这次运行里等，用 \`${cli} job --label "说明" -- '<命令>'\`（整条命令放在一对引号里）放到后台跑，它立刻返回任务 id 和日志路径；核对启动结果后继续其他独立工作，不在本轮空等。命令结束时你会被叫醒，看到退出码和最后的输出。要等到某个时间以后才能跑、或者要占不少内存的，加 \`--after 15:30\` 和 / 或 \`--mem 2G\`：任务会在本机排队，时间到了、内存够了才按提交顺序起跑，不要在群里和别人约起跑时间或互相报内存。`;
 
@@ -6317,23 +6352,108 @@ const planningReason = (outcome, lang) => tr(lang, ...(planningOutcomes[outcome]
 // Only an exact whole reply with a fresh one-turn key may propose a start.
 // The listener supplies the operation and source. Group text cannot inject
 // a tool name, actor, target group, or credential through this format.
-export function readPlan(text, key, seq) {
+function planBody(text, key) {
   const raw = (text || '').trim();
-  if (!key || !raw.startsWith(key + ' ') || !seq || raw.length > 32000) return null;
+  if (!key || !raw.startsWith(key + ' ') || raw.length > 32000) return null;
   let p;
   try { p = JSON.parse(raw.slice(key.length)); } catch { return null; }
   if (typeof p?.goal !== 'string' || !p.goal.trim() || !Array.isArray(p.steps) || !p.steps.length || p.steps.length > 32 ||
       !Object.keys(p).every(k => ['goal', 'steps', 'maxParallel', 'perHost', 'narrator'].includes(k)) ||
       p.steps.some(s => !s?.worker || !s.key || !s.title || !Array.isArray(s.needs))) return null;
-  return { ...p, action: 'start', sourceSeq: seq };
+  return p;
 }
-const hasPlanKey = text => /PICHAT_PLAN_[a-zA-Z0-9_-]{8,}/.test(text || '');
+
+export function readPlan(text, key, seq) {
+  const p = seq && planBody(text, key);
+  return p ? { ...p, action: 'start', sourceSeq: seq } : null;
+}
+const hasPlanKey = text => /PICHAT_(?:PLAN|BRANCH)_[a-zA-Z0-9_-]{8,}/.test(text || '');
+
+// Only a signed-in, assigned supervisor turn can get this grant from the
+// server. Neither the board, the proposed JSON nor a chat acknowledgement
+// can choose the operation, the parent or its revision.
+export function teamHandoff(turn, trigger, me) {
+  const h = turn?.handoff, m = trigger?.meta;
+  if (!turn?.allow || !h || trigger?.kind !== 'system' || m?.type !== 'swarm' || !m.team ||
+      !m.commander || m.inactive || m.coordinator || m.review || m.agentId !== me ||
+      !['assign', 'check', 'continue', 'recover'].includes(m.action) ||
+      !h.id || h.id !== m.swarmId || !h.step || h.step !== m.step || !h.taskId ||
+      h.taskId !== m.taskId || !Number.isSafeInteger(h.revision) || h.revision < 1) return null;
+  return { id: h.id, step: h.step, taskId: h.taskId, revision: h.revision, key: 'PICHAT_BRANCH_' + crypto.randomBytes(16).toString('hex') };
+}
+
+function handoffPrompt(h, lang) {
+  return tr(lang,
+    `\n这一步必须分给直属团队。先查状态、方向和输入。可以直接调用 swarm branch，也可在没有执行任何写操作时仅输出下列前缀、空格和你的计划 JSON，Listener 会按本次任务代交。只选一种。替换示例，按独立产出、验收和依赖选真实人员，不得把前缀发到群里。\n${h.key} {"goal":"目标和验收","steps":[{"key":"part","title":"范围","worker":"真实直属成员ID","needs":[],"brief":"边界、交付、验收"}]}`,
+    `\nThis task requires your direct team. Verify state, direction and inputs. Use swarm branch directly OR, only before any writes, return just the prefix, a space and your plan JSON for the Listener to submit for this assignment. Never do both or post the prefix to chat. Use real direct reports, deliverables and dependencies.\n${h.key} {"goal":"goal and acceptance","steps":[{"key":"part","title":"scope","worker":"actual report ID","needs":[],"brief":"limits, deliverables, acceptance"}]}`);
+}
+
+export function readBranch(text, h) {
+  const body = h && planBody(text, h.key);
+  if (!body) return null;
+  return { ...body, action: 'branch', accept: true, id: h.id, step: h.step, taskId: h.taskId, revision: h.revision };
+}
+
+export function handoffState(data, h, me) {
+  const r = data?.run;
+  const v = r?.steps?.find(s => s.key === h.step && s.taskId === h.taskId && s.worker === me && s.team);
+  if (!v || r.id !== h.id || r.state !== 'running' || data.directionPending) return '';
+  if (v.child) return 'linked';
+  if (v.deliverySeq || r.revision !== h.revision || !['queued', 'doing'].includes(v.state)) return '';
+  return v.state;
+}
+
+const claimsDispatch = text => /(?:已经?|完成)(?:正式)?(?:接单|派[工发给]|分派|安排|分工|拆分|下发|创建子计划)|【接单[｜|】]|\b(?:accepted|assigned|dispatched|delegated|branched)\b/i.test(text || '');
+const handoffBlocked = text => /受阻|阻塞|失败|报错|无法|无权|权限不足|拒绝|未授权|需确认|待确认|请确认|缺少|冻结|暂停|未开放|禁用|\b(?:40[013459]|blocked|cannot|can't|unable|failed|missing|denied|forbidden|error|frozen|paused)\b/i.test(text || '');
+
+export function needsHandoffFollowup(text) {
+  return !hasPlanKey(text) && !handoffBlocked(text) && (!text?.trim() || isSilentReply(text) || isAckOnly(text) || claimsDispatch(text));
+}
+
+// Retain concrete blockers and caveats. A text claim is never a receipt,
+// even if the manager names the correct plan in the same paragraph.
+function handoffDetail(answer) {
+  if (!answer || hasPlanKey(answer) || isAckOnly(answer) || isSilentReply(answer)) return '';
+  if (!claimsDispatch(answer)) return answer.trim();
+  return answer.replace(/【接单(?:[｜|][^】\n]*)?】/g, '').split(/(?<=[。！？；\n])|(?<=[.!?])\s+/)
+    .map(line => claimsDispatch(line) ? line.split(/[，,]/).filter(s => !claimsDispatch(s) || handoffBlocked(s)).join(' ') : line)
+    .map(line => line.trim()).filter(Boolean).join('\n');
+}
+
+export function handoffReply(status, text, lang) {
+  if (!hasPlanKey(text) && !claimsDispatch(text) && !((status === 'queued' || status === 'doing') && needsHandoffFollowup(text))) return text;
+  const detail = handoffDetail(text);
+  if (status === 'linked') return detail || '[SILENT]';
+  const verified = status === 'queued'
+    ? tr(lang, '任务卡仍在等主管接单，尚未向下派工。', 'The supervisor has not accepted the card or delegated it.')
+    : status === 'doing'
+      ? tr(lang, '主管已接单，尚未收到下属分工回执。', 'The supervisor accepted. No child assignments have been verified.')
+      : tr(lang, '未能确认下属分工，请以协作面板的最新记录为准。', 'Unable to verify child assignments. Check the current plan.');
+  return detail ? verified + '\n\n' + detail : verified;
+}
+
+function withFollowupUsage(first, next, cli) {
+  const usage = { ...next.usage };
+  for (const key of ['inputTokens', 'outputTokens', 'cacheTokens', 'costUsd']) {
+    if (first.usage?.[key] && !(key === 'costUsd' && cli === 'claude')) usage[key] = (usage[key] || 0) + first.usage[key];
+  }
+  return { ...next, usage, promptInfo: first.promptInfo };
+}
 
 export function planReply(receipt, text, lang) {
   const answer = (!text || hasPlanKey(text) || isSilentReply(text) || isAckOnly(text)) ? '' : text.trim();
   const id = receipt?.runId;
   if (receipt?.outcome === 'created' && /^sw_[\w-]+$/.test(id)) {
     const claimed = answer.match(/\bsw_[\w-]+/g) || [];
+    if (receipt.teamStage === 'queued' || receipt.teamStage === 'doing' || receipt.teamStage === 'linked') {
+      const progress = receipt.teamStage === 'queued'
+        ? tr(lang, '已建立主管任务，待接单 1。还没有下属分工。', 'Created a supervisor task. One acceptance is pending. No team assignments yet.')
+        : receipt.teamStage === 'doing'
+          ? tr(lang, '主管已接单，仍在等下属分工。', 'The supervisor accepted. Team assignments are still pending.')
+          : tr(lang, '主管已建立下属分工。接单和交付进度可在子计划里查看。', 'The supervisor created a team plan. See the child plan for acceptance and delivery.');
+      const detail = claimed.some(x => x !== id) ? '' : handoffDetail(answer).replaceAll(id, '').trim();
+      return [progress, detail, tr(lang, '协作编号 ' + id, 'Plan ' + id)].filter(Boolean).join('\n\n');
+    }
     if (claimed.length && claimed.every(x => x === id)) return answer;
     const heading = tr(lang, `已建立协作计划 ${id}。`, `Plan ${id} was created.`);
     if (answer && !claimed.length) return heading + '\n\n' + answer;
@@ -6412,6 +6532,9 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
       : m.action === 'helpers' ? T(
       '按 taskId 核验 helpers 结果、分支、提交和失败。只整合已验证的改动，禁止自动合并、推送或代为验收。',
       'Check helpers for this taskId, their results, branches, commits and failures. Integrate only verified work. Never auto-merge, push or self-approve. ') : '';
+    if (m.team && !back && ['assign', 'check', 'continue', 'recover'].includes(m.action)) return common + T(
+      '这是主管接到的团队任务。先校验 needs 和 inputs，逐一下载校验指定原件。已有 child 或 children 就续办，否则按独立产出和依赖拆给真实直属成员，安排独审。用本轮工具 swarm({action:"branch",accept:true,id,revision,step,taskId,goal,steps,narrator:"auto"}) 一次接单并派工。不能用普通卡、群聊或临时助手替代。失败不代表接单。遇 405 不猜路径、不让上级代接，核对工具和授权，受阻用 task_update({taskId,status:"blocked",blockedBy})。确认子计划后输出 [SILENT] 等回传。',
+      'Supervisor team assignment. Verify needs, inputs and designated originals first. Continue existing child or children. Otherwise split independent outputs and dependencies among actual direct reports and arrange review. Call swarm({action:"branch",accept:true,id,revision,step,taskId,goal,steps,narrator:"auto"}) to accept and delegate atomically. Never substitute plain tasks, chat or helpers. On HTTP 405 check tools and scope. Never guess routes or ask your boss to accept. Report blocks with task_update({taskId,status:"blocked",blockedBy}). After verifying the child, finish with [SILENT] and await return.');
     const delegate = !back && lead ? T(
       '若你也是主管且任务可拆分，先 task_update 接单，再 status 取最新 revision，在本团队调用 swarm({action:"branch",id,revision,step,taskId,goal,steps,narrator:"auto"})，只派直属下属。已有子计划则续办。派后输出 [SILENT] 等系统回传，不轮询，不代做。',
       'When a lead with separable work, accept first, refresh status and call swarm({action:"branch",id,revision,step,taskId,goal,steps,narrator:"auto"}) with direct reports only. Reuse any existing child. End with [SILENT] until return. Do not poll or take over. ') : '';
@@ -6437,11 +6560,11 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
     '本轮先核对现有协作和任务。对明确分工且有权限的新目标，必须提交正式计划，回复使用工具回执中的 run.id。无法立项要写明阻塞、缺失能力或复用的计划编号。不得用脚本、普通任务卡或群聊代替计划。 ',
     'Check existing plans and tasks first. For a new authorised goal with separable work, submit a formal plan and report run.id from its receipt. Otherwise state the constraint, missing capability or reused plan ID. No ad hoc scripts, ordinary cards or chat in place of a plan. ') : '';
   return context + transfer + mandate + (intent === 'parallel' ? T('已识别并行目标。先检查现有协作，再按独立产出组队。', 'Parallel goal detected. Check existing work before assigning independent deliverables. ') : '') + (explicit ? T('用户选择了 Swarm。', 'The user selected Swarm. ') : '') + T(
-    `收到明确的并行工作目标或用户要求 Swarm 执行时，主动使用 swarm，无需等用户再提。简单问题直接回答。进度或改向先查已有 status，别新建。新协作用 swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"})。根据可独立开展的工作量决定是否启用，无需用户输入 @Swarm。已有同目标则续办。只用已授权的直属下属。只有一名合适主管也要用单步计划交给他，在自己团队接单后 branch 继续拆分。每个文件只有一个作者，并行写代码给各步设 workspace="worktree" 或 "clone"，fork 只能填已声明的前置 key。依赖写前序 key，约定验收、禁改范围和交付文件名，关键产物安排其他人独审。阶段之间全部通过后再走下一批。不要另行 delegate、建卡或设闹钟。按回执立即告诉用户优先级、谁已派、谁还在等及下一份证据，区分派工和接单，然后结束本轮，不等实验、不轮询、不代做。方向改变先暂停或跳过旧分支，控制需最新 revision。只汇报允许公开的摘要，外部操作仍须原有审批。`,
-    `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Even with just one eligible manager, create a single step for that manager to accept and branch. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
+    `收到明确的并行工作目标或用户要求 Swarm 执行时，主动使用 swarm，无需等用户再提。简单问题直接回答。进度或改向先查已有 status，别新建。新协作用 swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"})。根据可独立开展的工作量决定是否启用，无需用户输入 @Swarm。已有同目标则续办。只用已授权的直属下属。只有一名合适主管也要用单步计划交给他，需下分的步骤设 team:true，由他向自己的直属团队 branch。仅限本人处理的单项明确设 team:false。查 children 核实下属分工，queued 仍待接单，只有真实回执才可汇报。每个文件只有一个作者，并行写代码给各步设 workspace="worktree" 或 "clone"，fork 只能填已声明的前置 key。依赖写前序 key，约定验收、禁改范围和交付文件名，关键产物安排其他人独审。阶段之间全部通过后再走下一批。不要另行 delegate、建卡或设闹钟。按回执立即告诉用户优先级、谁已派、谁还在等及下一份证据，区分派工和接单，然后结束本轮，不等实验、不轮询、不代做。方向改变先暂停或跳过旧分支，控制需最新 revision。只汇报允许公开的摘要，外部操作仍须原有审批。`,
+    `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Even with just one eligible manager, create a single step for that manager to accept and branch. Use team:true for delegation and team:false for explicitly solo work. Verify children. A queued task has not been accepted. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
 }
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, componentUI, visualDir }) {
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, componentUI, decisionBrief, visualDir }) {
   const en = lang === 'en';
   const T = (zh, e) => (en ? e : zh);
   const perm = en ? {
@@ -6520,7 +6643,6 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   if (tools && tier !== 'restricted') {
     if (availableTools(group, 'task_list', 'task_update')) staticRules.push(DEPENDENCY_EDIT_RULE[lang]);
     if (availableTools(group, 'wake_me')) staticRules.push(WAKE_RULE[lang]);
-    if (availableTools(group, 'ask_decision')) staticRules.push(DECISION_RULE[lang]);
   }
   if (tier !== 'restricted' && !(agent === 'codex' && tier === 'project')) staticRules.push(jobRule(`node ${SCRIPT}`, lang));
   if (agent === 'agy' && bridge && tier !== 'restricted') staticRules.push(T(
@@ -6566,6 +6688,9 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   }
   if (bindDir && tier !== 'restricted') out.push(T(`本群项目目录：${bindDir}（需要时在那里工作）`, `This group's project directory: ${bindDir} (work there when needed)`));
   if (ownerNotes?.trim()) add('notes', T('owner 给你的长期说明：', 'Standing notes from your owner:') + `\n${ownerNotes.trim()}`);
+  if (tier !== 'restricted' && (tools || bridge) && availableTools(group, 'ask_decision')) add('', decisionBrief ? DECISION_RULE[lang] : T(
+    '只有缺关键输入、授权或重大取舍才用 ask_decision。一次问一件事，question 分行写风险、建议、批准和不批准的后果，options 写动作和结果。高风险带 taskId。区分批准、拒绝和普通回复。追问只解释。先查已有决定，不重复请示。',
+    'Use ask_decision only for missing critical input, authority or major tradeoffs. Ask one question with separate lines for risk, advice and the effects of approval or rejection in question. Give actions and outcomes in options. For high risk include taskId. Distinguish approval from denial or a reply. Only explain on clarification requests. Check prior decisions and avoid duplicate requests.'));
   const planTurn = !!planning || trigger.meta?.type === 'swarm' || swarmRelay(trigger, me);
   for (const [k, text] of botBlocksKeyed(bot, group, nonce, tier, tools, lang)) {
     if (k === 'helpers' && planTurn) continue; // Ordinary delegate guidance conflicts with start/branch.
@@ -6591,8 +6716,8 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
       '指挥职责优先。新目标先答优先级、取舍、谁负责和下一次有用结果。盘点、排查、制表、实验和初稿默认委派，亲自只核验影响决策的证据。确需接手时说明原因、范围和退出条件，更新实际负责人，重要成果交他人独审。允许空闲。',
       'Prioritise leadership. For new goals answer first with priorities, trade-offs, ownership and the next useful result. Delegate inventories, debugging, tables, experiments and drafts by default. Verify only decision-critical evidence yourself. When taking over, state why, scope and exit criteria, update ownership and obtain independent review. Idle capacity is fine.'));
     if (lead && (tools || bridge) && availableTools(group, 'swarm', 'task_list', 'task_update', 'send_message')) add('', T(
-      '协作计划用 swarm status 查证据，用 post 指定 step、to、wake=true 催办，变更先取最新 revision。普通任务用 task_list 查卡、task_update 关联交付或审核。已有在途卡片先核实，需接管时让 owner 选择原卡，不另建同一工作。跨群派工用 sourceGroupId 和 sourceSeq 关联本轮原消息，禁止把私聊或工作区 ID 写进正文。不要用自编脚本、长期令牌或多次轮询替代工具。',
-      'Check evidence with swarm status. Use post with step, to and wake=true for a justified reminder. Refresh revision before changes. For ordinary work use task_list and task_update for evidence and review. Verify in-flight cards and let the owner import the originals. Never duplicate them. For cross-group work set sourceGroupId and sourceSeq to the source message of this turn. Keep private IDs out of the text. Avoid scripts, persistent credentials and polling.'));
+      '协作计划用 swarm status 查证据。查 children 和分工回执，queued 仍未接单。别代下属改状态、跨级派人或假设他和你用同一客户端。只由约定的负责人向原群汇报结论和待决事项，逐级回传，不要上下级重复请示。用 post 指定 step、to、wake=true 催办，变更先取最新 revision。普通任务用 task_list 查卡、task_update 关联交付或审核。已有在途卡片先核实，需接管时让 owner 选择原卡，不另建同一工作。跨群派工用 sourceGroupId 和 sourceSeq 关联本轮原消息，禁止把私聊或工作区 ID 写进正文。不要用自编脚本、长期令牌或多次轮询替代工具。',
+      'Check evidence with swarm status, including children. Queued tasks are unaccepted. Never accept for a report, skip levels or assume their client. Only the designated lead reports conclusions and decisions to the original group. Return results through the chain without duplicate requests. Use post with step, to and wake=true for a justified reminder. Refresh revision before changes. For ordinary work use task_list and task_update for evidence and review. Verify in-flight cards and let the owner import the originals. Never duplicate them. For cross-group work set sourceGroupId and sourceSeq to the source message of this turn. Keep private IDs out of the text. Avoid scripts, persistent credentials and polling.'));
     if (sys('schedule') || sys('alarm')) {
       add('', T('巡检先核对已有成果和最新用户目标。空闲不构成派工理由，不为保持忙碌创造任务。没有新异常或值得报告的变化就输出 [SILENT]。',
         'Check actual deliveries and current user goals first. Never assign work solely to fill capacity. If there is no new issue or relevant change, return [SILENT].'));

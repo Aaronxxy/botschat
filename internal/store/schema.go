@@ -885,4 +885,10 @@ CREATE TABLE task_origins (
  group_id TEXT NOT NULL, seq INTEGER NOT NULL,
  FOREIGN KEY(group_id,seq) REFERENCES messages(group_id,seq) ON DELETE CASCADE
 ) STRICT;
+`,
+	// 54: Optional presentation only. Never infer a selection from an answer's
+	// wording. NULL also covers legacy decisions with no recorded option.
+	`
+ALTER TABLE decisions ADD COLUMN details TEXT;
+ALTER TABLE decisions ADD COLUMN answer_option INTEGER;
 `}

@@ -177,6 +177,11 @@ export interface Message {
 }
 
 export interface Decision {
+  brief?: { impact?: string; alternative?: string; risk?: string; recommendation?: string }
+  refs?: number[]
+  /** Snapshot provided only by the server, never by the agent's brief. */
+  scope?: { question: string; title: string; goal?: string; assignee?: string; deliverySeq?: number; author?: string; independentReview?: boolean }
+  answerOption?: number
   taskId?: string
   taskApproval?: 'pending' | 'approved' | 'declined' | 'comment'
   id: string

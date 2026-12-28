@@ -6,10 +6,36 @@ For parallel work with dependencies see [Swarm](swarm.md). The lead plans and re
 
 ## Upgrading an existing team
 
-1. Back up the instance, install the latest stable version (v1.16.0 or newer for these Swarm features) under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
+1. Back up the instance, install the latest stable version (v1.18.0 or newer for team delegation and decision briefs) under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
 2. Preview the lead, development manager and progress coordinator templates in the organisation chart. Keep existing grants and constraints. Check old instructions for conflicts such as asking before every step, personally doing all routine work or keeping everyone busy. Upgrading preserves existing roles, custom instructions, skills and schedules.
 3. Ask the lead to explain the goal, trade-offs, paused work, owners and next verifiable result first. Managers organise inventories, diagnosis, experiments and drafts. Contributors submit results and independent reviewers verify important conclusions. People can be idle. If the lead takes over, record why and when the handoff ends, update the assignee and request a separate review.
 4. Try this with a reversible test task. Keep live releases, payments and deletion operations out of the exercise.
+
+## Decisions and reports people can act on
+
+Customise the shared plain-language skill in the organisation view. The Listener also reminds agents on fresh and resumed turns. Existing job descriptions and schedules are preserved. Check whether an old template still asks for internal checklists in every report.
+
+- **One question per card.** Check scope, risks, recommendations and consequences in chat or the Decisions inbox. Ask for an explanation to prepare an editable draft on the original message. Sending a clarification leaves the card open. High-risk task approvals and settings changes ask for confirmation. Plain text, questions and rejection do not grant approval. Approval does not replace independent review.
+- **Lead with the result.** Give the impact, next owner, timing and decision in two or three sentences. Keep the figures, conditions and limitations visible. Put technical references after a blank line and a final `## Technical evidence` heading. The web client keeps the original message intact. Agent writing guidance applies to attachments as well. Existing files are not rewritten.
+- **Preserve authority.** `ask_decision` and `POST /groups/{id}/decisions` accept an optional `brief` with up to 240 characters per field. Use `refs` for local evidence. When the card directly responds to a local request by the decision maker, set `replyTo` to its message number. Other people’s requests and evidence references stay separate. High-risk approvals require `taskId` and use server-defined choices, permissions and scope. Option indices start at zero. A first custom option can mean anything. The client never derives a historical choice from its reply text.
+
+For an ordinary scheduling question, try this example.
+
+```json
+{
+  "question": "Restart the notification service at 8 tonight?",
+  "options": ["Tonight: fix the display now", "Tomorrow: keep tonight’s reminders on time"],
+  "brief": {
+    "impact": "Everyone gets the update. Reminders may arrive two minutes late.",
+    "alternative": "The on-call team installs it after all reminders go out.",
+    "risk": "Tests passed. Recovery of missed reminders remains unverified in production.",
+    "recommendation": "Update tomorrow to protect tonight’s reminders."
+  },
+  "refs": [12]
+}
+```
+
+For a real task approval also supply its task ID. With older tools, use separate lines in the question for risk, recommendation and outcomes.
 
 ## Handling questions while busy
 

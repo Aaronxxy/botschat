@@ -41,7 +41,6 @@ func init() {
 		"Swarm %s 的子协作已取消，步骤 %s 需要重新安排。":                     "Swarm %s child plan was cancelled. Step %s needs a new plan.",
 
 		"请只点名一名主管，由主管统一派工":                            "Mention only the lead and let them assign the work",
-		"Swarm %s 步骤 %s 已交付。请核对本次交付范围，明确批准后还需独立审核。":   "Swarm %s step %s has delivered. Check the submitted scope. Independent review is still required after explicit approval.",
 		"Swarm %s 步骤 %s 未获明确批准（%s）。核对审批记录，禁止自动重提或放行。": "Swarm %s step %s has no explicit approval (%s). Check the decision. Do not automatically reapply or release.",
 		"NPZ 只接受有效的基础类型数组，最多 256 个，展开后合计不超过 256 MiB":  "NPZ files must contain 1–256 valid primitive arrays, at most 256 MiB in total when expanded",
 		"仅协作步骤，随新进度指定下一次检查的间隔分钟数":                     "For Swarm progress updates only, minutes until the next check",

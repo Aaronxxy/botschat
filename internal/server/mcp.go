@@ -170,10 +170,12 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "ask_decision", "title": s.ta(a, "请人做决定"),
-			"description": s.ta(a, "只在缺少授权、关键信息或需要人做重大决定时提问。先查已有决定，避免重复。默认问 owner，答复发回原对话。"),
+			"description": s.ta(a, "仅缺授权、关键信息或重大取舍时使用。先核对已有决定。一次只问一件事，用 brief 解释影响、替代方案、风险及建议。不要重复申请。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
-				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": s.ta(a, "用一句白话问清要做什么、影响谁。「风险：」写可能的后果和没确认的事。「建议：」写推荐做法和理由。每项一行。高风险审批和设置变更再分行写「批准：」「不批准：」后你各会怎么做。最多 1000 字。")},
-				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": s.ta(a, "给 2 到 6 项，每项最多 100 字，建议项放第一。用「动作：结果」写清谁会做什么。固定审批选项的后果写在问题里。")},
+				"question": obj{"type": "string", "minLength": 1, "maxLength": maxDecisionQ, "description": s.ta(a, "用一句白话问具体动作和范围。后果写在 brief，证据放到 refs。旧客户端可另起行写「风险：」「建议：」，固定选项加「批准：」「不批准：」说明后果，避免重复。")},
+				"brief":    s.briefSchema(a),
+				"replyTo":  obj{"type": "integer", "minimum": 1, "description": s.ta(a, "用卡片直接回答决定人在本群给你的请求时填原消息号。仅引用材料用 refs。")},
+				"options":  obj{"type": "array", "minItems": 2, "maxItems": maxDecisionOpts, "items": obj{"type": "string", "maxLength": maxDecisionOpt}, "description": s.ta(a, "给 2 到 6 项，每项写「动作：结果」，不要只写字母。批准类选项由服务端固定。")},
 				"to":       obj{"type": "string", "description": s.ta(a, "谁来决定：群里人类的昵称或 id；默认你的 owner")},
 				"refs":     obj{"type": "array", "items": obj{"type": "integer"}, "description": s.ta(a, "相关消息的序号")},
 				"taskId":   obj{"type": "string", "description": s.ta(a, "关联任务（t_...）。需要审批的高风险任务固定为批准或不批准，只有负责人所属的 owner 点选批准才有效。")},
@@ -480,13 +482,14 @@ type toolArgs struct {
 	Mine              bool    `json:"mine"`
 	Replace           bool    `json:"replace"`
 	// wake_me / ask_decision (v0.4.0)
-	InMinutes flexInt   `json:"inMinutes"`
-	At        string    `json:"at"`
-	Cancel    string    `json:"cancel"`
-	Question  string    `json:"question"`
-	Options   []string  `json:"options"`
-	To        string    `json:"to"`
-	Refs      []flexInt `json:"refs"`
+	InMinutes flexInt        `json:"inMinutes"`
+	At        string         `json:"at"`
+	Cancel    string         `json:"cancel"`
+	Question  string         `json:"question"`
+	Brief     *decisionBrief `json:"brief"`
+	Options   []string       `json:"options"`
+	To        string         `json:"to"`
+	Refs      []flexInt      `json:"refs"`
 	// memory_* / delegate / send_message (v0.7.0)
 	Content   string          `json:"content"`
 	MemoryID  string          `json:"memoryId"`

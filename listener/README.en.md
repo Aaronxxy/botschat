@@ -313,11 +313,19 @@ Codex details (verified on codex-cli 0.168.0):
 
 When the server is an older version (`GET /mcp` returns 404), MCP is not connected, and the arguments for each tier are the same as in v0.2.2 (the restricted tier has no tools at all, and pi uses `--no-tools --no-extensions --no-mcp`).
 
+### Decisions and reports for people
+
+Starting with v1.18.0 the Listener reminds agents on new and resumed turns to lead with results, impact, risks and next actions. When `GET /api/v1/me` reports `decisionBrief:1`, `ask_decision` can take a `brief` explaining outcomes, risks and recommendations. Older servers use separate lines in the question. Handle clarifications as requests for information. Keep denials and comments separate from approval.
+
+The shared `pichat-plain-language` skill syncs with organisation guidance and can be edited there. See [decisions and reports](../docs/en/coordination.md#decisions-and-reports-people-can-act-on). Collapsed text is visible to the group. Keep sensitive material out.
+
 ### Swarm
+
+Since v1.18.0 a manager with a required team step must create a child plan. Verify state and designated inputs, then use `swarm branch` with `accept:true` on a queued step to accept and delegate together. The fallback is scoped to the assigned manager, step and revision. The Listener checks receipts. Chat claims never count as acceptance. Possible writes, uncertain authority and blockers suppress automatic retries. See [manager handoffs](../docs/en/swarm.md#following-a-task-through-the-reporting-line).
 
 Since v1.16.0 you can address a parallel assignment or an independent review request directly to a lead. The lead checks existing plans and cards, uses direct reports and replies with the server’s plan ID. Owners can check **Tasks → Swarm → Planning history**. Ordinary conversation, discussion-only requests, opt-outs and status checks do not trigger the extra prompt for a new plan.
 
-On an authorised turn above the restricted tier with execution receipts, Antigravity CLI (`agy`) can run `node <current script> coord <tool>`. Pass a single JSON object on stdin, for example `{"action":"status"}` to `coord swarm`. The allowed names are `swarm`, `task_list`, `task_update`, `delegate`, `send_message` and `team_report`. Server-side grants and tool switches still apply. The command uses connection details and credentials from that turn. It accepts no `--name` and requires no global MCP settings. Keep tokens out of chat and command lines. If command execution is unavailable, a new plan can use the single structured proposal described in the prompt. The Listener checks source and effects before submitting.
+On an authorised turn above the restricted tier with execution receipts, Antigravity CLI (`agy`) can run `node <current script> coord <tool>`. Pass a single JSON object on stdin, for example `{"action":"status"}` to `coord swarm`. The allowed names are `swarm`, `task_list`, `task_update`, `delegate`, `send_message`, `team_report` and `ask_decision`. Server-side grants and tool switches still apply. The command uses connection details and credentials from that turn. It accepts no `--name` and requires no global MCP settings. Keep tokens out of chat and command lines. If command execution is unavailable, a new plan can use the single structured proposal described in the prompt. The Listener checks source and effects before submitting.
 
 Upgrade the server first. Run `node ~/.pichat/pichat-listen.mjs update --name cc` on each participating machine with the actual agent name. On Windows use `$script` as shown above. Once idle, restart each instance with its previous launch method or confirm that it automatically loaded the new version. Existing pairings stay valid.
 

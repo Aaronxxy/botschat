@@ -124,3 +124,45 @@ test('labels do not imply a fixed approval for generic choices', () => {
   assert.equal(b.choices[0].explanation, '')
   assert.equal(b.context, '批准：压缩图片。\n不批准：不动。')
 })
+
+test('server snapshot stays separate from advice and a custom option never inherits approval', () => {
+  const brief = { risk: '不能保证恢复。', impact: '更新约需一小时。', alternative: '本周保持不变。', recommendation: '暂缓，先确认备份。' }
+  const options = ['暂缓', '更新']
+  const ordinary = decisionBrief({ question: '要更新吗？', brief, options })
+  assert.equal(ordinary.risk, brief.risk)
+  assert.equal(ordinary.advice, brief.recommendation)
+  assert.deepEqual(ordinary.choices.map(c => c.explanation), ['', ''])
+  const guarded = decisionBrief({ question: 'Legacy body', scope: { question: '确认本次变更吗？', title: '更新服务' },
+    brief, taskApproval: 'pending', options: ['批准此任务','不批准'] })
+  assert.equal(guarded.task, '更新服务')
+  assert.equal(guarded.title, '确认本次变更吗？')
+  assert.deepEqual(guarded.choices.map(c => c.explanation), [brief.impact, brief.alternative])
+  assert.deepEqual(options, ['暂缓', '更新'])
+})
+
+test('negative and conditional recommendations stay intact across mixed clients', () => {
+  const b = decisionBrief({
+    question: '清理历史文件吗？\n不建议现在清理。\n风险：可能无法恢复。\n不批准：仍需跟踪剩余空间。',
+    brief: { risk: '可能无法恢复。', alternative: '暂缓一个月。' }, taskApproval: 'pending', options: ['批准此任务', '不批准'],
+  })
+  assert.equal(b.context, '不建议现在清理。')
+  assert.equal(b.advice, '')
+  assert.equal(b.risk, '可能无法恢复。')
+  assert.equal(b.choices[0].explanation, '')
+  assert.equal(b.choices[1].explanation, '仍需跟踪剩余空间。\n暂缓一个月。')
+})
+
+test('legacy long requests surface the explicit final question without inventing choices or separating conditions', () => {
+  const history = '之前的安排里有两个方向，一个是立即通知，一个是等核对完再发。'.repeat(3).replaceAll('。', '，') + '两项不能同时执行。'
+  const ask = '请你单独确认本周的发送方式（注：没有改动生产环境）。'
+  const options = ['今天发：用现有资料。', '明天发：先核实数字。']
+  const q = { question: history + '目前未发出消息，' + ask, options }
+  const out = decisionBrief(q)
+  assert.equal(out.title, ask)
+  assert.equal(out.context, history + '目前未发出消息。')
+  for (const prefix of ['如果明天还没通知，', '仅当收件人全部同意，', '例如，']) {
+    assert.equal(decisionBrief({ question: history + prefix + ask, options }).title, history)
+  }
+  assert.equal(decisionBrief({ ...q, brief: { risk:'已核实。' } }).title, history)
+  assert.equal(out.advice, '')
+})

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildPrompt, coordTool, planReply, planningMode, readPlan, swarmGoal } from './pichat-listen.mjs';
+import { buildPrompt, coordTool, handoffReply, handoffState, needsHandoffFollowup, planReply, planningMode, readBranch, readPlan, swarmGoal, teamHandoff } from './pichat-listen.mjs';
 
 const me = 'a_lead';
 const group = { id: 'g_project', kind: 'dm', name: 'research', members: [], builtinTools: ['swarm', 'delegate', 'task_update', 'send_message'] };
@@ -76,4 +76,79 @@ test('coord refuses arbitrary tools and rejects absent run credentials before fe
   for (const tool of ['web_fetch', 'memory_write', 'api', 'shell', 'task_add', 'admin'])
     await assert.rejects(coordTool('ignored', 'ignored', tool, {}), /Invalid coordination request/);
   await assert.rejects(coordTool('ignored', '', 'swarm', {}), /Invalid coordination request/);
+});
+
+test('a supervisor proposal is scoped to an active, addressed system turn and cannot change the parent', () => {
+  const handoff = { id: 'sw_bound', taskId: 't_delegate', step: 'team', revision: 2 };
+  const turn = { allow: true, handoff };
+  const meta = { type: 'swarm', commander: true, team: true, action: 'assign', swarmId: handoff.id,
+    agentId: me, taskId: handoff.taskId, step: handoff.step };
+  const trigger = { kind: 'system', meta };
+  for (const change of [{ coordinator: true }, { review: true }, { inactive: true }, { action: 'peer' }, { team: false },
+    { commander: false }, { agentId: 'a_other' }, { taskId: 't_other' }, { step: 'other' }, { swarmId: 'sw_other' }])
+    assert.equal(teamHandoff(turn, { ...trigger, meta: { ...meta, ...change } }, me), null);
+  assert.equal(teamHandoff(turn, { ...trigger, kind: 'text' }, me), null);
+  assert.equal(teamHandoff({ ...turn, allow: false }, trigger, me), null);
+  assert.equal(teamHandoff({ allow: true }, trigger, me), null);
+  const h = teamHandoff(turn, trigger, me);
+  assert.match(h.key, /^PICHAT_BRANCH_[a-f0-9]{32}$/);
+  const cmd = { goal: 'verify', steps: [{ key: 'sample', worker: 'a_q', title: 'one area', needs: [] }] };
+  const line = h.key + ' ' + JSON.stringify(cmd);
+  assert.deepEqual(readBranch(line, h), { ...cmd, ...handoff, action: 'branch', accept: true });
+  assert.equal(readBranch(line, teamHandoff(turn, trigger, me)), null);
+  for (const extra of [{ action: 'start' }, { id: 'sw_tampered' }, { accept: false }, { revision: 3 }, { taskId: 't_bad' }, { sourceSeq: 42 }])
+    assert.equal(readBranch(h.key + ' ' + JSON.stringify({ ...cmd, ...extra }), h), null);
+  assert.equal(readBranch('prefix ' + line, h), null);
+  const v = { key: 'team', taskId: h.taskId, worker: me, team: true, state: 'queued' };
+  const run = { id: h.id, state: 'running', revision: 2, steps: [v] };
+  assert.equal(handoffState({ run }, h, me), 'queued');
+  v.state = 'doing';
+  assert.equal(handoffState({ run }, h, me), 'doing');
+  assert.equal(handoffState({ run, directionPending: true }, h, me), '');
+  for (const edit of [{ revision: 3 }, { id: 'sw_bad' }, { state: 'paused' }, { steps: [{ ...v, deliverySeq: 99 }] }])
+    assert.equal(handoffState({ run: { ...run, ...edit } }, h, me), '');
+  v.child = 'sw_actual';
+  assert.equal(handoffState({ run: { ...run, revision: 3 } }, h, me), 'linked');
+  assert.equal(handoffState({ run }, h, 'a_other'), '');
+});
+
+test('a claim cannot replace a supervisor receipt, and a blocker must survive without another attempt', () => {
+  const created = { runId: 'sw_actual', outcome: 'created', counts: { total: 1, queued: 1 }, teamStage: 'queued' };
+  const text = planReply(created, 'sw_actual 主管已接单，下属已分派。', 'zh');
+  assert.match(text, /待接单 1/);
+  assert.doesNotMatch(text, /已接单|已分派/);
+  assert.match(planReply({ ...created, teamStage: 'doing' }, 'sw_fake assigned', 'en'), /still pending/);
+  assert.match(planReply({ ...created, teamStage: 'linked' }, '已安排', 'zh'), /子计划/);
+  assert.match(planReply(created, '必须先保留原件。', 'zh'), /保留原件/);
+  for (const ack of ['【接单｜今天】', '已接单，已分派。', 'Assigned', '[SILENT]', '']) assert(needsHandoffFollowup(ack));
+  for (const blocker of ['【接单｜通知】无法操作，接口返回 405。', '已接单，权限不足。', 'Accepted but blocked by a frozen input.']) {
+    assert.equal(needsHandoffFollowup(blocker), false);
+    const reply = handoffReply('queued', blocker, 'zh');
+    assert.match(reply, /等主管接单/);
+    assert.match(reply, /405|权限不足|blocked/);
+  }
+  assert.equal(handoffReply('linked', '已分派。', 'zh'), '[SILENT]');
+  assert.match(handoffReply('doing', '已分派。', 'zh'), /尚未收到/);
+  assert.match(handoffReply('', 'PICHAT_BRANCH_0123456789 {}', 'en'), /Unable to verify/);
+  assert.equal(handoffReply('linked', '已接单。原件缺少签字。', 'zh'), '原件缺少签字。');
+});
+
+test('human-facing guidance stays on warm turns, respecting tools, permissions and older servers', () => {
+  const request = human('先解释有哪些风险，暂时不要做。');
+  const seen = {};
+  const enabled = { ...group, builtinTools: [...group.builtinTools, 'ask_decision'] };
+  const opts = { group: enabled, bridge: true, decisionBrief: true, seen };
+  for (const text of [prompt(request, opts), prompt(request, opts), prompt(request, { ...opts, bridge: false, tools: true, agent: 'claude' })]) {
+    assert.match(text, /每张卡只问一件事/);
+    assert.match(text, /给人看的消息、日报和报告附件/);
+    assert.match(text, /核查依据/);
+  }
+  const english = prompt(request, { ...opts, lang: 'en' });
+  assert.match(english, /One plain question per decision/);
+  assert.match(english, /Technical evidence/);
+  const old = prompt(request, { ...opts, decisionBrief: false });
+  assert.match(old, /question 分行写风险/);
+  assert.doesNotMatch(old, /brief 里 impact/);
+  for (const muted of [{ tier: 'restricted' }, { group }, { bridge: false, tools: false }])
+    assert.doesNotMatch(prompt(request, { ...opts, ...muted }), /brief 里 impact/);
 });

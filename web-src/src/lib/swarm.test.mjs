@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { dependants, inputFiles, isInteraction, mentionEdges, mergeHistory, requestLead, memberStep, stepCounts, stepLayers, stepOwner } from './swarm.ts'
+import { handoffStage, dependants, inputFiles, isInteraction, mentionEdges, mergeHistory, requestLead, memberStep, stepCounts, stepLayers, stepOwner } from './swarm.ts'
 
 const step = (key, needs=[], stage=1) => ({key, worker:key, taskId:'t_'+key, state:'waiting', needs, stage})
 const steps=[step('A'), step('B',['A']), step('C',['A']), step('D',['A']), step('E'), step('F'), step('G',['D'],2)]
@@ -73,4 +73,20 @@ test('Swarm replay counts a peer handoff once and keeps private posts out of @al
   assert.equal(links[0].count,1)
   assert.equal(links[0].to,'B')
   assert.equal(stepCounts([{state:'doing',reason:'quota'}]).blocked,1)
+})
+
+test('handoff badges use only current cards, notices and real child links', () => {
+  const step = { key: 'p', taskId:'t_1', worker:'lead', state:'queued', team:true }
+  const notice = { step:'p', taskId:'t_1', kind:'assign', to:'lead', dispatch:'pending' }
+  assert.equal(handoffStage(step, [notice]), 'pending')
+  assert.equal(handoffStage(step, [notice, { ...notice, dispatch:'held' }]), 'held')
+  assert.equal(handoffStage(step, [{ ...notice, taskId:'t_old' }]), 'supervisor')
+  const doing = { ...step, state:'doing', progress:'已派工' }
+  assert.equal(handoffStage(doing, []), 'split')
+  assert.equal(handoffStage({ ...doing, child:'sw_sub' }, []), 'delegated')
+  for (const [state, phase] of [['running','delegated'], ['paused','paused'], ['completed','returned'], ['cancelled','reassign']]) {
+    assert.equal(handoffStage(doing, [], { step:'p', state }), phase)
+  }
+  assert.equal(handoffStage({ ...doing, team:false }, []), '')
+  assert.equal(handoffStage({ ...doing, state:'done' }, []), '')
 })

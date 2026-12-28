@@ -84,7 +84,7 @@ func (s *Server) swarmNeedsListener(q querier, group, who string, from, until in
 		if r.Parent != nil || p.Model != "" || p.Max > 0 || p.Hold != "" || slices.Contains([]string{"narrate", "stall", "recover", "peer", "helpers", "return"}, kind) {
 			return true, nil
 		}
-		if v := r.step(key); v != nil && (v.Fork != "" || v.Workspace != "" && v.Workspace != "inherit" || v.Child != "") {
+		if v := r.step(key); v != nil && (v.needsTeam() || v.Fork != "" || v.Workspace != "" && v.Workspace != "inherit" || v.Child != "") {
 			return true, nil
 		}
 	}
@@ -220,6 +220,9 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 	}
 	out := obj{"allow": true, "model": selected, "workspace": "inherit"}
 	if v != nil && v.Worker == a.ID && v.Task == task {
+		if v.pendingTeam() && slices.Contains([]string{"assign", "check", "continue", "recover"}, kind) && swarmNotified(tx, r, v, a.ID) {
+			out["handoff"] = obj{"id": r.ID, "step": v.Key, "taskId": v.Task, "revision": r.Revision}
+		}
 		out["workspace"] = v.Workspace
 		out["context"], err = r.forkSnapshot(tx, v.Fork)
 		if err != nil {

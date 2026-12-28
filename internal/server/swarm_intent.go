@@ -130,6 +130,17 @@ func (s *Server) updateIntent(a *actor, in planRequest) (obj, error) {
 				counts[field] = facts[field]
 			}
 			result["counts"] = counts
+			// One root card is not proof the manager has assigned their team.
+			// Return just the verified stage, without the private child run ID.
+			if run.State == "running" && len(run.Steps) == 1 {
+				v := run.Steps[0]
+				switch {
+				case v.pendingTeam():
+					result["teamStage"] = v.State
+				case v.needsTeam() && v.Child != "" && v.State == "doing":
+					result["teamStage"] = "linked"
+				}
+			}
 		}
 		return s.emit(tx, after, r.Origin, "swarm", obj{"groupId": r.Origin})
 	})

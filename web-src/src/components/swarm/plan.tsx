@@ -77,7 +77,7 @@ export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmSt
     const newTeam = teams.filter(x => x.lead === id)
     setLead(id)
     setNarrator('auto')
-    setSteps(steps.map((s,i) => ({...s, worker:newTeam[i % newTeam.length]?.worker || '', reviewer:''})))
+    setSteps(steps.map((s,i) => ({...s, team:undefined, worker:newTeam[i % newTeam.length]?.worker || '', reviewer:''})))
   }
   const add = () => {
     setSteps([...steps, initial(next, available[steps.length % available.length]?.worker || '', steps.at(-1)?.stage)])
@@ -142,7 +142,7 @@ export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmSt
         <textarea className={input} aria-label={t('工作说明')} rows={2} maxLength={2000} placeholder={t('范围、禁改项、数据截止日和验收标准')} value={v.brief} onChange={e => update(i,{brief:e.target.value})} />
         <div className="grid grid-cols-2 gap-3">
           <label className="min-w-0 space-y-1"><span>{t('执行者')}</span>
-            <select className={input} value={v.worker} onChange={e => update(i,{worker:e.target.value,reviewer:e.target.value === v.reviewer ? '' : v.reviewer})} required>
+            <select className={input} value={v.worker} onChange={e => update(i,{worker:e.target.value,team:undefined,reviewer:e.target.value === v.reviewer ? '' : v.reviewer})} required>
               {available.map(m => <option value={m.worker} key={m.worker}>{m.workerName}{!m.online && ' · ' + t('离线')}</option>)}
             </select>
           </label>
@@ -159,6 +159,12 @@ export function Plan({ teams, busy, control, close, parent }: { parent?: SwarmSt
             <input type="number" min="1" max="1440" required value={v.checkMinutes || ''} className={input} onChange={e => update(i,{checkMinutes:Number(e.target.value)})} />
           </label>
         </div>
+        {teams.some(m => m.lead === v.worker) && (
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={!!v.team} onChange={e => update(i, { team: e.target.checked })} />
+            {t('要求这名主管向直属成员派工并汇总交付')}
+          </label>
+        )}
         <label className="flex items-center gap-2"><input type="checkbox" checked={v.risk === 'high'} onChange={e => update(i,{risk:e.target.checked ? 'high' : 'low'})} />{t('高风险，需要独立审核')}</label>
         {i > 0 && <div className="space-y-1">
           <p>{t('依赖这些步骤的交付')}</p>

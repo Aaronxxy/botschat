@@ -3,6 +3,7 @@
 export type SwarmState = 'running' | 'paused' | 'completed' | 'cancelled'
 export type StepState = 'waiting' | 'queued' | 'doing' | 'ready_review' | 'review' | 'ready_rework' | 'blocked' | 'done' | 'stale' | 'frozen' | 'skipped' | 'cancelled'
 export interface SwarmSpec {
+  team?: boolean
   key: string
   title: string
   worker: string
@@ -51,6 +52,10 @@ export interface PlanDecision {
 }
 export interface SwarmIndex { decisions?: PlanDecision[]; runs: SwarmSummary[]; teams: SwarmTeam[]; enabled: boolean; clipped: boolean }
 export interface SwarmBranch {
+  workers?: string[]
+  doing?: number
+  queued?: number
+  review?: number
   id?: string; step: string; state: SwarmState; done: number; total: number; blocked: number; skipped: number; at: number
 }
 export interface SwarmModel {
@@ -157,6 +162,26 @@ export function stepOwner(v: SwarmStep) {
 export function memberStep(v: SwarmStep, id: string) {
   if (v.reviewer === id && !closedStep(v) && stepOwner(v) !== id) return { ...v, state: 'waiting' as const }
   return v
+}
+
+// A queued step can still be waiting for the supervisor's wake window.
+// Only the actual assignment event is evidence of a sent notification.
+export function handoffStage(v: SwarmStep, notices: SwarmEvent[], child?: SwarmBranch): 'pending' | 'held' | 'supervisor' | 'delegated' | 'split' | 'returned' | 'reassign' | 'paused' | '' {
+  if (v.state === 'queued') {
+    const dispatch = notices.findLast(e => e.step === v.key && e.taskId === v.taskId && e.to === v.worker &&
+      ['assign', 'continue'].includes(e.kind))?.dispatch
+    if (dispatch === 'pending' || dispatch === 'held') return dispatch
+    if (v.team) return 'supervisor'
+  }
+  if (v.state === 'doing' && !v.deliverySeq) {
+    // A viewer may see aggregate receipts without access to the child ID.
+    if (child?.state === 'completed') return 'returned'
+    if (child?.state === 'cancelled') return 'reassign'
+    if (child?.state === 'paused') return 'paused'
+    if (child || v.child) return 'delegated'
+    if (v.team) return 'split'
+  }
+  return ''
 }
 
 export function stepCounts(steps: SwarmStep[]) {

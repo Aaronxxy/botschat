@@ -74,6 +74,14 @@ func (r *swarmRun) currentDirection(q querier) bool {
 		r = p
 	}
 }
+func (v *swarmStep) pendingTeam() bool {
+	return v.needsTeam() && v.Child == "" && v.Seq == 0 && (v.State == "queued" || v.State == "doing")
+}
+
+func teamUnavailable() error {
+	return badRequest("此步骤要由主管拆分，请选择有可派直属成员的主管，并检查组织权限和协作层级")
+}
+
 func (s *Server) swarmBranch(a *actor, req swarmRequest) (*swarmRun, error) {
 	var child *swarmRun
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
@@ -95,7 +103,7 @@ func (s *Server) branchTx(tx *sql.Tx, after *[]func(), a *actor, req swarmReques
 			return swarmMissing()
 		}
 		v := parent.step(req.Step)
-		if v == nil || v.Task == "" || v.Task != req.TaskID || v.State != "doing" || v.Seq != 0 || parent.State != "running" || !s.swarmEnabled() || !s.swarmLeader(tx, parent) || !s.swarmWorker(tx, parent, v.Worker) || !parent.currentDirection(tx) || !parent.inputsValid(tx, v) || !swarmNotified(tx, parent, v, v.Worker) {
+		if v == nil || v.Task == "" || v.Task != req.TaskID || (v.State != "doing" && !(req.Accept && v.State == "queued")) || v.Seq != 0 || parent.State != "running" || !s.swarmEnabled() || !s.swarmLeader(tx, parent) || !s.swarmWorker(tx, parent, v.Worker) || !parent.currentDirection(tx) || !parent.inputsValid(tx, v) || !swarmNotified(tx, parent, v, v.Worker) {
 			return swarmConflict()
 		}
 		if a.isAgent() && (a.ID != v.Worker || a.RunLabel != parent.Group || !opsCommander(a)) {
@@ -115,6 +123,29 @@ func (s *Server) branchTx(tx *sql.Tx, after *[]func(), a *actor, req swarmReques
 		}
 		if req.Revision != parent.Revision || parent.depth() >= maxSwarmDepth {
 			return swarmConflict()
+		}
+		if v.State == "queued" {
+			// This is an explicit request from the assigned run. Never infer
+			// acceptance from prose, a delivery event or the supervisor's boss.
+			if !a.isAgent() || !opsCommander(a) || a.ID != v.Worker || v.Child != "" {
+				return controlDenied()
+			}
+			doing := "doing"
+			if _, err := s.updateTaskUsing(a, v.Task, taskPatch{Status: &doing}, func(write func(*sql.Tx, *[]func()) error) error {
+				return write(tx, after)
+			}); err != nil {
+				return err
+			}
+			// Acceptance advanced the parent, including its revision. Use the
+			// new snapshot so that no progress or sibling state is overwritten.
+			parent, err = swarmLoad(tx, req.ID)
+			if err != nil {
+				return err
+			}
+			v = parent.step(req.Step)
+			if v == nil || v.Task != req.TaskID || v.State != "doing" || v.Child != "" || parent.State != "running" {
+				return swarmConflict()
+			}
 		}
 		if err := s.allowSwarmChild(tx, parent, v); err != nil {
 			return err
@@ -284,7 +315,7 @@ func (v *swarmStep) liveChild(q querier) bool {
 	var state string
 	return q.QueryRow("SELECT state FROM swarm_runs WHERE id=?", v.Child).Scan(&state) != nil || state == "running" || state == "paused"
 }
-func (r *swarmRun) childSummaries(q querier, a *actor) ([]obj, error) {
+func (s *Server) childSummaries(q querier, r *swarmRun, a *actor) ([]obj, error) {
 	var list []obj
 	for _, v := range r.Steps {
 		if v.Child == "" {
@@ -294,9 +325,24 @@ func (r *swarmRun) childSummaries(q querier, a *actor) ([]obj, error) {
 		if err != nil {
 			return nil, err
 		}
-		var done, blocked, skipped int
+		var done, blocked, skipped, queued, doing, waitingReview int
+		// Only an owner with actual access to both workspaces sees names.
+		// An upstream agent only needs aggregate receipts, never a roster.
+		showNames := a.isHuman() && s.swarmCanRead(q, child, a)
+		seen := map[string]bool{}
+		names := []string{}
 		for _, x := range child.Steps {
+			if showNames && x.Task != "" && !seen[x.Worker] {
+				names = append(names, s.principalName(q, child.Group, x.Worker))
+				seen[x.Worker] = true
+			}
 			switch x.State {
+			case "queued":
+				queued++
+			case "doing":
+				doing++
+			case "ready_review", "review":
+				waitingReview++
 			case "done":
 				done++
 			case "blocked", "stale", "frozen":
@@ -306,7 +352,11 @@ func (r *swarmRun) childSummaries(q querier, a *actor) ([]obj, error) {
 			}
 		}
 		item := obj{"step": v.Key, "state": child.State, "done": done, "total": len(child.Steps), "blocked": blocked, "skipped": skipped, "at": child.Updated}
-		if a.isHuman() || a.ID == v.Worker {
+		item["queued"], item["doing"], item["review"] = queued, doing, waitingReview
+		if showNames {
+			item["workers"] = names
+		}
+		if showNames || a.ID == v.Worker {
 			item["id"] = v.Child
 		}
 		list = append(list, item)

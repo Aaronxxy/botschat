@@ -23,6 +23,7 @@ var swarmKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 // Only these fields can be supplied by a user or model. Task IDs, acceptance,
 // version bindings, delivery state and authority always come from the server.
 type swarmSpec struct {
+	Team         *bool    `json:"team,omitempty"` // Requires an actual child plan before the parent can deliver.
 	Key          string   `json:"key"`
 	Title        string   `json:"title"`
 	Brief        string   `json:"brief,omitempty"`
@@ -36,7 +37,11 @@ type swarmSpec struct {
 	Workspace    string   `json:"workspace,omitempty"`
 	Fork         string   `json:"fork,omitempty"`
 }
+
+func (x swarmSpec) needsTeam() bool { return x.Team != nil && *x.Team }
+
 type swarmRequest struct {
+	Accept    bool         `json:"accept,omitempty"` // Only the assigned supervisor may combine acceptance with branch.
 	Tasks     []adoptTask  `json:"tasks,omitempty"`
 	Urgent    bool         `json:"urgent,omitempty"`
 	Model     string       `json:"model,omitempty"`
@@ -313,6 +318,19 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 		x.Worker, err = s.swarmResolve(tx, r, x.Worker)
 		if err != nil {
 			return nil, err
+		}
+		// Passing a whole Swarm to one supervisor is a team handoff by
+		// default. Respect explicit solo assignments. Do not recursively
+		// fan out, change imported plans, or expand an author + reviewer pair.
+		soleLead := x.Team == nil && a.isAgent() && req.Action == "start" && r.Parent == nil && len(req.Steps) == 1 && x.Reviewer == ""
+		if x.needsTeam() || soleLead {
+			eligible := r.depth() < maxSwarmDepth && s.planningTeam(tx, &swarmRun{Lead: x.Worker, Owner: r.Owner})
+			if x.needsTeam() && !eligible {
+				return nil, teamUnavailable()
+			}
+			if eligible {
+				x.Team = new(true)
+			}
 		}
 		if x.Reviewer != "" {
 			x.Reviewer, err = s.swarmResolve(tx, r, x.Reviewer)

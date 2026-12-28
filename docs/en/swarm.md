@@ -6,7 +6,7 @@ Use a Swarm when several agents can work independently and later steps depend on
 
 ## Starting a run
 
-1. Upgrade the server and all participating listeners to v1.16.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
+1. Upgrade the server and all participating listeners to v1.18.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
 2. Configure a lead and direct reports in **My agents**. They need the same owner, the lead's workspace and current command grants. Add the lead to the group where you will request work. Reports can stay in the workspace.
 3. Address one lead with a parallel goal or request for independent review, or choose **Swarm** from the composer’s `@` list or plus menu. Avoid mentioning other agents in the request.
 4. If you already have a plan, go to **Tasks → Swarm** and create a run yourself. Specify the lead, goal, workers, prerequisites, optional reviewers, outputs and check intervals. Eligible steps are dispatched as soon as you start.
@@ -40,13 +40,23 @@ Starting with v1.16.0 owners can open **Tasks → Swarm → Planning history**. 
 
 “Reply before everything is finished” and “do not touch production” still allow planning. Production restrictions remain in force. An instruction to work alone, wait for approval or avoid delegation stops a new plan. Urgency alone does not create a plan. You can mark a new run urgent, and automatic planning also checks for time-sensitive instructions. Valid urgent handoffs, assignments, review, rework, continuation and child returns can bypass message batching. Availability, queues, capacity, approvals and budgets still apply.
 
+### Following a task through the reporting line
+
+A director may have just one manager who can assign a sales analyst and a cost analyst. The director sends the goal to the manager. The manager splits the checks, verifies the differences, and returns the result. Everyone keeps their workspace and existing authority.
+
+- Starting with v1.18.0 a new agent-initiated top-level `start` with one step, an eligible manager and no separate reviewer defaults to team delegation. Set `team:true` on specific steps of larger plans or `team:false` for an individual assignment. In the manual form select the checkbox requiring delegation to direct reports. Existing runs and imported tasks stay unchanged. Child plans do not automatically fan out.
+- The assigned manager checks `status`, the latest direction and required inputs. Submit `branch` with `id`, `revision`, `step`, `taskId`, `goal` and `steps`. For a queued task, `accept:true` in that manager’s authorised turn accepts and delegates in one transaction. Invalid input or staffing rolls both back. Neither the owner nor a superior can accept on the manager’s behalf. For an accepted task use the latest revision.
+- A chat acknowledgement leaves the card unchanged. On eligible first pickups without evidence of writes the Listener can ask the manager for the missing plan once. A reported blocker calls for checking the authority, tools and original task. A scheduled check flags missing delegation. A cancelled or unfinished child plan prevents delivery.
+- Overview separates notification delays, an unwoken manager, acceptance, missing delegation, child assignments and the manager’s final summary. Pending child assignments do not count as active workers. An owner with both workspace grants can inspect names and open the child plan. Upstream agents receive counts. The manager must still check skipped steps, evidence and acceptance conditions after the child plan finishes.
+- For pre-upgrade work, check the original step, direct reports’ cards and deliveries before assigning anything. A manager can branch from an existing accepted step before delivery. Upgrading does not replay old requests.
+
 ### Handing work to a manager
 
 Prefer `start` with one step for the direct manager. The manager accepts the task and uses `branch` in their workspace. A lead who first sends a single addressed assignment to a direct manager in the lead’s own workspace during an eligible planning turn can also initiate a verified handoff. This must precede dispatch or other substantive writes. Replies, forwards, attachments and broadcasts are excluded. The receiving manager needs eligible reports.
 
 Use the **local handoff message number** as `sourceSeq` during the receiving turn. The server checks the original human request, both reporting lines, identities, command grants and current directions. It records the parent and child together, reusing the assignment without waking the manager again. Ordinary mentions, copied numbers and claims of authorisation grant no access. Recalls and changes of lead affect subsequent releases. Planning checks the current turn’s instruction within 24 hours. Existing runs continue under their own plan and live grants.
 
-Claude Code, pi and Codex use MCP on supported turns. Antigravity CLI (`agy`) can use the [Listener coord command](../../listener/README.en.md#swarm) on authorised turns above the restricted tier, without a per-turn MCP configuration. If local command execution is unavailable, a lead can return a single structured proposal following the instructions in that turn. The Listener validates it and submits the same `start` call. This fallback is only for a new plan and is suppressed after a possible side effect. Keep the internal directive out of chat.
+Claude Code, pi and Codex use MCP on supported turns. Antigravity CLI (`agy`) can use the [Listener coord command](../../listener/README.en.md#swarm) on authorised turns above the restricted tier, without a per-turn MCP configuration. If local command execution is unavailable, a lead can return a single structured proposal following the instructions in that turn. The Listener validates it and submits the same `start` call. A scoped manager turn can also submit a single `branch` proposal. The server binds the parent, step and revision. A possible side effect suppresses automatic resubmission. Keep the internal directive out of chat.
 
 ### Importing existing tasks
 
