@@ -15,6 +15,47 @@ func (s *Server) completionText(r *swarmRun) string {
 	return i18n.T(lang, "Swarm %s 已结束。核对有效交付和未执行项，再向原请求人汇总。", r.ID)
 }
 
+// Bind the source task in its own room. Old plans can also have an
+// unambiguous opening execution receipt. Never extract IDs from text.
+func sourceParent(q querier, r *swarmRun) (string, error) {
+	if r.Source == 0 || r.Origin == "" {
+		return "", nil
+	}
+	var id string
+	err := q.QueryRow(`SELECT task_id FROM decisions WHERE group_id=? AND answer_seq=? AND agent_id=?
+ AND status='answered' AND answer_option=0 AND json_extract(details,'$.dispatch') IS NOT NULL`, r.Origin, r.Source, r.Lead).Scan(&id)
+	if err != sql.ErrNoRows {
+		return id, err
+	}
+	err = q.QueryRow(`SELECT json_extract(meta,'$.parentTaskId') FROM messages WHERE group_id=? AND author_id IS NULL AND kind='system'
+ AND json_extract(meta,'$.type')='swarm_link' AND json_extract(meta,'$.swarmId')=? AND json_extract(meta,'$.parentTaskId') IS NOT NULL`, r.Origin, r.ID).Scan(&id)
+	if err != sql.ErrNoRows {
+		return id, err
+	}
+	ids, err := scanStrings(q.Query(`SELECT DISTINCT t.id FROM run_effects s
+ JOIN run_effects f ON f.agent_id=s.agent_id AND f.execution_id=s.execution_id AND f.kind IN ('updated','created')
+ JOIN tasks t ON f.ref=t.id AND t.group_id=? AND t.assignee_id=s.agent_id
+ WHERE s.agent_id=? AND s.kind='swarm' AND s.ref=? AND s.created_at BETWEEN ? AND ?
+ AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id)
+ AND NOT EXISTS(SELECT 1 FROM run_effects n WHERE n.agent_id=s.agent_id AND n.execution_id=s.execution_id AND n.kind='swarm' AND n.ref<>s.ref)
+ LIMIT 2`, r.Origin, r.Lead, r.ID, r.Created, r.Created+5000))
+	if err != nil || len(ids) != 1 {
+		return "", err
+	}
+	return ids[0], nil
+}
+
+func isHandoff(kind string) bool { return kind == "handoff" || kind == "handoff_check" }
+
+// A foreign parent is never named in the workspace event. The source
+// room receives only its own task ID and the already linked plan ID.
+func (r *swarmRun) noticeGroup(kind, task string) string {
+	if isHandoff(kind) && task == "" {
+		return r.Origin
+	}
+	return r.Group
+}
+
 // A successful summary is not a handoff. Only consider a single parent
 // demonstrably touched by this completion or bound to the dispatch card.
 // Check live state again on outbox delivery and on command redemption.
@@ -27,26 +68,33 @@ func (s *Server) handoffParent(q querier, r *swarmRun, event int64) (string, err
 			return "", nil
 		}
 	}
+	bound, err := sourceParent(q, r)
+	if err != nil {
+		return "", err
+	}
 	ids, err := scanStrings(q.Query(`SELECT t.id FROM swarm_events e
- JOIN swarm_turns u ON u.event_id=e.id AND u.agent_id=e.recipient AND u.state='ok'
- JOIN tasks t ON t.group_id=?3 AND t.assignee_id=e.recipient
+ JOIN swarm_turns u ON u.event_id=e.id AND u.agent_id=e.recipient AND u.state IN ('ok','failed')
+ JOIN tasks t ON t.assignee_id=e.recipient AND t.group_id IN (?3,?5)
  WHERE e.id=?1 AND e.run_id=?2 AND e.recipient=?4 AND e.kind='complete' AND e.dispatch='sent'
  AND u.updated_at>=?7 AND t.updated_at<=u.updated_at AND t.status<>'done' AND (
-   (t.status IN ('blocked','doing') AND t.updated_by=e.recipient AND t.updated_at>=e.created_at AND EXISTS(
+   (?6='' AND t.group_id=?3 AND t.status IN ('blocked','doing') AND t.updated_by=e.recipient AND t.updated_at>=e.created_at AND EXISTS(
       SELECT 1 FROM run_effects f WHERE f.agent_id=u.agent_id AND f.execution_id=u.execution AND f.kind='updated' AND f.ref=t.id))
-   OR EXISTS(SELECT 1 FROM decisions d WHERE d.task_id=t.id AND d.group_id=?5 AND d.agent_id=e.recipient
-      AND d.answer_seq=?6 AND ?6>0 AND d.status='answered' AND d.answer_option=0 AND json_extract(d.details,'$.dispatch') IS NOT NULL))
+   OR (t.id=?6 AND t.group_id=?5))
+ AND EXISTS(SELECT 1 FROM members WHERE group_id=t.group_id AND principal_id=e.recipient)
  AND NOT EXISTS(SELECT 1 FROM json_each(t.depends_on) dep LEFT JOIN tasks p ON p.id=dep.value AND p.group_id=t.group_id
      WHERE p.id IS NULL OR p.status<>'done' OR p.freeze_reason<>'')
  AND NOT EXISTS(SELECT 1 FROM task_parents p JOIN tasks c ON c.id=p.task_id WHERE p.parent_id=t.id AND c.status IN ('todo','doing'))
- AND NOT EXISTS(SELECT 1 FROM decisions d WHERE (d.task_id=t.id OR (d.task_id IS NULL AND d.agent_id=e.recipient AND d.group_id=?3))
-     AND (d.status='open' OR d.created_at>=e.created_at OR d.answered_at>=e.created_at))
- AND NOT EXISTS(SELECT 1 FROM direct_requests d WHERE d.agent_id=e.recipient AND d.owner_direction=1 AND d.created_at>=e.created_at)
- AND NOT EXISTS(SELECT 1 FROM swarm_runs n WHERE n.lead_id=e.recipient AND n.id<>e.run_id AND n.created_at>=e.created_at)
- AND NOT EXISTS(SELECT 1 FROM run_effects f WHERE f.agent_id=e.recipient AND f.execution_id=u.execution
-     AND f.kind IN ('created','decision','alarm','job','swarm','done'))
- AND NOT EXISTS(SELECT 1 FROM jobs j WHERE j.group_id=?3 AND j.agent_id=e.recipient AND j.status='running')
- LIMIT 2`, event, r.ID, r.Group, r.Lead, r.Origin, r.Source, now()-time.Hour.Milliseconds()))
+ AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.task_id=t.id AND
+     (d.status='open' OR d.created_at>=e.created_at OR d.answered_at>=e.created_at))
+ AND NOT EXISTS(SELECT 1 FROM direct_requests d JOIN groups g ON d.group_id=g.id WHERE d.agent_id=e.recipient
+     AND (d.group_id IN (?3,?5) OR g.kind='dm') AND d.owner_direction=1 AND d.created_at>=e.created_at)
+ AND NOT EXISTS(SELECT 1 FROM run_effects f JOIN tasks c ON c.id=f.ref AND c.group_id=t.group_id
+     WHERE f.agent_id=e.recipient AND f.execution_id=u.execution AND f.kind='created'
+     AND c.status IN ('todo','doing') AND NOT EXISTS(SELECT 1 FROM task_parents p WHERE p.task_id=c.id AND p.parent_id<>t.id))
+ AND NOT EXISTS(SELECT 1 FROM swarm_runs n JOIN messages m ON m.group_id=n.origin AND m.kind='system'
+     AND json_extract(m.meta,'$.type')='swarm_link' AND json_extract(m.meta,'$.swarmId')=n.id
+     WHERE n.lead_id=e.recipient AND n.id<>e.run_id AND n.created_at>=e.created_at AND json_extract(m.meta,'$.parentTaskId')=t.id)
+ LIMIT 2`, event, r.ID, r.Group, r.Lead, r.Origin, bound, now()-24*time.Hour.Milliseconds()))
 	if err != nil || len(ids) != 1 {
 		return "", err
 	}
@@ -61,11 +109,15 @@ func (s *Server) handoffParent(q querier, r *swarmRun, event int64) (string, err
 }
 
 func (s *Server) queueHandoff(tx *sql.Tx, after *[]func(), r *swarmRun, event int64) error {
+	return s.enqueueParent(tx, after, r, event, "handoff")
+}
+
+func (s *Server) enqueueParent(tx *sql.Tx, after *[]func(), r *swarmRun, event int64, kind string) error {
 	if repairWorker(r.Lead) == "" || !s.swarmEnabled() || !s.swarmLeader(tx, r) || !r.currentDirection(tx) {
 		return nil
 	}
 	var seen bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND kind='handoff')", r.ID).Scan(&seen); err != nil || seen {
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM swarm_events WHERE run_id=? AND kind=?)", r.ID, kind).Scan(&seen); err != nil || seen {
 		return err
 	}
 	task, err := s.handoffParent(tx, r, event)
@@ -77,7 +129,20 @@ func (s *Server) queueHandoff(tx *sql.Tx, after *[]func(), r *swarmRun, event in
 		return err
 	}
 	text := i18n.T(s.langOf(r.Lead), "接续异常。Swarm %s 已结单，原任务 %s 未见下一步回执。本轮核对原规划、最新授权和在途工作，执行已获准且前置齐全的下一项并核实投递。若唯一缺口是新授权，查重后用 ask_decision 关联原任务，给出依据、最小下一步和建议。需派工才用首项「批准派工：具体范围」并提供维持现状选项。遵守明确停点和禁令，不重复请示或复跑，不以等巡检代替处理。本通知不授权新工作。", r.ID, task)
-	id, err := r.record(tx, nil, swarmEvent{Kind: "handoff", Task: task, To: r.Lead, Ref: event, Text: text, Dispatch: "pending", Due: now()})
+	parent, err := s.loadTask(tx, task)
+	if err != nil {
+		return err
+	}
+	if parent.GroupID != r.Group {
+		task = ""
+		text = i18n.T(s.langOf(r.Lead), "原任务接续。核实已关联的协作回执和原授权，仅衔接未办的已批准事项。确缺新授权才关联原任务请示一次。不得复跑、代批或披露工作区内容。")
+	}
+	due := now()
+	if kind == "handoff_check" {
+		text = i18n.T(s.langOf(r.Lead), "上次接续没有可核实的后续回执。最后核对一次原任务和在途工作，只补缺项。明确停点则记录原因，切勿复跑或重复请示。")
+		due += 2 * time.Minute.Milliseconds()
+	}
+	id, err := r.record(tx, nil, swarmEvent{Kind: kind, Task: task, To: r.Lead, Ref: event, Text: text, Dispatch: "pending", Due: due})
 	if err != nil {
 		return err
 	}

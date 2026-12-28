@@ -162,3 +162,17 @@ test('only one direct request can pass a verified Swarm role in agent scope', as
   l.pump();
   assert.deepEqual(roles, ['user']);
 });
+
+test('an unread dispatch receipt survives a shared ACK only for its own independent pickup', async () => {
+  const l = Object.create(Listener.prototype);
+  Object.assign(l, { config: {agentId: me}, state: {wakeAcks: { [gid + ':581']: Date.now() }} });
+  const read = async (extra, seq) => {
+    const m = human(581);
+    Object.assign(m.requests[0], extra);
+    return (await l.wakeMessages(gid, [m], [], group, null, seq))[0].new;
+  };
+  assert.equal(await read({dispatch:true}, 581), true);
+  assert.equal(await read({dispatch:true}, 580), false);
+  assert.equal(await read({dispatch:true, startedAt:10}, 581), false);
+  assert.equal(await read({}, 581), false);
+});

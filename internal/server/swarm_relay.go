@@ -214,10 +214,18 @@ func (s *Server) acceptRelay(tx *sql.Tx, after *[]func(), a, sender *actor, p *s
 	return s.branchTx(tx, after, a, req)
 }
 
-func (s *Server) swarmLink(tx *sql.Tx, after *[]func(), a *actor, r *swarmRun) error {
+func (s *Server) swarmLink(tx *sql.Tx, after *[]func(), a *actor, r *swarmRun, parent ...string) error {
 	if r.Source == 0 {
 		return nil
 	}
-	_, err := s.systemMessageFor(tx, after, r.Origin, s.ta(a, "Swarm 协作已启动，可在任务中查看进度。"), obj{"type": "swarm_link", "swarmId": r.ID, "ownerId": r.Owner, "sourceSeq": r.Source}, "")
+	meta := obj{"type": "swarm_link", "swarmId": r.ID, "ownerId": r.Owner, "sourceSeq": r.Source}
+	if len(parent) > 0 && parent[0] != "" && repairWorker(r.Lead) != "" && a.ID == r.Lead {
+		t, err := s.loadTask(tx, parent[0])
+		if err != nil || t.GroupID != r.Origin || snapshotDispatch(t, r.Lead, r.Authority) == nil {
+			return swarmConflict()
+		}
+		meta["parentTaskId"] = t.ID
+	}
+	_, err := s.systemMessageFor(tx, after, r.Origin, s.ta(a, "Swarm 协作已启动，可在任务中查看进度。"), meta, "")
 	return err
 }

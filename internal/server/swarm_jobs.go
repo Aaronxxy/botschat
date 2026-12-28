@@ -1,6 +1,9 @@
 package server
 
-import "database/sql"
+import (
+	"database/sql"
+	"pichat/internal/i18n"
+)
 
 // Only the Listener's job command supplies this explicit link. Do not infer
 // computer utilisation, task completion or a stop from agent presence.
@@ -96,6 +99,7 @@ func (s *Server) swarmEndJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, 
 	}
 	// The existing job wake carries the result. Do not issue a second alarm
 	// or let a result resurrect a retired step, even on a later reconnect.
+	wasCommander := meta["commander"] == true
 	target, dispatch := "", ""
 	repair := ""
 	kind := "job_" + status
@@ -146,6 +150,11 @@ func (s *Server) swarmEndJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, 
 		return 0, s.continueRepair(tx, after, r, v, id, repair, seq)
 	}
 	if target == "" {
+		if wasCommander {
+			if err := s.deferJobReceipt(tx, r, v, agent, task, id, eventID, seq); err != nil {
+				return 0, err
+			}
+		}
 		// Reconsider any work held for this process. An obsolete result
 		// never carries the authority to update the replacement.
 		return 0, s.swarmAdvance(tx, after, r)
@@ -183,4 +192,32 @@ func swarmJobs(q querier, r *swarmRun, a *actor) ([]obj, error) {
 		list = append(list, x)
 	}
 	return list, rows.Err()
+}
+
+// A direction hold can overlap a job exit. Preserve the exit as inactive
+// evidence and queue a separate, revocable notification for the same step.
+// The command and its output never become part of this notification.
+func (s *Server) deferJobReceipt(tx *sql.Tx, r *swarmRun, v *swarmStep, agent, task, id string, event, seq int64) error {
+	if repairWorker(r.Lead) == "" || r.State != "running" || r.Parent != nil || v.Task != task ||
+		v.active() != agent || (v.State != "doing" && v.State != "review") || !s.swarmEnabled() ||
+		!s.swarmLeader(tx, r) || r.currentDirection(tx) || !swarmNotified(tx, r, v, agent) {
+		return nil
+	}
+	text := i18n.T(s.langOf(agent), "作业 %s 在等待方向确认时结束。核实原回执 #%d、最新指令和原任务。仅接续现有成果的核验与交付，失败或范围改变则报主管，不重复启动。", id, seq)
+	_, err := r.record(tx, v, swarmEvent{Kind: "job_receipt", To: agent, Ref: event, Dispatch: "pending", Due: now(), Text: text})
+	return err
+}
+
+func jobReceiptLive(q querier, r *swarmRun, v *swarmStep, who string, event int64) bool {
+	if v == nil || repairWorker(r.Lead) == "" || v.active() != who || v.Seq != 0 && v.State != "review" {
+		return false
+	}
+	var ok bool
+	return q.QueryRow(`SELECT EXISTS(SELECT 1 FROM swarm_events e JOIN jobs j ON j.id=e.body AND j.swarm_task=e.task_id
+ JOIN messages m ON m.group_id=j.group_id AND m.seq=e.message_seq AND m.recalled_at IS NULL
+ WHERE e.id=? AND e.run_id=? AND e.task_id=? AND j.agent_id=? AND j.commander=1 AND j.queued=0
+ AND e.kind='job_'||j.status AND j.status<>'running' AND j.group_id=?
+ AND NOT EXISTS(SELECT 1 FROM swarm_events n WHERE n.run_id=e.run_id AND n.task_id=e.task_id AND n.id>e.id
+   AND n.kind IN ('job_started','job_queued','delivery','done','blocked','rework','retry','reassign','reject','review','continue'))
+ AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.task_id=e.task_id AND d.status='open'))`, event, r.ID, v.Task, who, r.Group).Scan(&ok) == nil && ok
 }

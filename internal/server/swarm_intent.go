@@ -155,7 +155,11 @@ func sourceInTurn(q querier, a *actor, seq int64) bool {
 	 JOIN messages m ON m.group_id=x.group_id AND m.seq=?4 AND m.recalled_at IS NULL
 	 WHERE x.agent_id=?1 AND x.execution_id=?2 AND x.group_id=?3 AND x.through_seq>=?4
 	 AND m.created_at>=?5 AND NOT EXISTS(SELECT 1 FROM direct_requests d WHERE d.agent_id=x.agent_id
-	  AND d.group_id=x.group_id AND d.seq>?4 AND d.seq<=x.through_seq))`, a.ID, a.ExecutionID, a.RunLabel, seq, now()-(24*time.Hour).Milliseconds()).Scan(&ok) == nil && ok
+	  AND d.group_id=x.group_id AND d.seq>?4 AND d.seq<=x.through_seq
+      AND NOT (d.owner_direction=0 AND ?6 AND EXISTS(
+        SELECT 1 FROM decisions c WHERE c.group_id=x.group_id AND c.answer_seq=?4 AND c.agent_id=x.agent_id AND json_extract(c.details,'$.pickup') IS NOT NULL
+        AND EXISTS(SELECT 1 FROM messages later WHERE later.group_id=x.group_id AND later.seq=d.seq AND later.author_id=c.ask_to)
+      ))))`, a.ID, a.ExecutionID, a.RunLabel, seq, now()-(24*time.Hour).Milliseconds(), repairWorker(a.ID) != "").Scan(&ok) == nil && ok
 }
 
 func (s *Server) planningTeam(q querier, r *swarmRun) bool {

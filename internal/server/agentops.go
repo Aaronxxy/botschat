@@ -787,6 +787,7 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 		if details.Dispatch == nil {
 			return nil, swarmConflict()
 		}
+		details.Dispatch.RequiredReview = dispatchReview.MatchString(opts[0])
 	}
 	var open int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM decisions WHERE agent_id=? AND status='open'`, a.ID).Scan(&open)
@@ -1107,7 +1108,7 @@ func (s *Server) answerDecision(c *ctx) (any, error) {
 		if n, _ := res.RowsAffected(); n == 0 {
 			return errf(409, "conflict", "这个决定已经回复过了")
 		}
-		return nil
+		return s.markDispatchReady(tx, id, gid, d["agent"].(obj)["id"].(string), reply)
 	}
 	seq := d["seq"].(int64)
 	agent := d["agent"].(obj)

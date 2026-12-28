@@ -9,6 +9,7 @@ import (
 // Keep a request separate from both the per-group read cursor and the run that
 // happened to see it. Only a message from the addressed agent can cover it.
 type requestStatus struct {
+	Dispatch  bool   `json:"dispatch,omitempty"`
 	GroupID   string `json:"groupId"`
 	Seq       int64  `json:"seq"`
 	AgentID   string `json:"agentId"`
@@ -56,9 +57,14 @@ func requests(q querier, filter string, args ...any) ([]requestStatus, error) {
 // which another fetch has read but no worker has picked up. Only a day's work
 // may be recovered this way (the same bound as a run-token range).
 func (s *Server) directInbox(a *actor) ([]requestStatus, error) {
-	return requests(s.db.R, `d.agent_id=? AND d.started_at IS NULL AND d.created_at>? AND NOT EXISTS
+	list, err := requests(s.db.R, `d.agent_id=? AND d.started_at IS NULL AND d.created_at>? AND NOT EXISTS
 	 (SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id AND r.progress=0)
 	 ORDER BY d.created_at DESC LIMIT 100`, a.ID, now()-24*time.Hour.Milliseconds())
+	if err != nil {
+		return nil, err
+	}
+	choices, err := dispatchInbox(s.db.R, a.ID, "", 0, 0)
+	return append(list, choices...), err
 }
 
 func fillRequests(q querier, reader *actor, gid string, lo, hi int64, bySeq map[int64]obj) error {
@@ -71,6 +77,13 @@ func fillRequests(q querier, reader *actor, gid string, lo, hi int64, bySeq map[
 	list, err := requests(q, filter, args...)
 	if err != nil {
 		return err
+	}
+	if reader.isAgent() {
+		choices, err := dispatchInbox(q, reader.ID, gid, lo, hi)
+		if err != nil {
+			return err
+		}
+		list = append(list, choices...)
 	}
 	for _, r := range list {
 		if m := bySeq[r.Seq]; m != nil {

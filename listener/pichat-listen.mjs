@@ -3205,7 +3205,7 @@ class Listener {
     if (seqs.length || saved) this.saveState();
   }
 
-  async wakeMessages(gid, msgs, seqs, group, token) {
+  async wakeMessages(gid, msgs, seqs, group, token, pickupSeq = 0) {
     const acks = this.state.wakeAcks || {};
     const wanted = new Set(seqs.filter((seq) => !acks[`${gid}:${seq}`]));
     const bySeq = new Map(msgs.map((m) => [m.seq, m]));
@@ -3219,7 +3219,10 @@ class Listener {
     const missing = [...wanted].filter((seq) => !bySeq.has(seq));
     if (missing.length) this.wakeNotice(gid, `未找到唤醒原文 #${missing.join(', #')}，请核对是否需要补派`);
     const candidates = [...bySeq.values()].sort((a, b) => a.seq - b.seq).map((m) => ({ ...m,
-      new: !m.recalled && !acks[`${gid}:${m.seq}`] && (m.new || wanted.has(m.seq)) }));
+      // A shared read may have acknowledged the batch while the approved
+      // dispatch still has its own untouched server-side pickup receipt.
+      new: !m.recalled && (m.new || wanted.has(m.seq)) && (!acks[`${gid}:${m.seq}`] ||
+        (m.seq === pickupSeq && m.requests?.some(r => r.agentId === this.config.agentId && r.dispatch && !r.startedAt))) }));
     // Recovered context must be addressed to us; never use the unaddressed text fallback for it.
     const aimed = new Set(pickTrigger(candidates, group, this.config.agentId, false).aimedFresh.map((m) => m.seq));
     if (seqs.length && !aimed.size) return candidates.map((m) => ({ ...m, new: false }));
@@ -3716,7 +3719,7 @@ class Listener {
       const group = grpRes.group;
       const newerRequests = job.retry?.freshRead || job.retry?.request || job.retry?.requestSeq || job.retry?.deferredSystem ? msgs.filter((m) => m.seq > job.lastSeq && !m.recalled && m.author?.kind === 'human' && m.author.canCommandYou && m.requests?.length) : [];
       if (job.retry) msgs = msgs.filter((m) => m.seq <= job.lastSeq).map((m) => ({ ...m, new: m.seq >= job.retry.fromSeq && !m.recalled }));
-      msgs = await this.wakeMessages(gid, msgs, seqs, group, runToken);
+      msgs = await this.wakeMessages(gid, msgs, seqs, group, runToken, job.retry?.request ? job.lastSeq : 0);
       if (job.retry?.request || job.retry?.requestSeq) {
         const requested = msgs.find((m) => m.seq === (job.retry.requestSeq || job.lastSeq));
         const receipt = requested?.requests?.find((r) => r.agentId === me);

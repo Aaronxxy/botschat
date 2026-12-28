@@ -435,7 +435,7 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 		if err = s.registerSwarm(tx, after, a, r); err != nil {
 			return err
 		}
-		if err = s.swarmLink(tx, after, a, r); err != nil {
+		if err = s.swarmLink(tx, after, a, r, req.TaskID); err != nil {
 			return err
 		}
 		return s.swarmAdvance(tx, after, r)

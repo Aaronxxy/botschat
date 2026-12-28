@@ -317,6 +317,11 @@ func (s *Server) startRun(c *ctx) (any, error) {
 	gid, agent, at := req.GroupID, c.a.ID, now()
 	if req.RequestSeq > 0 {
 		if err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+			if repairWorker(agent) != "" {
+				if _, err := tx.Exec(`UPDATE decisions SET details=json_set(details,'$.pickup',?) WHERE group_id=? AND agent_id=? AND answer_seq=? AND json_extract(details,'$.pickup')=0`, at, gid, agent, req.RequestSeq); err != nil {
+					return err
+				}
+			}
 			res, err := tx.Exec(`UPDATE direct_requests SET started_at=? WHERE group_id=? AND agent_id=? AND seq=? AND started_at IS NULL`, at, gid, agent, req.RequestSeq)
 			if err != nil {
 				return err

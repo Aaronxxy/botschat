@@ -10,14 +10,22 @@ import (
 // Saved only on a newly created dispatch choice. Neither the option index
 // alone nor matching free text in a chat response can grant a dispatch.
 type dispatchScope struct {
-	Version   int64  `json:"version"`
-	Authority int64  `json:"authority"`
-	Worker    string `json:"worker"`
-	Title     string `json:"title"`
-	Goal      string `json:"goal"`
-	Risk      string `json:"risk"`
-	Review    bool   `json:"review"`
+	Version        int64  `json:"version"`
+	Authority      int64  `json:"authority"`
+	Worker         string `json:"worker"`
+	Title          string `json:"title"`
+	Goal           string `json:"goal"`
+	Risk           string `json:"risk"`
+	Review         bool   `json:"review"`
+	RequiredReview bool   `json:"requiredReview,omitempty"`
 }
+
+// The build names the two authorised reviewer pairs. Existing cards
+// retain their original scope snapshot. Review can only be strengthened.
+var reviewPairs string
+
+// i18n-ignore: explicit review language on the selected dispatch option.
+var dispatchReview = regexp.MustCompile(`(?i)独审|独立(?:复核|审核|审查)|复核只读|只读(?:复核|审查|审核)|independent (?:audit|review)|\breviewer-[12]\b`)
 
 func dispatchOption(option string) bool {
 	// i18n-ignore: literal, owner-visible option markers.
@@ -62,9 +70,15 @@ func (s *Server) dispatchApproval(q querier, r *swarmRun) (task, option string, 
 		return "", "", nil
 	}
 	current := snapshotDispatch(t, r.Lead, epoch)
+	if current != nil {
+		current.RequiredReview = saved.Dispatch.RequiredReview
+	}
 	if current == nil || *current != *saved.Dispatch {
 		return "", "", nil
 	}
+	// Older cards predate the explicit constraint. They can gain a review
+	// requirement, never lose one.
+	current.RequiredReview = current.RequiredReview || dispatchReview.MatchString(option)
 	return task, option, current
 }
 
@@ -76,7 +90,7 @@ var dispatchInquiry = regexp.MustCompile(`(?i)[?？]\s*$|^(?:\s*@[^\s,，:：]+[
 // Only complete, unambiguous status questions can leave an existing plan
 // running. dispatchInquiry also matches holds and is unsafe for this purpose.
 // i18n-ignore: allowlisted owner status questions, including multi-mentions.
-var pilotStatus = regexp.MustCompile(`(?i)^(?:@[a-z0-9_.-]+[\s,，:：]+)*(?:(?:请问)?(?:现在|目前|最近)?(?:都在推进了吧[，, ]*)?(?:进[度展](?:如何|怎么样了?|到哪了|呢)|怎么样了|还在推进吗|都在推进吗|是不是又没有主动推进|什么时候完成|还要多久)|status(?: update)?|any (?:progress|updates?)|how(?:'s| is) it going|what(?:'s| is) the (?:status|eta)|eta)[?？。！!.]*$`)
+var pilotStatus = regexp.MustCompile(`(?i)^(?:@[a-z0-9_.-]+[\s,，:：]+)*(?:(?:请问)?(?:现在|目前|最近)?(?:都在推进了吧[，, ]*)?(?:进[度展](?:如何|怎么样了?|到哪了|呢)|怎么样了|还在推进吗|都在推进吗|到哪一步了|到哪了|有进展吗|进展到哪一步了|在推进吗|进展顺利吗|进度怎样|有什么进展|是不是又没有主动推进|什么时候完成|还要多久)|status(?: update)?|any (?:progress|updates?)|how(?:'s| is) it going|what(?:'s| is) the (?:status|eta)|eta)[?？。！!.]*$`)
 
 func statusOnly(body string) bool {
 	return pilotStatus.MatchString(strings.TrimSpace(body))
@@ -125,11 +139,20 @@ func (s *Server) checkPilotStart(tx *sql.Tx, a *actor, req *swarmRequest) error 
 	if err := requireUndispatched(tx, a); err != nil {
 		return err
 	}
+	req.TaskID = task
 	req.Goal = option
 	req.dispatchWorker = scope.Worker
 	for i := range req.Steps {
 		v := &req.Steps[i]
-		if (scope.Review || scope.Risk == "high") && v.Reviewer == "" {
+		if scope.RequiredReview && v.Reviewer == "" && !scope.Review && scope.Risk != "high" {
+			for pair := range strings.SplitSeq(reviewPairs, ",") {
+				if id, reviewer, ok := strings.Cut(pair, "="); ok && id == a.ID {
+					v.Reviewer = reviewer
+					break
+				}
+			}
+		}
+		if (scope.Review || scope.Risk == "high" || scope.RequiredReview) && v.Reviewer == "" {
 			return independentRequired()
 		}
 		if scope.Risk == "high" {

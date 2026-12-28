@@ -169,8 +169,18 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 		if n, _ := result.RowsAffected(); n == 0 {
 			return obj{"duplicate": true}, nil
 		}
-		if req.State == "ok" && kind == "complete" && a.ID == r.Lead {
+		if (req.State == "ok" || req.State == "failed") && kind == "complete" && a.ID == r.Lead {
 			if err = s.queueHandoff(tx, after, r, req.Event); err != nil {
+				return nil, err
+			}
+		}
+		if (req.State == "ok" || req.State == "failed") && kind == "handoff" && a.ID == r.Lead {
+			var ref int64
+			if err = tx.QueryRow("SELECT ref FROM swarm_events WHERE id=?", req.Event).Scan(&ref); err != nil {
+				return nil, err
+			}
+			// One bounded reconciliation after silence, never replay a worker.
+			if err = s.enqueueParent(tx, after, r, ref, "handoff_check"); err != nil {
 				return nil, err
 			}
 		}
@@ -184,7 +194,8 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 		}
 		return obj{}, nil
 	}
-	if !s.swarmCommand(tx, r.Group, seq, a.ID) {
+	gid := r.noticeGroup(kind, task)
+	if !s.swarmCommand(tx, gid, seq, a.ID) {
 		return obj{"allow": false, "reason": "stale"}, nil
 	}
 	var state, selected string
@@ -220,7 +231,7 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 	}
 	// The token was minted before reading the trigger, when a main
 	// conversation was still possible. Never label a role as that main.
-	if _, err = tx.Exec("UPDATE tokens SET run_session=NULL WHERE principal_id=? AND kind='run' AND label=? AND execution_id=?", a.ID, r.Group, req.Execution); err != nil {
+	if _, err = tx.Exec("UPDATE tokens SET run_session=NULL WHERE principal_id=? AND kind='run' AND label=? AND execution_id=?", a.ID, gid, req.Execution); err != nil {
 		return nil, err
 	}
 	out := obj{"allow": true, "model": selected, "workspace": "inherit"}

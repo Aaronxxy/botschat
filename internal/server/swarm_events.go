@@ -135,23 +135,35 @@ func (s *Server) deliverSwarm(id int64) {
 		if !s.swarmEnabled() || !s.swarmLeader(tx, r) {
 			return hold("authority")
 		}
-		if r.State != "running" && !(r.State == "completed" && (ev.Kind == "complete" || ev.Kind == "handoff")) {
+		if r.State != "running" && !(r.State == "completed" && (ev.Kind == "complete" || isHandoff(ev.Kind))) {
 			return hold("paused")
 		}
-		if ev.Kind == "handoff" {
+		gid := r.noticeGroup(ev.Kind, ev.Task)
+		localTask := ev.Task
+		if isHandoff(ev.Kind) {
 			task, err := s.handoffParent(tx, r, ev.Ref)
 			if err != nil {
 				return err
 			}
-			if task == "" || task != ev.Task || ev.To != r.Lead {
+			if task == "" || (ev.Task != "" && task != ev.Task) || ev.To != r.Lead {
+				_, err := tx.Exec("UPDATE swarm_events SET dispatch='cancelled',reason='stale' WHERE id=?", id)
+				return err
+			}
+			t, err := s.loadTask(tx, task)
+			if err != nil || t.GroupID != gid {
 				return hold("stale")
 			}
+			localTask = task
 		}
 		if !r.currentDirection(tx) {
 			return hold("direction")
 		}
 		if v != nil && v.Task != ev.Task {
 			return hold("stale")
+		}
+		if ev.Kind == "job_receipt" && !jobReceiptLive(tx, r, v, ev.To, ev.Ref) {
+			_, err := tx.Exec("UPDATE swarm_events SET dispatch='cancelled',reason='stale' WHERE id=?", id)
+			return err
 		}
 		if ev.Kind == "peer" && (!s.swarmPeerOK(tx, r, v, ev.From, ev.To, ev.Channel) || ev.Channel != "" && ev.To != r.Lead && ev.Ref <= r.Channels[ev.Channel].Members[ev.To]) {
 			return hold("peer")
@@ -183,28 +195,28 @@ func (s *Server) deliverSwarm(id int64) {
 				}
 			}
 		}
-		lim := s.groupLimits(tx, r.Group)
-		if !s.rl.peek(agentBudgetKey(ev.To, r.Group), lim.perAgent, time.Hour) {
+		lim := s.groupLimits(tx, gid)
+		if !s.rl.peek(agentBudgetKey(ev.To, gid), lim.perAgent, time.Hour) {
 			return hold("agent_budget")
 		}
-		if !s.rl.allow(budgetKey(r.Owner, r.Group), lim.wakes, time.Hour) {
+		if !s.rl.allow(budgetKey(r.Owner, gid), lim.wakes, time.Hour) {
 			return hold("budget")
 		}
-		s.rl.allow(agentBudgetKey(ev.To, r.Group), lim.perAgent, time.Hour)
-		meta := obj{"type": "swarm", "protocol": swarmProtocol, "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": ev.Task}
+		s.rl.allow(agentBudgetKey(ev.To, gid), lim.perAgent, time.Hour)
+		meta := obj{"type": "swarm", "protocol": swarmProtocol, "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": localTask}
 		if v != nil && v.pendingTeam() && ev.To == v.Worker {
 			meta["team"] = true
 		}
 		if ev.To == r.Lead {
 			meta["coordinator"] = true
 		}
-		if ev.Ref != 0 {
+		if ev.Ref != 0 && gid == r.Group {
 			meta["ref"] = ev.Ref
 		}
 		if v != nil && v.State == "review" && ev.To == v.Reviewer {
 			meta["review"] = true
 		}
-		seq, err := s.systemMessageFor(tx, after, r.Group, ev.Text, meta, ev.To)
+		seq, err := s.systemMessageFor(tx, after, gid, ev.Text, meta, ev.To)
 		if err != nil {
 			return err
 		}
@@ -223,7 +235,7 @@ func (s *Server) deliverSwarm(id int64) {
 				return err
 			}
 		}
-		*after = append(*after, func() { s.wk.schedule(ev.To, r.Group, "swarm", seq, 0, true) })
+		*after = append(*after, func() { s.wk.schedule(ev.To, gid, "swarm", seq, 0, true) })
 		return s.emit(tx, after, r.Group, "swarm", obj{"groupId": r.Group, "id": rid})
 	})
 	if err != nil {

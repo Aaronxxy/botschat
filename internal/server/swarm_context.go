@@ -111,16 +111,23 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 	var id, kind, key, task, sender, channel string
 	var ref int64
 	if !s.swarmEnabled() || q.QueryRow(`SELECT e.run_id,e.kind,e.step,e.task_id,e.sender,e.channel,e.ref FROM swarm_events e JOIN swarm_runs r ON r.id=e.run_id
- WHERE r.group_id=? AND e.message_seq=? AND e.recipient=? AND e.dispatch='sent'`, gid, seq, who).Scan(&id, &kind, &key, &task, &sender, &channel, &ref) != nil {
+ JOIN messages m ON m.group_id=? AND m.seq=e.message_seq AND m.kind='system'
+ WHERE e.message_seq=? AND e.recipient=? AND e.dispatch='sent'
+ AND CASE WHEN e.kind IN ('handoff','handoff_check') AND e.task_id='' THEN r.origin ELSE r.group_id END=m.group_id
+ AND (e.kind NOT IN ('handoff','handoff_check') OR json_extract(m.meta,'$.eventId')=e.id)`, gid, seq, who).Scan(&id, &kind, &key, &task, &sender, &channel, &ref) != nil {
 		return false
 	}
 	r, err := swarmLoad(q, id)
 	if err != nil || !s.swarmLeader(q, r) || !r.currentDirection(q) {
 		return false
 	}
-	if kind == "handoff" {
+	if isHandoff(kind) {
 		parent, err := s.handoffParent(q, r, ref)
-		return err == nil && who == r.Lead && parent != "" && parent == task
+		if err != nil || who != r.Lead || parent == "" || (task != "" && parent != task) {
+			return false
+		}
+		var valid bool
+		return q.QueryRow("SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND seq=? AND json_extract(meta,'$.taskId')=? AND recalled_at IS NULL)", gid, seq, parent).Scan(&valid) == nil && valid
 	}
 	if kind == "complete" {
 		return who == r.Lead && r.State == "completed"
@@ -139,6 +146,9 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 	}
 	v := r.step(key)
 	if v == nil || v.Task != task {
+		return false
+	}
+	if kind == "job_receipt" && !jobReceiptLive(q, r, v, who, ref) {
 		return false
 	}
 	if kind == "peer" {
