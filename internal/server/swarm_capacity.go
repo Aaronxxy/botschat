@@ -315,7 +315,7 @@ func (s *Server) configureSwarmModel(tx *sql.Tx, after *[]func(), r *swarmRun, a
 			text := i18n.T(s.langOf(id), "Swarm %s 的模型调用已恢复。请核实待处理提醒、依赖和作业状态，决定下一步。", r.ID)
 			if finalSummary {
 				kind = "complete"
-				text = i18n.T(s.langOf(id), "Swarm %s 已结束。核对有效交付和未执行项，再向原请求人汇总。", r.ID)
+				text = s.completionText(r)
 			}
 			if err = r.closeSignals(tx, kind); err != nil {
 				return err

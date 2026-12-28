@@ -135,8 +135,17 @@ func (s *Server) deliverSwarm(id int64) {
 		if !s.swarmEnabled() || !s.swarmLeader(tx, r) {
 			return hold("authority")
 		}
-		if r.State != "running" && !(r.State == "completed" && ev.Kind == "complete") {
+		if r.State != "running" && !(r.State == "completed" && (ev.Kind == "complete" || ev.Kind == "handoff")) {
 			return hold("paused")
+		}
+		if ev.Kind == "handoff" {
+			task, err := s.handoffParent(tx, r, ev.Ref)
+			if err != nil {
+				return err
+			}
+			if task == "" || task != ev.Task || ev.To != r.Lead {
+				return hold("stale")
+			}
 		}
 		if !r.currentDirection(tx) {
 			return hold("direction")

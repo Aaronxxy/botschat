@@ -274,7 +274,7 @@ func (s *Server) swarmAdvance(tx *sql.Tx, after *[]func(), r *swarmRun) error {
 			}
 			return s.swarmChildFinished(tx, after, r)
 		}
-		text := i18n.T(s.langOf(r.Lead), "Swarm %s 已结束。核对有效交付和未执行项，再向原请求人汇总。", r.ID)
+		text := s.completionText(r)
 		if err := s.swarmNotify(tx, after, r, nil, "complete", r.Lead, text); err != nil {
 			return err
 		}

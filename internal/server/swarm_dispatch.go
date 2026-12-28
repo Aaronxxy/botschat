@@ -73,8 +73,17 @@ func (s *Server) dispatchApproval(q querier, r *swarmRun) (task, option string, 
 // i18n-ignore: patterns for follow-up questions and explicit holds.
 var dispatchInquiry = regexp.MustCompile(`(?i)[?？]\s*$|^(?:\s*@[^\s,，:：]+[\s,，:：]*)*(?:(?:那|现在|目前|接下来)?(?:怎么|如何|为什么|什么|啥情况|是否|能否|有没有|进度如何|进展如何|到哪|谁在|可以吗)|请问|解释一下|说一下原因|what\b|why\b|how\b|when\b|where\b|is\b|are\b|can you explain\b)|(?:不要|禁止|暂不|先别|无需)(?:派工|执行|启动|操作)|\b(do not|don't) (start|dispatch|execute)\b`)
 
+// Only complete, unambiguous status questions can leave an existing plan
+// running. dispatchInquiry also matches holds and is unsafe for this purpose.
+// i18n-ignore: allowlisted owner status questions, including multi-mentions.
+var pilotStatus = regexp.MustCompile(`(?i)^(?:@[a-z0-9_.-]+[\s,，:：]+)*(?:(?:请问)?(?:现在|目前|最近)?(?:都在推进了吧[，, ]*)?(?:进[度展](?:如何|怎么样了?|到哪了|呢)|怎么样了|还在推进吗|都在推进吗|是不是又没有主动推进|什么时候完成|还要多久)|status(?: update)?|any (?:progress|updates?)|how(?:'s| is) it going|what(?:'s| is) the (?:status|eta)|eta)[?？。！!.]*$`)
+
+func statusOnly(body string) bool {
+	return pilotStatus.MatchString(strings.TrimSpace(body))
+}
+
 func inquiryOnly(body string) bool {
-	return dispatchInquiry.MatchString(strings.TrimSpace(body)) || shortAck(body)
+	return statusOnly(body) || dispatchInquiry.MatchString(strings.TrimSpace(body)) || shortAck(body)
 }
 
 func (s *Server) checkPilotStart(tx *sql.Tx, a *actor, req *swarmRequest) error {

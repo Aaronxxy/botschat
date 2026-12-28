@@ -118,6 +118,10 @@ func (s *Server) swarmCommand(q querier, gid string, seq int64, who string) bool
 	if err != nil || !s.swarmLeader(q, r) || !r.currentDirection(q) {
 		return false
 	}
+	if kind == "handoff" {
+		parent, err := s.handoffParent(q, r, ref)
+		return err == nil && who == r.Lead && parent != "" && parent == task
+	}
 	if kind == "complete" {
 		return who == r.Lead && r.State == "completed"
 	}

@@ -281,7 +281,7 @@ func (s *Server) swarmViewChannel(a *actor, id string, before int64, channel str
 	notices := []swarmEvent{}
 	rows, err = tx.Query(`SELECT id,step,task_id,kind,sender,recipient,'',message_seq,created_at,dispatch,reason,due,channel,ref
  FROM swarm_events WHERE run_id=? AND dispatch IN ('pending','held','sent')
- `+channelVisibility+` AND kind IN ('assign','review','rework','continue','check','attention','complete','return','peer','stall','narrate','helpers','recover') ORDER BY id`, id, scope)
+ `+channelVisibility+` AND kind IN ('assign','review','rework','continue','check','attention','complete','handoff','return','peer','stall','narrate','helpers','recover') ORDER BY id`, id, scope)
 	if err != nil {
 		return nil, err
 	}

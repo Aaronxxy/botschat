@@ -169,6 +169,11 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 		if n, _ := result.RowsAffected(); n == 0 {
 			return obj{"duplicate": true}, nil
 		}
+		if req.State == "ok" && kind == "complete" && a.ID == r.Lead {
+			if err = s.queueHandoff(tx, after, r, req.Event); err != nil {
+				return nil, err
+			}
+		}
 		if req.State == "quota" && (r.State == "running" || r.State == "completed" && kind == "complete") && (a.ID == r.Lead || v == nil || v.Task == task && v.active() == a.ID) && (model == "" || p.Model == "" || p.Model == model) {
 			if err = s.holdSwarmModel(tx, after, r, v, a.ID, "quota"); err != nil {
 				return nil, err

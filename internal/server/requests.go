@@ -115,7 +115,11 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 					continue
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(members[t.id].owner == a.ID && !shortAck(req.Text))); err != nil {
+			direction := members[t.id].owner == a.ID && !shortAck(req.Text)
+			if direction && repairWorker(t.id) != "" && len(req.Files) == 0 && req.ReplyTo == nil && statusOnly(req.Text) {
+				direction = false // still record, wake and require a reply
+			}
+			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(direction)); err != nil {
 				return err
 			}
 		}
