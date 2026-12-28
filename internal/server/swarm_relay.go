@@ -30,6 +30,10 @@ func (s *Server) stampRelay(tx *sql.Tx, a *actor, gid string, seq int64, req *se
 	if !s.swarmLocalLeader(tx, r) || !s.swarmWorker(tx, r, to) || !s.planningTeam(tx, &swarmRun{Lead: to, Owner: r.Owner}) || checkDirections(tx, a) != nil {
 		return nil
 	}
+	// Scoped decisions can only dispatch to the bound worker.
+	if _, _, scope := s.dispatchApproval(tx, r); scope != nil {
+		return nil
+	}
 	if err := r.bindWorker(tx, to); err != nil {
 		return err
 	}

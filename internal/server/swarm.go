@@ -49,6 +49,8 @@ type swarmSpec struct {
 func (x swarmSpec) needsTeam() bool { return x.Team != nil && *x.Team }
 
 type swarmRequest struct {
+	dispatchWorker string // server-selected worker for a task-linked decision
+
 	Accept    bool         `json:"accept,omitempty"` // Only the assigned supervisor may combine acceptance with branch.
 	Tasks     []adoptTask  `json:"tasks,omitempty"`
 	Urgent    bool         `json:"urgent,omitempty"`
@@ -331,6 +333,14 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 		if err != nil {
 			return nil, err
 		}
+		if req.dispatchWorker != "" && x.Worker != req.dispatchWorker {
+			return nil, controlDenied()
+		}
+		// Some clients supply every optional object. Never enable automatic
+		// repair on high-risk work. Preserve independent review and owner gates.
+		if a.isAgent() && x.Risk == "high" && repairWorker(a.ID) != "" {
+			x.Repair = nil
+		}
 		// Passing a whole Swarm to one supervisor is a team handoff by
 		// default. Respect explicit solo assignments. Do not recursively
 		// fan out, change imported plans, or expand an author + reviewer pair.
@@ -407,6 +417,9 @@ func (s *Server) swarmStart(a *actor, req swarmRequest) (*swarmRun, error) {
 				return nil
 			}
 			if err != sql.ErrNoRows {
+				return err
+			}
+			if err := s.checkPilotStart(tx, a, &req); err != nil {
 				return err
 			}
 			if handled, plan, err := s.resolveIntent(tx, after, a, &req); handled || err != nil {

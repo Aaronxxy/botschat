@@ -86,14 +86,22 @@ func (s *Server) swarmSource(q querier, r *swarmRun) bool {
 	if r.Source == 0 {
 		return r.Origin == ""
 	}
-	var by string
-	err := q.QueryRow(`SELECT m.author_id FROM messages m
+	var by, body string
+	var direct bool
+	err := q.QueryRow(`SELECT m.author_id,d.seq IS NOT NULL,CASE WHEN ?4 THEN m.body ELSE '' END FROM messages m
  JOIN members me ON me.group_id=m.group_id AND me.principal_id=?3
  JOIN members sender ON sender.group_id=m.group_id AND sender.principal_id=m.author_id
  JOIN principals p ON p.id=m.author_id AND p.kind='human' AND p.disabled=0 AND p.deleted_at IS NULL
- JOIN direct_requests d ON d.group_id=m.group_id AND d.seq=m.seq AND d.agent_id=me.principal_id
- WHERE m.group_id=?1 AND m.seq=?2 AND m.recalled_at IS NULL AND `+viaCommandsSQL("m"), r.Origin, r.Source, r.Lead).Scan(&by)
-	return err == nil && s.canCommand(q, by, r.Lead, r.Origin)
+ LEFT JOIN direct_requests d ON d.group_id=m.group_id AND d.seq=m.seq AND d.agent_id=me.principal_id
+ WHERE m.group_id=?1 AND m.seq=?2 AND m.recalled_at IS NULL AND `+viaCommandsSQL("m"), r.Origin, r.Source, r.Lead, r.ID == "" && repairWorker(r.Lead) != "").Scan(&by, &direct, &body)
+	if err != nil || !s.canCommand(q, by, r.Lead, r.Origin) {
+		return false
+	}
+	if direct {
+		return body == "" || !inquiryOnly(body)
+	}
+	_, _, scope := s.dispatchApproval(q, r)
+	return scope != nil
 }
 
 // Server-written system messages are revocable. The runner must not get an

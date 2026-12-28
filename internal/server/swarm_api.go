@@ -365,7 +365,10 @@ func (s *Server) swarmDefinition(a *actor) obj {
 		"outputs": obj{"type": "array", "items": str, "maxItems": 8}, "risk": obj{"type": "string", "enum": []string{"low", "medium", "high"}},
 		"stage": number, "checkMinutes": obj{"type": "integer", "minimum": 1, "maximum": 1440},
 	}}
-	if a == nil || repairWorker(a.ID) == "" {
+	sourceNumber := number
+	if a != nil && repairWorker(a.ID) != "" {
+		sourceNumber = obj{"type": "integer", "minimum": 1, "description": s.ta(a, "用本轮明确的派工指令或 owner 点选「批准派工」的答复序号，沿原任务核对范围后立即派工。不要用询问或重复审批。high 步骤省略 repair，保留独审。")}
+	} else {
 		delete(step["properties"].(obj), "repair")
 	}
 	return obj{"name": "swarm", "title": s.ta(a, "协作空间"),
@@ -377,7 +380,7 @@ func (s *Server) swarmDefinition(a *actor) obj {
 			}},
 			"accept":    obj{"type": "boolean", "description": s.ta(a, "仅 branch 可用。获派的主管核实输入后设为 true，在同一事务中接单并派给直属下属。")},
 			"goal":      str,
-			"sourceSeq": number, "fork": str, "urgent": obj{"type": "boolean"},
+			"sourceSeq": sourceNumber, "fork": str, "urgent": obj{"type": "boolean"},
 			"workspace": obj{"type": "string", "enum": []string{"empty", "worktree", "clone"}},
 			"helper":    str,
 			"pieces": obj{"type": "array", "minItems": 1, "maxItems": 8, "items": obj{

@@ -777,6 +777,16 @@ func (s *Server) createDecision(a *actor, r decisionReq) (obj, error) {
 			}
 		}
 	}
+	if repairWorker(a.ID) != "" && dispatchOption(opts[0]) && approvalTask == nil && changesJSON == "" {
+		t, err := s.loadTask(s.db.R, taskID)
+		if err != nil || to != a.OwnerID || t.GroupID != gid || !opsCommander(a) {
+			return nil, controlDenied()
+		}
+		details.Dispatch = snapshotDispatch(t, a.ID, a.AuthorityVersion)
+		if details.Dispatch == nil {
+			return nil, swarmConflict()
+		}
+	}
 	var open int
 	s.db.R.QueryRow(`SELECT COUNT(*) FROM decisions WHERE agent_id=? AND status='open'`, a.ID).Scan(&open)
 	if open >= maxOpenDecisions {

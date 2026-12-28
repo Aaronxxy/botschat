@@ -31,9 +31,10 @@ type decisionScope struct {
 	Author            string `json:"author,omitempty"`
 }
 type decisionDetails struct {
-	Brief *decisionBrief `json:"brief,omitempty"`
-	Refs  []int64        `json:"refs,omitempty"`
-	Scope *decisionScope `json:"scope,omitempty"`
+	Dispatch *dispatchScope `json:"dispatch,omitempty"`
+	Brief    *decisionBrief `json:"brief,omitempty"`
+	Refs     []int64        `json:"refs,omitempty"`
+	Scope    *decisionScope `json:"scope,omitempty"`
 }
 
 func (r decisionReq) details() (decisionDetails, error) {
@@ -62,7 +63,7 @@ func (r decisionReq) details() (decisionDetails, error) {
 }
 
 func (d decisionDetails) encode() any {
-	if d.Brief == nil && d.Scope == nil && len(d.Refs) == 0 {
+	if d.Dispatch == nil && d.Brief == nil && d.Scope == nil && len(d.Refs) == 0 {
 		return nil
 	}
 	encoded, _ := json.Marshal(d)
