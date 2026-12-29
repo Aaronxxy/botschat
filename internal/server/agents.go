@@ -708,6 +708,13 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	if splitWorkCheck {
 		res["splitWorkCheck"] = true
 	}
+	// Pilot leads can select wake_me actions explicitly. In particular, the
+	// server discards all fields for action=list before deciding what to do.
+	// Tell the listener this capability so an interrupted read can retry;
+	// older servers omit it and the listener stays conservative.
+	if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
+		res["wakeListReadOnly"] = true
+	}
 	if req.ExecutionID != "" {
 		if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
 			res["pilotPlanning"] = true

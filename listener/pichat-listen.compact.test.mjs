@@ -92,3 +92,38 @@ test('compact read-only tools do not force an interrupted turn to pause', async 
     ['mcp__other__work_status', {}],
   ]) assert.equal(mayWrite(name, input), true, `${name} ${JSON.stringify(input)}`);
 });
+
+test('wake list becomes read-only only when the server confirms action semantics', async () => {
+  const { mayWrite } = await import('./pichat-listen.mjs');
+  const autoFilled = { action: 'list', at: '', cancel: '', groupId: 'g', inMinutes: 10, note: '', taskId: '' };
+  assert.equal(mayWrite('wake_me', autoFilled), true, 'old servers may act on populated fields');
+  assert.equal(mayWrite('mcp__pichat__wake_me', autoFilled, { wakeListReadOnly: true }), false);
+  assert.equal(mayWrite('mcp__pichat__wake_me', { ...autoFilled, cancel: 'al_1' }, { wakeListReadOnly: true }), false);
+  for (const value of [undefined, null, 'bad', '[]', {Action: 'set', InMinutes: 10},
+    {action:'list',Action:'set',inMinutes:10}, {action:'list',inMinutes:'garbage'}]) {
+    assert.equal(mayWrite('wake_me', value, {wakeListReadOnly:true}),true);
+  }
+  for (const action of ['set', 'cancel', 'unknown']) {
+    assert.equal(mayWrite('wake_me', { action, inMinutes: 10 }, { wakeListReadOnly: true }), true, action);
+  }
+  assert.equal(mayWrite('wake_me', { inMinutes: 10 }, { wakeListReadOnly: true }), true);
+});
+
+test('every CLI parser carries the server-confirmed wake list policy', async () => {
+  const { outputParser } = await import('./pichat-listen.mjs');
+  const args = { action: 'list', at: '', cancel: '', groupId: 'g', inMinutes: 10, note: '', taskId: '' };
+  const cases = {
+    agy: { event: 'step_update', step_update: { step_type: 'tool', tool_info: { name: 'mcp__pichat__wake_me', parameters: args } } },
+    codex: { type: 'item.started', item: { id: 'wake', type: 'mcp_tool_call', server: 'pichat', tool: 'mcp__pichat__wake_me', arguments: args } },
+    claude: { type: 'assistant', uuid: 'wake-call', message: { content: [{ type: 'tool_use', name: 'mcp__pichat__wake_me', input: args }] } },
+    pi: { type: 'tool_execution_start', toolName: 'mcp__pichat__wake_me', args },
+  };
+  for (const [agent, event] of Object.entries(cases)) {
+    for (const confirmed of [true, false]) {
+      let marked = 0;
+      const parser = outputParser(agent, () => marked++, confirmed ? { wakeListReadOnly: true } : {});
+      parser.line(JSON.stringify(event));
+      assert.equal(marked, confirmed ? 0 : 1, `${agent} confirmed=${confirmed}`);
+    }
+  }
+});

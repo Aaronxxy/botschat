@@ -451,10 +451,12 @@ try {
       const local = await tool('work_status', { action }, true);
       assert(!local.includes('private-reminder') && outside.every(id => !local.includes(id)));
     }
-    const all = await tool('wake_me', { action: 'list' }, true);
+    const all = await tool('wake_me', { action: 'list', at: '', cancel: '', groupId: coord, inMinutes: 10, note: '', taskId: '' }, true);
     assert(outside.every(id => all.includes(id)));
     await tool('wake_me', { action: 'cancel', cancel: outside[0] });
-    await tool('wake_me', { action: 'set', inMinutes: 30, note: 'local-check' });
+    const target = new Date(Date.now() + 30 * 60e3);
+    const matchingMinutes = 30;
+    await tool('wake_me', { action: 'set', at: target.toISOString(), cancel: '', groupId: coord, inMinutes: matchingMinutes, note: 'local-check', taskId: '' });
     const local = await tool('work_status', { action: 'alarms' }, true);
     assert(local.includes('local-check') && !local.includes('private-reminder'));
   });

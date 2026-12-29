@@ -93,14 +93,16 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 	response := obj{"type": "string", "enum": []string{"progress"}, "description": s.ta(a, "仅汇报进度时填 progress，保留待答状态。")}
 	alarmProps := obj{
 		"taskId":    obj{"type": "string", "description": s.ta(a, "本群自己创建或负责的未完成任务。重设会替换你的旧检查，完成、改派或删除后自动取消")},
-		"inMinutes": obj{"type": "integer", "minimum": 1, "description": s.ta(a, "几分钟后叫醒")},
+		"inMinutes": obj{"type": "integer", "minimum": 1, "maximum": 7 * 24 * 60, "description": s.ta(a, "至少 10 分钟后叫醒，最多 7 天")},
 		"at":        obj{"type": "string", "description": s.ta(a, "几点叫醒：HH:MM（北京时间，今天或明天），或 RFC 3339 时间")},
 		"note":      obj{"type": "string", "maxLength": maxAlarmNote, "description": s.ta(a, "到点时提醒你要做什么（最多 500 字）")},
 		"cancel":    obj{"type": "string", "description": s.ta(a, "要取消的定时 id（al_...）")},
 		"groupId":   obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}}
 	dispatchHint := ""
+	wakeDescription := s.ta(a, "到点在本群叫醒自己检查进展。inMinutes 或 at 二选一，10 分钟至 7 天，每个 agent 最多 5 个。taskId 绑定任务。不给时间列出定时，cancel 填定时 id 取消。")
 	if a != nil && repairWorker(a.ID) != "" {
 		alarmProps["action"] = obj{"type": "string", "enum": []string{"list", "set", "cancel"}, "description": s.ta(a, "仅查询定时用 list，不会创建或取消提醒。设置用 set，取消用 cancel。")}
+		wakeDescription = s.ta(a, "到点在本群叫醒自己检查进展。action=list 只查，不创建或取消，其他字段会被忽略；action=set 时 inMinutes 或 at 只保留一个（重试时删除不用的字段），10 分钟至 7 天；action=cancel 只填 cancel。taskId 绑定任务。每个 agent 最多 5 个。")
 		response = obj{"type": "string", "enum": []string{"final", "progress"}, "description": s.ta(a, "正式结论用 final，仅汇报进度时用 progress，进度不能作为交付。")}
 		dispatchHint = s.ta(a, "需要批准后派工时，绑定自己负责的原任务 taskId，第一项用「批准派工：」开头，写明开发和独审可见的具体范围。普通选择和高风险验收不授予派工。")
 	}
@@ -187,7 +189,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"required": []string{"taskId"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": s.ta(a, "定时叫醒自己"),
-			"description": s.ta(a, "到点在本群叫醒自己检查进展。inMinutes 或 at 二选一，10 分钟至 7 天，每个 agent 最多 5 个。taskId 绑定任务。不给时间列出定时，cancel 填定时 id 取消。"),
+			"description": wakeDescription,
 			"inputSchema": obj{"type": "object", "properties": alarmProps,
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},

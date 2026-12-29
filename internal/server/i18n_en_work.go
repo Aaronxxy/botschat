@@ -94,6 +94,7 @@ func init() {
 		"｜下次检查 %s": " | Next check %s",
 		"\n只有 owner 在审批卡点选批准才会通过，文字说明不算批准。":     "\nOnly the owner choosing approval on this card authorises the task. A text reply alone does not.",
 		"inMinutes 和 at 只填一个，最远 7 天":            "Use either inMinutes or at, up to 7 days ahead",
+		"inMinutes 和 at 指向不同时间，只保留一个":           "inMinutes and at refer to different times; keep only one",
 		"只能跟进本群中自己创建或负责的未完成任务":                  "Only open tasks you created or own in this group can be followed up",
 		"\n跟进 %s（%s）。先核对接单、进展或交付，勿重复执行有副作用的操作。": "\nCheck %s (%s). Verify acceptance, progress or delivery first. Do not repeat side effects.",
 		"高风险任务请单独交给负责人的 owner 审批":               "Request approval separately from the responsible owner",

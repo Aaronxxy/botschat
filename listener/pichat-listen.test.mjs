@@ -1251,7 +1251,7 @@ test('event reconnects use bounded jitter', async () => {
 // A read before the run that fails must not lose the wake: a plain read (?until=) can mark the
 // messages read on the server even when its answer never arrives, so nothing else would bring them
 // back. These drive runJob against a canned server; timers are captured, not waited for.
-async function readFailFixture({ cursor = 11, msgs, onRead } = {}) {
+async function readFailFixture({ cursor = 11, msgs, onRead, wakeListReadOnly = false } = {}) {
   const fs = await import('node:fs'); const os = await import('node:os'); const path = await import('node:path');
   const { Listener } = await import('./pichat-listen.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rf-'));
@@ -1265,7 +1265,7 @@ async function readFailFixture({ cursor = 11, msgs, onRead } = {}) {
   a.msg = msg;
   l.call = async (method, p, body, token) => {
     a.calls.push({ method, p, body, token });
-    if (method === 'POST' && p === '/run-tokens') return { token: 'run-tok', tier: 'project', commander: true, expiresAt: Date.now() + 3600e3 };
+    if (method === 'POST' && p === '/run-tokens') return { token: 'run-tok', tier: 'project', commander: true, expiresAt: Date.now() + 3600e3, ...(wakeListReadOnly ? { wakeListReadOnly: true } : {}) };
     if (method === 'GET' && p === '/groups/g') return { group: { id: 'g', kind: 'group', name: 'g', lastSeq: 12, members: [{ id: 'a_me', kind: 'agent', lastReadSeq: cursor }, { id: 'u_boss', kind: 'human' }] } };
     if (method === 'POST' && p === '/groups/g/read') return { seq: body.seq };
     if (method === 'GET' && p.startsWith('/groups/g/messages')) { a.reads++; return onRead ? onRead(a, p) : { messages: msgs ? msgs(a, p) : [msg(12, { new: true })] }; }
@@ -2322,4 +2322,71 @@ test('an interrupted compact turn retries after reads but never repeats an uncer
       assert.equal(a.l.state.retries['g:12'], undefined);
     }
   }
+});
+
+test('server-confirmed wake list with auto-filled times can retry after interruption', async () => {
+  const { outputParser } = await import('./pichat-listen.mjs');
+  for (const confirmed of [true, false]) {
+    const a = await readFailFixture({ wakeListReadOnly: confirmed });
+    a.l.runWithSession = async ({ markWrite, writePolicy }) => {
+      const p = outputParser('pi', markWrite, writePolicy);
+      p.line(JSON.stringify({ type: 'tool_execution_start', toolName: 'mcp__pichat__wake_me', args: {
+        action: 'list', at: '', cancel: '', groupId: 'g', inMinutes: 10, note: '', taskId: '',
+      } }));
+      return { ok: false, error: 'fetch failed' };
+    };
+    await a.capture(() => a.l.runJob(wakeJob()));
+    if (confirmed) {
+      assert(a.l.state.retries['g:12'], 'confirmed read-only list was held');
+    } else {
+      assert.equal(a.l.state.retries['g:12'], undefined, 'unconfirmed list was retried');
+      assert.match(a.reports.at(-1).detail, /暂停自动重放/);
+    }
+  }
+});
+
+test('compact wake guidance separates listing, setting and cancelling fields', async () => {
+  const { buildPrompt } = await import('./pichat-listen.mjs');
+  const { base } = l10nFixture();
+  const group = { ...base.group, compactTools: ['wake_me'] };
+  for (const lang of ['zh', 'en']) {
+    const prompt = buildPrompt({ ...base, group, compact: true, tier: 'project', agent: 'pi', tools: true, lang });
+    assert.match(prompt, lang === 'zh'
+      ? /wake_me.*action=list.*action=set.*重试时删除不用的字段.*action=cancel 只填 cancel/
+      : /wake_me.*action=list.*action=set.*remove unused fields before retrying.*action=cancel.*cancel/);
+  }
+});
+
+test('nightly session reset needs a fresh personal handoff, never a successful exit alone', async t => {
+  const old = {id:'old', source:'agent', content:'交接：旧事项', updatedAt:5};
+  const fresh = {id:'new', source:'agent', content:'交接：原卡继续验收', updatedAt:20};
+  for (const [label,after,want] of [
+    ['unchanged',[old],false], ['network',null,false], ['empty',[],false],
+    ['ordinary',[{...fresh,content:'preference'}],false],
+    ['owner',[{...fresh,source:'owner'}],false],
+    ['earlier',[{...fresh,updatedAt:7}],false],
+    ['empty handoff',[{...fresh,content:'交接：  '}],false],
+    ['new',[fresh],true], ['english',[{...fresh,content:'Hand-off: review the next step'}],true],
+  ]) await t.test(label,async () => {
+    const a=await readFailFixture({onRead:x=>({messages:[x.msg(12,{
+      author:null,kind:'system',new:true,createdAt:10,text:'nightly',
+      meta:{type:'schedule',resetAfter:true,agentId:'a_me',commander:true}})]})});
+    a.l.config.sessionScope='agent';
+    const request=a.l.call;
+    let reads=0;
+    a.l.call=async (method,path,...rest)=>{
+      if (method==='GET' && path==='/me') {
+        if (++reads===1) return {id:'a_me',lang:'en',memories:[old]};
+        if (!after) throw Error('offline');
+        return {id:'a_me',lang:'en',memories:after};
+      }
+      return request(method,path,...rest);
+    };
+    await a.capture(()=>a.l.runJob(wakeJob()));
+    assert.equal(a.runs.length,1);
+    assert.equal(Boolean(a.l.resetPending),want);
+    assert.match(a.reports.at(-1).detail, / tidy_seq=12 /);
+    assert.match(a.reports.at(-1).detail, want ? /tidy_handoff=verified/ : /tidy_handoff=unconfirmed/);
+    assert.equal(a.l.state.retries['g:12'],undefined);
+  });
 });

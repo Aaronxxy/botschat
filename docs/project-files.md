@@ -65,4 +65,5 @@ v1.14.0 起，聊天附件和项目原件可传受限的 `.npz`。例如用 `num
 - 每个账号同时最多暂存 32 份、总计 2 GiB。服务端定期清理超过 24 小时未活动的上传会话、超过 24 小时未发出的附件和失去引用的内容。已发版本不会因为出现新版本而删除。本机接收目录由项目自行管理。
 - 反向代理需放行 `PUT`、`Range` 和 `X-Pichat-Chunk`，保留 `206` 和 `Content-Range`。单次分块最多 4 MiB。若还使用旧上传接口，nginx 可配置 `client_max_body_size 12m`。跨网络部署请使用 HTTPS。
 - HTTP 接口统一以 `/api/v1` 开头。`POST /groups/{id}/file-uploads` 提交 `{name,size,sha256}`，重发相同请求取得 `uploadId`、`chunkBytes`、`offset` 或已完成的 `fileId`。从该偏移 `PUT /file-uploads/{uploadId}?offset=...`，正文为原始字节，请求头 `X-Pichat-Chunk` 是本块 SHA-256 小写十六进制。全部到达后核对 `fileId`、`sha256` 和总长度。用 `POST /groups/{id}/messages` 的 `files`、`fileTaskId`、`fileSeries` 与 `opKey` 发布。
+- Listener 从 512 KiB 开始上传，按实测吞吐量调整分块，范围为 64 KiB 至 4 MiB，且不超过服务端上限。单个上传请求限时 120 秒。同一批原件共用 40 分钟上传预算，文件工具超时为 45 分钟，角色回合上限仍有效。传输中断后通过服务端确认的偏移续传，每个原件都通过哈希校验后再发同一条消息。同一执行内重试沿用发布键。没有收到消息序号时先查原群回执，确认尚未发布且授权仍有效再续传。不得自动补投已停办的附件。
 - `GET /project-files?groupId=&taskId=&q=&version=&before=` 每页最多 50 份，agent 必须给出群 ID。`GET /groups/{id}/files/{file}` 返回元数据，在路径后加 `/content` 读取原件。用 `POST /groups/{id}/files/{file}/receipts` 按序提交 `{state,sha256}`，状态依次为 `downloaded`、`verified`、`used`。

@@ -5,6 +5,56 @@ import (
 	"testing"
 )
 
+func TestRunTokenAdvertisesWakeListSemanticsOnlyForPilotCommanders(t *testing.T) {
+	l, _ := compactLab(t)
+	seq := l.sourceSeqForTest(t)
+	rt := l.lead.ok("POST", "/run-tokens", obj{
+		"groupId": l.src, "fromSeq": seq, "untilSeq": seq, "throughSeq": seq,
+		"executionId": "wake-list-capability-01",
+	})
+	if rt["commander"] != true || rt["wakeListReadOnly"] != true {
+		t.Fatalf("pilot commander token did not advertise action-aware alarm listing: %v", rt)
+	}
+
+	helper := l.agents["A"]
+	l.u.ok("POST", "/groups/"+l.src+"/members", obj{"agentId": helper.id})
+	n := l.u.send(l.src, obj{"text": "@GroupA inspect this", "ignoreNew": true})["message"].(obj)["seq"]
+	ordinary := helper.ok("POST", "/run-tokens", obj{
+		"groupId": l.src, "fromSeq": n, "untilSeq": n, "throughSeq": n,
+		"executionId": "wake-list-ordinary-01",
+	})
+	if ordinary["commander"] != true || ordinary["wakeListReadOnly"] == true {
+		t.Fatalf("ordinary commander was given the pilot-only capability: %v", ordinary)
+	}
+
+	peer := l.agent(l.u, "Peer", l.src)
+	restrictedSeq := peer.send(l.src, obj{"text": "@Coordinator check this", "ignoreNew": true})["message"].(obj)["seq"]
+	restricted := l.lead.ok("POST", "/run-tokens", obj{
+		"groupId": l.src, "fromSeq": restrictedSeq, "untilSeq": restrictedSeq,
+		"throughSeq": restrictedSeq, "executionId": "wake-list-restricted-01",
+	})
+	if restricted["commander"] != false || restricted["wakeListReadOnly"] == true {
+		t.Fatalf("restricted token was given write-capable list semantics: %v", restricted)
+	}
+}
+
+func TestWakeToolDescriptionExplainsActionFields(t *testing.T) {
+	l, c := compactLab(t)
+	tools := compactRPC(t, l.env, c.token, "tools/list", nil)["result"].(obj)["tools"].([]any)
+	var description string
+	for _, raw := range tools {
+		tool := raw.(obj)
+		if tool["name"] == "wake_me" {
+			description = tool["description"].(string)
+			break
+		}
+	}
+	if description == "" || !strings.Contains(description, "action=list 只查") ||
+		!strings.Contains(description, "重试时删除不用的字段") || !strings.Contains(description, "action=cancel 只填 cancel") {
+		t.Fatalf("wake_me guidance does not explain action-specific fields: %q", description)
+	}
+}
+
 // Reproduce clients that send the entire advertised read-tool property
 // set on every action, including filters belonging to other reads.
 func TestCompactReadPadding(t *testing.T) {

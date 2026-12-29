@@ -1246,6 +1246,20 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 		case "list":
 			args = toolArgs{}
 		case "set":
+			// Only this negotiated tool accepts a redundant second clock.
+			// Legacy callers and the public alarms API still require one.
+			if a.compactMCP && args.InMinutes > 0 && args.InMinutes <= flexInt(maxAlarmAhead/time.Minute) && args.At != "" {
+				nowT := time.Now().In(s.loc)
+				at, err := parseAlarmTime(alarmReq{At: args.At}, nowT)
+				if err != nil {
+					return toolErrFrom(s.actorLang(a), err)
+				}
+				relative := nowT.Add(time.Duration(args.InMinutes) * time.Minute)
+				if !at.Truncate(time.Minute).Equal(relative.Truncate(time.Minute)) && at.Sub(relative).Abs() > 2*time.Second {
+					return toolErr(s.ta(a, "inMinutes 和 at 指向不同时间，只保留一个"))
+				}
+				args.InMinutes = 0
+			}
 			args.Cancel = ""
 		case "cancel":
 			args.At, args.InMinutes = "", 0
