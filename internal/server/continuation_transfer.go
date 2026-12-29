@@ -28,7 +28,7 @@ func (s *Server) pendingTransfer(q querier, lead, gid, key string, receipt int64
  JOIN groups g ON g.id=d.group_id AND g.kind='dm' AND g.id<>pub.group_id
  WHERE r.agent_id=?1 AND r.kind='reply' AND r.created_at>=?5 AND x.created_at>=?5
  AND (?3='' OR r.execution_id=?3) AND (?4=0 OR pub.seq=?4)
- AND EXISTS(SELECT 1 FROM mentions m WHERE m.group_id=src.group_id AND m.seq=src.seq AND m.target_id=p.id AND m.reason IN ('mention','reply'))
+ AND EXISTS(SELECT 1 FROM mentions m WHERE m.group_id=src.group_id AND m.seq=src.seq AND m.target_id=p.id AND m.hop_stopped=0 AND m.reason IN ('mention','reply'))
  AND NOT EXISTS(SELECT 1 FROM swarm_turns t WHERE t.agent_id=x.agent_id AND t.execution=x.execution_id)
  AND NOT EXISTS(SELECT 1 FROM run_effects u WHERE u.agent_id=x.agent_id AND u.execution_id=x.execution_id AND u.kind='plan_consumed')
  AND p.disabled=0 AND p.deleted_at IS NULL AND p.successor_id IS NULL

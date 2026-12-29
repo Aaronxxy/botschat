@@ -371,7 +371,7 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 	// separately for each group made every refresh cost several trips per group.
 	rows, err := s.db.R.Query(`SELECT g.id,g.kind,g.name,g.topic,g.last_seq,g.work_of,
 		(SELECT COUNT(*) FROM messages x WHERE x.group_id=g.id AND x.seq>m.last_read_seq AND (x.author_id IS NULL OR x.author_id<>m.principal_id)),
-		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=m.principal_id AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.reason IN ('mention','dm','reply')),
+		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=m.principal_id AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.hop_stopped=0 AND t.reason IN ('mention','dm','reply')),
 		l.body,l.created_at,l.recalled_at,COALESCE(am.nick,author.display_name),
 		peer.id,peer.display_name,peer.kind,peer.platform
 		FROM members m JOIN groups g ON g.id=m.group_id
@@ -508,6 +508,13 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 			}
 		}
 		g["builtinTools"] = enabled
+		if compactEligible(c.a) {
+			var names []string
+			for _, d := range s.compactTools(c.a) {
+				names = append(names, d["name"].(string))
+			}
+			g["compactTools"] = names
+		}
 		g["swarmPlanning"] = 1
 	}
 	if err == nil && c.a.isHuman() && s.swarmEnabled() {

@@ -236,9 +236,13 @@ func (s *Server) toolForward(a *actor, args toolArgs) obj {
 	for _, q := range args.Seqs {
 		seqs = append(seqs, int64(q))
 	}
-	res, err := s.forward(a, nil, forwardReq{FromGroupID: args.FromGroupID, ToGroupID: args.GroupID, Seqs: seqs, Text: strings.TrimSpace(args.Text)})
+	res, err := s.forward(a, nil, forwardReq{OpKey: compactKey(a, "forward", args.GroupID, args), FromGroupID: args.FromGroupID, ToGroupID: args.GroupID, Seqs: seqs, Text: strings.TrimSpace(args.Text)})
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(s.ta(a, "已转发 %d 条到 %s，#%d", len(seqs), args.GroupID, res["message"].(obj)["seq"]))
+	text := s.ta(a, "已转发 %d 条到 %s，#%d", len(seqs), args.GroupID, res["message"].(obj)["seq"])
+	if a.compactMCP {
+		return s.compactReceipt(a, args.GroupID, res, nil, text+s.wakeReceipt(a, args.GroupID, res))
+	}
+	return toolText(text)
 }

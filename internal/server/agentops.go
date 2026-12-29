@@ -92,6 +92,7 @@ func alarmLocation() *time.Location {
 // opsLoop fires due alarms and expires silent jobs every 15 seconds.
 func (s *Server) opsLoop(ctx context.Context) {
 	s.recoverHandoffs()
+	s.retryTaskReturns()
 	s.fireSwarms()
 	t := time.NewTicker(15 * time.Second)
 	defer t.Stop()
@@ -102,6 +103,7 @@ func (s *Server) opsLoop(ctx context.Context) {
 		case <-t.C:
 			s.fireSwarms()
 			s.fireAlarms()
+			s.retryTaskReturns()
 			s.expireJobs()
 			s.fireSchedules()
 			s.decisionDigest(time.Now())

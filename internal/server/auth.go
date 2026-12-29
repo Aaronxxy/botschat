@@ -29,6 +29,7 @@ type actor struct {
 	RunGroup, RunWake           string
 	RunLabel                    string // run token: the group it was issued for
 	AuthorityVersion            int64
+	compactMCP                  bool   // Selected at the authenticated MCP endpoint only.
 	Commander                   bool   // run token issued for a commander wake
 	ExecutionID                 string // Stable over listener retries and token rotations.
 	RunSession, RunHost         string // run token: listener main session and host (for message provenance)

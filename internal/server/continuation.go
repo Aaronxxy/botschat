@@ -72,6 +72,8 @@ func (s *Server) resumeGoal(tx *sql.Tx, after *[]func(), lead, execution string,
      AND ((newer.group_id=x.group_id AND newer.seq>x.through_seq) OR
        (g.kind='dm' AND newer.group_id<>x.group_id AND newer.seq>x.dm_seq)))
  AND NOT EXISTS(SELECT 1 FROM run_effects f WHERE f.agent_id=p.id AND f.execution_id=?2 AND f.ref=t.id)
+ AND NOT EXISTS(SELECT 1 FROM task_returns h JOIN run_effects f ON f.ref=h.task_id AND f.agent_id=h.agent_id
+    WHERE h.goal_id=t.id AND h.agent_id=p.id AND f.execution_id=?2)
  AND NOT EXISTS(SELECT 1 FROM messages n WHERE n.group_id=t.group_id AND n.kind='system'
    AND n.author_id IS NULL AND json_extract(n.meta,'$.type')='plan' AND json_extract(n.meta,'$.agentId')=p.id
    AND json_extract(n.meta,'$.taskId')=t.id AND (n.created_at>=?3 OR json_extract(n.meta,'$.checkpoint')=c.changed_at))

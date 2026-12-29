@@ -159,3 +159,37 @@ test('send_file resumes a lost PUT response and publishes only a confirmed origi
   await assert.rejects(exec('send_file', args), /checksum/);
   assert.equal(posts.length, 2);
 });
+
+test('compact MCP is explicit, scoped to project turns and never inherited by restricted runs', t => {
+  const l = Object.assign(Object.create(Listener.prototype), { dir:project(t), config:{ server:'https://example.org' } });
+  const url = (tier,enabled) => l.writeMcpFile('test',tier,'codex',undefined,enabled).url;
+  assert.equal(url('project',true),'https://example.org/mcp?profile=compact');
+  assert.equal(url('project',false),'https://example.org/mcp');
+  assert.equal(url('restricted',true),'https://example.org/mcp');
+  for (const cli of ['pi','claude']) {
+    const cfg=l.writeMcpFile('test','project',cli,undefined,true);
+    assert.match(fs.readFileSync(cfg.file,'utf8'),/mcp\?profile=compact/);
+  }
+});
+
+test('parallel file operations queue locally, survive a failed request, and run one at a time', async t => {
+  let active=0,peak=0;
+  const service=createServer(async(req,res)=>{
+    const q = new URL(req.url,'http://localhost').searchParams.get('q');
+    active++;peak=Math.max(peak,active);
+    await new Promise(resolve=>setTimeout(resolve,50));
+    active--;
+    if(q==='bad')res.statusCode=400;
+    res.end(JSON.stringify({q}));
+  });
+  service.listen(0,'127.0.0.1');await once(service,'listening');
+  t.after(()=>service.close());
+  const bridge=await startFileBridge({...base,root:project(t),server:'http://127.0.0.1:'+service.address().port});
+  t.after(()=>bridge.close());
+  const call=async q=>(await (await fetch(bridge.url,{method:'POST',headers:{Authorization:'Bearer '+bridge.key},
+    body:JSON.stringify({jsonrpc:'2.0',id:q,method:'tools/call',params:{name:'list_files',arguments:{q}}})})).json()).result;
+  const results=await Promise.all(['first','bad','last'].map(call));
+  assert.deepEqual(results.map(r=>r.isError),[false,true,false]);
+  assert.equal(peak,1);
+  assert.equal(JSON.parse(results[2].content[0].text).q,'last');
+});

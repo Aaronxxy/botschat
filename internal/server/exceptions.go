@@ -39,8 +39,14 @@ type checkException struct {
 // cards. An owner DM may also check groups shared by both participants.
 // Only include evidence of a specific issue, never mere lack of work.
 func (s *Server) checkExceptions(q querier, agent, gid string, at time.Time) ([]checkException, string, error) {
+	return s.checkExceptionsScoped(q, agent, gid, at, true)
+}
+
+// The default compact snapshot never expands a private conversation to
+// shared rooms. The explicit team report retains the established DM view.
+func (s *Server) checkExceptionsScoped(q querier, agent, gid string, at time.Time, includeShared bool) ([]checkException, string, error) {
 	rows, err := q.Query(`WITH allowed AS (
-  SELECT g.id,g.kind='dm' AND EXISTS(SELECT 1 FROM members om WHERE om.group_id=g.id AND om.principal_id=p.owner_id) AS private,p.owner_id
+  SELECT g.id,?3 AND g.kind='dm' AND EXISTS(SELECT 1 FROM members om WHERE om.group_id=g.id AND om.principal_id=p.owner_id) AS private,p.owner_id
   FROM groups g JOIN members me ON me.group_id=g.id JOIN principals p ON p.id=me.principal_id
   WHERE g.id=?2 AND me.principal_id=?1 AND p.disabled=0 AND p.deleted_at IS NULL
  )
@@ -52,7 +58,7 @@ func (s *Server) checkExceptions(q querier, agent, gid string, at time.Time) ([]
  FROM tasks t JOIN members m ON m.group_id=t.group_id AND m.principal_id=?1 JOIN allowed a
  WHERE (t.status<>'done' OR t.freeze_reason<>'') AND (t.group_id=a.id OR (a.private AND EXISTS(SELECT 1 FROM members WHERE group_id=t.group_id AND principal_id=a.owner_id)))
  AND NOT EXISTS(SELECT 1 FROM swarm_links sl WHERE sl.task_id=t.id)
- ORDER BY t.id`, agent, gid)
+ ORDER BY t.id`, agent, gid, includeShared)
 	if err != nil {
 		return nil, "", err
 	}
@@ -105,11 +111,15 @@ func (s *Server) checkExceptions(q querier, agent, gid string, at time.Time) ([]
 }
 
 func (s *Server) exceptionReport(a *actor, args toolArgs) obj {
+	return s.exceptionReportScoped(a, args, true)
+}
+
+func (s *Server) exceptionReportScoped(a *actor, args toolArgs, includeShared bool) obj {
 	gid, err := s.taskGroup(a, args.GroupID)
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	list, _, err := s.checkExceptions(s.db.R, a.ID, gid, time.Now())
+	list, _, err := s.checkExceptionsScoped(s.db.R, a.ID, gid, time.Now(), includeShared)
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

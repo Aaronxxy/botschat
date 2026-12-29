@@ -479,8 +479,8 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		title = string([]rune(title)[:79]) + "…" // i18n-ignore: ellipsis
 	}
 	var t obj
-	req := sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true}
-	req.saveDelegation = func(tx *sql.Tx, after *[]func(), seq int64) error {
+	req := sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true, OpKey: compactKey(a, "delegate", ws, args), dispatchSeq: int64(args.SourceSeq)}
+	req.saveTask = func(tx *sql.Tx, after *[]func(), seq int64) error {
 		if s.workspaceBot(tx, ws) != a.ID || !directBoss(tx, hid, a.ID) {
 			return errForbidden()
 		}
@@ -494,6 +494,23 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		return toolErrFrom(s.actorLang(a), err)
 	}
 	seq := res["message"].(obj)["seq"].(int64)
+	if res["duplicate"] == true {
+		var taskID string
+		if err := s.db.R.QueryRow("SELECT id FROM tasks WHERE group_id=? AND source_seq=? AND assignee_id=? AND created_by=? ORDER BY created_at,id LIMIT 1", ws, seq, hid, a.ID).Scan(&taskID); err != nil || res["message"].(obj)["recalled"] == true {
+			return toolErr(s.ta(a, "原卡已交付、暂停或结束，请核对原卡后再处理。"))
+		}
+		row, err := s.loadTask(s.db.R, taskID)
+		if err != nil || row.GroupID != ws || row.CreatedBy != a.ID || row.AssigneeID != hid {
+			return toolErrFrom(s.actorLang(a), errNotFound())
+		}
+		return s.compactReceipt(a, ws, res, row.json(), "")
+	}
+	finish := func(text string) obj {
+		if a.compactMCP {
+			return s.compactReceipt(a, ws, res, t, text)
+		}
+		return toolText(text)
+	}
 	queued := slices.Contains(res["woken"].([]string), hid)
 	result := s.ta(a, "已发到 %s，#%d", ws, seq)
 	if queued && s.canCommand(s.db.R, a.ID, hid, ws) {
@@ -508,10 +525,10 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 		al, err := s.setAlarm(a, ws, alarmReq{TaskID: taskID, InMinutes: flexInt(delay)}, hid)
 		if err == nil {
 			// Fork-local: a delegated title may carry a 【主线·事项·步骤】 prefix too; advise when new.
-			return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)), title))
+			return finish(s.withWorkstreamHint(a, result+s.ta(a, "。已设一次跟进 %s（%s），完成或改派后自动取消。", al["id"], time.UnixMilli(al["fireAt"].(int64)).In(s.loc).Format(time.RFC3339)), title))
 		}
 	}
-	return toolText(s.withWorkstreamHint(a, result+s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"), title))
+	return finish(s.withWorkstreamHint(a, result+s.ta(a, "。未能自动安排跟进，请核对定时权限、名额和任务状态。"), title))
 }
 
 // Only server-generated ids and reason codes go into the diagnostic. A queued
@@ -545,7 +562,7 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 		return toolErr(s.ta(a, "缺少 groupId"))
 	}
 	text := strings.TrimSpace(args.Text)
-	req := sendReq{Text: text, IgnoreNew: true, Covers: args.Covers, Response: args.Response}
+	req := sendReq{Text: text, IgnoreNew: true, Covers: args.Covers, Response: args.Response, OpKey: compactKey(a, "send", gid, args)}
 	if req.Response == "final" && repairWorker(a.ID) != "" {
 		req.Response = ""
 	}
@@ -561,7 +578,11 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 		}
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(s.ta(a, "已发到 %s，#%d", gid, res["message"].(obj)["seq"]) + s.wakeReceipt(a, gid, res))
+	result := s.ta(a, "已发到 %s，#%d", gid, res["message"].(obj)["seq"]) + s.wakeReceipt(a, gid, res)
+	if a.compactMCP {
+		return s.compactReceipt(a, gid, res, nil, result)
+	}
+	return toolText(result)
 }
 
 // ---- models the listener reports (v0.7.0 dropdown) ----

@@ -184,3 +184,22 @@ test('a roadmap turn survives a shared read, but a revoked turn cannot win selec
   const stale = {...plan, meta:{...plan.meta, inactive:true, commander:false}};
   assert.equal(pickTrigger([stale], group, me, false).fresh.length, 0);
 });
+
+test('a task return is scoped to its recipient, deferred behind an owner, and never a command', () => {
+  const {l}=fixture();
+  const notice = {...alarm,meta:{agentId:me,type:'task_return',taskId:'t_goal',commander:false,outcome:'done'}};
+  const single=pickTrigger([notice],group,me,false);
+  assert.equal(single.trigger.seq,584);
+  assert.equal(single.cmdTrigger,null);
+  const mixed=pickTrigger([human(583),notice],group,me,true);
+  assert.equal(mixed.cmdTrigger.seq,583);
+  assert.ok(l.deferSystem(gid,[notice],me,2).has(584));
+  assert.equal(pickTrigger([{...notice,meta:{...notice.meta,inactive:true}}],group,me,true).fresh.length,0);
+});
+
+test('a held peer message remains context even in a DM with a valid newer trigger', () => {
+  const held={seq:582,kind:'text',author:{kind:'agent',id:'p',canCommandYou:true},mentions:[me],new:true,wakeHeld:true};
+  assert.equal(pickTrigger([held],group,me,true).trigger,undefined);
+  const picked=pickTrigger([held,human(583)],group,me,true);
+  assert.deepEqual(picked.fresh.map(m=>m.seq),[583]);
+});

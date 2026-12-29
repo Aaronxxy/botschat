@@ -57,11 +57,15 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 			continue
 		}
 		// Unlimited hops (-1): hops still count up for display but never block.
-		if !lim.unlimitedHops && hop >= int64(lim.hop) {
+		if t.hopStop > 0 || (!t.hopChecked && !lim.unlimitedHops && hop >= int64(lim.hop)) {
 			skip("hop_limit")
 			if !hopNoticed {
 				hopNoticed = true
-				s.hopLimitNotice(gid, lim.hop)
+				limit := t.hopStop
+				if limit == 0 {
+					limit = lim.hop
+				}
+				s.hopLimitNotice(gid, limit)
 			}
 			continue
 		}

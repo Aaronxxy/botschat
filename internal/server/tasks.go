@@ -830,6 +830,11 @@ func (s *Server) updateTaskUsing(a *actor, id string, p taskPatch, transact func
 			if err := s.emitTask(tx, after, t, false); err != nil {
 				return err
 			}
+			if run == nil && repairPairs != "" {
+				if err := s.recordTaskReturn(tx, after, &before, t, p.Review); err != nil {
+					return err
+				}
+			}
 			if err := s.swarmChanged(tx, after, run, step, &before, t, a.ID, p); err != nil {
 				return err
 			}
@@ -1423,7 +1428,14 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	if args.Checkpoint != nil {
 		cp = *args.Checkpoint
 	}
-	t, err := s.createTask(a, gid, newTask{taskDependencies: args.taskDependencies, Checkpoint: cp, ParentTaskID: args.ParentTaskID, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceGroupID: args.SourceGroupID, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+	input := newTask{taskDependencies: args.taskDependencies, Checkpoint: cp, ParentTaskID: args.ParentTaskID, Title: *args.Title, Note: args.Note, Status: status, Assignee: assignee, SourceGroupID: args.SourceGroupID, SourceSeq: int64(args.SourceSeq), Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)}
+	var t obj
+	var duplicate bool
+	if a.compactMCP {
+		t, duplicate, err = s.createCompactTask(a, gid, input, args)
+	} else {
+		t, err = s.createTask(a, gid, input)
+	}
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
@@ -1432,7 +1444,14 @@ func (s *Server) toolTaskAdd(a *actor, args toolArgs) obj {
 	fmtTaskLine(s.actorLang(a), &b, t)
 	// Fork-local: 2–3 segment titles get one line of advice when the line (or item) is new.
 	title, _ := t["title"].(string)
-	return toolText(s.withWorkstreamHint(a, b.String(), title))
+	text := s.withWorkstreamHint(a, b.String(), title)
+	out := toolText(text)
+	if a.compactMCP {
+		receipt := obj{"taskId": t["id"], "status": t["status"], "scopeVersion": t["scopeVersion"], "duplicate": duplicate, "returnLinked": args.ReturnTaskID != ""}
+		out = toolText(text + "\n" + mustJSON(receipt))
+		out["structuredContent"] = receipt
+	}
+	return out
 }
 
 func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
@@ -1472,7 +1491,18 @@ func (s *Server) toolTaskUpdate(a *actor, args toolArgs) obj {
 		return toolErr(s.ta(a, "没有要改的内容：给 dependsOn、title、status、note、assignee、risk、review、blockedBy 或 progress"))
 	}
 	// Run tokens only touch tasks of the run's group; updateTask checks that.
-	t, err := s.updateTask(a, id, p)
+	transact := s.tx
+	if args.ReturnSeq != nil {
+		transact = func(apply func(*sql.Tx, *[]func()) error) error {
+			return s.tx(func(tx *sql.Tx, after *[]func()) error {
+				if err := s.ackTaskReturn(tx, a, id, *args.ReturnSeq); err != nil {
+					return err
+				}
+				return apply(tx, after)
+			})
+		}
+	}
+	t, err := s.updateTaskUsing(a, id, p, transact)
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}

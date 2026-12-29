@@ -211,6 +211,12 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	peerHeld := map[int64]bool{}
 	for _, m := range out {
 		bySeq[m["seq"].(int64)] = m
+		if mo, ok := m["meta"].(obj); ok && reader.isAgent() && mo["type"] == "task_return" && mo["agentId"] == reader.ID {
+			mo["commander"] = false
+			if m["author"] != nil || mo["superseded"] == true || !s.liveTaskReturn(q, gid, m["seq"].(int64), reader.ID) {
+				mo["inactive"] = true
+			}
+		}
 		if au, ok := m["author"].(obj); ok && reader.isAgent() {
 			aid := au["id"].(string)
 			au["isYourOwner"] = aid == reader.OwnerID
@@ -228,29 +234,40 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	}
 	// mentions: who the message @s; replyWakes: whom its reply notified (v0.4.0: a human, or an
 	// agent asked a question), so listeners know a reply was aimed at them.
-	mrows, err := q.Query(`SELECT seq,target_id,reason FROM mentions WHERE group_id=? AND seq BETWEEN ? AND ? AND reason IN ('mention','reply')`, gid, lo, hi)
+	mrows, err := q.Query(`SELECT seq,target_id,reason,hop_stopped FROM mentions WHERE group_id=? AND seq BETWEEN ? AND ?`, gid, lo, hi)
 	if err != nil {
 		return nil, err
 	}
 	for mrows.Next() {
 		var seq int64
 		var t, reason string
-		mrows.Scan(&seq, &t, &reason)
+		var stopped bool
+		if err := mrows.Scan(&seq, &t, &reason, &stopped); err != nil {
+			mrows.Close()
+			return nil, err
+		}
 		m := bySeq[seq]
 		if m == nil {
 			continue
 		}
-		if t == reader.ID && peerHeld[seq] {
+		if t == reader.ID && reader.isAgent() && (stopped || peerHeld[seq]) {
+			m["wakeHeld"] = true
+			if au, ok := m["author"].(obj); ok {
+				au["canCommandYou"] = false
+			}
 			continue
 		}
 		if reason == "mention" {
 			m["mentions"] = append(m["mentions"].([]string), t)
-		} else {
+		} else if reason == "reply" {
 			rw, _ := m["replyWakes"].([]string)
 			m["replyWakes"] = append(rw, t)
 		}
 	}
 	mrows.Close()
+	if err := mrows.Err(); err != nil {
+		return nil, err
+	}
 	if err := fillRequests(q, reader, gid, lo, hi, bySeq); err != nil {
 		return nil, err
 	}
@@ -507,8 +524,11 @@ type sendReq struct {
 	brief  bool // set only by the agent-token quick status path
 	// Save the decision in the same transaction as its message and membership check.
 	saveDecision func(*sql.Tx, int64) error
-	// Never wake a helper for an invalid task. Roll both writes back together.
-	saveDelegation func(*sql.Tx, *[]func(), int64) error
+	// A typed assignment may start its own workspace chain, but a plain
+	// message or delivery cannot. Not settable by JSON.
+	dispatchSeq int64
+	// A failed task mutation must also roll back the post and its wake.
+	saveTask func(*sql.Tx, *[]func(), int64) error
 	// meta (v1.5.0, server-side only): stored with the message, e.g. a forwarded chat history;
 	// fwdFiles: attachments of that history the target group may open.
 	meta     obj
@@ -524,6 +544,8 @@ type gm struct {
 // target is one principal the message is addressed to.
 type target struct {
 	id, nick, reason string
+	hopChecked       bool
+	hopStop          int
 }
 
 func isNickEnd(r rune) bool {
@@ -669,7 +691,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		return nil, badRequest("opKey 太长")
 	}
 	routingText := req.Text
-	if a.isAgent() && req.meta == nil && req.saveDecision == nil && req.saveDelegation == nil {
+	if a.isAgent() && req.meta == nil && req.saveDecision == nil && req.saveTask == nil {
 		routingText = s.compileVisuals(&req)
 	}
 	if req.Response != "" && req.meta == nil {
@@ -896,6 +918,11 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				base = ch.Int64
 			}
 			hop = 1 + max(base, replyHop)
+			// A single, verified assignment in the lead's private workspace
+			// starts its own hop history. Room limits and budgets still apply.
+			if req.dispatchSeq > 0 && req.saveTask != nil && a.compactMCP && gid != a.RunLabel && len(targets) == 1 && req.ReplyTo == nil && s.workspaceBot(tx, gid) == a.ID && directBoss(tx, targets[0].id, a.ID) && s.validReturnSource(tx, a, req.dispatchSeq) {
+				hop = 1
+			}
 		}
 		if err := tx.QueryRow(`UPDATE groups SET last_seq=last_seq+1 WHERE id=? RETURNING last_seq`, gid).Scan(&seq); err != nil {
 			return err
@@ -927,8 +954,20 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return err
 			}
 		}
-		for _, t := range targets {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO mentions(target_id,group_id,seq,reason) VALUES(?,?,?,?)`, t.id, gid, seq, t.reason); err != nil {
+		var limits relayLimits
+		if a.isAgent() && repairPairs != "" && len(targets) > 0 {
+			limits = s.groupLimits(tx, gid)
+		}
+		for i := range targets {
+			t := &targets[i]
+			// Remember the resolution even after the group's limit changes.
+			if a.isAgent() && byID[t.id].kind == "agent" && (repairWorker(a.ID) != "" || repairWorker(t.id) != "") {
+				t.hopChecked = true
+				if !limits.unlimitedHops && hop >= int64(limits.hop) {
+					t.hopStop = limits.hop
+				}
+			}
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO mentions(target_id,group_id,seq,reason,hop_stopped) VALUES(?,?,?,?,?)`, t.id, gid, seq, t.reason, b2i(t.hopStop > 0)); err != nil {
 				return err
 			}
 		}
@@ -980,8 +1019,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if err := s.emit(tx, after, gid, "message", human); err != nil {
 			return err
 		}
-		if req.saveDelegation != nil {
-			return req.saveDelegation(tx, after, seq)
+		if req.saveTask != nil {
+			return req.saveTask(tx, after, seq)
 		}
 		return nil
 	})

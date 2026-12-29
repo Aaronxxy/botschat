@@ -617,7 +617,7 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		}
 		notices, err := tx.Query(`SELECT mn.seq,coalesce(m.author_id,''),coalesce(json_extract(m.meta,'$.type'),'') FROM mentions mn JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
 			JOIN messages m ON m.group_id=mn.group_id AND m.seq=mn.seq
-			WHERE mn.target_id=?1 AND mn.group_id=?2 AND `+inRange+` AND m.recalled_at IS NULL
+			WHERE mn.target_id=?1 AND mn.group_id=?2 AND mn.hop_stopped=0 AND `+inRange+` AND m.recalled_at IS NULL
 			AND ((m.author_id IS NOT NULL AND `+viaCommandsSQL("m")+` AND `+strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(canCommandSQL, "?1", "m.author_id"), "?2", "?1"), "?3", "?2")+`)
 			OR (m.author_id IS NULL AND json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1 AND m.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=?1)))`,
 			c.a.ID, req.GroupID, lo, hi, now()-24*time.Hour.Milliseconds())

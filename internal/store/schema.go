@@ -1024,4 +1024,22 @@ WHERE prompt='Every night, tidy only your Agent memory (personal preferences onl
 2. Add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
 3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
 4. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].';
+`,
+	// 62: One return route per explicitly linked check. Pending state and the
+	// task transition commit together. IDs stay private to the server.
+	`
+ALTER TABLE mentions ADD COLUMN hop_stopped INTEGER NOT NULL DEFAULT 0 CHECK(hop_stopped IN (0,1));
+CREATE TABLE task_returns (
+ task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+ goal_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ agent_id TEXT NOT NULL REFERENCES principals(id) ON DELETE CASCADE,
+ authority INTEGER NOT NULL, goal_version INTEGER NOT NULL, bound_at INTEGER NOT NULL,
+ result TEXT NOT NULL DEFAULT '', changed_at INTEGER NOT NULL DEFAULT 0,
+ due INTEGER NOT NULL DEFAULT 0, notice_seq INTEGER NOT NULL DEFAULT 0, ack_at INTEGER NOT NULL DEFAULT 0
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_task_return_goal ON task_returns(goal_id,notice_seq);
+CREATE INDEX ix_task_return_due ON task_returns(due) WHERE due>0;
+CREATE TABLE task_create_keys (
+ op_key TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
 `}

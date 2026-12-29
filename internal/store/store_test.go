@@ -350,7 +350,7 @@ func TestOldTidyScheduleUpgradesWithoutTouchingCustomPrompt(t *testing.T) {
 	if _, err := db.W.Exec(`UPDATE agent_schedules SET prompt=? WHERE id='old'`, noHandoff); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.W.Exec(migrations[len(migrations)-1]); err != nil {
+	if _, err := db.W.Exec(migrations[60]); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='old'`).Scan(&upgraded); err != nil || !strings.Contains(upgraded, "「交接：」") {

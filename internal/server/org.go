@@ -70,7 +70,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 		   AND i.lead_id=x.author_id AND i.recipient=t.target_id AND i.urgent=1) FROM mentions t
 		JOIN members m ON m.group_id=t.group_id AND m.principal_id=t.target_id
 		JOIN messages x ON x.group_id=t.group_id AND x.seq=t.seq LEFT JOIN principals a ON a.id=x.author_id
-		WHERE t.target_id=? AND t.seq>m.last_read_seq`, agent)
+		WHERE t.target_id=? AND t.seq>m.last_read_seq AND t.hop_stopped=0`, agent)
 	if err != nil {
 		return nil, err
 	}

@@ -11,7 +11,7 @@ import (
 // must never become a second assignment.
 func (s *Server) stampRelay(tx *sql.Tx, a *actor, gid string, seq int64, req *sendReq, ids []string, broadcast bool) error {
 	if !opsCommander(a) || a.ExecutionID == "" || len(ids) != 1 || broadcast || req.meta != nil ||
-		req.saveDelegation != nil || req.saveDecision != nil || req.ReplyTo != nil || len(req.Files) > 0 || !s.swarmEnabled() ||
+		req.saveTask != nil || req.saveDecision != nil || req.ReplyTo != nil || len(req.Files) > 0 || !s.swarmEnabled() ||
 		!handoffAction.MatchString(req.Text) || s.workspaceBot(tx, gid) != a.ID {
 		return nil
 	}
@@ -58,7 +58,7 @@ func (s *Server) relayLive(q querier, r *swarmRun) bool {
 	var epoch int64
 	err := q.QueryRow(`SELECT i.recipient,i.recipient_version FROM swarm_intents i
 	 JOIN messages m ON m.group_id=i.relay_group AND m.seq=i.relay_seq
-	 JOIN mentions n ON n.group_id=m.group_id AND n.seq=m.seq AND n.target_id=i.recipient AND n.reason='mention'
+	 JOIN mentions n ON n.group_id=m.group_id AND n.seq=m.seq AND n.target_id=i.recipient AND n.hop_stopped=0 AND n.reason='mention'
 	 WHERE i.group_id=? AND i.source_seq=? AND i.lead_id=? AND i.authority=? AND i.relay_group=? AND i.relay_seq=?
 	 AND m.author_id=i.lead_id AND m.recalled_at IS NULL AND json_extract(m.via,'$.kind')='run'
 	 AND json_extract(m.meta,'$.swarmRelay.agentId')=i.recipient AND json_extract(m.meta,'$.swarmRelay.source')=m.seq AND `+viaCommandsSQL("m"),
