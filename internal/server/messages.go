@@ -208,6 +208,7 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	}
 	lo, hi := out[0]["seq"].(int64), out[len(out)-1]["seq"].(int64)
 	bySeq := make(map[int64]obj, len(out))
+	peerHeld := map[int64]bool{}
 	for _, m := range out {
 		bySeq[m["seq"].(int64)] = m
 		if au, ok := m["author"].(obj); ok && reader.isAgent() {
@@ -218,7 +219,11 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 				v = s.canCommand(q, aid, reader.ID, gid)
 				cmd[aid] = v
 			}
-			au["canCommandYou"] = v && au["superseded"] != true && !viaRestricted(m["via"])
+			seq := m["seq"].(int64)
+			if pilotPeerStop(q, gid, aid, reader.ID, seq) > 0 {
+				peerHeld[seq] = true
+			}
+			au["canCommandYou"] = v && au["superseded"] != true && !viaRestricted(m["via"]) && !peerHeld[seq]
 		}
 	}
 	// mentions: who the message @s; replyWakes: whom its reply notified (v0.4.0: a human, or an
@@ -233,6 +238,9 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 		mrows.Scan(&seq, &t, &reason)
 		m := bySeq[seq]
 		if m == nil {
+			continue
+		}
+		if t == reader.ID && peerHeld[seq] {
 			continue
 		}
 		if reason == "mention" {

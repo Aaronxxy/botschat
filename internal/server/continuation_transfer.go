@@ -13,8 +13,8 @@ import (
 // any restricted response into a new request. A newer reply or stop wins.
 func (s *Server) pendingTransfer(q querier, lead, gid, key string, receipt int64) (int64, error) {
 	var peer, dm string
-	var seq int64
-	err := q.QueryRow(`SELECT pub.seq,src.author_id,d.group_id
+	var seq, source int64
+	err := q.QueryRow(`SELECT pub.seq,src.author_id,d.group_id,src.seq
  FROM run_effects r
  JOIN messages pub ON pub.group_id=?2 AND pub.seq=CAST(substr(r.ref,instr(r.ref,'#')+1) AS INTEGER)
    AND r.ref=pub.group_id||'#'||pub.seq AND pub.author_id=r.agent_id
@@ -45,14 +45,14 @@ func (s *Server) pendingTransfer(q querier, lead, gid, key string, receipt int64
     WHERE newer.agent_id=x.agent_id AND newer.owner_direction=1 AND
     ((newer.group_id=x.group_id AND newer.seq>x.through_seq) OR (room.kind='dm' AND newer.seq>x.dm_seq)))
  AND EXISTS(SELECT 1 FROM runs u WHERE u.agent_id=x.agent_id AND u.execution_id=x.execution_id AND u.group_id=x.group_id)
- ORDER BY pub.seq DESC LIMIT 1`, lead, gid, key, receipt, now()-time.Hour.Milliseconds()).Scan(&seq, &peer, &dm)
+ ORDER BY pub.seq DESC LIMIT 1`, lead, gid, key, receipt, now()-time.Hour.Milliseconds()).Scan(&seq, &peer, &dm, &source)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	if repairWorker(peer) == "" || !s.canCommand(q, peer, lead, gid) || !s.canCommand(q, lead, peer, gid) || s.canCommand(q, lead, peer, dm) {
+	if repairWorker(peer) == "" || pilotPeerStop(q, gid, peer, lead, source) > 0 || pilotPeerStop(q, gid, peer, lead, seq) > 0 || !s.canCommand(q, peer, lead, gid) || !s.canCommand(q, lead, peer, gid) || s.canCommand(q, lead, peer, dm) {
 		return 0, nil
 	}
 	return seq, nil

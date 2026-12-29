@@ -65,7 +65,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	if p.batch == 0 && p.chain == nil && s.orgOf(agent) == "" {
 		return nil, nil
 	}
-	rows, err := s.db.R.Query(`SELECT t.group_id,t.reason,COALESCE(x.author_id,''),COALESCE(a.kind,''),x.created_at,
+	rows, err := s.db.R.Query(`SELECT t.seq,t.group_id,t.reason,COALESCE(x.author_id,''),COALESCE(a.kind,''),x.created_at,
 		 EXISTS(SELECT 1 FROM swarm_intents i WHERE i.relay_seq>0 AND i.relay_group=t.group_id AND i.relay_seq=t.seq
 		   AND i.lead_id=x.author_id AND i.recipient=t.target_id AND i.urgent=1) FROM mentions t
 		JOIN members m ON m.group_id=t.group_id AND m.principal_id=t.target_id
@@ -77,6 +77,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	// Read every row and close the cursor before orgBlocks queries again: the read pool is small,
 	// and a query made while holding an open cursor deadlocks it when many agents poll at once.
 	type mrow struct {
+		seq                       int64
 		gid, reason, author, kind string
 		urgent                    bool
 		at                        int64
@@ -84,7 +85,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	var list []mrow
 	for rows.Next() {
 		var r mrow
-		if err := rows.Scan(&r.gid, &r.reason, &r.author, &r.kind, &r.at, &r.urgent); err != nil {
+		if err := rows.Scan(&r.seq, &r.gid, &r.reason, &r.author, &r.kind, &r.at, &r.urgent); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -108,7 +109,7 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 		if r.urgent {
 			policy.batch = 0
 		} // Match the scheduler, including after a reconnect. Keep chain policy.
-		if !policy.held(author, kind, at) && !(kind == "agent" && blocked[author]) {
+		if !policy.held(author, kind, at) && !(kind == "agent" && (blocked[author] || pilotPeerStop(s.db.R, gid, author, agent, r.seq) > 0)) {
 			continue
 		}
 		c := out[gid]

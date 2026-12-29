@@ -106,3 +106,69 @@ func TestContinuationPeerTransfer(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuationPeerStop(t *testing.T) {
+	e := newEnv(t)
+	owner := e.human("Owner")
+	gid := owner.group("group")
+	owner.ok("PATCH", "/groups/"+gid, obj{"hopLimit": -1})
+	a := e.agent(owner, "Left", gid)
+	b := e.agent(owner, "Right", gid)
+	prev := repairPairs
+	t.Cleanup(func() { repairPairs = prev })
+	repairPairs = a.id + "=worker1," + b.id + "=worker2"
+	org := owner.ok("POST", "/orgs", obj{"name": "org", "strict": false})["org"].(obj)
+	for _, ag := range []*client{a, b} {
+		owner.ok("PUT", "/agents/"+ag.id+"/org", obj{"orgId": org["id"]})
+	}
+	owner.ok("PUT", "/agents/"+b.id+"/grants", obj{"userId": a.id, "groupId": gid})
+	send := func() obj { return a.send(gid, obj{"text": "@Right handoff", "ignoreNew": true}) }
+	owner.send(gid, obj{"text": "start", "ignoreNew": true})
+	var last any
+	for range maxPingPong {
+		r := send()
+		if len(r["woken"].([]any)) != 1 {
+			t.Fatal("early stop")
+		}
+		last = r["message"].(obj)["seq"]
+	}
+	b.ok("POST", "/groups/"+gid+"/read", obj{"seq": last})
+	denied := send()
+	if notWokenReasons(denied)[b.id] != "ping_pong" {
+		t.Fatal("missing stop")
+	}
+	seq := denied["message"].(obj)["seq"]
+	command := func(n any) bool {
+		return b.ok("POST", "/run-tokens", obj{"groupId": gid, "fromSeq": n, "untilSeq": n})["commander"] == true
+	}
+	if inboxMentions(b, gid) != 0 {
+		t.Error("reconnect revived stopped exchange")
+	}
+	if command(seq) {
+		t.Error("retry bypassed stop")
+	}
+	if !command(last) {
+		t.Error("earlier valid receipt blocked")
+	}
+	fresh := owner.send(gid, obj{"text": "@Right new request", "ignoreNew": true})["message"].(obj)["seq"]
+	if !command(fresh) || command(seq) || inboxMentions(b, gid) != 1 {
+		t.Error("owner reset resurrected old message")
+	}
+	mixed := b.ok("GET", "/groups/"+gid+"/messages", nil)["messages"].([]any)
+	seen := false
+	for _, x := range mixed {
+		m := x.(obj)
+		if m["seq"] == seq {
+			seen = true
+			if m["author"].(obj)["canCommandYou"] == true || len(m["mentions"].([]any)) != 0 {
+				t.Error("blocked command promoted by mixed batch")
+			}
+		}
+	}
+	if !seen {
+		t.Fatal("lost context")
+	}
+	if !command(send()["message"].(obj)["seq"]) {
+		t.Fatal("new direction did not reopen coordination")
+	}
+}
