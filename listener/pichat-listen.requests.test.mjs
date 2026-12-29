@@ -176,3 +176,11 @@ test('an unread dispatch receipt survives a shared ACK only for its own independ
   assert.equal(await read({dispatch:true, startedAt:10}, 581), false);
   assert.equal(await read({}, 581), false);
 });
+
+test('a roadmap turn survives a shared read, but a revoked turn cannot win selection', () => {
+  const plan = { ...alarm, meta: { ...alarm.meta, type: 'plan', taskId: 't_1' } };
+  const {l} = fixture();
+  assert.ok(l.deferSystem(gid, [plan], me, 1).has(584));
+  const stale = {...plan, meta:{...plan.meta, inactive:true, commander:false}};
+  assert.equal(pickTrigger([stale], group, me, false).fresh.length, 0);
+});

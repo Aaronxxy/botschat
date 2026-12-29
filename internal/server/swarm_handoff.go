@@ -74,9 +74,23 @@ func (s *Server) handoffParent(q querier, r *swarmRun, event int64) (string, err
 	}
 	ids, err := scanStrings(q.Query(`SELECT t.id FROM swarm_events e
  JOIN swarm_turns u ON u.event_id=e.id AND u.agent_id=e.recipient AND u.state IN ('ok','failed')
+ LEFT JOIN swarm_events h ON h.run_id=e.run_id AND h.ref=e.id AND h.kind='handoff' AND h.dispatch='sent' AND h.recipient=e.recipient
+ LEFT JOIN swarm_turns receipt ON receipt.event_id=h.id AND receipt.agent_id=e.recipient AND receipt.state IN ('ok','failed')
  JOIN tasks t ON t.assignee_id=e.recipient AND t.group_id IN (?3,?5)
  WHERE e.id=?1 AND e.run_id=?2 AND e.recipient=?4 AND e.kind='complete' AND e.dispatch='sent'
- AND u.updated_at>=?7 AND t.updated_at<=u.updated_at AND t.status<>'done' AND (
+ AND u.updated_at>=?7 AND t.status<>'done'
+ -- A failed delivery often ends with a progress/blocked write. Only the
+ -- actual handoff execution may move the observation boundary forward.
+ AND (t.updated_at<=u.updated_at OR (
+   t.updated_by=e.recipient AND t.updated_at BETWEEN h.created_at AND receipt.updated_at
+   AND EXISTS(SELECT 1 FROM run_effects f WHERE f.agent_id=e.recipient AND f.execution_id=receipt.execution
+     AND f.kind='updated' AND f.ref=t.id)
+   AND NOT EXISTS(SELECT 1 FROM task_events x WHERE x.task_id=t.id AND x.at>u.updated_at
+     AND (x.actor_id<>e.recipient OR x.kind IN ('scope','risk','dependencies','frozen','withdrawn')))
+   AND NOT EXISTS(SELECT 1 FROM run_effects x WHERE x.agent_id=e.recipient AND x.ref=t.id
+     AND x.kind='updated' AND x.created_at>u.updated_at AND x.execution_id<>receipt.execution)
+ ))
+ AND (
    (?6='' AND t.group_id=?3 AND t.status IN ('blocked','doing') AND t.updated_by=e.recipient AND t.updated_at>=e.created_at AND EXISTS(
       SELECT 1 FROM run_effects f WHERE f.agent_id=u.agent_id AND f.execution_id=u.execution AND f.kind='updated' AND f.ref=t.id))
    OR (t.id=?6 AND t.group_id=?5))
@@ -89,7 +103,7 @@ func (s *Server) handoffParent(q querier, r *swarmRun, event int64) (string, err
  AND NOT EXISTS(SELECT 1 FROM direct_requests d JOIN groups g ON d.group_id=g.id WHERE d.agent_id=e.recipient
      AND (d.group_id IN (?3,?5) OR g.kind='dm') AND d.owner_direction=1 AND d.created_at>=e.created_at)
  AND NOT EXISTS(SELECT 1 FROM run_effects f JOIN tasks c ON c.id=f.ref AND c.group_id=t.group_id
-     WHERE f.agent_id=e.recipient AND f.execution_id=u.execution AND f.kind='created'
+     WHERE f.agent_id=e.recipient AND f.execution_id IN (u.execution,receipt.execution) AND f.kind='created'
      AND c.status IN ('todo','doing') AND NOT EXISTS(SELECT 1 FROM task_parents p WHERE p.task_id=c.id AND p.parent_id<>t.id))
  AND NOT EXISTS(SELECT 1 FROM swarm_runs n JOIN messages m ON m.group_id=n.origin AND m.kind='system'
      AND json_extract(m.meta,'$.type')='swarm_link' AND json_extract(m.meta,'$.swarmId')=n.id
@@ -139,7 +153,7 @@ func (s *Server) enqueueParent(tx *sql.Tx, after *[]func(), r *swarmRun, event i
 	}
 	due := now()
 	if kind == "handoff_check" {
-		text = i18n.T(s.langOf(r.Lead), "上次接续没有可核实的后续回执。最后核对一次原任务和在途工作，只补缺项。明确停点则记录原因，切勿复跑或重复请示。")
+		text = i18n.T(s.langOf(r.Lead), "上次接续缺少有效回执。最后核实一次原卡、停点和在途动作。若验收卡仅有 progress，先查已有正式成果，必要时用 send_message 发一次正式结论并省略 response。单独提交 deliverySeq，重新读取后按原独审权限交接，不自验、不重复审核或重跑。审批只问真实缺口。共享依赖未核清不得起跑。")
 		due += 2 * time.Minute.Milliseconds()
 	}
 	id, err := r.record(tx, nil, swarmEvent{Kind: kind, Task: task, To: r.Lead, Ref: event, Text: text, Dispatch: "pending", Due: due})
@@ -150,12 +164,47 @@ func (s *Server) enqueueParent(tx *sql.Tx, after *[]func(), r *swarmRun, event i
 	return nil
 }
 
+// Reconcile only a completed handoff whose own execution recorded a
+// blocked source card. A server restart cannot replay an assignment or
+// reset the one-check limit. The normal release checks still apply.
+func (s *Server) recoverInterruptedHandoffs() {
+	ids, err := scanStrings(s.db.R.Query(`SELECT DISTINCT e.run_id FROM swarm_events e
+ JOIN swarm_turns u ON u.event_id=e.id AND u.agent_id=e.recipient
+ JOIN run_effects f ON f.agent_id=e.recipient AND f.execution_id=u.execution AND f.kind='updated'
+ JOIN tasks t ON t.id=f.ref AND t.status='blocked' AND t.updated_by=e.recipient
+ WHERE e.kind='handoff' AND e.dispatch='sent' AND u.state IN ('ok','failed')
+ AND e.created_at>? AND t.updated_at BETWEEN e.created_at AND u.updated_at
+ AND NOT EXISTS(SELECT 1 FROM swarm_events c WHERE c.run_id=e.run_id AND c.kind='handoff_check')
+ ORDER BY e.id DESC LIMIT 32`, now()-24*time.Hour.Milliseconds()))
+	if err != nil {
+		s.log.Error("interrupted handoff lookup", "err", err)
+		return
+	}
+	for _, id := range ids {
+		err = s.tx(func(tx *sql.Tx, after *[]func()) error {
+			r, err := swarmLoad(tx, id)
+			if err != nil {
+				return err
+			}
+			var ref int64
+			if err = tx.QueryRow("SELECT ref FROM swarm_events WHERE run_id=? AND kind='handoff' AND dispatch='sent'", id).Scan(&ref); err != nil {
+				return err
+			}
+			return s.enqueueParent(tx, after, r, ref, "handoff_check")
+		})
+		if err != nil {
+			s.log.Error("interrupted handoff", "err", err)
+		}
+	}
+}
+
 // Upgrade recovery only. Normal reports enqueue in the receipt transaction.
 // Do not scan historical tasks or revisit a handoff on the scheduler tick.
 func (s *Server) recoverHandoffs() {
 	if repairPairs == "" {
 		return
 	}
+	s.recoverInterruptedHandoffs()
 	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM swarm_runs WHERE state='completed' AND updated_at>=? ORDER BY updated_at DESC LIMIT 32`, now()-time.Hour.Milliseconds()))
 	if err != nil {
 		s.log.Error("handoff recovery", "err", err)

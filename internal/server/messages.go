@@ -174,11 +174,11 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 					mo["commander"] = false
 					mo["superseded"] = true
 				}
-				if reader.isAgent() && mo["type"] == "swarm" && mo["agentId"] == reader.ID {
-					if aid != "" || mo["commander"] != true || !s.swarmCommand(q, gid, seq, reader.ID) {
+				if reader.isAgent() && (mo["type"] == "swarm" || mo["type"] == "plan") && mo["agentId"] == reader.ID {
+					if aid != "" || mo["commander"] != true || !s.liveCommand(q, mo["type"].(string), gid, seq, reader.ID) {
 						mo["inactive"] = true
 						mo["commander"] = false
-					} else {
+					} else if mo["type"] == "swarm" {
 						// Unread v1.14 notices have an event ID but no protocol.
 						// Use today's admission policy without rewriting history.
 						mo["protocol"] = swarmProtocol
@@ -1120,4 +1120,15 @@ func stripReplyPrefix(t string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimSpace(t[len(close):]), true
+}
+
+func (s *Server) liveCommand(q querier, kind, gid string, seq int64, lead string) bool {
+	switch kind {
+	case "swarm":
+		return s.swarmCommand(q, gid, seq, lead)
+	case "plan":
+		return s.planCommand(q, gid, seq, lead)
+	default:
+		return true
+	}
 }

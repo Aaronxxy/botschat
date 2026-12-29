@@ -184,6 +184,13 @@ func (s *Server) registerTurn(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 				return nil, err
 			}
 		}
+		// A single blocked or completed thread must not idle an entire PM.
+		if (req.State == "ok" || req.State == "failed") && a.ID == r.Lead && repairWorker(a.ID) != "" && r.Parent == nil &&
+			(kind == "attention" || kind == "complete" || isHandoff(kind) || kind == "stall") && s.swarmLeader(tx, r) && r.currentDirection(tx) {
+			if err = s.resumeGoal(tx, after, a.ID, req.Execution, r); err != nil {
+				return nil, err
+			}
+		}
 		if req.State == "quota" && (r.State == "running" || r.State == "completed" && kind == "complete") && (a.ID == r.Lead || v == nil || v.Task == task && v.active() == a.ID) && (model == "" || p.Model == "" || p.Model == model) {
 			if err = s.holdSwarmModel(tx, after, r, v, a.ID, "quota"); err != nil {
 				return nil, err

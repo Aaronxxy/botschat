@@ -168,6 +168,21 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 			return nil, nil, badRequest("交付必须关联本群有效的成果消息或附件")
 		}
 		var err error
+		// A progress report is never evidence, even if its text looks final.
+		// Explain the whole recovery sequence before the model retries.
+		if repairWorker(a.ID) != "" && a.TokenKind == "run" {
+			var interim bool
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND seq=? AND author_id=?
+               AND recalled_at IS NULL AND json_extract(meta,'$.type')='progress')`, t.GroupID, seq, a.ID).Scan(&interim); err != nil {
+				return nil, nil, err
+			}
+			if interim {
+				return nil, nil, errf(409, "interim_delivery", "progress 是进度消息。先查本群已有正式成果，缺少时本轮用 send_message 发一次正式结论，省略 response。用新序号单独提交 deliverySeq，勿同时传 done。需独审时交有权限的非作者验收，不得自验或复跑。")
+			}
+			if closing {
+				return nil, nil, errf(409, "split_delivery", "先单独提交 deliverySeq，再重新读取任务。需独审时交有权限的非作者验收，作者不得标 done。")
+			}
+		}
 		author, err = deliveryAuthor(tx, t.GroupID, seq)
 		if err != nil {
 			return nil, nil, err

@@ -43,7 +43,7 @@ func TestPilotReviewAndOrigin(t *testing.T) {
 	reviewPairs = l.lead.id + "=" + l.agents["B"].id
 	seq := l.u.send(l.src, obj{"text": "@Coordinator 核验范围"})["message"].(obj)["seq"]
 	c := planningRun(t, l.lead, l.src, seq, "prepare-card-12345")
-	parent := goalTask(c, l.src, obj{"title": "parent", "assigneeId": l.lead.id, "status": "doing", "risk": "medium"})
+	parent := goalTask(c, l.src, obj{"title": "parent", "assigneeId": l.lead.id, "status": "doing", "risk": "medium", "sourceSeq": seq, "goal": "verify results", "checkpoint": "do not duplicate handoff"})
 	card := c.ok("POST", "/groups/"+l.src+"/decisions", obj{"taskId": parent, "question": "scope?", "options": []string{"批准派工：仅二组侧执行，复核只读审查代码差异和回执", "hold"}})["decision"].(obj)
 	answer := l.u.ok("POST", "/decisions/"+card["id"].(string)+"/answer", obj{"option": 0})["message"].(obj)["seq"]
 	c = planningRun(t, l.lead, l.src, answer, "approved-turn-1234")
@@ -53,6 +53,7 @@ func TestPilotReviewAndOrigin(t *testing.T) {
 		t.Fatal(body)
 	}
 	l.id = resp.Run.ID
+	c.ok("PATCH", "/tasks/"+parent, obj{"progress": "in progress after dispatch"})
 	l.patch("A", obj{"status": "doing"})
 	l.deliver("A")
 	v := l.current().step("A")
@@ -63,6 +64,10 @@ func TestPilotReviewAndOrigin(t *testing.T) {
 	}
 	l.lead.ok("POST", execPath, obj{"op": "turn", "eventId": event, "executionId": summaryExec})
 	reportSummary(l, event)
+	var dup int
+	if err := l.s.db.R.QueryRow("SELECT count(*) FROM messages WHERE group_id=? AND json_extract(meta,'$.type')='plan'", l.src).Scan(&dup); err != nil || dup != 0 {
+		t.Fatal("duplicate planning turn for the same active handoff", err, dup)
+	}
 	var h, source int64
 	var task string
 	if err := l.s.db.R.QueryRow("SELECT id,message_seq,task_id FROM swarm_events WHERE run_id=? AND kind='handoff'", l.id).Scan(&h, &source, &task); err != nil || task != "" {
@@ -79,8 +84,8 @@ func TestPilotReviewAndOrigin(t *testing.T) {
 	follow.ok("PATCH", "/tasks/"+parent, obj{"note": "handled original"})
 	l.lead.ok("POST", execPath, obj{"op": "report", "state": "ok", "eventId": h, "executionId": "origin-turn-1234"})
 	var n int
-	if err := l.s.db.R.QueryRow("SELECT count(*) FROM swarm_events WHERE kind='handoff_check'").Scan(&n); err != nil || n != 0 {
-		t.Fatal("extra check", err, n)
+	if err := l.s.db.R.QueryRow("SELECT count(*) FROM swarm_events WHERE kind='handoff_check'").Scan(&n); err != nil || n != 1 {
+		t.Fatal("a note alone cannot settle the source task", err, n)
 	}
 }
 

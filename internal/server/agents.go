@@ -632,7 +632,7 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 				notices.Close()
 				return nil, err
 			}
-			if kind != "swarm" || s.swarmCommand(tx, req.GroupID, seq, c.a.ID) {
+			if s.liveCommand(tx, kind, req.GroupID, seq, c.a.ID) {
 				commander = true
 				break
 			}
@@ -681,6 +681,9 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	}
 	res := obj{"authorityVersion": c.a.AuthorityVersion, "token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
 	if req.ExecutionID != "" {
+		if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
+			res["pilotPlanning"] = true
+		}
 		if err := pinDirections(tx, c.a.ID, req.ExecutionID, req.GroupID, req.ThroughSeq); err != nil {
 			return nil, err
 		}
@@ -740,6 +743,7 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		HandoffNoteSeq int64  `json:"handoffNoteSeq"`
 		ExecutionID    string `json:"executionId"`
 		SSEReconnects  int64  `json:"sseReconnects"`
+		PlanSeq        int64  `json:"planSeq"`
 	}
 	if err := c.decode(&req); err != nil {
 		return nil, err
@@ -757,7 +761,7 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	// Usage is self-reported by the agent's listener: clamp it so a bad report can't wreck the totals.
 	clamp := func(v, hi int64) int64 { return min(max(v, 0), hi) }
 	cost := min(max(req.CostUSD, 0), 1000)
-	err := s.tx(func(tx *sql.Tx, _ *[]func()) error {
+	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
 		_, err := tx.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq,execution_id,diagnostics) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
 			clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7),
@@ -765,6 +769,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		// A run started before a replacement cannot consume its successor's note.
 		if err == nil && req.OK && req.HandoffNoteSeq > 0 {
 			_, err = tx.Exec(`UPDATE principals SET handoff_note='' WHERE id=? AND handoff_note_seq=? AND handoff_note<>''`, c.a.ID, req.HandoffNoteSeq)
+		}
+		if err == nil {
+			err = s.resumeAfterRun(tx, after, c.a.ID, req.GroupID, req.ExecutionID, req.PlanSeq)
 		}
 		return err
 	})
