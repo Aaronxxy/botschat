@@ -68,6 +68,13 @@ await runViews(async ({ page, engine, api, post, base, messages, screenshot }) =
   assert.equal(await detail.locator('summary').count(),3)
   assert.equal(await detail.locator('summary').filter({hasText:'待接单'}).count(),2)
   assert.equal(await detail.locator('summary').filter({hasText:'已向下派工'}).count(),1)
+  const sales = detail.locator('details').filter({hasText:'核对季度销售记录'}).first()
+  await sales.locator('summary').click()
+  const expanded = await sales.innerText()
+  assert.equal(expanded.split('核对季度销售记录').length,2)
+  assert.equal(expanded.split('待接单').length,2)
+  assert.equal(await sales.getByRole('link',{name:'协作详情',exact:true}).count(),1)
+  await sales.locator('summary').click()
   for(const width of [320,390,768,1380]){
     await page.setViewportSize({width,height:895})
     assert(await detail.evaluate(el=>el.scrollWidth<=el.clientWidth+1))

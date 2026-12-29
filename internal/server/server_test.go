@@ -483,18 +483,13 @@ func TestRunTokenScope(t *testing.T) {
 		t.Fatalf("restricted /chats: %d", r.status)
 	}
 	// Non-commander wake (bob) stays restricted.
-	bob.send(g1, map[string]any{"text": "@CC hi"})
-	time.Sleep(150 * time.Millisecond)
-	var bobWake, aliceWake string
-	e.s.db.R.QueryRow(`SELECT id FROM wakes WHERE agent_id=? AND commander=0`, cc.id).Scan(&bobWake)
+	bobWake := bob.sendAndCheckWake(g1, cc.id, "@CC hi", false)
 	if rt := cc.ok("POST", "/run-tokens", map[string]any{"groupId": g1, "wakeId": bobWake}); rt["commander"] != false {
 		t.Fatalf("bob wake: %v", rt)
 	}
 	// Owner wake -> commander, tier from agent setting.
 	alice.ok("PATCH", "/agents/"+cc.id, map[string]any{"commanderTier": "full"})
-	alice.send(g1, map[string]any{"text": "@CC work"})
-	time.Sleep(150 * time.Millisecond)
-	e.s.db.R.QueryRow(`SELECT id FROM wakes WHERE agent_id=? AND commander=1`, cc.id).Scan(&aliceWake)
+	aliceWake := alice.sendAndCheckWake(g1, cc.id, "@CC work", true)
 	rt = cc.ok("POST", "/run-tokens", map[string]any{"groupId": g1, "wakeId": aliceWake})
 	if rt["commander"] != true || rt["tier"] != "full" {
 		t.Fatalf("commander: %v", rt)

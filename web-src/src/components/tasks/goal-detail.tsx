@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowUpRight,
   Check,
@@ -14,7 +14,7 @@ import { api, errorText } from '@/lib/api'
 import { fmtTime } from '@/lib/format'
 import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
-import type { Task } from '@/lib/tasks'
+import type { TaskRenderer } from './task-row'
 import { normalizeTimeline, type TimelineData } from '@/lib/timeline'
 import { eventLabel, eventText, parsePrefix } from '@/lib/workstream'
 import {
@@ -31,7 +31,6 @@ import {
 } from '@/lib/work-goals'
 import { reason } from '@/lib/swarm-reason'
 
-type TaskRenderer = (task: Task) => ReactNode
 export function PhaseTag({ phase }: { phase: Phase }) {
   return (
     <span
@@ -58,7 +57,7 @@ export function kindLabel(g: WorkGoal) {
 const link = 'inline-flex max-w-full items-center gap-1 font-medium text-brand hover:underline'
 const muted = 'text-[12px] leading-5 text-muted-foreground'
 
-function Part({ part, render }: { part: WorkPart; render: TaskRenderer }) {
+function Part({ part, goal, render }: { part: WorkPart; goal: string; render: TaskRenderer }) {
   const { phase, step, task, child, person, depends, depth } = part
   const cause = step?.reason && reason(step.reason)
   const text =
@@ -104,7 +103,7 @@ function Part({ part, render }: { part: WorkPart; render: TaskRenderer }) {
             </a>
           )}
           {task ? (
-            <ul>{render(task)}</ul>
+            <ul>{render(task, { text, personId: part.personId, goal })}</ul>
           ) : (
             <p className={cn(muted, 'px-2')}>
               {phase === 'scheduled' || phase === 'waiting' ? t('还没派出，暂不计入任务清单。') : t('暂无可查看的任务卡。')}
@@ -264,20 +263,22 @@ export function GoalDetail({ goal: g, render }: { goal: WorkGoal; render: TaskRe
         </div>
       </div>
       <div className="flex gap-6 border-b border-border" role="group" aria-label={t('任务详情')}>
-        {Object.entries({ parts: single ? t('进度') : t('分工'), records: t('任务记录'), delivery: t('交付') }).map(([id, name]) => (
-          <button
-            type="button"
-            key={id}
-            aria-pressed={tab === id}
-            onClick={() => select(id)}
-            className={cn(
-              'border-b-2 px-0.5 py-2 text-sm',
-              id === tab ? 'border-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
-            )}
-          >
-            {name}
-          </button>
-        ))}
+        {Object.entries({ parts: single ? t('进度') : t('分工'), records: t('任务记录'), delivery: t('交付') }).map(
+          ([id, name]) => (
+            <button
+              type="button"
+              key={id}
+              aria-pressed={tab === id}
+              onClick={() => select(id)}
+              className={cn(
+                'border-b-2 px-0.5 py-2 text-sm',
+                id === tab ? 'border-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
+              )}
+            >
+              {name}
+            </button>
+          ),
+        )}
       </div>
       {tab === 'parts' ? (
         <div className="space-y-2">
@@ -289,7 +290,11 @@ export function GoalDetail({ goal: g, render }: { goal: WorkGoal; render: TaskRe
                 </a>
               ) : null,
             )}
-          {single ? <ul>{render(g.tasks[0])}</ul> : g.parts.map((part) => <Part key={part.key} part={part} render={render} />)}
+          {single ? (
+            <ul>{render(g.tasks[0], { text: g.summary, personId: g.tasks[0].assignee?.id, goal: g.title })}</ul>
+          ) : (
+            g.parts.map((part) => <Part key={part.key} part={part} goal={g.title} render={render} />)
+          )}
         </div>
       ) : tab === 'records' ? (
         <Records goal={g} />

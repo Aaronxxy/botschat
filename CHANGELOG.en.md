@@ -12,6 +12,7 @@
 - Tasks opens with **Overview** and **List**. Browse by goal or find and edit individual cards. Compare the list with details on a desktop, or open a goal and return to the list on a phone. Narrow the view by chat, organisation, assignee, status or keyword.
 - Existing title prefixes group work within each chat. Swarm plans, actual task cards and delegated branches join through their recorded links. Unrelated cards stay independent. Identical titles across chats stay separate. Browsing requires no renaming and never imports work, triggers assignments or grants access.
 - See what matters first, such as a lead waiting to assign work, a researcher yet to accept, or a missing day of data. A decision that needs your input takes priority. A missing update stays explicit. A scheduled check is labelled separately from a promised delivery time.
+- Expanding an assignment keeps the title, matching progress text and read-only status in one place. Original task notes retain comments and unedited progress. Editing and evidence links stay available.
 - Open a goal to inspect assignments, prerequisites, original deliveries, independent review and 30 days of activity. Pending steps explain what they need. Skipping, cancelling and submitting a result do not count as passing review. Follow links back to the evidence.
 - Find workstream analysis, the timeline, project files and collaboration management under **Tasks → …**. Old links still work. Existing reporting lines, Swarm controls, delegation and opt-in task import are preserved.
 

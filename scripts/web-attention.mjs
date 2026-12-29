@@ -200,6 +200,7 @@ await runViews(async ({ page, engine, gid, api, post, base, messages, screenshot
   const { task } = await api(group + '/tasks', {
     title: '【周报·成本】核对上周费用',
     goal: '按同一口径核对',
+    note: '金额以财务确认的发票为准。',
     assigneeId: first.author.id,
     dependsOn: [],
     sourceSeq: seq,
@@ -207,7 +208,7 @@ await runViews(async ({ page, engine, gid, api, post, base, messages, screenshot
   })
   const progress = row(seq).locator('[data-work-progress]')
   await progress.waitFor()
-  await api('/tasks/' + task.id, { progress: '已核完差旅费，等两张发票再算总额。' }, true, 'PATCH')
+  await api('/tasks/' + task.id, { progress: '#987 · 已核完差旅费，等两张发票再算总额。' }, true, 'PATCH')
   await progress.getByText(/已核完差旅费/).waitFor()
   await screenshot('instruction')
   await progress.getByRole('link').first().click()
@@ -218,6 +219,15 @@ await runViews(async ({ page, engine, gid, api, post, base, messages, screenshot
     .first()
     .waitFor()
   await goal.locator('summary').first().click()
+  const part = goal.locator('details[open]').first()
+  const visible = await part.innerText()
+  assert.equal(visible.split('核对上周费用').length, 2)
+  assert.equal(visible.split('已核完差旅费').length, 2)
+  assert.doesNotMatch(visible, /#987|财务确认/)
+  await button(part, '原始说明').click()
+  await part.getByText(/金额以财务确认的发票为准/).waitFor()
+  await part.getByText(/#987 · 已核完差旅费/).waitFor()
+  await button(part, '原始说明').click()
   const evidence = goal.getByRole('button', { name: '#' + seq, exact: true })
   await evidence.click()
   await row(seq).waitFor()

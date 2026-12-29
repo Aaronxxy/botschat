@@ -1,5 +1,5 @@
 import { useDecisionStatus } from '@/components/chat/use-decision-status'
-import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { FolderOpen, ListChecks, LoaderCircle, Search, SlidersHorizontal, Users, X } from 'lucide-react'
 import { Empty } from '@/components/pichat/page'
 import { Segmented } from '@/components/pichat/segmented'
@@ -13,6 +13,7 @@ import { sortTasks, type Task } from '@/lib/tasks'
 import { orgSections, type ChartAgent } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
 import { anchored, attention, closed, goalPath, goalRank, type WorkGoal } from '@/lib/work-goals'
+import type { TaskRenderer } from './task-row'
 import { GoalDetail, kindLabel, PhaseTag } from './goal-detail'
 
 type Chart = { orgs: { id: string; name: string }[]; chart: ChartAgent[] }
@@ -44,7 +45,7 @@ interface Props {
   goals: WorkGoal[]
   list: boolean
   onList: (v: boolean) => void
-  render: (task: Task, link?: boolean) => ReactNode
+  render: TaskRenderer
   filters: Filters
   setFilters: (v: Filters) => void
 }
@@ -274,13 +275,13 @@ export function GoalBrowser({ selected, goals, list, onList, render, filters, se
                         >
                           {p.name} {p.title}
                         </h3>
-                        <ul>{p.tasks.map((x) => render(x, true))}</ul>
+                        <ul>{p.tasks.map((x) => render(x))}</ul>
                       </div>
                     ))}
                   </section>
                 ))
               ) : (
-                <ul className="divide-y divide-border">{cards.slice(0, limit).map((x) => render(x, true))}</ul>
+                <ul className="divide-y divide-border">{cards.slice(0, limit).map((x) => render(x))}</ul>
               )
             ) : (
               headings.map((title, i) => {

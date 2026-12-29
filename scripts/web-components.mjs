@@ -171,8 +171,11 @@ await runViews(async ({
   await snap(map.seq,'map-night')
   await page.emulateMedia({colorScheme:'light'})
   await button(row(map.seq),'展开交互视图').click()
+  await settled(map.seq)
   await geo.locator('summary').click()
   await geo.locator('.ui-donut-ring strong').getByText('16.7%').waitFor()
+  // Opening the comparison grows the outer frame and recentres the dialog.
+  await settled(map.seq)
   await button(geo,'里程').click()
   await geo.locator('.ui-donut-ring strong').getByText('17.4%').waitFor()
   await settled(map.seq)

@@ -219,6 +219,7 @@ export const tasks: Record<string, string> = {
   '暂无可查看的任务卡。': 'No task cards available.',
   '近 30 天的任务记录': 'Activity in the last 30 days',
   '近 30 天没有可查看的记录。': 'No activity to show for the last 30 days.',
+  '原始说明': 'Original task notes',
   '查看原文': 'View original',
   '还没有关联交付原文。': 'No delivery message linked yet.',
   '待重新核对': 'Needs rechecking',

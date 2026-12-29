@@ -4,7 +4,7 @@ import { useConfirm } from '@/components/pichat/confirm'
 import { Empty, Page } from '@/components/pichat/page'
 import { canDeleteTask } from '@/components/tasks/task-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
-import { TaskRow } from '@/components/tasks/task-row'
+import { TaskRow, type TaskRenderer } from '@/components/tasks/task-row'
 import { TimelineView } from '@/components/timeline/timeline-view'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/motion/dropdown-menu'
 import { GoalBrowser, initialFilters } from '@/components/tasks/goal-browser'
@@ -71,7 +71,7 @@ export function Tasks() {
   useEffect(() => {
     if (draftGid && membership !== null && !membership.split(',').includes(draftGid)) setDraft(null)
   }, [draftGid, membership])
-  const row = (t: Task, link = false) => {
+  const row: TaskRenderer = (t, header) => {
     const g = info[t.groupId]
     return (
       <TaskRow
@@ -82,7 +82,7 @@ export function Tasks() {
         canDelete={canDeleteTask(t, meId, g?.myRole)}
         showGroup
         phase={phases.get(t.id)}
-        linkGoal={link}
+        header={header}
         onJump={jump}
         onEdit={edit}
         onDelete={remove}
