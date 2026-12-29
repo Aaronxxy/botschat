@@ -237,7 +237,11 @@ func (s *Server) rulingStatus(a *actor) ([]obj, error) {
 	if decisionAgent(a.RunLabel) == "" {
 		return out, nil
 	}
-	rows, err := s.db.R.Query(`SELECT request_seq FROM work_rulings WHERE group_id=? AND (lead_id=? OR arbiter_id=?) AND expires_at>? ORDER BY request_seq DESC LIMIT 50`, a.RunLabel, a.ID, a.ID, now())
+	// Expiry closes the decision window. A dispatched check keeps its
+	// progress visible even when the worker reports after that window.
+	rows, err := s.db.R.Query(`SELECT request_seq FROM work_rulings
+ WHERE group_id=? AND (lead_id=? OR arbiter_id=?) AND (expires_at>? OR state='dispatched')
+ ORDER BY request_seq DESC LIMIT 50`, a.RunLabel, a.ID, a.ID, now())
 	if err != nil {
 		return nil, err
 	}
@@ -280,24 +284,27 @@ func (s *Server) rulingStatus(a *actor) ([]obj, error) {
 }
 
 // A completed read-only check is evidence, not approval of the parent.
-func (s *Server) returnRulingCheck(tx *sql.Tx, after *[]func(), child *taskRow) error {
-	var parent string
-	err := tx.QueryRow(`SELECT p.id FROM work_rulings r JOIN tasks p ON p.id=r.task_id AND p.scope_version=r.version
+func (s *Server) returnRulingCheck(tx *sql.Tx, after *[]func(), child, status string) error {
+	var parent, lead, worker, workspace string
+	err := tx.QueryRow(`SELECT p.id,r.lead_id,r.worker_id,r.workspace_id FROM work_rulings r JOIN tasks p ON p.id=r.task_id AND p.scope_version=r.version
+ JOIN tasks t ON t.id=r.child_id AND t.assignee_id=r.worker_id AND t.created_by=r.lead_id AND t.group_id=r.workspace_id
+ JOIN members wm ON wm.group_id=r.workspace_id AND wm.principal_id=r.worker_id
  JOIN principals a ON a.id=p.assignee_id AND a.handoff_note_seq=r.lead_epoch AND a.disabled=0 AND a.deleted_at IS NULL
  JOIN principals w ON w.id=r.worker_id AND w.handoff_note_seq=r.worker_epoch AND w.disabled=0 AND w.deleted_at IS NULL
  JOIN members owner ON owner.group_id=p.group_id AND owner.principal_id=p.assignee_id
  JOIN members member ON member.group_id=r.workspace_id AND member.principal_id=p.assignee_id
- WHERE r.child_id=? AND r.worker_id=? AND r.lead_id=? AND r.workspace_id=? AND r.state='dispatched'
+ WHERE r.child_id=? AND t.status=? AND t.freeze_reason='' AND r.state='dispatched'
+ AND a.successor_id IS NULL AND w.successor_id IS NULL
  AND p.group_id=r.group_id AND p.assignee_id=r.lead_id AND p.status IN ('todo','doing') AND p.freeze_reason=''
- AND NOT EXISTS(SELECT 1 FROM task_checkpoints c WHERE c.task_id=p.id AND c.tracking<>'active')`, child.ID, child.AssigneeID, child.CreatedBy, child.GroupID).Scan(&parent)
+ AND NOT EXISTS(SELECT 1 FROM task_checkpoints c WHERE c.task_id IN (p.id,t.id) AND c.tracking<>'active')`, child, status).Scan(&parent, &lead, &worker, &workspace)
 	if err == sql.ErrNoRows {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if repairWorker(child.CreatedBy) != child.AssigneeID || !directBoss(tx, child.AssigneeID, child.CreatedBy) {
+	if repairWorker(lead) != worker || !directBoss(tx, worker, lead) || !s.canCommand(tx, lead, worker, workspace) {
 		return nil
 	}
-	return s.workOutcome(tx, after, parent, "check_"+child.Status)
+	return s.workOutcome(tx, after, parent, child, "check_"+status)
 }

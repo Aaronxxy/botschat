@@ -105,6 +105,46 @@ func (s *Server) emitRequests(tx *sql.Tx, after *[]func(), gid string, seq int64
 	return s.emit(tx, after, gid, "request_state", obj{"groupId": gid, "seq": seq, "requests": list})
 }
 
+// Only the configured pilot participants can keep an existing plan through
+// a status question. A worker is not a lead and gains no planning rights.
+func pilotParticipant(id string) bool {
+	if id == "" {
+		return false
+	}
+	if repairWorker(id) != "" {
+		return true
+	}
+	for pair := range strings.SplitSeq(repairPairs, ",") {
+		lead, worker, ok := strings.Cut(pair, "=")
+		if ok && worker == id && repairWorker(lead) == id {
+			return true
+		}
+	}
+	return false
+}
+
+// The status allowlist recognises simple handles. Strip actual resolved
+// nicknames as well (including non-ASCII ones), only at a word boundary.
+func statusRequest(body string, targets []target) bool {
+	body = strings.TrimSpace(body)
+	for strings.HasPrefix(body, "@") {
+		longest := 0
+		for _, t := range targets {
+			if n := prefixFold(body[1:], t.nick); n > longest {
+				longest = n
+			}
+		}
+		rest := body[1+longest:]
+		// i18n-ignore: literal mention separators accepted in either language.
+		trimmed := strings.TrimLeft(rest, " \t\n\r,，:：")
+		if longest == 0 || rest == trimmed {
+			break
+		}
+		body = trimmed
+	}
+	return statusOnly(body)
+}
+
 func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid string, seq, at int64, req sendReq, targets []target, members map[string]gm, explicit []string, all bool) error {
 	if a.isHuman() {
 		// Exclude mass broadcasts, decisions and disabled/non-members. A direct
@@ -112,6 +152,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 		if req.saveDecision != nil || (len(req.Files) == 0 && courtesy(req.Text)) {
 			return nil
 		}
+		status := repairPairs != "" && len(req.Files) == 0 && req.ReplyTo == nil && statusRequest(req.Text, targets)
 		for _, t := range targets {
 			if m := members[t.id]; m.kind != "agent" || m.disabled {
 				continue
@@ -129,7 +170,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 				}
 			}
 			direction := members[t.id].owner == a.ID && !shortAck(req.Text)
-			if direction && repairWorker(t.id) != "" && len(req.Files) == 0 && req.ReplyTo == nil && statusOnly(req.Text) {
+			if direction && status && pilotParticipant(t.id) {
 				direction = false // still record, wake and require a reply
 			}
 			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(direction)); err != nil {

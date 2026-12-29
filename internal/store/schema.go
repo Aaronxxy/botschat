@@ -1066,4 +1066,17 @@ CREATE TABLE work_jobs (
  UNIQUE(task_id,execution,label)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX ix_work_job_parent ON work_jobs(parent_id,batch);
+`,
+	// 64: Only pending, non-command work receipts. Distinct job batches
+	// must survive a shared budget outage without overwriting each other.
+	`
+CREATE TABLE work_result_queue (
+ source_id TEXT PRIMARY KEY,
+ parent_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ outcome TEXT NOT NULL CHECK(outcome IN ('job_done','job_failed','check_done','check_blocked')),
+ due INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_work_result_due ON work_result_queue(due);
+CREATE INDEX ix_work_result_parent ON work_result_queue(parent_id);
+CREATE INDEX ix_work_job_batch ON work_jobs(batch);
 `}

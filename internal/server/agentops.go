@@ -637,11 +637,11 @@ func (s *Server) finishJobTx(tx *sql.Tx, after *[]func(), id, status string, cod
 			return bindErr
 		}
 		if local != "" {
+			if err := s.jobReturn(tx, after, batch); err != nil {
+				return err
+			}
 			if live {
 				meta["workTaskId"] = local
-				if err := s.jobReturn(tx, after, batch); err != nil {
-					return err
-				}
 			} else {
 				cmd = 0
 				meta["commander"] = false

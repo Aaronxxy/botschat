@@ -18,12 +18,10 @@ type workBinding struct {
 	taskVersion, parentVersion, agentEpoch, leadEpoch int64
 }
 
-func (s *Server) workBinding(q querier, gid, agent, task string) (workBinding, error) {
-	var b workBinding
-	var linked bool
-	err := q.QueryRow(`SELECT p.id,p.assignee_id,t.scope_version,p.scope_version,w.handoff_note_seq,a.handoff_note_seq,
-  EXISTS(SELECT 1 FROM task_returns WHERE task_id=p.id)
- FROM tasks t JOIN task_parents l ON l.task_id=t.id AND l.relation='delegate'
+// Starting work and returning a result share provenance checks, not
+// execution rights. A newer direction can stop execution without
+// suppressing a non-command report of what already happened.
+const workDelegation = ` FROM tasks t JOIN task_parents l ON l.task_id=t.id AND l.relation='delegate'
  JOIN tasks p ON p.id=l.parent_id AND p.assignee_id=t.created_by
  JOIN principals w ON w.id=t.assignee_id JOIN principals a ON a.id=p.assignee_id AND a.owner_id=w.owner_id
  JOIN groups g ON g.id=t.group_id AND g.work_of=a.id
@@ -32,15 +30,28 @@ func (s *Server) workBinding(q querier, gid, agent, task string) (workBinding, e
  JOIN members orig ON orig.group_id=p.group_id AND orig.principal_id=a.id
  JOIN messages src ON src.group_id=t.group_id AND src.seq=t.source_seq AND src.author_id=a.id
  JOIN mentions target ON target.group_id=t.group_id AND target.seq=t.source_seq AND target.target_id=w.id AND target.hop_stopped=0
- WHERE t.id=? AND t.group_id=? AND t.assignee_id=? AND t.status IN ('todo','doing') AND p.status IN ('todo','doing')
- AND t.freeze_reason='' AND p.freeze_reason='' AND t.blocked_by='' AND p.blocked_by='' AND t.delivery_seq=0 AND p.delivery_seq=0
+`
+
+var workProvenance = `
+ AND p.status IN ('todo','doing') AND t.freeze_reason='' AND p.freeze_reason=''
  AND w.disabled=0 AND w.deleted_at IS NULL AND w.successor_id IS NULL
  AND a.disabled=0 AND a.deleted_at IS NULL AND a.successor_id IS NULL
  AND NOT EXISTS(SELECT 1 FROM task_origins orig LEFT JOIN messages source ON source.group_id=orig.group_id AND source.seq=orig.seq
  WHERE orig.task_id=t.id AND (source.seq IS NULL OR source.recalled_at IS NOT NULL))
- AND src.recalled_at IS NULL AND `+viaCommandsSQL("src")+`
+ AND src.recalled_at IS NULL AND ` + viaCommandsSQL("src") + `
  AND NOT EXISTS(SELECT 1 FROM task_checkpoints c WHERE c.task_id IN (p.id,t.id) AND c.tracking<>'active')
  AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id IN (p.id,t.id))
+`
+
+func (s *Server) workBinding(q querier, gid, agent, task string) (workBinding, error) {
+	var b workBinding
+	var linked bool
+	err := q.QueryRow(`SELECT p.id,p.assignee_id,t.scope_version,p.scope_version,w.handoff_note_seq,a.handoff_note_seq,
+  EXISTS(SELECT 1 FROM task_returns WHERE task_id=p.id)
+`+workDelegation+`
+ WHERE t.id=? AND t.group_id=? AND t.assignee_id=? AND t.status IN ('todo','doing')
+ AND t.blocked_by='' AND p.blocked_by='' AND t.delivery_seq=0 AND p.delivery_seq=0
+`+workProvenance+`
  AND NOT EXISTS(SELECT 1 FROM tasks u,json_each(u.depends_on) d LEFT JOIN tasks dep ON dep.id=d.value
    WHERE u.id IN (t.id,p.id) AND (dep.id IS NULL OR dep.status<>'done' OR dep.freeze_reason<>''))
  AND NOT EXISTS(SELECT 1 FROM decisions WHERE task_id IN (t.id,p.id) AND status='open')
@@ -86,7 +97,8 @@ func (s *Server) bindWorkJob(tx *sql.Tx, a *actor, job, task, label string) erro
 	}
 	var active string
 	err = tx.QueryRow(`SELECT w.batch FROM work_jobs w JOIN jobs j ON j.id=w.job_id
- WHERE w.parent_id=? AND w.parent_version=? AND j.status='running' LIMIT 1`, b.parent, b.parentVersion).Scan(&active)
+ WHERE w.parent_id=? AND w.parent_version=? AND j.agent_id=? AND w.agent_epoch=? AND w.lead_epoch=?
+ AND j.status='running' LIMIT 1`, b.parent, b.parentVersion, a.ID, b.agentEpoch, b.leadEpoch).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
 		active = job
 	} else if err != nil {
@@ -135,12 +147,46 @@ func (s *Server) jobReturn(tx *sql.Tx, after *[]func(), batch string) error {
 	if failed > 0 {
 		outcome = "job_failed"
 	}
-	return s.workOutcome(tx, after, parent, outcome)
+	return s.reportJobBatch(tx, after, batch, parent, outcome)
+}
+
+// At least one delegation must still lead to this exact parent. Any
+// failures count, including jobs on a sibling frozen during execution.
+// Never let the order of the callbacks select the route.
+func (s *Server) reportJobBatch(tx *sql.Tx, after *[]func(), batch, parent, outcome string) error {
+	var lead string
+	err := tx.QueryRow("SELECT coalesce(assignee_id,'') FROM tasks WHERE id=?", parent).Scan(&lead)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	worker := repairWorker(lead)
+	if worker == "" || !directBoss(tx, worker, lead) {
+		return nil
+	}
+	var gid string
+	err = tx.QueryRow(`SELECT t.group_id `+workDelegation+`
+ JOIN work_jobs x ON x.task_id=t.id AND x.parent_id=p.id
+ JOIN jobs j ON j.id=x.job_id AND j.group_id=t.group_id AND j.agent_id=w.id
+ WHERE x.batch=? AND p.id=? AND w.id=? AND t.scope_version=x.task_version AND p.scope_version=x.parent_version
+ AND w.handoff_note_seq=x.agent_epoch AND a.handoff_note_seq=x.lead_epoch`+workProvenance+` LIMIT 1`, batch, parent, worker).Scan(&gid)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !s.canCommand(tx, lead, worker, gid) {
+		return nil
+	}
+	return s.workOutcome(tx, after, parent, batch, outcome)
 }
 
 // Return a typed, local-only receipt. A workspace event never carries
 // task text, a job ID or evidence into the coordination or goal room.
-func (s *Server) workOutcome(tx *sql.Tx, after *[]func(), parent, outcome string) error {
+func (s *Server) workOutcome(tx *sql.Tx, after *[]func(), parent, source, outcome string) error {
 	var linked bool
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM task_returns WHERE task_id=?)", parent).Scan(&linked); err != nil {
 		return err
@@ -156,7 +202,15 @@ func (s *Server) workOutcome(tx *sql.Tx, after *[]func(), parent, outcome string
 	}
 	meta := obj{"type": "work_result", "taskId": parent, "agentId": card.AssigneeID, "commander": false, "outcome": outcome}
 	text := i18n.T(s.langOf(card.AssigneeID), "本群任务 %s 收到工作区回执（%s）。请核对交付，此通知不代表已验收。", parent, outcome)
-	return s.sendLocalNotice(tx, after, card.AssigneeID, card.GroupID, text, meta, false)
+	sent, err := s.tryLocalNotice(tx, after, card.AssigneeID, card.GroupID, text, meta, false)
+	if err != nil || sent {
+		return err
+	}
+	// A separate durable entry per job batch or evidence check. A later
+	// transition of the same check supersedes its previous pending result.
+	_, err = tx.Exec(`INSERT INTO work_result_queue(source_id,parent_id,outcome,due) VALUES(?,?,?,?)
+ ON CONFLICT(source_id) DO UPDATE SET outcome=excluded.outcome,due=excluded.due`, source, parent, outcome, now()+time.Minute.Milliseconds())
+	return err
 }
 
 // The coordination room sees only a local card and aggregate state. File

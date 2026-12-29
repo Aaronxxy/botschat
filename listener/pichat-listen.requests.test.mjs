@@ -214,7 +214,53 @@ test('ordinary job binding uses only a targeted live task, never text or a diffe
   assert.equal(ordinaryTaskFor({...a,kind:'system',meta:{type:'job',workTaskId:'t_local',commander:true,agentId:me}},me),'t_local');
   const approval={...a,meta:{type:'work_decision',agentId:me,verdict:'approve'}};
   assert.deepEqual(approvedChecks([approval],me),[12]);
-  for (const mod of [{wakeHeld:true},{recalled:true},{new:false},{author:null},{meta:{...approval.meta,verdict:'reject'}},{meta:{...approval.meta,agentId:'other'}},{text:'approve',meta:null}]){
+  for (const mod of [{wakeHeld:true},{recalled:true},{new:false},{author:null},{meta:{...approval.meta,inactive:true}},{meta:{...approval.meta,verdict:'reject'}},{meta:{...approval.meta,agentId:'other'}},{text:'approve',meta:null}]){
     assert.deepEqual(approvedChecks([{...approval,...mod}],me),[]);
   }
+});
+
+function targetedWork(type, seq = 583) {
+  const m = { kind: 'text', new: true, seq, mentions: [me],
+    author: { kind: 'agent', id: 'sender', canCommandYou: type !== 'work_check' },
+    meta: { type, agentId: me, taskId: 't_' + seq } };
+  if (type === 'work_decision') m.meta.verdict = 'approve';
+  return m;
+}
+
+for (const type of ['work_decision', 'work_assignment', 'work_request', 'work_check', 'job', 'work_result', 'task_return']) {
+  test('inbox-only ' + type + ' retains its own queue entry and read cursor, even beside a command', async () => {
+    const { l, log } = fixture();
+    const work = type === 'job' ? { ...alarm, seq: 583, meta: { ...alarm.meta, type, workTaskId: 't_local' } }
+      : ['work_result', 'task_return'].includes(type) ? { ...alarm, seq: 583, meta: { agentId: me, type, commander: false } }
+      : targetedWork(type);
+    const unrelated = { ...targetedWork('normal', 584), meta: {} };
+    const call = l.call;
+    l.call = (method, p, ...rest) => p.includes('/messages?before=') ? { messages: [work, unrelated] } : call(method, p, ...rest);
+    l.enqueue(gid, { lastSeq: 584 });
+    assert.deepEqual(await l.takeQueued('other', 'full', me), []);
+    assert.deepEqual(l.queue, [gid]);
+    const g = l.groups.get(gid);
+    assert.equal(g.pending, true);
+    assert.equal(g.lastSeq, 584);
+    assert.equal(g.retries.length, 0);
+    assert(!log.some(r => r.p.endsWith('/read')));
+  });
+}
+
+test('a human question cannot acknowledge an assignment or decision on the same read', () => {
+  const { l } = fixture();
+  const work = [targetedWork('work_assignment', 581), targetedWork('work_decision', 582), targetedWork('work_check', 583)];
+  for (let i = 0; i < 2; i++) l.deferSystem(gid, work, me, 2);
+  assert.deepEqual(l.groups.get(gid)?.retries.map(r => [r.fromSeq, r.lastSeq]), [[581, 581], [582, 582], [583, 583]]);
+});
+
+test('ordinary inbox conversations remain mergeable', async () => {
+  const { l } = fixture();
+  const call = l.call;
+  const messages = [{ ...targetedWork('normal', 584), meta: {} }];
+  l.call = (method, p, ...rest) => p.includes('/messages?before=') ? { messages } : call(method, p, ...rest);
+  l.enqueue(gid, { lastSeq: 584 });
+  const extras = await l.takeQueued('other', 'full', me);
+  assert.deepEqual(extras.map(x => x.gid), [gid]);
+  assert.deepEqual(l.queue, []);
 });

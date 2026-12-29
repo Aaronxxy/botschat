@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
 	"pichat/internal/i18n"
@@ -120,6 +121,13 @@ func (s *Server) taskReturnRoute(q querier, tid string) (returnRoute, error) {
 }
 
 func (s *Server) recordTaskReturn(tx *sql.Tx, after *[]func(), before, t *taskRow, review string) error {
+	// An unsent check belongs to this transition only. A reopened card
+	// may reach the same status again before the budget recovers.
+	if t.Status != before.Status {
+		if _, err := tx.Exec("DELETE FROM work_result_queue WHERE source_id=?", t.ID); err != nil {
+			return err
+		}
+	}
 	var result string
 	switch {
 	case review == "reject":
@@ -135,7 +143,7 @@ func (s *Server) recordTaskReturn(tx *sql.Tx, after *[]func(), before, t *taskRo
 		return nil
 	}
 	if t.Status != before.Status && (t.Status == "done" || t.Status == "blocked") {
-		if err := s.returnRulingCheck(tx, after, t); err != nil {
+		if err := s.returnRulingCheck(tx, after, t.ID, t.Status); err != nil {
 			return err
 		}
 	}
@@ -202,6 +210,7 @@ func (s *Server) retryTaskReturns() {
 	if repairPairs == "" {
 		return
 	}
+	s.retryWorkResults()
 	ids, err := scanStrings(s.db.R.Query("SELECT task_id FROM task_returns WHERE due>0 AND due<=? ORDER BY due LIMIT 32", now()))
 	if err != nil {
 		s.log.Error("load pending task returns", "err", err)
@@ -210,6 +219,36 @@ func (s *Server) retryTaskReturns() {
 	for _, id := range ids {
 		if err := s.tx(func(tx *sql.Tx, after *[]func()) error { return s.flushTaskReturn(tx, after, id) }); err != nil {
 			s.log.Error("retry task return", "err", err)
+		}
+	}
+}
+
+// Claim and revalidate under the same writer transaction as delivery.
+// A stale result is retired, a budget miss requeues it, and any SQL
+// error rolls back the claim. Repeated sweeps cannot send it twice.
+func (s *Server) retryWorkResults() {
+	ids, err := scanStrings(s.db.R.Query("SELECT source_id FROM work_result_queue WHERE due<=? ORDER BY due LIMIT 32", now()))
+	if err != nil {
+		s.log.Error("load pending work results", "err", err)
+		return
+	}
+	for _, id := range ids {
+		err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+			var parent, outcome string
+			err := tx.QueryRow("DELETE FROM work_result_queue WHERE source_id=? AND due<=? RETURNING parent_id,outcome", id, now()).Scan(&parent, &outcome)
+			if err == sql.ErrNoRows {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if status, ok := strings.CutPrefix(outcome, "check_"); ok {
+				return s.returnRulingCheck(tx, after, id, status)
+			}
+			return s.reportJobBatch(tx, after, id, parent, outcome)
+		})
+		if err != nil {
+			s.log.Error("retry work result", "err", err)
 		}
 	}
 }

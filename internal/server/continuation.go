@@ -106,21 +106,28 @@ func (s *Server) sendPlanNotice(tx *sql.Tx, after *[]func(), lead, gid, text str
 }
 
 func (s *Server) sendLocalNotice(tx *sql.Tx, after *[]func(), lead, gid, text string, meta obj, commander bool) error {
+	_, err := s.tryLocalNotice(tx, after, lead, gid, text, meta, commander)
+	return err
+}
+
+// A budget miss is distinct from a committed notice. Callers that own a
+// result must record the pending receipt in the same transaction.
+func (s *Server) tryLocalNotice(tx *sql.Tx, after *[]func(), lead, gid, text string, meta obj, commander bool) (bool, error) {
 	lim := s.groupLimits(tx, gid)
 	var owner string
 	if err := tx.QueryRow("SELECT owner_id FROM principals WHERE id=?", lead).Scan(&owner); err != nil {
-		return err
+		return false, err
 	}
 	if !s.rl.peek(agentBudgetKey(lead, gid), lim.perAgent, time.Hour) || !s.rl.allow(budgetKey(owner, gid), lim.wakes, time.Hour) {
-		return nil
+		return false, nil
 	}
 	s.rl.allow(agentBudgetKey(lead, gid), lim.perAgent, time.Hour)
 	seq, err := s.systemMessageFor(tx, after, gid, text, meta, lead)
 	if err != nil {
-		return err
+		return false, err
 	}
 	*after = append(*after, func() { s.wk.schedule(lead, gid, "mention", seq, 0, commander) })
-	return nil
+	return true, nil
 }
 
 func (s *Server) planCommand(q querier, gid string, seq int64, lead string) bool {

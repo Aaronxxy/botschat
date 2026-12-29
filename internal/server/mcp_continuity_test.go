@@ -242,7 +242,8 @@ func TestCompactUnclaimedGoal(t *testing.T) {
 	}
 }
 
-func TestCompactCheckDoesNotGrantWork(t *testing.T) {
+func dispatchedCheck(t *testing.T) (*swarmLab, *client, string, string, string) {
+	t.Helper()
 	l, c, r, id := rulingLab(t)
 	ev := l.lead.send(l.ws, obj{"text": "only check this workspace evidence", "ignoreNew": true})["message"].(obj)["seq"]
 	req := compactCall(t, l.env, c.token, "task", obj{"action": "propose", "taskId": id, "scopeVersion": 1, "evidenceSeq": ev}, false)["structuredContent"].(obj)
@@ -254,11 +255,16 @@ func TestCompactCheckDoesNotGrantWork(t *testing.T) {
 	if rt["commander"] == true || rt["tier"] != "restricted" {
 		t.Fatal("evidence check issued command authority")
 	}
-	if _, bad := botTool(t, l.env, rt["token"].(string), "task_update", obj{"taskId": got["taskId"], "progress": "reviewed workspace evidence"}); bad {
+	return l, pm, id, rt["token"].(string), got["taskId"].(string)
+}
+
+func TestCompactCheckDoesNotGrantWork(t *testing.T) {
+	l, _, id, token, child := dispatchedCheck(t)
+	if _, bad := botTool(t, l.env, token, "task_update", obj{"taskId": child, "progress": "reviewed workspace evidence"}); bad {
 		t.Fatal("cannot report evidence check")
 	}
 	for range 2 {
-		if msg, bad := botTool(t, l.env, rt["token"].(string), "task_update", obj{"taskId": got["taskId"], "status": "done", "progress": "completed evidence check"}); bad {
+		if msg, bad := botTool(t, l.env, token, "task_update", obj{"taskId": child, "status": "done", "progress": "completed evidence check"}); bad {
 			t.Fatal(msg)
 		}
 	}

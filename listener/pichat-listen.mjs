@@ -405,18 +405,48 @@ export async function coordTool(server, token, name, args) {
 // The automatic path accepts only a typed server receipt. It never reads
 // a scope, worker, command, or approval out of natural language.
 export function approvedChecks(messages, me) {
-  return [...new Set(messages.filter(m => m.new && !m.recalled && !m.wakeHeld && m.kind === 'text'
-    && m.author?.kind === 'agent' && m.author.canCommandYou === true && m.meta?.type === 'work_decision'
-    && m.meta.agentId === me && m.meta.verdict === 'approve' && Number.isSafeInteger(m.seq) && m.seq > 0)
+  return [...new Set(messages.filter(m => m.new && workText(m, me) && m.author.canCommandYou === true
+    && m.meta.type === 'work_decision' && m.meta.verdict === 'approve' && Number.isSafeInteger(m.seq) && m.seq > 0)
     .map(m => m.seq))];
+}
+
+const workTexts = new Set(['work_request', 'work_decision', 'work_assignment', 'work_check']);
+function workText(m, me) {
+  return m.kind === 'text' && m.author?.kind === 'agent' && m.meta?.agentId === me && workTexts.has(m.meta.type)
+    && !m.recalled && !m.wakeHeld && !m.meta.inactive;
+}
+
+// This group's token, workspace and task bindings must be used even when
+// the Listener found the assignment via inbox catch-up without a wake.
+function needsWorkTurn(m, me) {
+  if (workText(m, me)) return true;
+  const meta = m.meta;
+  return m.kind === 'system' && meta?.agentId === me && !meta.inactive &&
+    (['swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(meta.type) || (meta.type === 'job' && !!meta.workTaskId));
 }
 
 export function ordinaryTaskFor(m, me) {
   const meta = m?.meta;
-  if (m?.recalled || m?.wakeHeld || !meta || meta.agentId !== me || !/^t_[a-z0-9_]+$/.test(meta.workTaskId || meta.taskId || '')) return '';
-  if (m.kind === 'system' && meta.type === 'job' && meta.commander && !meta.stale) return meta.workTaskId || '';
-  if (m.kind === 'text' && m.author?.kind === 'agent' && m.author.canCommandYou && meta.type === 'work_assignment') return meta.taskId || '';
-  return '';
+  if (m?.recalled || m?.wakeHeld || !meta || meta.agentId !== me || meta.inactive) return '';
+  let id;
+  if (m.kind === 'system' && meta.type === 'job' && meta.commander && !meta.stale) id = meta.workTaskId;
+  if (workText(m, me) && m.author.canCommandYou === true && meta.type === 'work_assignment') id = meta.taskId;
+  return typeof id === 'string' && /^t_[a-z0-9_]+$/.test(id) ? id : '';
+}
+
+function ordinaryTasks(messages, me, trigger, lang) {
+  if (!ordinaryTaskFor(trigger, me)) return { ids: [], note: '' };
+  const refs = new Map();
+  for (const m of messages) {
+    const id = ordinaryTaskFor(m, me);
+    if (id) refs.set(id, m.seq);
+  }
+  const ids = [...refs.keys()];
+  const note = ids.length > 1 ? '\n' + tr(lang,
+    '本轮有多张工程卡。每项后台作业都要用 job --task-id <卡号> 选择对应的卡。消息与卡号如下。 ',
+    'Several assignments are in this turn. Use job --task-id <id> for each job. Match the message to its card. ')
+    + ids.map(id => '#' + refs.get(id) + ' → ' + id).join(', ') : '';
+  return { ids, note };
 }
 
 async function dispatchChecks(server, token, seqs, lang) {
@@ -1012,6 +1042,8 @@ async function cmdJob({ pos, opt, rest }) {
   const queued = !!(after || mem);
   const wait = [after ? `${new Date(after).toTimeString().slice(0, 5)} 以后` : '', mem ? `空闲内存 ≥ ${fmtMem(mem)}` : ''].filter(Boolean).join('、');
   const swarmTask = process.env.PICHAT_SWARM_TASK;
+  const candidates = process.env.PICHAT_TASK_IDS?.split(',');
+  if (candidates && !candidates.includes(opt['task-id'])) die('本轮有多张工程卡，请用 --task-id 指定本轮对应的卡号。');
   const taskId = opt['task-id'] ?? process.env.PICHAT_TASK_ID;
   if (taskId !== undefined && (typeof taskId !== 'string' || !/^t_[a-z0-9_]+$/.test(taskId) || swarmTask ||
       (process.env.PICHAT_TASK_ID && process.env.PICHAT_TASK_ID !== taskId))) die('普通作业必须绑定当前任务，不能与 Swarm 任务混用');
@@ -1028,6 +1060,7 @@ async function cmdJob({ pos, opt, rest }) {
   const argv = rest && rest.length > 1 ? rest : null;
   const env = { ...process.env, PICHAT_JOB_SECRET: res.secret, PICHAT_JOB_SERVER: creds.server, PICHAT_JOB_CMD: argv ? JSON.stringify(argv) : cmd, PICHAT_JOB_ARGV: argv ? '1' : '', PICHAT_JOB_LOG: log,
     ...(queued ? { PICHAT_JOB_AFTER: String(after), PICHAT_JOB_MEM: String(mem), PICHAT_JOB_LABEL: label } : {}) };
+  delete env.PICHAT_TASK_IDS;
   if (taskId) env.PICHAT_TASK_ID = taskId;
   // The run's token must not outlive the run inside a long job.
   withoutBriefSettings(env);
@@ -3404,7 +3437,9 @@ class Listener {
   deferSystem(gid, messages, me, authorityVersion) {
     const deferred = new Set();
     for (const m of messages) {
-      if (m.kind !== 'system' || m.meta?.agentId !== me || !['schedule', 'alarm', 'job', 'hook', 'swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(m.meta.type) || m.meta.inactive || m.recalled) continue;
+      const system = m.kind === 'system' && m.meta?.agentId === me && !m.meta.inactive && !m.recalled
+        && ['schedule', 'alarm', 'job', 'hook', 'swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(m.meta.type);
+      if (!system && !workText(m, me)) continue;
       deferred.add(m.seq);
       const key = gid + ':' + m.seq;
       // A later successful fetch may include the complete unread range
@@ -3542,17 +3577,12 @@ class Listener {
         if (mr.more) continue;
         const msgs = await this.wakeMessages(gid, mr.messages, [], mr.group, tok.token);
         const pick = pickTrigger(msgs, mr.group, me, tok.commander);
-        if (!pick.trigger) continue;
+        if (!pick.trigger || pick.fresh.some(m => needsWorkTurn(m, me))) continue;
         const questions = directQuestions(pick.aimedFresh, mr.group, me);
         if (questions.length && questions.every((m) => m.requests?.length)) {
           for (const m of questions) this.queueRequest(gid, m.seq);
           this.deferSystem(gid, pick.fresh, me, tok.authorityVersion);
           continue;
-        }
-        if (pick.fresh.some(m => ['swarm', 'plan', 'task_return', 'work_result', 'followup_gap', 'work_decision', 'work_assignment', 'work_check'].includes(m.meta?.type) && m.meta.agentId === me)) {
-          // An assignment needs its own workspace, file bridge and retry identity.
-          this.deferSystem(gid, pick.fresh, me, tok.authorityVersion);
-          if (pick.trigger.kind === 'system') continue;
         }
         // A wake or newer messages can arrive during either await. Never merge its authority or
         // clear its queue slot until its messages really have been fetched.
@@ -3624,7 +3654,7 @@ class Listener {
     const streamStart = this.streamAttempts || 0;
     let authorityVersion = job.retry?.authorityVersion;
     let possibleWrite = !!job.retry?.possibleWrite;
-    const seqs = job.retry?.seqs ?? job.seqs ?? (wake?.seq ? [wake.seq] : []);
+    let seqs = job.retry?.seqs ?? job.seqs ?? (wake?.seq ? [wake.seq] : []);
     job = { ...job, seqs };
     if (job.retry && this.retryCovered(gid, job.retry)) return;
     this.reloadConfig();
@@ -3826,9 +3856,20 @@ class Listener {
       // automatic task. Retire the read-only placeholder before the latter
       // takes the same key. The next persisted state is the normal inflight job.
       if (job.retry?.freshRead) delete this.state.retries[`${gid}:${job.lastSeq}`];
-      const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => ['swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(m.meta?.type) && m.meta.agentId === me && !m.meta.inactive);
+      // Keep simultaneous ordinary assignments (or approvals) together,
+      // but never let a different trigger consume a typed handoff. In
+      // particular, a read-only check must get its own restricted token.
+      const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => needsWorkTurn(m, me));
+      const together = m => workText(trigger, me) && workText(m, me) && m.meta.type === trigger.meta.type
+        && ['work_assignment', 'work_decision'].includes(trigger.meta.type);
       const deferred = split && (!job.retry || job.retry.freshRead)
-        ? this.deferSystem(gid, fresh.filter(m => m !== trigger), me, authorityVersion) : null;
+        ? this.deferSystem(gid, fresh.filter(m => m !== trigger && !together(m)), me, authorityVersion) : null;
+      if (deferred?.size) {
+        // Retries use the trigger's exact range. Keep the other accepted
+        // assignments too, so a retry cannot turn two choices into one.
+        const kept = seqs.filter(seq => !deferred.has(seq));
+        seqs = [...new Set([...kept, ...fresh.filter(together).map(m => m.seq)])];
+      }
       if (deferred?.size || requestSeq && job.retry) {
         msgs = msgs.filter((m) => !deferred?.has(m.seq) && !(m !== trigger && m.new && m.kind === 'system' && m.meta?.agentId === me));
       }
@@ -3948,7 +3989,7 @@ class Listener {
       // v1.2.1: other groups already waiting for this agent come along in the same run.
       // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
       // merge other groups' queued messages: nobody there could be answered (review fix 2).
-      extras = main && !requestSeq && !swarmRelay(trigger, me) && !['swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(trigger.meta?.type) && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
+      extras = main && !requestSeq && !swarmRelay(trigger, me) && !settledFresh.some(m => needsWorkTurn(m, me)) && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me, lang) : [];
 
       if (extras.length) {
@@ -4042,8 +4083,8 @@ class Listener {
       }
       // v1.6.0: the CLI switch note goes into the prompt itself (first), so a lean prompt carries it too.
       if (job.retry?.deferredSystem) interruptNote += '\n' + tr(lang,
-        '此检查因优先答复用户而延后。先核对最新指示和交付，过时或已完成的事项不要执行。',
-        'This check was deferred for a direct request. Verify current directions and deliveries. Skip superseded or completed work.');
+        '此项已单独排队。先核对最新指示和交付，过时或已完成的事项不要执行。',
+        'This item was queued separately. Verify current directions and deliveries. Skip superseded or completed work.');
       else if (job.retry?.executionId) interruptNote += '\n' + tr(lang,
         '正在续办中断或失败的请求。先查最新消息和任务，保留已发的进度，只做仍缺少的步骤。外部结果不明时先核实。',
         'Resuming after failure. Check current messages and tasks. Preserve prior progress and perform only missing steps. Verify uncertain external results first.');
@@ -4070,11 +4111,17 @@ class Listener {
           if (cli === 'codex') env.PICHAT_FILES_TOKEN = fileBridge.key;
         } catch (e) { this.log('文件工具未启用', e.code || e.message); }
       }
-      const approvals = compact && rt.pilotPlanning && !swarmSession && !newerRequests.length && !this.stopping
+      // A later question need not be a change of direction. Only an
+      // exact deferred decision can go back to the server for the live
+      // direction, freeze, grant and expiry checks in the dispatch transaction.
+      const deferredDecision = job.retry?.deferredSystem && job.retry.fromSeq === trigger.seq &&
+        job.lastSeq === trigger.seq && trigger.meta?.type === 'work_decision';
+      const approvals = compact && rt.pilotPlanning && !swarmSession && (!newerRequests.length || deferredDecision) && !this.stopping
         && group.compactTools.includes('task') && availableTools(group, 'delegate', 'task_update', 'send_message')
-        ? approvedChecks(fresh, me) : [];
+        ? approvedChecks(settledFresh, me) : [];
       const dispatchNote = approvals.length ? await dispatchChecks(this.config.server, runToken, approvals, lang) : '';
-      const extraText = dispatchNote + swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
+      const work = !swarmSession && tier !== 'restricted' ? ordinaryTasks(settledFresh, me, trigger, lang) : null;
+      const extraText = dispatchNote + (work?.note || '') + swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
         + (teamGrant ? handoffPrompt(teamGrant, lang) : '')
         + (isolated ? '\n' + tr(lang, '独立工作区，只能在本目录操作。汇报分支和提交，保留改动供验收。', 'Isolated workspace. Only work here. Report the branch and commits and keep edits for review.') + ' ' + swarmReport.branch : '')
         + (fileBridge?.note(lang) || '') + cliNote + authorityNote + requestInstructions(questions, trigger, (tools || bridge) && tier !== 'restricted' && availableTools(group, 'send_message'), lang) + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
@@ -4089,13 +4136,13 @@ class Listener {
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
       if (route.mode !== 'normal') this.log(`本次模型选择 ${route.mode} ${runModel || '默认'} ${effort || '默认档位'}`);
       if (tier === 'restricted' && cli === 'claude') applyClaudeGateway(env, this.runConfig(runModel, cli));
-      for (const k of ['PICHAT_TASK_ID', 'PICHAT_SWARM_TASK', 'PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
+      for (const k of ['PICHAT_TASK_ID', 'PICHAT_TASK_IDS', 'PICHAT_SWARM_TASK', 'PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
       if (swarmSession && trigger.meta.taskId && !trigger.meta.coordinator && !['attention', 'complete', 'stall', 'narrate'].includes(trigger.meta.action)) {
         env.PICHAT_SWARM_TASK = trigger.meta.taskId;
       }
-      const workTask = ordinaryTaskFor(trigger, me);
-      if (!swarmSession && tier !== 'restricted' && workTask) env.PICHAT_TASK_ID = workTask;
+      if (work?.ids.length === 1) env.PICHAT_TASK_ID = work.ids[0];
+      else if (work?.ids.length > 1) env.PICHAT_TASK_IDS = work.ids.join(',');
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
       if (hasMcp && cli === 'codex') env.PICHAT_MCP_TOKEN = runToken;
 
@@ -4445,7 +4492,7 @@ class Listener {
         if (g) g.doneSeq = Math.max(g.doneSeq, lastSeq);
         delete this.state.retries[`${gid}:${lastSeq}`];
         this.settleReadRetries(gid, firstNew, lastSeq);
-        this.ackMessages(gid, deferred?.size ? fresh.filter((m) => !deferred.has(m.seq)) : fresh);
+        this.ackMessages(gid, settledFresh);
         this.saveState();
         this.log(`run 完成：群 ${gid} ${detail}`);
       } else {

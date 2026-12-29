@@ -2,7 +2,7 @@
 // Real server, run tokens, Listener, tools and inbox. Only model turns are
 // replaced. No model keys, credentials, external services or local state.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtempSync, readFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -148,7 +148,7 @@ try {
 
   // Use the PM's own token for automatic dispatch. The mock model only
   // proposes and decides. It deliberately never calls dispatch or delegate.
-  async function turn(agent, groupId, lastSeq, expectedTier, act) {
+  async function turn(agent, groupId, lastSeq, expectedTier, act, retry) {
     let called = false, failed;
     agent.listener.runWithSession = async ({ tier, prompt, mcp, env: child }) => {
       try {
@@ -167,9 +167,28 @@ try {
       } catch (e) { failed ??= e; }
       return { ok: true, text: 'Checked.' };
     };
-    await agent.listener.runJob({ groupId, lastSeq, direct: true });
+    await agent.listener.runJob({ groupId, lastSeq, retry });
     if (failed) throw failed;
     assert(called, 'no model turn');
+  }
+  // Reproduce catch-up without SSE. Give another active room the
+  // opportunity to take this page, then run the retained group itself.
+  async function inboxTurn(agent, groupId, seq, act) {
+    const { listener, token, id } = agent;
+    const pending = (await call('GET', '/inbox', undefined, token)).groups.find(g => g.id === groupId);
+    assert(pending?.mentionsMe && pending.lastSeq >= seq);
+    listener.enqueue(groupId, { lastSeq: pending.lastSeq });
+    const merged = await listener.takeQueued('other-room', 'project', id);
+    assert(!merged.some(x => x.gid === groupId), 'typed handoff wrongly merged as secondary group');
+    assert(listener.queue.includes(groupId));
+    const queued = listener.groups.get(groupId);
+    assert(queued.pending && !queued.wake && !queued.direct);
+    const lastSeq = queued.lastSeq;
+    listener.queue.splice(listener.queue.indexOf(groupId), 1);
+    queued.pending = queued.queued = false;
+    queued.lastSeq = undefined;
+    await turn(agent, groupId, lastSeq, 'project', act);
+    assert(listener.state.wakeAcks[groupId + ':' + seq], 'handoff was not acknowledged in its own room');
   }
   const evidence = (await call('POST', '/groups/' + main + '/messages',
     { text: 'Synthetic reference for comparison', ignoreNew: true }, lead.token)).message.seq;
@@ -183,7 +202,7 @@ try {
   await turn(reviewer, coord, request.seq, 'project', async tool => {
     decision = await tool('task', { action: 'decide', requestSeq: request.seq, verdict: 'approve' });
   });
-  await turn(lead, coord, decision.seq, 'project', async (tool, child, content) => {
+  await inboxTurn(lead, coord, decision.seq, async (tool, child, content) => {
     const snap = await tool('work_status', {});
     assert(snap.rulings.some(x => x.taskId === parent.taskId && x.state === 'dispatched'));
     assert(content.includes('decisionSeq'));
@@ -199,7 +218,7 @@ try {
   assert.equal(returned.length, 1);
   assert.equal(returned[0].meta.outcome, 'check_done');
   assert.equal(returned[0].meta.commander, false);
-  console.log('PASS: scoped proposal, designated arbiter, PM Listener automatic handoff, restricted worker');
+  console.log('PASS: scoped proposal, designated arbiter, inbox-only approval dispatched by PM in its own room, restricted worker');
 
   const workSeq = await ask(coord, '@Manager 准备核查关联作业');
   let assignment;
@@ -209,7 +228,7 @@ try {
     assignment = await tool('delegate', { helper: 'Worker', task: 'Run a synthetic job in the test directory',
       parentTaskId: parent.taskId, sourceSeq: workSeq, dependsOn: [] });
   });
-  await turn(worker, main, assignment.seq, 'project', async (tool, child) => {
+  await inboxTurn(worker, main, assignment.seq, async (tool, child) => {
     assert.equal(child.PICHAT_TASK_ID, assignment.taskId);
     // Start a real local CLI child while a second synthetic job is queued.
     const post = await call('POST', '/jobs', { taskId: child.PICHAT_TASK_ID, groupId: main, label: 'private-label', queued: true }, child.PICHAT_TOKEN);
@@ -227,6 +246,7 @@ try {
       if (i === 99 || j?.status === 'failed') throw Error('CLI job did not finish cleanly');
       await pause(75);
     }
+    await ask(main, '@Worker 进度怎么样了？');
     const start = await call('POST', '/jobs/' + post.job.id + '/started', { secret: post.secret });
     assert.equal(start.start, true);
     await call('POST', '/jobs/' + post.job.id + '/done', { secret: post.secret, exitCode: 0, tail: 'private-output' });
@@ -237,7 +257,77 @@ try {
     .filter(m => m.meta?.type === 'task_return' && m.meta.taskId === root.id).length, 1);
   assert(result && result.meta.outcome === 'job_done' && !result.meta.commander);
   assert(!JSON.stringify(result).includes('private-label') && !JSON.stringify(result).includes('private-output'));
-  console.log('PASS: delegated job inherits the task, revalidates on dequeue, returns a redacted result without closure');
+  console.log('PASS: inbox-only assignment keeps its workspace and binding, revalidates on dequeue, returns a redacted result without closure');
+
+  // Clear earlier callbacks, then present two simultaneous assignments as
+  // one unread page. A missing/foreign ID must fail before registration.
+  const last = (await call('GET', '/groups/' + main + '/messages?after=' + assignment.seq)).messages.at(-1);
+  await call('POST', '/groups/' + main + '/read', { seq: last.seq }, worker.token);
+  const pairSeq = await ask(coord, '@Manager 分派两个单独作业');
+  const cards = [];
+  await turn(lead, coord, pairSeq, 'project', async tool => {
+    const item = await tool('task', { action: 'create', title: 'Two jobs', sourceSeq: pairSeq, goal: 'Check both bindings', dependsOn: [] });
+    for (const label of ['alpha', 'beta']) cards.push(await tool('delegate', { helper: 'Worker', task: 'Verify ' + label,
+      parentTaskId: item.taskId, sourceSeq: pairSeq, dependsOn: [] }));
+  });
+  await turn(worker, main, cards[1].seq, 'project', async (tool, child, content) => {
+    assert(!child.PICHAT_TASK_ID, 'ambiguous turn defaulted to one card');
+    for (const card of cards) assert(content.includes(card.taskId));
+    assert(content.includes('--task-id'));
+    const launch = (label, ...opts) => spawnSync(process.execPath, [src, 'job', '--label', label, ...opts, '--', process.execPath, '-e',
+      'if (process.env.PICHAT_TASK_ID || process.env.PICHAT_TASK_IDS || process.env.PICHAT_TOKEN) process.exit(8)'],
+      { cwd: home, env: { ...env, PICHAT_HOME: home, PICHAT_TOKEN: child.PICHAT_TOKEN, PICHAT_GROUP: main, PICHAT_SERVER: base,
+        PICHAT_TASK_IDS: child.PICHAT_TASK_IDS }, encoding: 'utf8', timeout: 15000 });
+    for (const args of [[], ['--task-id', assignment.taskId]]) {
+      const failed = launch('must-not-run', ...args);
+      assert.notEqual(failed.status, 0);
+      assert.match(failed.stderr, /--task-id/);
+    }
+    assert(!(await call('GET', '/jobs', undefined, child.PICHAT_TOKEN)).jobs.some(j => j.label === 'must-not-run'));
+    for (const card of cards) {
+      const started = launch('multi-' + card.seq, '--task-id', card.taskId);
+      assert.equal(started.status, 0, started.stderr);
+      const id = started.stdout.match(/j_[a-z0-9]+/)?.[0];
+      assert(id);
+      let receipt;
+      for (let i = 0; i < 100; i++) {
+        receipt = (await call('GET', '/groups/' + main + '/messages?after=' + cards[1].seq)).messages.find(m => m.meta?.jobId === id);
+        if (receipt) break;
+        await pause(75);
+      }
+      assert.equal(receipt?.meta?.status, 'done');
+      assert.equal(receipt.meta.workTaskId, card.taskId);
+    }
+  });
+  console.log('PASS: simultaneous assignments require an explicit local ID and both CLI processes return on the selected card');
+
+  // A status question sharing the same page must get its answer without
+  // consuming the approval. An actual stop still wins at dispatch.
+  for (const stop of [false, true]) {
+    const seq = await ask(coord, '@Manager 核实这批证据');
+    let target, proposal, approval;
+    await turn(lead, coord, seq, 'project', async tool => {
+      target = await tool('task', { action: 'create', title: 'Pending handoff', sourceSeq: seq, risk: 'medium',
+        goal: 'Check only prior receipts', dependsOn: [] });
+      proposal = await tool('task', { action: 'propose', taskId: target.taskId, scopeVersion: target.scopeVersion, evidenceSeq: evidence });
+    });
+    await turn(reviewer, coord, proposal.seq, 'project', async tool => {
+      approval = await tool('task', { action: 'decide', requestSeq: proposal.seq, verdict: 'approve' });
+    });
+    const question = await ask(coord, stop ? '@Manager 进度怎么样了？先暂停' : '@Manager 进度怎么样了？');
+    const state = async tool => (await tool('work_status', {})).rulings.find(x => x.taskId === target.taskId)?.state;
+    await turn(lead, coord, question, 'project', async tool => {
+      assert.notEqual(await state(tool), 'dispatched');
+    });
+    const key = coord + ':' + approval.seq;
+    const retry = lead.listener.state.retries[key];
+    assert(retry && !lead.listener.state.wakeAcks[key], 'approval was consumed by the human response');
+    await turn(lead, coord, approval.seq, 'project', async tool => {
+      assert.equal(await state(tool), stop ? 'inactive' : 'dispatched');
+    }, retry);
+    assert(lead.listener.state.wakeAcks[key]);
+  }
+  console.log('PASS: an approval survives a shared status question, a real hold still prevents pickup');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });

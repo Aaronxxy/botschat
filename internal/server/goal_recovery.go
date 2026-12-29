@@ -63,6 +63,7 @@ func (s *Server) resumeUnclaimedGoals() {
 // A missing recipient or blocked item is a request to reconcile, never
 // permission to run. The owning PM may inspect it in the current room.
 const noNextReceipt = `
+ AND NOT EXISTS(SELECT 1 FROM work_result_queue w WHERE w.parent_id=t.id)
  AND NOT EXISTS(SELECT 1 FROM work_rulings wr WHERE wr.task_id=t.id AND wr.version=t.scope_version AND wr.state IN ('pending','approve') AND wr.expires_at>CAST(strftime('%s','now') AS INTEGER)*1000)
  AND NOT EXISTS(SELECT 1 FROM work_jobs w JOIN jobs j ON j.id=w.job_id WHERE w.parent_id=t.id AND j.status='running')
  AND NOT EXISTS(SELECT 1 FROM task_returns h JOIN tasks child ON child.id=h.task_id
