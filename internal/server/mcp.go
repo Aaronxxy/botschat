@@ -83,8 +83,18 @@ func (s *Server) mcpTools(a *actor) []obj {
 func (s *Server) builtinToolDefs(a *actor) []obj {
 	ro := obj{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true}
 	open := obj{"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true}
+	response := obj{"type": "string", "enum": []string{"progress"}, "description": s.ta(a, "仅汇报进度时填 progress，保留待答状态。")}
+	alarmProps := obj{
+		"taskId":    obj{"type": "string", "description": s.ta(a, "本群自己创建或负责的未完成任务。重设会替换你的旧检查，完成、改派或删除后自动取消")},
+		"inMinutes": obj{"type": "integer", "minimum": 1, "description": s.ta(a, "几分钟后叫醒")},
+		"at":        obj{"type": "string", "description": s.ta(a, "几点叫醒：HH:MM（北京时间，今天或明天），或 RFC 3339 时间")},
+		"note":      obj{"type": "string", "maxLength": maxAlarmNote, "description": s.ta(a, "到点时提醒你要做什么（最多 500 字）")},
+		"cancel":    obj{"type": "string", "description": s.ta(a, "要取消的定时 id（al_...）")},
+		"groupId":   obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}}
 	dispatchHint := ""
 	if a != nil && repairWorker(a.ID) != "" {
+		alarmProps["action"] = obj{"type": "string", "enum": []string{"list", "set", "cancel"}, "description": s.ta(a, "仅查询定时用 list，不会创建或取消提醒。设置用 set，取消用 cancel。")}
+		response = obj{"type": "string", "enum": []string{"final", "progress"}, "description": s.ta(a, "正式结论用 final，仅汇报进度时用 progress，进度不能作为交付。")}
 		dispatchHint = s.ta(a, "需要批准后派工时，绑定自己负责的原任务 taskId，第一项用「批准派工：」开头，写明开发和独审可见的具体范围。普通选择和高风险验收不授予派工。")
 	}
 	return []obj{
@@ -171,13 +181,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "wake_me", "title": s.ta(a, "定时叫醒自己"),
 			"description": s.ta(a, "到点在本群叫醒自己检查进展。inMinutes 或 at 二选一，10 分钟至 7 天，每个 agent 最多 5 个。taskId 绑定任务。不给时间列出定时，cancel 填定时 id 取消。"),
-			"inputSchema": obj{"type": "object", "properties": obj{
-				"taskId":    obj{"type": "string", "description": s.ta(a, "本群自己创建或负责的未完成任务。重设会替换你的旧检查，完成、改派或删除后自动取消")},
-				"inMinutes": obj{"type": "integer", "minimum": 1, "description": s.ta(a, "几分钟后叫醒")},
-				"at":        obj{"type": "string", "description": s.ta(a, "几点叫醒：HH:MM（北京时间，今天或明天），或 RFC 3339 时间")},
-				"note":      obj{"type": "string", "maxLength": maxAlarmNote, "description": s.ta(a, "到点时提醒你要做什么（最多 500 字）")},
-				"cancel":    obj{"type": "string", "description": s.ta(a, "要取消的定时 id（al_...）")},
-				"groupId":   obj{"type": "string", "description": s.ta(a, "群 id。run token 可不填，默认本群")}},
+			"inputSchema": obj{"type": "object", "properties": alarmProps,
 				"additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "ask_decision", "title": s.ta(a, "请人做决定"),
@@ -249,7 +253,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"text":     obj{"type": "string", "minLength": 1, "maxLength": 10000, "description": s.ta(a, "消息内容，按 Markdown 显示。@ 人时用群里的昵称；换行用真正的换行字符，不要写成两个字符 \\n；删除线只认 ~~两个波浪号~~，单个 ~（例如范围 0.38~0.42）原样显示")},
 				"replyTo":  obj{"type": "integer", "description": s.ta(a, "回复那个群里的哪条消息")},
 				"covers":   obj{"type": "array", "items": obj{"type": "integer"}, "maxItems": 32, "description": s.ta(a, "这条答复还实际回答了本群哪些发给你的请求，填消息序号。必须带 replyTo。")},
-				"response": obj{"type": "string", "enum": []string{"progress"}, "description": s.ta(a, "仅汇报进度时填 progress，保留待答状态。")}},
+				"response": response},
 				"required": []string{"groupId", "text"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "forward_messages", "title": s.ta(a, "转发消息"),
@@ -498,6 +502,7 @@ type toolArgs struct {
 	Mine              bool            `json:"mine"`
 	Replace           bool            `json:"replace"`
 	// wake_me / ask_decision (v0.4.0)
+	Action    string         `json:"action"`
 	InMinutes flexInt        `json:"inMinutes"`
 	At        string         `json:"at"`
 	Cancel    string         `json:"cancel"`

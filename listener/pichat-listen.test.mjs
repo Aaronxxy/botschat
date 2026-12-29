@@ -2226,3 +2226,25 @@ test('read failure: an already-read wake is retired so a restart cannot replay i
   assert.deepEqual(disk.pendingWakes, {});
   assert.equal(disk.wakeAcks['g:12'], undefined);
 });
+
+test('plan is consumed only after the retry settles', async () => {
+  const a = await readFailFixture({ msgs: x => [x.msg(12, {kind:'system', new:true, author:null, meta:{type:'plan',taskId:'t_test',agentId:'a_me',commander:true}})] });
+  const run = a.l.runWithSession;
+  a.l.runWithSession = async () => ({ok:false, error:'fetch failed'});
+  await a.capture(() => a.l.runJob(wakeJob()));
+  assert.ok(a.l.state.retries['g:12']);
+  assert.equal(a.reports.at(-1).planSeq, undefined);
+  a.l.runWithSession = run;
+  await a.capture(() => a.l.runJob(a.retryJob()));
+  assert.equal(a.reports.at(-1).planSeq,12);
+});
+test('held retry cannot restart via a leftover pending wake', async () => {
+  const a = await readFailFixture();
+  const {wake} = wakeJob();
+  a.l.state.pendingWakes['g:12'] = {wake,at:Date.now()};
+  a.l.state.retries['g:12'] = {gid:'g',wake,seqs:[12],fromSeq:12,lastSeq:12,executionId:'held-retry-execution',possibleWrite:true};
+  await a.capture(() => a.l.runJob(a.retryJob()));
+  assert.match(a.reports.at(-1).detail,/暂停自动重放/);
+  assert.equal(a.l.state.pendingWakes['g:12'], undefined);
+  assert.equal(a.runs.length,0);
+});

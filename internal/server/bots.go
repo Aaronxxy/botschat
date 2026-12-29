@@ -546,6 +546,9 @@ func (s *Server) toolSendMessage(a *actor, args toolArgs) obj {
 	}
 	text := strings.TrimSpace(args.Text)
 	req := sendReq{Text: text, IgnoreNew: true, Covers: args.Covers, Response: args.Response}
+	if req.Response == "final" && repairWorker(a.ID) != "" {
+		req.Response = ""
+	}
 	if args.ReplyTo > 0 {
 		r := int64(args.ReplyTo)
 		req.ReplyTo = &r

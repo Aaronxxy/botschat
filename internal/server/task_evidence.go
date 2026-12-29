@@ -177,7 +177,7 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 				return nil, nil, err
 			}
 			if interim {
-				return nil, nil, errf(409, "interim_delivery", "progress 是进度消息。先查本群已有正式成果，缺少时本轮用 send_message 发一次正式结论，省略 response。用新序号单独提交 deliverySeq，勿同时传 done。需独审时交有权限的非作者验收，不得自验或复跑。")
+				return nil, nil, errf(409, "interim_delivery", "progress 是进度消息。先查本群已有正式成果，缺少时本轮用 send_message 发一次正式结论，指定 response=final。用新序号单独提交 deliverySeq，勿同时传 done。需独审时交有权限的非作者验收，不得自验或复跑。")
 			}
 			if closing {
 				return nil, nil, errf(409, "split_delivery", "先单独提交 deliverySeq，再重新读取任务。需独审时交有权限的非作者验收，作者不得标 done。")

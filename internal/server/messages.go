@@ -702,6 +702,22 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return nil
 			}
 		}
+		// Summary and handoff turns have one interim status per reply target.
+		// Check committed effects inside this write transaction, across token rotations.
+		if req.Response == "progress" && a.ExecutionID != "" && repairWorker(a.ID) != "" {
+			var previous int64
+			err := tx.QueryRow(`SELECT m.seq FROM run_effects f JOIN messages m ON m.group_id=?3 AND m.author_id=f.agent_id
+           AND f.ref=m.group_id||'#'||m.seq AND m.reply_to IS ?4 AND m.recalled_at IS NULL
+           WHERE f.agent_id=?1 AND f.execution_id=?2 AND f.kind='progress'
+           AND EXISTS(SELECT 1 FROM swarm_turns u JOIN swarm_events e ON e.id=u.event_id
+           WHERE u.agent_id=f.agent_id AND u.execution=f.execution_id AND e.kind IN ('complete','handoff','handoff_check')) LIMIT 1`, a.ID, a.ExecutionID, gid, req.ReplyTo).Scan(&previous)
+			if err == nil {
+				return errf(409, "duplicate_progress", "本轮已发进度 #%d。请查已有正式成果，缺少时用 response=final 发一次正式结论。", previous)
+			}
+			if err != sql.ErrNoRows {
+				return err
+			}
+		}
 		if len(req.fwdSeqs) != 0 {
 			if err := s.checkForward(tx, a, req); err != nil {
 				return err

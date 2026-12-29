@@ -94,17 +94,21 @@ func (s *Server) resumeGoal(tx *sql.Tx, after *[]func(), lead, execution string,
 		return err
 	}
 
+	meta := obj{"type": "plan", "agentId": lead, "taskId": id, "commander": true, "version": version, "stamp": stamp, "checkpoint": checkpoint}
+	text := i18n.T(s.langOf(lead), "核对本群主任务 %s 的最新规划、授权和前置条件。只推进独立且已明确获准的下一项，核实实际回执。共享依赖失效、停点、待批和在途工作不得绕过。无可做项时记录真实依赖和恢复条件，不重复请示。本通知不授权新工作。", id)
+	return s.sendPlanNotice(tx, after, lead, gid, text, meta)
+}
+
+func (s *Server) sendPlanNotice(tx *sql.Tx, after *[]func(), lead, gid, text string, meta obj) error {
 	lim := s.groupLimits(tx, gid)
 	var owner string
-	if err = tx.QueryRow("SELECT owner_id FROM principals WHERE id=?", lead).Scan(&owner); err != nil {
+	if err := tx.QueryRow("SELECT owner_id FROM principals WHERE id=?", lead).Scan(&owner); err != nil {
 		return err
 	}
 	if !s.rl.peek(agentBudgetKey(lead, gid), lim.perAgent, time.Hour) || !s.rl.allow(budgetKey(owner, gid), lim.wakes, time.Hour) {
 		return nil
 	}
 	s.rl.allow(agentBudgetKey(lead, gid), lim.perAgent, time.Hour)
-	meta := obj{"type": "plan", "agentId": lead, "taskId": id, "commander": true, "version": version, "stamp": stamp, "checkpoint": checkpoint}
-	text := i18n.T(s.langOf(lead), "核对本群主任务 %s 的最新规划、授权和前置条件。只推进独立且已明确获准的下一项，核实实际回执。共享依赖失效、停点、待批和在途工作不得绕过。无可做项时记录真实依赖和恢复条件，不重复请示。本通知不授权新工作。", id)
 	seq, err := s.systemMessageFor(tx, after, gid, text, meta, lead)
 	if err != nil {
 		return err
@@ -117,16 +121,25 @@ func (s *Server) planCommand(q querier, gid string, seq int64, lead string) bool
 	if repairWorker(lead) == "" || !s.swarmEnabled() {
 		return false
 	}
+	var receipt int64
+	if err := q.QueryRow(`SELECT coalesce(json_extract(n.meta,'$.receiptSeq'),0)
+ FROM messages n JOIN principals p ON p.id=?1 WHERE n.group_id=?2 AND n.seq=?3
+ AND n.kind='system' AND n.author_id IS NULL AND n.recalled_at IS NULL AND n.authority_version=p.handoff_note_seq
+ AND n.created_at>?4 AND json_extract(n.meta,'$.type')='plan' AND json_extract(n.meta,'$.agentId')=p.id
+ AND NOT EXISTS(SELECT 1 FROM run_effects f WHERE f.agent_id=p.id AND f.kind='plan_consumed'
+   AND f.ref=n.group_id||'#'||n.seq AND f.created_at>=n.created_at)`, lead, gid, seq, now()-24*time.Hour.Milliseconds()).Scan(&receipt); err != nil {
+		return false
+	}
+	if receipt > 0 {
+		got, err := s.pendingTransfer(q, lead, gid, "", receipt)
+		return err == nil && got == receipt
+	}
 	var source string
 	return q.QueryRow(`SELECT src.body `+readyGoals+`
  AND t.group_id=?2 AND EXISTS(SELECT 1 FROM messages n WHERE n.group_id=t.group_id AND n.seq=?3
-   AND n.kind='system' AND n.author_id IS NULL AND n.recalled_at IS NULL AND n.authority_version=p.handoff_note_seq
-   AND n.created_at>?4 AND json_extract(n.meta,'$.type')='plan' AND json_extract(n.meta,'$.agentId')=p.id
    AND json_extract(n.meta,'$.taskId')=t.id AND json_extract(n.meta,'$.stamp')=t.updated_at
    AND json_extract(n.meta,'$.version')=t.scope_version AND json_extract(n.meta,'$.checkpoint')=c.changed_at
-   AND NOT EXISTS(SELECT 1 FROM run_effects f WHERE f.agent_id=p.id AND f.kind='plan_consumed'
-     AND f.ref=n.group_id||'#'||n.seq AND f.created_at>=n.created_at))`,
-		lead, gid, seq, now()-24*time.Hour.Milliseconds()).Scan(&source) == nil && !inquiryOnly(source)
+)`, lead, gid, seq).Scan(&source) == nil && !inquiryOnly(source)
 }
 
 // Non-Swarm PM turns can end at exactly the same boundary. Only trust
@@ -145,6 +158,9 @@ func (s *Server) resumeAfterRun(tx *sql.Tx, after *[]func(), lead, gid, key stri
    WHERE x.agent_id=?1 AND x.group_id=?2 AND x.execution_id=?3 AND n.seq<=x.through_seq
      AND n.kind='system' AND n.author_id IS NULL AND json_extract(n.meta,'$.type')='plan'
      AND json_extract(n.meta,'$.agentId')=x.agent_id`, lead, gid, key, planSeq, now())
+		return err
+	}
+	if sent, err := s.resumeTransfer(tx, after, lead, gid, key); sent || err != nil {
 		return err
 	}
 	var eligible bool

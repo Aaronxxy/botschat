@@ -243,3 +243,40 @@ func TestContinuationOrdinary(t *testing.T) {
 		})
 	}
 }
+
+func TestContinuationFinal(t *testing.T) {
+	l, c, parent, _ := blockedSummary(t)
+	args := obj{"groupId": l.ws, "text": "initial progress", "response": "progress"}
+	send := func() (string, bool) { return botTool(t, l.env, c.token, "send_message", args) }
+	if msg, bad := send(); bad {
+		t.Fatal(msg)
+	}
+	args["text"] = "reworded progress"
+	if msg, bad := send(); !bad || !strings.Contains(msg, "final") {
+		t.Errorf("second progress: %s", msg)
+	}
+	args["response"] = "final"
+	args["text"] = "completed verification, tests passed"
+	if msg, bad := send(); bad {
+		t.Fatal(msg)
+	}
+	var seq int64
+	var n int
+	if err := l.s.db.R.QueryRow("select max(seq),count(*) from messages where group_id=? and author_id=?", l.ws, l.lead.id).Scan(&seq, &n); err != nil || n != 2 {
+		t.Fatal(err, n)
+	}
+	if msg, bad := botTool(t, l.env, c.token, "task_update", obj{"taskId": parent, "deliverySeq": seq}); bad {
+		t.Fatal(msg)
+	}
+}
+
+func TestContinuationAlarmList(t *testing.T) {
+	l, c, _, _ := blockedSummary(t)
+	if msg, bad := botTool(t, l.env, c.token, "wake_me", obj{"action": "list", "groupId": l.ws, "inMinutes": 10, "note": "list existing alarms"}); bad {
+		t.Fatal(msg)
+	}
+	var n int
+	if err := l.s.db.R.QueryRow("select count(*) from alarms where agent_id=?", l.lead.id).Scan(&n); err != nil || n != 0 {
+		t.Fatal(err, n)
+	}
+}

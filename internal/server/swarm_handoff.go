@@ -153,7 +153,7 @@ func (s *Server) enqueueParent(tx *sql.Tx, after *[]func(), r *swarmRun, event i
 	}
 	due := now()
 	if kind == "handoff_check" {
-		text = i18n.T(s.langOf(r.Lead), "上次接续缺少有效回执。最后核实一次原卡、停点和在途动作。若验收卡仅有 progress，先查已有正式成果，必要时用 send_message 发一次正式结论并省略 response。单独提交 deliverySeq，重新读取后按原独审权限交接，不自验、不重复审核或重跑。审批只问真实缺口。共享依赖未核清不得起跑。")
+		text = i18n.T(s.langOf(r.Lead), "上次接续缺少有效回执。最后核实一次原卡、停点和在途动作。若验收卡仅有 progress，先查已有正式成果，必要时用 send_message 发一次正式结论并指定 response=final。单独提交 deliverySeq，重新读取后按原独审权限交接，不自验、不重复审核或重跑。审批只问真实缺口。共享依赖未核清不得起跑。")
 		due += 2 * time.Minute.Milliseconds()
 	}
 	id, err := r.record(tx, nil, swarmEvent{Kind: kind, Task: task, To: r.Lead, Ref: event, Text: text, Dispatch: "pending", Due: due})
@@ -205,6 +205,7 @@ func (s *Server) recoverHandoffs() {
 		return
 	}
 	s.recoverInterruptedHandoffs()
+	s.recoverTransfers()
 	ids, err := scanStrings(s.db.R.Query(`SELECT id FROM swarm_runs WHERE state='completed' AND updated_at>=? ORDER BY updated_at DESC LIMIT 32`, now()-time.Hour.Milliseconds()))
 	if err != nil {
 		s.log.Error("handoff recovery", "err", err)

@@ -1150,6 +1150,19 @@ func (s *Server) cancelDecision(c *ctx) (any, error) {
 // ---- MCP tools ----
 
 func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
+	if repairWorker(a.ID) != "" {
+		switch args.Action {
+		case "list":
+			args = toolArgs{}
+		case "set":
+			args.Cancel = ""
+		case "cancel":
+			args.At, args.InMinutes = "", 0
+		case "":
+		default:
+			return toolErr(s.ta(a, "仅查询定时用 list，不会创建或取消提醒。设置用 set，取消用 cancel。"))
+		}
+	}
 	if args.Cancel != "" {
 		if err := s.deleteAlarm(a, strings.TrimSpace(args.Cancel)); err != nil {
 			return toolErrFrom(s.actorLang(a), err)
