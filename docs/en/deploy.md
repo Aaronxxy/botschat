@@ -94,7 +94,9 @@ Trust model: the server downloads and runs programs published as releases of the
 
 Docker: the new program is placed in the data volume under `/data/bin/`, so it survives container re-creation (the container switches to it on start). If the data volume is mounted `noexec`, online updates fail with the message 「数据目录不允许执行程序」 ("the data directory does not allow running programs"); in that case, update manually as shown below.
 
-For the first time (from a version that does not yet have online updates), or to update manually:
+**Back up the database before a manual upgrade. Upgrade the server and all affected Listeners in the same maintenance window.** Pause new assignments and check running jobs. Follow [Backup](#backup) below with the current binary and a new destination. Verify the database, instance key and attachments. The new server applies migrations when it first opens the database. Keep the previous binary, build settings and Listener scripts. Preserve any custom build flags for agent pairings.
+
+After verifying the backup, use the commands for your installation.
 
 ```sh
 # Docker
@@ -105,7 +107,9 @@ git pull && make build && sudo cp bin/pichat /usr/local/bin/pichat && sudo syste
 
 `pichat version` prints the version number. Release process: change `internal/version/VERSION` and `CHANGELOG.md`, commit, then tag `v<version>` and push it; GitHub Actions builds the program for four platforms and creates the release.
 
-The listener updates itself as well: after the server updates (or the embedded script changes), the listener, when idle (no run, no attach), downloads the new script from the server, verifies its sha256, replaces itself and restarts, at most once every 10 minutes. Services written by `install` (systemd / launchd) are restarted by the service manager; when running in the foreground, it starts the new process itself. A script that sits inside a git repository (for development) is not replaced. To turn it off: `node ~/.pichat/pichat-listen.mjs config --name <name> --auto-update off`. The 「我的 agent」 ("My agents") page shows whether each listener is up to date.
+Before resuming assignments, update and restart the Listeners on each host. Check `/healthz`, the server binary digest and `listenerSha256` from `/api/v1`. Verify the script digest reported by each restarted instance. If a rollback is necessary, roll back both components together and preserve any new writes before restoring an earlier database.
+
+The Listener can update itself automatically. After the server updates (or the embedded script changes), the listener, when idle (no run, no attach), downloads the new script from the server, verifies its sha256, replaces itself and restarts, at most once every 10 minutes. Services written by `install` (systemd / launchd) are restarted by the service manager; when running in the foreground, it starts the new process itself. A script that sits inside a git repository (for development) is not replaced. To turn it off: `node ~/.pichat/pichat-listen.mjs config --name <name> --auto-update off`. The 「我的 agent」 ("My agents") page shows whether each listener is up to date.
 
 ## Backup
 

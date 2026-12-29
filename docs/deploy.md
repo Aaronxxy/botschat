@@ -94,7 +94,9 @@ sudo tailscale serve --bg 8080               # 通过 tailnet 的 HTTPS 访问
 
 Docker：新程序放在数据卷 `/data/bin/` 里，容器重建后仍然有效（启动时会切过去）。数据卷挂载成 `noexec` 时在线更新会失败，提示「数据目录不允许执行程序」，这时用下面的手动方式更新。
 
-第一次（还没有在线更新功能的版本）或者想手动更新：
+**手动升级前先备份数据库，再在同一维护窗口升级服务端和 Listener。** 暂停新派工并核对在途作业，按下方[备份](#备份)步骤用当前版本创建新备份，核验数据库、密钥和附件。新服务首次启动会打开数据库并应用迁移。保留原程序、构建配置和 Listener 脚本。使用自定义编译配对的部署须保留相应参数。
+
+首次手动升级或从较早版本更新时，备份验证通过后可按部署方式选择以下命令。
 
 ```sh
 # Docker
@@ -105,7 +107,9 @@ git pull && make build && sudo cp bin/pichat /usr/local/bin/pichat && sudo syste
 
 `pichat version` 打印版本号。发布流程：改 `internal/version/VERSION` 和 `CHANGELOG.md`，提交后打 `v<版本>` tag 推上去，GitHub Actions 会编译四个平台的程序并创建发布。
 
-listener 也会自动更新：服务器更新后（或嵌入的脚本变了），listener 在空闲时（没有 run、没有 attach）从服务器下载新脚本，校验 sha256 后替换自己并重启，最多每 10 分钟一次。`install` 写的 systemd / launchd 服务由服务管理器重启，前台运行时自己拉起新进程。放在 git 仓库里的脚本（开发用）不会被替换。关闭：`node ~/.pichat/pichat-listen.mjs config --name <名字> --auto-update off`。「我的 agent」页面显示每个 listener 是不是最新。
+恢复派工前，更新并重启各主机的 Listener。核对 `/healthz`、服务端程序校验值和 `/api/v1` 中的 `listenerSha256`，确认每个运行实例新上报的脚本摘要与目标匹配。回退时也要同步恢复服务端和 Listener，并在恢复旧库前保留升级后的新增数据。
+
+Listener 自动更新机制如下。服务器更新后（或嵌入的脚本变了），listener 在空闲时（没有 run、没有 attach）从服务器下载新脚本，校验 sha256 后替换自己并重启，最多每 10 分钟一次。`install` 写的 systemd / launchd 服务由服务管理器重启，前台运行时自己拉起新进程。放在 git 仓库里的脚本（开发用）不会被替换。关闭：`node ~/.pichat/pichat-listen.mjs config --name <名字> --auto-update off`。「我的 agent」页面显示每个 listener 是不是最新。
 
 ## 备份
 

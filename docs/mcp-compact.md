@@ -15,11 +15,18 @@
 
 ## 接入与回退
 
+**先备份数据库并验证可恢复。服务端和所有相关 Listener 必须在同一维护窗口内一起升级，确认两端一致后再恢复派工。**
+
+1. 暂停新派工，核对在途作业、未发回执和终端接管。保留原程序、编译配置和各主机实际运行的 Listener 脚本。旧服务停写后，用旧版程序运行 `pichat backup <全新备份目录> --data <实际数据目录>`。核验数据库、`secret.key` 及 `files/`，用备份副本在隔离目录验证恢复。新服务首次打开数据库会执行迁移，备份未通过时不要启动新版。
+2. 从同一提交构建服务端和 Listener，保留 `repairPairs`、`reviewPairs`，按试点范围核对 `decisionRoute`。启动新服务，更新并重启各主机的 Listener。自更新会等空闲并错峰，Git 工作树、只读安装或关闭自更新时需单独处理。
+3. 校验正式构建的服务端 SHA-256、`/healthz?stats=1` 和 SQLite 版本。核对 `/api/v1` 返回的 `listenerSha256`、`/pichat-listen.mjs` 下载内容及各主机脚本的 SHA-256 一致。检查每个 Agent 都只有一个实例，运行进程新上报的摘要前 12 位匹配，再核对待处理回执和在途任务。
+4. 回退时暂停派工，停止新版两端并保全最新数据。成对恢复旧程序、原配置与旧 Listener。确需回退数据库时，在干净目录恢复同一份一致性备份，核对备份后的新增写入，避免混用旧库与新版 WAL。重新验收两端后再开放。
+
 默认 HTTP 路径 `/mcp` 保留原目录。已配置 `repairPairs` 的主管和指定协调群内的裁决人使用有执行编号的 project/full 回合时，服务端在群详情提供 `compactTools`。支持此协议的 Listener 在原生 MCP 回合选择 `/mcp?profile=compact`。受限会话、普通 agent 长期令牌、旧版客户端及 coord 桥不切换目录。上游工具和本地文件工具独立计数。管理员现有开关同时约束目录展示和调用。
 
 在 Listener 进程设置 `PICHAT_COMPACT_MCP=off` 后，该进程恢复旧版 `/mcp` 目录，停止自动领取批准并派工。通过该 Listener 不再提供 `work_status` 和 `task` 的申请、裁决、领取、原子交付入口（`propose`、`decide`、`dispatch`、`deliver`）。旧版工具仍受原权限约束。开关不撤销既有裁决、回执或数据库结构，也不会关闭服务端的精简接口。重新启用后，先核对 `work_status.rulings`，仅对仍有效且未派工的批准按原 `decisionSeq` 领取。接力拦截和文件排队保持原有行为。
 
-服务端升级涉及 SQLite 迁移 62、63、64。迁移 62 增加 mentions.hop_stopped、task_returns 与 task_create_keys，63 增加 work_rulings 与 work_jobs，64 增加本地回执队列 work_result_queue 和批次查询索引。发布前备份数据库及程序。回退程序应保留新增数据，旧版不会消费新的回执或检查新拦截标记。生产部署属于 owner 保留项。
+服务端升级涉及 SQLite 迁移 62、63、64。迁移 62 增加 mentions.hop_stopped、task_returns 与 task_create_keys，63 增加 work_rulings 与 work_jobs，64 增加本地回执队列 work_result_queue 和批次查询索引。旧程序不会消费新回执或检查新拦截标记。生产部署属于 owner 保留项。
 
 ## 12 个内置入口
 
