@@ -308,13 +308,20 @@ func TestOldTidyScheduleUpgradesWithoutTouchingCustomPrompt(t *testing.T) {
 3. 用 memory_list 看全部记忆：重复的合并成一条（先写新的，再用 memory_forget 删旧的），过时或记错的删掉。
 4. 最后写一条交接记忆（memory_write，以「交接：」开头）：手上在做什么、做到哪一步、下一步是什么、要注意什么。做完这次整理后会换成新会话，明天靠这条接上。
 5. 做完只回复一句：新记了几条、合并了几条、删了几条；什么都没变就输出 [SILENT]。`
+	legacyEnglish := `Every night, tidy your long-term memory in pichat (only about what happens in groups; memory on your own platform is not managed here):
+1. Look back at what happened today in your groups and workspace: you can use search_messages per group (see group ids with api GET /groups).
+2. Save each new rule, decision and its reason, preference of the owner and group members, and pitfall you hit as one entry with memory_write.
+3. Look at all memories with memory_list: merge duplicates into one (write the new one first, then delete the old ones with memory_forget), and delete outdated or wrong ones.
+4. Finally write a hand-off memory (memory_write, starting with "Hand-off:"): what you are working on, how far you got, what comes next, and what to watch out for. After this tidy a new session starts, and tomorrow picks up from this entry.
+5. When done, reply with one sentence only: how many entries were added, merged and deleted; if nothing changed, output [SILENT].`
 	if _, err := old.Exec(`PRAGMA user_version=59;
 		INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','me','Me',1),('a','agent','bot','Bot',1);
 		INSERT INTO groups(id,kind,name,owner_id,created_at) VALUES('g','group','Project','u',1);
 		INSERT INTO agent_schedules(id,agent_id,group_id,name,prompt,at_hhmm,enabled,next_at,created_at) VALUES
 		  ('old','a','g','整理记忆',?,'02:00',1,1,1),
+		  ('old-en','a','g','Tidy memory',?,'02:00',1,1,1),
 		  ('custom','a','g','自定义整理','keep this','02:00',1,1,1);
-	`, legacy); err != nil {
+	`, legacy, legacyEnglish); err != nil {
 		t.Fatal(err)
 	}
 	old.Close()
@@ -326,6 +333,9 @@ func TestOldTidyScheduleUpgradesWithoutTouchingCustomPrompt(t *testing.T) {
 	var upgraded, custom string
 	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='old'`).Scan(&upgraded); err != nil || !strings.HasPrefix(upgraded, "每晚整理你的 Agent 长期记忆") {
 		t.Fatalf("upgraded prompt: %q %v", upgraded, err)
+	}
+	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='old-en'`).Scan(&upgraded); err != nil || !strings.HasPrefix(upgraded, "Every night, tidy only your Agent memory") {
+		t.Fatalf("upgraded English prompt: %q %v", upgraded, err)
 	}
 	if err := db.R.QueryRow(`SELECT prompt FROM agent_schedules WHERE id='custom'`).Scan(&custom); err != nil || custom != "keep this" {
 		t.Fatalf("custom prompt: %q %v", custom, err)

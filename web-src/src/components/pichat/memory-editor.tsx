@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -29,11 +29,19 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
   const [list, setList] = useState<MemoryItem[] | null>(null)
   const [draft, setDraft] = useState('')
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
-  const load = () =>
-    api<{ memories: MemoryItem[] }>('GET', endpoint).then(
-      (r) => setList(r.memories ?? []),
-      () => setList([]),
+  const currentEndpoint = useRef(endpoint)
+  currentEndpoint.current = endpoint
+  const load = () => {
+    const requested = endpoint
+    return api<{ memories: MemoryItem[] }>('GET', requested).then(
+      (r) => {
+        if (currentEndpoint.current === requested) setList(r.memories ?? [])
+      },
+      () => {
+        if (currentEndpoint.current === requested) setList([])
+      },
     )
+  }
   useEffect(() => {
     setList(null)
     setEditing(null)
@@ -44,8 +52,10 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
       await f()
       notify(ok)
       await load()
+      return true
     } catch (e) {
       fail(e)
+      return false
     }
   }
   return (
@@ -57,9 +67,9 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
               {editing?.id === m.id ? (
                 <form
                   className="flex flex-1 flex-col gap-1.5"
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault()
-                    run(() => api('PATCH', `${itemEndpoint}/${m.id}`, { content: editing.text }), t('已修改')).then(() => setEditing(null))
+                    if (await run(() => api('PATCH', `${itemEndpoint}/${m.id}`, { content: editing.text }), t('已修改'))) setEditing(null)
                   }}
                 >
                   <Textarea rows={2} maxLength={maxLength} value={editing.text} onChange={(e) => setEditing({ id: m.id, text: e.target.value })} className="bg-card text-[12.5px]" />
@@ -97,9 +107,9 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
       {list && list.length === 0 && <p className="text-[12.5px] text-muted-foreground">{emptyText}</p>}
       <form
         className="flex gap-1.5"
-        onSubmit={(e) => {
+        onSubmit={async (e) => {
           e.preventDefault()
-          if (draft.trim()) run(() => api('POST', endpoint, { content: draft.trim() }), t('已记下')).then(() => setDraft(''))
+          if (draft.trim() && await run(() => api('POST', endpoint, { content: draft.trim() }), t('已记下'))) setDraft('')
         }}
       >
         <input

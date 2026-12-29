@@ -89,12 +89,16 @@ func TestSoulAndMemories(t *testing.T) {
 
 func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
 	e := newEnv(t)
-	alice, bob := e.human("alice"), e.human("bob")
+	alice, bob, eve := e.human("alice"), e.human("bob"), e.human("eve")
 	gid := alice.group("research", bob)
+	otherGID := alice.group("other", bob)
 	bot := e.agent(alice, "Bot", gid)
+	alice.ok("POST", "/groups/"+otherGID+"/members", map[string]any{"agentId": bot.id})
+	otherBot := e.agent(eve, "Other", "")
 
 	alice.ok("POST", "/agents/"+bot.id+"/memories", map[string]any{"content": "先给结论，再给细节"})
 	alice.ok("POST", "/groups/"+gid+"/memories", map[string]any{"content": "正式策略只在周五收盘后发布"})
+	alice.ok("POST", "/groups/"+otherGID+"/memories", map[string]any{"content": "另一个群的项目事实"})
 
 	// The two stores have distinct APIs and never leak into each other.
 	agentMems := alice.ok("GET", "/agents/"+bot.id+"/memories", nil)["memories"].([]any)
@@ -104,6 +108,18 @@ func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
 	}
 	if len(projectMems) != 1 || projectMems[0].(map[string]any)["source"] != "human" {
 		t.Fatalf("project memory: %v", projectMems)
+	}
+	if strings.Contains(fmt.Sprint(projectMems), "另一个群") {
+		t.Fatalf("project memory crossed group boundary: %v", projectMems)
+	}
+	if r := eve.do("GET", "/groups/"+gid+"/memories", nil); r.status != 404 {
+		t.Fatalf("non-member reads project memory: %d", r.status)
+	}
+	if _, isErr := botTool(t, e, otherBot.token, "project_memory_list", map[string]any{"groupId": gid}); !isErr {
+		t.Fatal("non-member agent listed project memory")
+	}
+	if r := alice.do("POST", "/groups/"+gid+"/memories", map[string]any{"content": strings.Repeat("记", maxProjectMemoryChars+1)}); r.status != 400 {
+		t.Fatalf("overlong project memory: %d", r.status)
 	}
 	me := bot.ok("GET", "/me", nil)
 	if len(me["memories"].([]any)) != 1 || strings.Contains(fmt.Sprint(me["memories"]), "周五") {
@@ -129,6 +145,10 @@ func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
 	if !strings.HasPrefix(id, "pmem_") {
 		t.Fatalf("project id: %q", id)
 	}
+	crossList, crossErr := botTool(t, e, token, "project_memory_list", map[string]any{"groupId": otherGID})
+	if crossErr || !strings.Contains(crossList, "另一个群的项目事实") {
+		t.Fatalf("commander cross-group list: %s", crossList)
+	}
 	if _, isErr := botTool(t, e, token, "project_memory_forget", map[string]any{"memoryId": id}); isErr {
 		t.Fatal("project forget failed")
 	}
@@ -142,6 +162,9 @@ func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
 	if !has(names, "project_memory_list") || has(names, "project_memory_write") || has(names, "project_memory_forget") {
 		t.Fatalf("restricted project tools: %v", names)
 	}
+	if _, isErr := botTool(t, e, rr["token"].(string), "project_memory_list", map[string]any{"groupId": otherGID}); !isErr {
+		t.Fatal("restricted run read another group")
+	}
 	run := &client{e: e, hc: bot.hc, token: rr["token"].(string), id: bot.id}
 	if got := run.ok("GET", "/groups/"+gid, nil)["group"].(map[string]any)["projectMemories"].([]any); len(got) != 1 {
 		t.Fatalf("restricted run project memory: %v", got)
@@ -151,6 +174,9 @@ func TestProjectMemoryIsSeparateFromAgentMemory(t *testing.T) {
 	dm := alice.ok("POST", "/chats", map[string]any{"with": bot.id})["group"].(map[string]any)["id"].(string)
 	if r := alice.do("GET", "/groups/"+dm+"/memories", nil); r.status != 400 {
 		t.Fatalf("DM project memory: %d", r.status)
+	}
+	if r := alice.do("POST", "/groups/"+dm+"/memories", map[string]any{"content": "不在私聊共享"}); r.status != 400 {
+		t.Fatalf("DM project memory write: %d", r.status)
 	}
 }
 

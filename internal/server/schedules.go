@@ -465,7 +465,7 @@ func isTidyName(name string) bool {
 const defaultTidyPrompt = `每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
 1. 用 memory_list 看一遍：合并重复项，删除过时或记错的内容，清掉进度和临时交接。
 2. 只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
-3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时不要复制或猜群，留给对应项目群的正常运行转存到共享项目记忆，再用 memory_forget 删除。
+3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时，本私聊不要复制、猜群或删除，交给对应项目群正常运行时查重转存，写入成功后再用 memory_forget 删除。
 4. 合并时先写新的，再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。`
 
 // ensureDefaultSchedule gives agent the nightly memory tidy (02:00, in its owner DM) once.

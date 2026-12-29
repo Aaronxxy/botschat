@@ -975,7 +975,7 @@ UPDATE agent_schedules
 SET prompt='每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
 1. 用 memory_list 看一遍：合并重复项，删除过时或记错的内容，清掉进度和临时交接。
 2. 只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
-3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时不要复制或猜群，留给对应项目群的正常运行转存到共享项目记忆，再用 memory_forget 删除。
+3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时，本私聊不要复制、猜群或删除，交给对应项目群正常运行时查重转存，写入成功后再用 memory_forget 删除。
 4. 合并时先写新的，再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。'
 WHERE prompt='每晚整理你在 pichat 的长期记忆（只管群里的事；你自己平台上的记忆不归这里管）：
 1. 回顾今天你所在的群和工作区里发生的事：可以用 search_messages 按群查（群 id 用 api GET /groups 看）。
@@ -987,7 +987,7 @@ UPDATE agent_schedules
 SET prompt='Every night, tidy only your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
 1. Inspect everything with memory_list: merge duplicates, delete outdated or wrong entries, and remove progress and temporary hand-offs.
 2. Add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
-3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy it or guess its group; leave it for a normal run in the relevant project group to move into shared project memory, then delete it with memory_forget.
+3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
 4. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].'
 WHERE prompt='Every night, tidy your long-term memory in pichat (only about what happens in groups; memory on your own platform is not managed here):
 1. Look back at what happened today in your groups and workspace: you can use search_messages per group (see group ids with api GET /groups).
