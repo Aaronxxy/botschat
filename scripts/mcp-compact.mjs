@@ -116,6 +116,19 @@ try {
         const created = (await tool('task', args)).structuredContent;
         childId = created.taskId;
         assert.equal((await tool('task', args)).structuredContent.taskId, childId);
+        // Exercise clients that materialize every property advertised by
+        // a read tool, even filters belonging to a different operation.
+        const filters = { groupId: coord, status: 'open', mine: false, hours: 24, exceptionsOnly: false };
+        const view = await tool('work_status', { ...filters, action: 'snapshot' });
+        assert.equal(view.structuredContent.groupId, coord);
+        const cards = await tool('work_status', { ...filters, action: 'tasks', mine: true });
+        assert(JSON.stringify(cards).includes(childId));
+        await tool('work_status', { ...filters, action: 'alarms', hours: 1, mine: true });
+        const found = await tool('lookup', { action: 'messages', groupId: coord, fileId: '', from: '',
+          query: '隔离测试', before: 99999, after: 0, limit: 10 });
+        assert(JSON.stringify(found).includes('隔离测试'));
+        await tool('task', { action: 'update', groupId: coord, taskId: childId, scopeVersion: created.scopeVersion, progress: 'checked' });
+        console.log('PASS: populated read filters, empty file reference, and redundant local room on a versioned progress report');
         const delivery = { action: 'deliver', taskId: childId, scopeVersion: created.scopeVersion, text: 'sensitive evidence for the local reviewer' };
         const receipt = (await tool('task', delivery)).structuredContent;
         assert.equal(receipt.seq, receipt.deliverySeq);

@@ -155,6 +155,65 @@ func (s *Server) compactTools(a *actor) []obj {
 	return tools
 }
 
+// Some MCP clients populate the entire property set even for a single
+// read. Drop only valid sibling filters, never an active filter, a foreign
+// scope, a write field or an unknown key. Active fields are checked below.
+func compactReadPadding(route compactAction, key string, raw json.RawMessage) bool {
+	switch route.handler {
+	case "snapshot", "task_list", "alarms", "team_report":
+		switch key {
+		case "groupId":
+			return true // already checked against the run's room
+		case "hours":
+			var h int
+			return json.Unmarshal(raw, &h) == nil && h >= 1 && h <= 168
+		case "exceptionsOnly", "mine":
+			return string(raw) == "true" || string(raw) == "false"
+		case "status":
+			var status string
+			return json.Unmarshal(raw, &status) == nil && (status == "all" || status == "open" || validStatus(status))
+		}
+	case "search_messages":
+		return key == "fileId" && string(raw) == `""`
+	}
+	return false
+}
+
+// A client can echo the same room or reply reference in the fields of a
+// sibling action. Only accept exact, redundant local references. Never
+// drop a real forwarding source, another sequence or a review decision.
+func compactLocalEcho(a *actor, route compactAction, fields map[string]json.RawMessage) {
+	var room string
+	if a.RunLabel == "" || json.Unmarshal(fields["groupId"], &room) != nil || room != a.RunLabel {
+		return
+	}
+	switch route.handler {
+	case "task_update":
+		// Only ordinary progress reports with a scope version. Acknowledgements,
+		// delivery, plan changes and approval operations keep their exact schemas.
+		if fields["scopeVersion"] == nil || fields["progress"] == nil {
+			return
+		}
+		for k := range fields {
+			switch k {
+			case "groupId", "taskId", "scopeVersion", "progress", "flow", "checkpoint", "note":
+			default:
+				return
+			}
+		}
+		delete(fields, "groupId")
+	case "send_message":
+		var seq int64
+		var seqs []int64
+		if string(fields["fromGroupId"]) != `""` || json.Unmarshal(fields["replyTo"], &seq) != nil || seq <= 0 ||
+			json.Unmarshal(fields["seqs"], &seqs) != nil || len(seqs) != 1 || seqs[0] != seq {
+			return
+		}
+		delete(fields, "fromGroupId")
+		delete(fields, "seqs")
+	}
+}
+
 // Validate the selected operation separately, before unmarshalling into
 // toolArgs. In particular, fields for a different operation (including null
 // placeholders) must not silently turn a read into a write.
@@ -182,12 +241,31 @@ func (s *Server) compactResolve(a *actor, name string, raw json.RawMessage) (str
 		if r.name != name || r.action != action || !s.compactAllowed(a, r.handler) {
 			continue
 		}
+		// Validate scope before removing sibling fields. Some handlers
+		// (snapshot, alarms, the unfiltered team report) ignore groupId.
+		if gid, ok := fields["groupId"]; ok && name == "work_status" {
+			var room string
+			if string(gid) == "null" || json.Unmarshal(gid, &room) != nil {
+				return invalid()
+			}
+			if room != "" && room != a.RunLabel {
+				return "", nil, toolErr(s.ta(a, "run token 只能用于它所属的群"))
+			}
+		}
+		compactLocalEcho(a, r, fields)
 		schema := compactSchema(s.compactDefs(a), r.handler)
 		props := schema["properties"].(obj)
 		for k, v := range fields {
-			property, ok := props[k].(obj)
-			if !ok || string(v) == "null" {
+			if string(v) == "null" {
 				return invalid()
+			}
+			property, ok := props[k].(obj)
+			if !ok {
+				if !compactReadPadding(r, k, v) {
+					return invalid()
+				}
+				delete(fields, k)
+				continue
 			}
 			if allowed, ok := property["enum"].([]string); ok {
 				var value string
