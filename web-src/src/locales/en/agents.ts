@@ -375,6 +375,8 @@ export const agents: Record<string, string> = {
   'Agent 长期记忆': 'Agent memory',
   '只保存这个 agent 自己的稳定偏好、角色约定和做事方式，项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。':
     'Only this agent\'s stable preferences, role agreements and ways of working belong here, not project facts. Of the latest 50 entries, the newest 15 and personal entries go into the prompt in full; the rest stay searchable on demand.',
+  '只保存这个 agent 自己的稳定偏好、角色约定和做事方式；每日整理换会话时允许一条临时交接。项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。':
+    'Keep only this agent\'s stable preferences, role agreements and ways of working here; during the daily session-reset tidy, one temporary hand-off is allowed. Project facts do not belong here. Of the latest 50 entries, the newest 15 and personal entries go into the prompt in full; the rest stay searchable on demand.',
   'agent 用 memory_write 记下以后用得上的事，最近 50 条每次运行都会放进提示词。你可以在这里加、改、删。':
     'The agent uses memory_write to note things it will need later; the latest 50 go into the prompt on every run. You can add, edit and delete them here.',
   '已修改': 'Updated',
@@ -408,6 +410,8 @@ export const agents: Record<string, string> = {
     'Tidy your Agent memory and keep only personal preferences: inspect it with memory_list, merge duplicates, and delete outdated entries and temporary progress. Do not put project facts, decisions, constraints, paths or group agreements here. If one is already present, do not guess its group or copy it; leave it for a normal run in the relevant project group to move into shared project memory, then delete it. When done, reply only with how many entries were added, merged and deleted.',
   '整理你的 Agent 长期记忆（只留个人偏好）：用 memory_list 合并重复项、删除过时内容和临时进度。项目事实、决定、约束、路径和群内约定不写进这里；发现时本私聊不要猜群、复制或删除，交给对应项目群正常运行查重转存，写入成功后再删除。做完只回复新增、合并、删除几条。':
     'Tidy your Agent memory and keep only personal preferences: inspect it with memory_list, merge duplicates, and delete outdated entries and temporary progress. Do not put project facts, decisions, constraints, paths or group agreements here. If one is already present, do not guess its group, copy it or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it only after the write succeeds. When done, reply only with how many entries were added, merged and deleted.',
+  '整理你的 Agent 长期记忆：用 memory_list 合并重复项，删除过时、记错和一次性进度，并保留一条当前交接。除交接外只记你自己的稳定偏好、角色约定和做事方式。项目事实、决定、约束、路径和群内约定不写进这里；发现时本私聊不要猜群、复制或删除，交给对应项目群正常运行查重转存，写入成功后再删除。换会话前写一条「交接：」，确认成功后清理旧交接；失败保留原件。做完只回复新增、合并、删除几条。':
+    'Tidy your Agent memory: use memory_list to merge duplicates, delete outdated, wrong and one-off progress entries, and keep one current hand-off. Apart from the hand-off, save only your stable preferences, role agreements and ways of working. Do not put project facts, decisions, constraints, paths or group agreements here. If one is already present, do not guess its group, copy it or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it only after the write succeeds. Before changing session, write one "Hand-off:" entry; delete the old hand-off only after the write succeeds, and keep the old entry on failure. When done, reply only with how many entries were added, merged and deleted.',
   '和 owner 的私聊': 'DM with the owner',
   '已添加定时任务': 'Schedule added',
   '每天 {time}': 'Daily at {time}',

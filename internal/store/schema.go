@@ -995,4 +995,33 @@ WHERE prompt='Every night, tidy your long-term memory in pichat (only about what
 3. Look at all memories with memory_list: merge duplicates into one (write the new one first, then delete the old ones with memory_forget), and delete outdated or wrong ones.
 4. Finally write a hand-off memory (memory_write, starting with "Hand-off:"): what you are working on, how far you got, what comes next, and what to watch out for. After this tidy a new session starts, and tomorrow picks up from this entry.
 5. When done, reply with one sentence only: how many entries were added, merged and deleted; if nothing changed, output [SILENT].';
+`,
+	// 61: Sessions are reset after the built-in nightly tidy, so it must retain
+	// one small handoff entry. Keep project facts out of that entry.
+	// i18n-ignore: static SQL data migration
+	`
+UPDATE agent_schedules
+SET prompt='每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
+1. 用 memory_list 看一遍：合并重复项，删除过时、记错、一次性进度、取证过程和事故操作流水；可保留一条当前交接。
+2. 除交接外，只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
+3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时，本私聊不要复制、猜群或删除，留给对应项目群正常运行时查重转存，写入成功后再用 memory_forget 删除。
+4. 换会话前用 memory_write 写一条以「交接：」开头的临时衔接，只写未完事项、下一步和注意点，引用任务号，不写项目事实。确认写入成功后才用 memory_forget 清理自己旧的「交接：」记录，保留新记录和未覆盖的信息；写入失败保留原件并报告。
+5. 合并时先写新的再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。'
+WHERE prompt='每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
+1. 用 memory_list 看一遍：合并重复项，删除过时或记错的内容，清掉进度和临时交接。
+2. 只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
+3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时，本私聊不要复制、猜群或删除，交给对应项目群正常运行时查重转存，写入成功后再用 memory_forget 删除。
+4. 合并时先写新的，再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。';
+UPDATE agent_schedules
+SET prompt='Every night, tidy your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
+1. Inspect everything with memory_list: merge duplicates and delete outdated, wrong, one-off progress, investigation and incident-operation traces; keep one current hand-off when needed.
+2. Apart from the hand-off, add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
+3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
+4. Before changing session, write one temporary hand-off memory starting with "Hand-off:" through memory_write. It contains only unfinished work, next steps and cautions, references task IDs, and contains no project facts. Delete your old "Hand-off:" entry with memory_forget only after the new write succeeds, preserving the new entry and anything it did not cover; keep the old entry and report if the write fails.
+5. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].'
+WHERE prompt='Every night, tidy only your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
+1. Inspect everything with memory_list: merge duplicates, delete outdated or wrong entries, and remove progress and temporary hand-offs.
+2. Add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
+3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
+4. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].';
 `}

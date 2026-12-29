@@ -213,7 +213,7 @@ func (s *Server) builtinToolDefs(a *actor) []obj {
 				"required": []string{"question", "options"}, "additionalProperties": false},
 			"annotations": obj{"readOnlyHint": false, "destructiveHint": false, "idempotentHint": false}},
 		{"name": "memory_write", "title": s.ta(a, "记下一条长期记忆"),
-			"description": s.ta(a, "只记你自己以后还会用到的稳定偏好、角色约定和做事方式，每条 1 到 1000 字。项目事实、决定、路径、共享约束和踩过的坑不要写这里，用 project_memory_write 存到所属群；不要记进度或交接。"),
+			"description": s.ta(a, "只记你自己的稳定偏好、角色约定和做事方式，每条 1 到 1000 字；每日整理换会话时允许一条以「交接：」开头的临时衔接。项目事实、决定、路径、共享约束和踩过的坑不要写这里，用 project_memory_write 存到所属群；其他进度或临时交接不要记。"),
 			"inputSchema": obj{"type": "object", "properties": obj{
 				"content": obj{"type": "string", "minLength": 1, "maxLength": maxMemoryChars, "description": s.ta(a, "要记住的内容，一条一件事")}},
 				"required": []string{"content"}, "additionalProperties": false},

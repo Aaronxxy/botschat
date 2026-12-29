@@ -6384,8 +6384,8 @@ function botBlocksKeyed(bot, group, nonce, tier, tools, lang = 'zh') {
   const offers = (...names) => canWrite && availableTools(group, ...names);
   const mem = memoryBlock(bot.memories, clean, offers('memory_list'), lang);
   if (mem) push('memories', mem);
-  if (offers('memory_write', 'memory_forget')) push('memrule', tr(lang, 'Agent 长期记忆：只记你自己以后还会用到的稳定偏好、角色约定和做事方式，用 memory_write 记下来，一条一件事；记错或过时的用 memory_forget 删掉。项目事实、决定、路径、共享约束、进度和交接不要写这里，项目内容用共享项目记忆保存。',
-    "Agent memory: only save stable preferences, role agreements and ways of working that belong to you, one thing per memory; delete wrong or outdated ones with memory_forget. Do not put shared project facts, decisions, paths, constraints, progress or hand-offs here; use shared project memory for those."));
+  if (offers('memory_write', 'memory_forget')) push('memrule', tr(lang, 'Agent 长期记忆：保存你自己的稳定偏好、角色约定和做事方式，用 memory_write 记下来，一条一件事；每日整理换会话时只保留一条「交接：」临时衔接。项目事实、决定、路径、共享约束和其他进度不要写这里，项目内容用共享项目记忆保存。',
+    "Agent memory: save your stable preferences, role agreements and ways of working with memory_write, one thing per memory; during the daily session-reset tidy, keep only one temporary \"Hand-off:\" entry. Do not put shared project facts, decisions, paths, constraints or other progress here; use shared project memory for project content."));
   const projectMem = projectMemoryBlock(group.projectMemories, clean, tools && availableTools(group, 'project_memory_list'), lang);
   if (projectMem) push(`project-memories:${group.id}`, projectMem);
   if (offers('project_memory_write', 'project_memory_forget')) push(`project-memrule:${group.id}`, tr(lang,

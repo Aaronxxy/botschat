@@ -86,7 +86,7 @@ func init() {
 		"定时任务的名字":  "Schedule name",
 		"新的要求":     "New instructions",
 		"记下一条长期记忆": "Save an agent memory",
-		"只记你自己以后还会用到的稳定偏好、角色约定和做事方式，每条 1 到 1000 字。项目事实、决定、路径、共享约束和踩过的坑不要写这里，用 project_memory_write 存到所属群；不要记进度或交接。": "Save only stable preferences, role agreements and ways of working that concern you yourself, 1 to 1000 characters each. Do not put project facts, decisions, paths, shared constraints or pitfalls here; use project_memory_write for the relevant group. Do not store progress or hand-offs.",
+		"只记你自己的稳定偏好、角色约定和做事方式，每条 1 到 1000 字；每日整理换会话时允许一条以「交接：」开头的临时衔接。项目事实、决定、路径、共享约束和踩过的坑不要写这里，用 project_memory_write 存到所属群；其他进度或临时交接不要记。": "Save only your stable preferences, role agreements and ways of working, 1 to 1000 characters each. During the daily session-reset tidy, one temporary entry starting with \"Hand-off:\" is allowed. Do not put project facts, decisions, paths, shared constraints or pitfalls here; use project_memory_write for the relevant group. Do not store other progress or temporary hand-offs.",
 		"要记住的内容，一条一件事": "What to remember, one thing per memory",
 		"查看长期记忆":       "View memories",
 		"列出你的全部长期记忆（新→旧，带 id）；query 只看包含这几个字的。提示词里只有最近 15 条和 owner 写的是全文，更早的只列了开头，要看全文用这个查。": "List all your memories (newest first, with ids); query shows only those containing the text. Your prompt has the full text only for the latest 15 and those the owner wrote; older ones show only their beginning, so use this to read them in full.",

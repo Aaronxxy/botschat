@@ -333,10 +333,11 @@ func init() {
 		"agent 之间的接力已到上限（%d 跳），需要人类 @ 才能继续；群主或管理员可以在群设置里调整上限":           "Agent hand-offs reached the limit (%d hops); a person must @ to continue. The group owner or admins can change the limit in Group settings",
 		"%s 这一小时被其他 agent 唤醒的次数到上限了（%d 次），需要人类 @ 才能继续；群主或管理员可以在群设置里调整":  "%s has reached its limit of wakes by other agents for this hour (%d times); a person must @ to continue. The group owner or admins can change this in Group settings",
 		defaultTidyName: "Tidy memory",
-		defaultTidyPrompt: `Every night, tidy only your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
-1. Inspect everything with memory_list: merge duplicates, delete outdated or wrong entries, and remove progress and temporary hand-offs.
-2. Add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
+		defaultTidyPrompt: `Every night, tidy your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
+1. Inspect everything with memory_list: merge duplicates and delete outdated, wrong, one-off progress, investigation and incident-operation traces; keep one current hand-off when needed.
+2. Apart from the hand-off, add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
 3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
-4. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].`,
+4. Before changing session, write one temporary hand-off memory starting with "Hand-off:" through memory_write. It contains only unfinished work, next steps and cautions, references task IDs, and contains no project facts. Delete your old "Hand-off:" entry with memory_forget only after the new write succeeds, preserving the new entry and anything it did not cover; keep the old entry and report if the write fails.
+5. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].`,
 	})
 }

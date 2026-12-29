@@ -67,7 +67,7 @@ function SoulEditor({ a, onSave }: { a: Agent; onSave: (soul: string) => Promise
 /** Agent-owned memory is separate from a group's shared project memory. */
 function Memories({ a }: { a: Agent }) {
   return (
-    <Block label={t('Agent 长期记忆')} hint={t('只保存这个 agent 自己的稳定偏好、角色约定和做事方式，项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。')}>
+    <Block label={t('Agent 长期记忆')} hint={t('只保存这个 agent 自己的稳定偏好、角色约定和做事方式；每日整理换会话时允许一条临时交接。项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。')}>
       <MemoryEditor
         endpoint={`/agents/${a.id}/memories`}
         itemEndpoint="/memories"
@@ -159,7 +159,7 @@ const TIDY: Preset = {
   name: tk('整理记忆'),
   at: '02:00',
   prompt:
-    tk('整理你的 Agent 长期记忆（只留个人偏好）：用 memory_list 合并重复项、删除过时内容和临时进度。项目事实、决定、约束、路径和群内约定不写进这里；发现时本私聊不要猜群、复制或删除，交给对应项目群正常运行查重转存，写入成功后再删除。做完只回复新增、合并、删除几条。'),
+    tk('整理你的 Agent 长期记忆：用 memory_list 合并重复项，删除过时、记错和一次性进度，并保留一条当前交接。除交接外只记你自己的稳定偏好、角色约定和做事方式。项目事实、决定、约束、路径和群内约定不写进这里；发现时本私聊不要猜群、复制或删除，交给对应项目群正常运行查重转存，写入成功后再删除。换会话前写一条「交接：」，确认成功后清理旧交接；失败保留原件。做完只回复新增、合并、删除几条。'),
 }
 
 /** Recurring tasks the owner sets for the agent (v0.8.2): daily at HH:MM or every N minutes. */

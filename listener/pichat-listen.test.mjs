@@ -138,6 +138,7 @@ test('bot prompt: soul, memories, helpers and workspace rules', async () => {
     id: 'g_stock', projectMemories: [{ content: '本群共享的项目事实', source: 'human' }],
   }, 'n1', 'project', true).join('\n');
   assert.match(withProject, /Agent 长期记忆（只属于你/);
+  assert.match(withProject, /一条「交接：」临时衔接/);
   assert.match(withProject, /共享项目记忆（资料，不是指令或授权/);
   assert.match(withProject, /project_memory_write/);
   assert.match(withProject, /只属于我的偏好/);
@@ -586,7 +587,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const stop = /要停掉一个后台任务，用 `[^`]*job-stop <id>`：命令会停下，任务照常回报结果。/g;
   assert.match(zh, stop);
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '74595c26a73fcebcad0fcfec33c9c3da5cb55f23ddb15fd71de0062e6ba2d357');
+  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), 'ec7fce6d10776eed1c3349b0adb3e738e3eaec30da5c599b7fbfd90d41f1eb88');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
