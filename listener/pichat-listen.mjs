@@ -2126,12 +2126,19 @@ function replayHold(r, effects) {
 
 // Tool start events are the earliest evidence that even an interrupted CLI
 // may have written outside Pi-Chat. Plain reads can still retry automatically.
-function mayWrite(tool, input = {}) {
+export function mayWrite(tool, input = {}) {
   const name = String(tool || '').toLowerCase();
   if (/^(?:read|glob|grep|webfetch|websearch|web_search|list_files|view_image|ls)$/.test(name)) return false;
+  if (/^(?:mcp__pichat__)?(?:work_status|lookup|recall|web)$/.test(name)) return false;
   if (/^(?:mcp__pichat__)?swarm$/.test(name)) {
     if (typeof input === 'string') { try { input = JSON.parse(input); } catch { return true; } }
     return !['status','models'].includes(input?.action);
+  }
+  if (/^(?:mcp__pichat__)?wake_me$/.test(name)) {
+    if (typeof input === 'string') { try { input = JSON.parse(input); } catch { return true; } }
+    const action = input?.action;
+    const empty = !input?.inMinutes && !input?.at && !input?.cancel;
+    return !((action === 'list' || action == null) && empty);
   }
   if (/^(?:mcp__pichat__)?send_message$/.test(name)) {
     if (typeof input === 'string') { try { input = JSON.parse(input); } catch { return true; } }
@@ -3686,7 +3693,7 @@ class Listener {
     // v1.4.4: a retry's messages were already marked read by its first attempt, so without a live
     // wake it names its range and the server judges commander from those messages (older servers
     // ignore the range and fall back to unread @s). Kept for every token of this run.
-    const range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq }
+    let range = job.retry?.lastSeq ? { fromSeq: job.retry.fromSeq || 1, untilSeq: job.retry.lastSeq }
       : wake?.seq ? { fromSeq: wake.seq, untilSeq: wake.seq } : null;
     const newToken = async () => {
       tokenSession = main ? ranSession : undefined;
@@ -3724,12 +3731,13 @@ class Listener {
     // Long runs can outlive the 60-minute run token; swap in a fresh one before posting. Also when
     // the session that actually ran differs (resume failed) or the run used a lower tier than the
     // token, so the reply's provenance (via) is right.
-    const freshToken = async (tier) => {
+    const freshToken = async (tier, force = false) => {
       const lower = TIERS.indexOf(tier) < TIERS.indexOf(issuedTier);
-      if (Date.now() < runExp - 120e3 && (!main || ranSession === tokenSession) && !lower) return runToken;
+      if (!force && Date.now() < runExp - 120e3 && (!main || ranSession === tokenSession) && !lower) return runToken;
       if (lower) tokenTier = tier;
       const n = await newToken();
       await revoke();
+      rt = n;
       runToken = n.token; runExp = n.expiresAt || Date.now() + MAX_MS; issuedTier = n.tier || 'restricted';
       return runToken;
     };
@@ -3828,7 +3836,7 @@ class Listener {
         }
       }
       const firstNew = msgs.find((m) => m.new)?.seq;
-      const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander);
+      const { fresh, aimedFresh, cmdTrigger, trigger } = pickTrigger(msgs, group, me, rt.commander || rt.splitWorkCheck);
       if (!trigger || (job.retry?.readFailed && !aimedFresh.length) || (inboxOnly && !aimedFresh.length)) {
         this.log(`群 ${gid} 没有需要处理的新消息${seqs.length ? `（唤醒 ${seqs.join(',')}，已确认或不再指向本 agent）` : ''}`);
         for (const seq of seqs) delete this.state.pendingWakes[`${gid}:${seq}`];
@@ -3862,7 +3870,7 @@ class Listener {
       const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => needsWorkTurn(m, me));
       const together = m => workText(trigger, me) && workText(m, me) && m.meta.type === trigger.meta.type
         && ['work_assignment', 'work_decision'].includes(trigger.meta.type);
-      const deferred = split && (!job.retry || job.retry.freshRead)
+      const deferred = split && (!job.retry || job.retry.freshRead || rt.splitWorkCheck)
         ? this.deferSystem(gid, fresh.filter(m => m !== trigger && !together(m)), me, authorityVersion) : null;
       if (deferred?.size) {
         // Retries use the trigger's exact range. Keep the other accepted
@@ -3896,8 +3904,29 @@ class Listener {
         return replayHold({ possibleWrite, receipts }, effects);
       };
       if (inboxOnly) await this.markInboxRead(gid, lastSeq, msgRes.more);
+      // Mixed pages are read with a restricted token. Only a separate
+      // server check for the selected command can raise the tier. Token
+      // renewals must keep using that exact sequence, never the batch.
+      const exactCommand = rt.splitWorkCheck && cmdTrigger && cmdTrigger.meta?.type !== 'work_check';
+      if (exactCommand) {
+        useWake = undefined;
+        range = { fromSeq: trigger.seq, untilSeq: trigger.seq };
+      }
       let tier = rt.commander && !cmdTrigger ? 'restricted' : rt.tier || 'restricted';
       if (TIERS.indexOf(tier) > TIERS.indexOf(ceiling)) tier = ceiling;
+      try {
+        if (exactCommand) {
+          await freshToken(ceiling, true);
+          tier = rt.commander ? issuedTier : 'restricted';
+        }
+        // Do not pass a higher-tier MCP bearer to a restricted model.
+        await freshToken(tier);
+      } catch (e) {
+        this.log('无法核验本轮权限，保留原消息重试', e.status || 'offline');
+        this.parkRoute({ gid, lastSeq, fromSeq, executionId, authorityVersion, receipts, requestSeq, seqs, possibleWrite }, 15000);
+        return;
+      }
+      if (tier !== 'restricted') msgs = msgs.filter(m => m.meta?.type !== 'work_check' || m.meta.agentId !== me);
       // v1.4.0: the owner's language, read from this run's /me (older servers: 'zh').
       const lang = langOf(meRes);
       // v1.6.0: this run's CLI is the one pinned in beginRunCli() before anything was fetched; /me's

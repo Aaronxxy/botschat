@@ -245,6 +245,12 @@ func TestCompactUnclaimedGoal(t *testing.T) {
 func dispatchedCheck(t *testing.T) (*swarmLab, *client, string, string, string) {
 	t.Helper()
 	l, c, r, id := rulingLab(t)
+	pm, token, child := dispatchCheckFor(t, l, c, r, id)
+	return l, pm, id, token, child
+}
+
+func dispatchCheckFor(t *testing.T, l *swarmLab, c, r *client, id string) (*client, string, string) {
+	t.Helper()
 	ev := l.lead.send(l.ws, obj{"text": "only check this workspace evidence", "ignoreNew": true})["message"].(obj)["seq"]
 	req := compactCall(t, l.env, c.token, "task", obj{"action": "propose", "taskId": id, "scopeVersion": 1, "evidenceSeq": ev}, false)["structuredContent"].(obj)
 	reviewer := planningRun(t, r, l.src, req["seq"], "arbiter-check-001")
@@ -255,7 +261,7 @@ func dispatchedCheck(t *testing.T) (*swarmLab, *client, string, string, string) 
 	if rt["commander"] == true || rt["tier"] != "restricted" {
 		t.Fatal("evidence check issued command authority")
 	}
-	return l, pm, id, rt["token"].(string), got["taskId"].(string)
+	return pm, rt["token"].(string), got["taskId"].(string)
 }
 
 func TestCompactCheckDoesNotGrantWork(t *testing.T) {

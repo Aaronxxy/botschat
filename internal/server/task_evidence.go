@@ -220,8 +220,11 @@ func (s *Server) evidenceChanges(tx *sql.Tx, after *[]func(), a *actor, t *taskR
 		}
 		add("reviewed_by", a.ID)
 	}
-	if p.Review == "reject" && required {
-		if p.changesEvidence() || reviewer != "" && reviewer != a.ID {
+	if p.Review == "reject" {
+		// Independent reviews keep their scope lock. Ordinary reviews
+		// still retire the rejected delivery so it can be returned and
+		// replaced by a new report.
+		if required && (p.changesEvidence() || reviewer != "" && reviewer != a.ID) {
 			return nil, nil, independentRequired()
 		}
 		if seq != 0 {

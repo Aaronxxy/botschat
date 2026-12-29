@@ -33,7 +33,7 @@ const workDelegation = ` FROM tasks t JOIN task_parents l ON l.task_id=t.id AND 
 `
 
 var workProvenance = `
- AND p.status IN ('todo','doing') AND t.freeze_reason='' AND p.freeze_reason=''
+ AND t.freeze_reason='' AND p.freeze_reason=''
  AND w.disabled=0 AND w.deleted_at IS NULL AND w.successor_id IS NULL
  AND a.disabled=0 AND a.deleted_at IS NULL AND a.successor_id IS NULL
  AND NOT EXISTS(SELECT 1 FROM task_origins orig LEFT JOIN messages source ON source.group_id=orig.group_id AND source.seq=orig.seq
@@ -49,7 +49,7 @@ func (s *Server) workBinding(q querier, gid, agent, task string) (workBinding, e
 	err := q.QueryRow(`SELECT p.id,p.assignee_id,t.scope_version,p.scope_version,w.handoff_note_seq,a.handoff_note_seq,
   EXISTS(SELECT 1 FROM task_returns WHERE task_id=p.id)
 `+workDelegation+`
- WHERE t.id=? AND t.group_id=? AND t.assignee_id=? AND t.status IN ('todo','doing')
+ WHERE t.id=? AND t.group_id=? AND t.assignee_id=? AND t.status IN ('todo','doing') AND p.status IN ('todo','doing')
  AND t.blocked_by='' AND p.blocked_by='' AND t.delivery_seq=0 AND p.delivery_seq=0
 `+workProvenance+`
  AND NOT EXISTS(SELECT 1 FROM tasks u,json_each(u.depends_on) d LEFT JOIN tasks dep ON dep.id=d.value
@@ -170,7 +170,8 @@ func (s *Server) reportJobBatch(tx *sql.Tx, after *[]func(), batch, parent, outc
 	err = tx.QueryRow(`SELECT t.group_id `+workDelegation+`
  JOIN work_jobs x ON x.task_id=t.id AND x.parent_id=p.id
  JOIN jobs j ON j.id=x.job_id AND j.group_id=t.group_id AND j.agent_id=w.id
- WHERE x.batch=? AND p.id=? AND w.id=? AND t.scope_version=x.task_version AND p.scope_version=x.parent_version
+ WHERE x.batch=? AND p.id=? AND w.id=? AND p.status IN `+workResultStates+`
+ AND t.scope_version=x.task_version AND p.scope_version=x.parent_version
  AND w.handoff_note_seq=x.agent_epoch AND a.handoff_note_seq=x.lead_epoch`+workProvenance+` LIMIT 1`, batch, parent, worker).Scan(&gid)
 	if err == sql.ErrNoRows {
 		return nil

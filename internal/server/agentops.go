@@ -252,7 +252,9 @@ func (s *Server) listAlarms(a *actor) ([]obj, error) {
 		if err := rows.Scan(&id, &gid, &gname, &at, &note, &taskID); err != nil {
 			return nil, err
 		}
-		if !a.canGroup(gid) {
+		// A commander may work across groups, but alarm notes belong
+		// only in the originating room. Keep the agent's own global view.
+		if !a.canGroup(gid) || (a.TokenKind == "run" && gid != a.RunLabel) {
 			continue
 		}
 		out = append(out, obj{"id": id, "groupId": gid, "groupName": gname, "fireAt": at, "note": note, "taskId": taskID})
@@ -511,10 +513,9 @@ func (s *Server) jobStarted(c *ctx) (any, error) {
 			}
 			if !live {
 				start = false
-				if queued {
-					return s.finishJobTx(tx, after, id, "failed", nil, "", "Task scope changed before launch")
-				}
-				return nil
+				// A client can repeat /started after losing the dequeue
+				// response. It will exit on refusal without sending /done.
+				return s.finishJobTx(tx, after, id, "failed", nil, "", "Task binding is no longer valid at start confirmation")
 			}
 		}
 		if task != "" && !queued {

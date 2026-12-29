@@ -642,6 +642,31 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 			return nil, err
 		}
 	}
+	// A real command elsewhere on the same page cannot promote a
+	// read-only evidence check. A coalesced wake records only the command
+	// sequence, so inspect its unread page, not just that one sequence.
+	// The Listener may redeem the actual command separately by exact seq.
+	splitWorkCheck := false
+	if commander && (req.WakeID != "" || req.UntilSeq <= 0 || req.FromSeq != req.UntilSeq) {
+		span := "mn.seq>me.last_read_seq"
+		args := []any{c.a.ID, req.GroupID}
+		if req.WakeID == "" && req.UntilSeq > 0 {
+			span = "mn.seq BETWEEN ?3 AND ?4"
+			args = append(args, max(req.FromSeq, 1), req.UntilSeq)
+		}
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions mn
+ JOIN members me ON me.group_id=mn.group_id AND me.principal_id=mn.target_id
+ JOIN messages m ON m.group_id=mn.group_id AND m.seq=mn.seq
+ WHERE mn.target_id=?1 AND mn.group_id=?2 AND mn.hop_stopped=0 AND `+span+`
+ AND m.recalled_at IS NULL AND m.kind='text' AND json_extract(m.meta,'$.type')='work_check'
+ AND json_extract(m.meta,'$.agentId')=?1)`, args...).Scan(&splitWorkCheck)
+		if err != nil {
+			return nil, err
+		}
+		if splitWorkCheck {
+			commander = false
+		}
+	}
 	// Older host Listeners cannot enforce plan-local isolation or model
 	// limits. Stop before they mark an advanced assignment read, including
 	// when a human request shares the unread batch.
@@ -680,6 +705,9 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		return nil, err
 	}
 	res := obj{"authorityVersion": c.a.AuthorityVersion, "token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
+	if splitWorkCheck {
+		res["splitWorkCheck"] = true
+	}
 	if req.ExecutionID != "" {
 		if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
 			res["pilotPlanning"] = true

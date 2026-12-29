@@ -2293,3 +2293,33 @@ test('held retry cannot restart via a leftover pending wake', async () => {
   assert.equal(a.l.state.pendingWakes['g:12'], undefined);
   assert.equal(a.runs.length,0);
 });
+
+test('an interrupted compact turn retries after reads but never repeats an uncertain write', async () => {
+  const { outputParser } = await import('./pichat-listen.mjs');
+  for (const write of [false, true]) {
+    const a = await readFailFixture();
+    const original = a.l.runWithSession;
+    a.l.runWithSession = async ({ markWrite }) => {
+      const p = outputParser('codex', markWrite);
+      const tool = (name, args) => p.line(JSON.stringify({ type: 'item.started', item: {
+        id: name, type: 'mcp_tool_call', server: 'pichat', tool: name, arguments: args,
+      } }));
+      tool('work_status', {});
+      tool('lookup', { action: 'messages', query: 'evidence' });
+      tool('recall', { action: 'project' });
+      if (write) tool('task', { action: 'deliver', taskId: 't_card', text: 'result', scopeVersion: 1 });
+      return { ok: false, error: 'fetch failed' };
+    };
+    await a.capture(() => a.l.runJob(wakeJob()));
+    if (write) {
+      assert.equal(a.l.state.retries['g:12'], undefined);
+      assert.match(a.reports.at(-1).detail, /暂停自动重放/);
+    } else {
+      assert(a.l.state.retries['g:12'], 'read-only turn was not scheduled for retry');
+      a.l.runWithSession = original;
+      await a.capture(() => a.l.runJob(a.retryJob()));
+      assert.equal(a.runs.length, 1);
+      assert.equal(a.l.state.retries['g:12'], undefined);
+    }
+  }
+});

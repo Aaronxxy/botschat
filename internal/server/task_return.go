@@ -69,6 +69,11 @@ func (s *Server) createCompactTask(a *actor, gid string, in newTask, args toolAr
 	return task, duplicate, err
 }
 
+// A PM may mark the coordinating task blocked while waiting for an
+// existing job or evidence check. These states permit only reporting.
+// Starting or resuming execution still requires a runnable task.
+const workResultStates = "('todo','doing','blocked')"
+
 type returnRoute struct {
 	lead, room, goal, owner, result string
 	seq                             int64
@@ -94,7 +99,8 @@ func (s *Server) taskReturnRoute(q querier, tid string) (returnRoute, error) {
  AND owner.disabled=0 AND owner.deleted_at IS NULL
  AND t.assignee_id=p.id AND t.created_by=p.id AND t.freeze_reason='' AND (t.lead_id IS NULL OR t.lead_id=p.id)
  AND g.assignee_id=p.id AND g.created_by IN (p.id,p.owner_id) AND (g.lead_id IS NULL OR g.lead_id=p.id)
- AND (h.result='' OR (h.result IN ('job_done','job_failed','check_done','check_blocked') AND t.status IN ('doing','todo')) OR (h.result='done' AND t.status='done') OR (h.result='blocked' AND t.status='blocked') OR (h.result='rejected' AND t.status IN ('doing','blocked') AND t.delivery_seq=0))
+ AND (h.result='' OR (h.result IN ('job_done','job_failed','check_done','check_blocked') AND t.status IN `+workResultStates+`)
+ OR (h.result='done' AND t.status='done') OR (h.result='blocked' AND t.status='blocked') OR (h.result='rejected' AND t.status IN ('doing','blocked') AND t.delivery_seq=0))
  AND g.scope_version=h.goal_version AND g.status IN ('todo','doing','blocked') AND g.freeze_reason='' AND g.goal<>''
  AND c.tracking='active' AND c.dismissed=0 AND c.checkpoint<>''
  AND ref.recalled_at IS NULL AND src.recalled_at IS NULL AND src.kind='text'

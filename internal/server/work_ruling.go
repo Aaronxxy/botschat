@@ -27,6 +27,43 @@ type workRuling struct {
 	version, request, decision, leadEpoch, arbiterEpoch, workerEpoch, created, expires int64
 }
 
+// A check request evaluates the card's durable provenance, not whether its
+// original instruction happened to fit in this run's recent message range.
+// The sender's current authority is still required. A later real direction
+// is checked separately by checkDirections and checkRuling.
+func (s *Server) rulingProposalSource(q querier, a *actor, t *taskRow) error {
+	if !compactEligible(a) {
+		return controlDenied()
+	}
+	if t == nil || !t.SourceSeq.Valid || t.SourceSeq.Int64 <= 0 {
+		return errf(409, "ruling_source", "卡片缺少有效的指令来源。")
+	}
+	var from, body string
+	var direction bool
+	err := q.QueryRow(`SELECT m.author_id,m.body,m.author_id<>?5 OR EXISTS(
+ SELECT 1 FROM direct_requests d WHERE d.group_id=m.group_id AND d.seq=m.seq AND d.agent_id=?3 AND d.owner_direction=1)
+ FROM messages m
+ JOIN run_directions x ON x.group_id=m.group_id AND x.agent_id=?3 AND x.execution_id=?4 AND x.through_seq>=m.seq
+ JOIN mentions target ON target.group_id=m.group_id AND target.seq=m.seq
+ JOIN members member ON member.group_id=m.group_id AND member.principal_id=m.author_id
+ WHERE m.group_id=?1 AND m.seq=?2 AND m.kind='text' AND m.recalled_at IS NULL
+ AND target.target_id=?3 AND target.hop_stopped=0 AND `+viaCommandsSQL("m"),
+		t.GroupID, t.SourceSeq.Int64, a.ID, a.ExecutionID, a.OwnerID).Scan(&from, &body, &direction)
+	if err == sql.ErrNoRows {
+		return errf(409, "ruling_source", "来源消息已失效或超出本轮已读范围，请核对原始指令。")
+	}
+	if err != nil {
+		return err
+	}
+	if !direction || inquiryOnly(body) {
+		return errf(409, "ruling_source", "卡片来源为询问或确认，请核对原始任务指令。")
+	}
+	if !s.canCommand(q, from, a.ID, t.GroupID) || pilotPeerStop(q, t.GroupID, from, a.ID, t.SourceSeq.Int64) > 0 {
+		return errf(403, "ruling_source", "原指令来源已不能指挥当前主管。")
+	}
+	return nil
+}
+
 func (s *Server) rulingActors(q querier, r *workRuling) error {
 	if r.arbiter == "" || r.arbiter != decisionAgent(r.room) || r.worker == "" || r.worker != repairWorker(r.lead) || r.arbiter == r.lead || r.arbiter == r.worker {
 		return controlDenied()
@@ -42,17 +79,48 @@ func (s *Server) rulingActors(q querier, r *workRuling) error {
  AND (SELECT count(*) FROM members WHERE group_id=g.id AND principal_id IN (l.id,a.id,l.owner_id))=3
  AND (SELECT count(*) FROM members WHERE group_id=ws.id AND principal_id IN (l.id,w.id))=2`, r.lead, r.arbiter, r.worker, r.room).Scan(&r.leadEpoch, &r.arbiterEpoch, &r.workerEpoch, &workspace)
 	if err != nil || !directBoss(q, r.worker, r.lead) || !s.canCommand(q, r.lead, r.worker, workspace) || !s.canCommand(q, r.lead, r.arbiter, r.room) || !s.canCommand(q, r.arbiter, r.lead, r.room) {
-		return controlDenied()
+		return errf(403, "ruling_actors", "请核对主管、裁决人和直属工程的群成员身份与有效授权。")
 	}
 	if r.workspace != "" && r.workspace != workspace {
 		return controlDenied()
 	}
 	r.workspace = workspace
 	var valid bool
-	if q.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND seq=? AND kind='text' AND recalled_at IS NULL AND author_id IN (?,?))`, workspace, r.evidence, r.lead, r.worker).Scan(&valid) != nil || !valid {
-		return controlDenied()
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND seq=? AND kind='text' AND recalled_at IS NULL AND author_id IN (?,?))`, workspace, r.evidence, r.lead, r.worker).Scan(&valid); err != nil {
+		return err
+	}
+	if !valid {
+		return errf(409, "ruling_evidence", "请核对 evidenceSeq，须指向直属工作区内主管或工程发出且未撤回的证据。")
 	}
 	return nil
+}
+
+func rulingRefusal(reason string) error {
+	switch reason {
+	case "frozen":
+		return errf(409, "ruling_frozen", "卡片已冻结，不能申请核证。")
+	case "blocked":
+		return errf(409, "ruling_blocked", "卡片受阻，请先核对原阻因。")
+	case "closed":
+		return errf(409, "ruling_closed", "卡片已交付或结束，请核对交付状态。")
+	case "risk":
+		return errf(409, "ruling_risk", "核证仅适用于风险等级为 low 或 medium 的卡片。")
+	case "goal":
+		return errf(409, "ruling_goal", "卡片缺少核证目标。")
+	case "type":
+		return errf(409, "ruling_type", "该卡片不属于可申请核证的普通任务。")
+	case "paused":
+		return errf(409, "ruling_paused", "该卡片已暂停跟进或被接管。")
+	case "decision":
+		return errf(409, "ruling_decision", "卡片已有决定或待决事项，请先核对已有记录。")
+	case "child":
+		return errf(409, "ruling_child", "还有未完成的子卡，请先核对已有派工。")
+	case "dependencies":
+		return errf(409, "ruling_dependencies", "卡片的前置任务未满足，请核对依赖状态。")
+	case "direction":
+		return errf(409, "ruling_direction", "存在更新的 owner 指令，请先核对当前任务范围。")
+	}
+	return controlDenied()
 }
 
 // Only one non-executing check on an existing, unfrozen, owner-directed
@@ -62,28 +130,41 @@ func (s *Server) checkRuling(q querier, r workRuling) error {
 	if err := s.rulingActors(q, &live); err != nil || live.leadEpoch != r.leadEpoch || live.workerEpoch != r.workerEpoch || live.arbiterEpoch != r.arbiterEpoch || r.expires <= now() {
 		return controlDenied()
 	}
-	var ok, linked bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks t JOIN principals pm ON pm.id=t.assignee_id
+	// Derive the refusal from the same snapshot that gates the write.
+	// Only the proposing lead sees local details. Cross-role checks fail closed.
+	var reason string
+	var linked bool
+	err := q.QueryRow(`SELECT CASE
+ WHEN t.freeze_reason<>'' THEN 'frozen'
+ WHEN t.status='blocked' OR t.blocked_by<>'' THEN 'blocked'
+ WHEN t.status NOT IN ('doing','todo') OR t.delivery_seq<>0 THEN 'closed'
+ WHEN t.risk NOT IN ('low','medium') THEN 'risk'
+ WHEN t.goal='' THEN 'goal'
+ WHEN t.lead_id IS NOT NULL OR t.review_of<>'' OR t.rework_of<>'' OR EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id) THEN 'type'
+ WHEN EXISTS(SELECT 1 FROM task_checkpoints WHERE task_id=t.id AND tracking<>'active') THEN 'paused'
+ WHEN EXISTS(SELECT 1 FROM decisions WHERE task_id=t.id AND status IN ('open','answered')) THEN 'decision'
+ WHEN EXISTS(SELECT 1 FROM task_parents x JOIN tasks c ON c.id=x.task_id WHERE x.parent_id=t.id AND c.status<>'done') THEN 'child'
+ WHEN EXISTS(SELECT 1 FROM json_each(t.depends_on) d LEFT JOIN tasks dep ON dep.id=d.value AND dep.group_id=t.group_id
+   WHERE dep.id IS NULL OR dep.status<>'done' OR dep.freeze_reason<>'') THEN 'dependencies'
+ WHEN EXISTS(SELECT 1 FROM direct_requests n JOIN groups g ON n.group_id=g.id WHERE n.agent_id IN (?4,?5) AND n.owner_direction=1
+   AND ((n.group_id=t.group_id AND n.seq>t.source_seq) OR (g.kind='dm' AND n.created_at>src.created_at))) THEN 'direction'
+ ELSE '' END, EXISTS(SELECT 1 FROM task_returns WHERE task_id=t.id)
+ FROM tasks t JOIN principals pm ON pm.id=t.assignee_id
  JOIN messages src ON src.group_id=t.group_id AND src.seq=t.source_seq AND src.recalled_at IS NULL
  JOIN mentions orig ON orig.group_id=src.group_id AND orig.seq=src.seq AND orig.target_id=pm.id AND orig.hop_stopped=0
  WHERE t.id=?1 AND t.scope_version=?2 AND t.group_id=?3 AND t.assignee_id=?4 AND t.created_by IN (pm.id,pm.owner_id)
- AND t.status IN ('doing','todo') AND t.risk IN ('low','medium') AND t.delivery_seq=0 AND t.freeze_reason='' AND t.blocked_by=''
- AND t.goal<>'' AND t.lead_id IS NULL AND t.review_of='' AND t.rework_of='' AND (src.author_id=pm.owner_id OR src.author_id=?5)
- AND `+viaCommandsSQL("src")+`
- AND NOT EXISTS(SELECT 1 FROM task_checkpoints WHERE task_id=t.id AND tracking<>'active')
- AND NOT EXISTS(SELECT 1 FROM decisions WHERE task_id=t.id AND status IN ('open','answered'))
- AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id)
- AND NOT EXISTS(SELECT 1 FROM task_parents x JOIN tasks c ON c.id=x.task_id WHERE x.parent_id=t.id AND c.status<>'done')
- AND NOT EXISTS(SELECT 1 FROM json_each(t.depends_on) d LEFT JOIN tasks dep ON dep.id=d.value AND dep.group_id=t.group_id
-   WHERE dep.id IS NULL OR dep.status<>'done' OR dep.freeze_reason<>'')
- AND NOT EXISTS(SELECT 1 FROM direct_requests n JOIN groups g ON n.group_id=g.id WHERE n.agent_id IN (?4,?5) AND n.owner_direction=1
-   AND ((n.group_id=t.group_id AND n.seq>t.source_seq) OR (g.kind='dm' AND n.created_at>?6)))),
- EXISTS(SELECT 1 FROM task_returns WHERE task_id=?1)`, r.task, r.version, r.room, r.lead, r.arbiter, r.created).Scan(&ok, &linked)
+ AND (src.author_id=pm.owner_id OR src.author_id=?5) AND `+viaCommandsSQL("src"), r.task, r.version, r.room, r.lead, r.arbiter).Scan(&reason, &linked)
+	if err == sql.ErrNoRows {
+		return controlDenied()
+	}
 	if err != nil {
 		return err
 	}
-	if !ok {
-		return controlDenied()
+	if reason != "" {
+		if r.request != 0 {
+			return controlDenied()
+		}
+		return rulingRefusal(reason)
 	}
 	if linked {
 		route, err := s.taskReturnRoute(q, r.task)
@@ -147,8 +228,14 @@ func (s *Server) rulingTool(a *actor, op string, raw json.RawMessage) obj {
 	req.IgnoreNew = true
 	if op == "propose" {
 		t, err := s.loadTask(s.db.R, args.TaskID)
-		if err != nil || t.GroupID != gid || t.AssigneeID != a.ID || args.Version != t.ScopeVersion || !s.validReturnSource(s.db.R, a, t.SourceSeq.Int64) {
-			return fail(controlDenied())
+		if err != nil || t.GroupID != gid || t.AssigneeID != a.ID {
+			return fail(errNotFound())
+		}
+		if args.Version != t.ScopeVersion {
+			return fail(errf(409, "ruling_version", "任务范围已变化，请核对当前版本后再申请。"))
+		}
+		if err := s.rulingProposalSource(s.db.R, a, t); err != nil {
+			return fail(err)
 		}
 		r = workRuling{evidence: args.Evidence, task: t.ID, room: gid, version: t.ScopeVersion, lead: a.ID, arbiter: decisionAgent(gid), worker: repairWorker(a.ID), created: now(), expires: now() + time.Hour.Milliseconds()}
 		if err := s.rulingActors(s.db.R, &r); err != nil {
@@ -295,7 +382,7 @@ func (s *Server) returnRulingCheck(tx *sql.Tx, after *[]func(), child, status st
  JOIN members member ON member.group_id=r.workspace_id AND member.principal_id=p.assignee_id
  WHERE r.child_id=? AND t.status=? AND t.freeze_reason='' AND r.state='dispatched'
  AND a.successor_id IS NULL AND w.successor_id IS NULL
- AND p.group_id=r.group_id AND p.assignee_id=r.lead_id AND p.status IN ('todo','doing') AND p.freeze_reason=''
+ AND p.group_id=r.group_id AND p.assignee_id=r.lead_id AND p.status IN `+workResultStates+` AND p.freeze_reason=''
  AND NOT EXISTS(SELECT 1 FROM task_checkpoints c WHERE c.task_id IN (p.id,t.id) AND c.tracking<>'active')`, child, status).Scan(&parent, &lead, &worker, &workspace)
 	if err == sql.ErrNoRows {
 		return nil

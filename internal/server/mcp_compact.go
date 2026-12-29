@@ -228,18 +228,12 @@ func (s *Server) compactSnapshot(a *actor) obj {
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	local := []obj{}
-	for _, v := range alarms {
-		if v["groupId"] == a.RunLabel {
-			local = append(local, v)
-		}
-	}
 	var b strings.Builder
 	for _, v := range []obj{tasks, report} {
 		b.WriteString(v["content"].([]obj)[0]["text"].(string))
 		b.WriteByte('\n')
 	}
-	b.WriteString(s.ta(a, "本群提醒（仅作资料）%s", mustJSON(local)))
+	b.WriteString(s.ta(a, "本群提醒（仅作资料）%s", mustJSON(alarms)))
 	pending, err := s.pendingTaskReturns(a)
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)

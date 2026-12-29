@@ -163,7 +163,7 @@ try {
           assert(!reply.error && reply.result.isError === false, JSON.stringify(reply));
           return reply.result.structuredContent;
         };
-        await act(tool, child, typeof prompt === 'string' ? prompt : prompt.full);
+        await act(tool, child, typeof prompt === 'string' ? prompt : prompt.full, cfg.headers);
       } catch (e) { failed ??= e; }
       return { ok: true, text: 'Checked.' };
     };
@@ -209,10 +209,26 @@ try {
   });
   const delegated = (await call('GET', '/groups/' + main + '/tasks?status=all')).tasks.filter(x => x.assignee?.id === worker.id);
   assert.equal(delegated.length, 1);
-  await turn(worker, main, delegated[0].sourceSeq, 'restricted', async (tool, child) => {
-    assert(!child.PICHAT_TASK_ID && !child.PICHAT_TOKEN);
-    await tool('task_update', { taskId: delegated[0].id, status: 'done', progress: 'Existing evidence reviewed.' });
+  // The owner shares a page with an outstanding read-only check. The
+  // worker must redeem each message separately with its real authority.
+  const ownerQuestion = await ask(main, '@Worker 进度怎么样了？');
+  const checkSeq = delegated[0].sourceSeq;
+  const checkKey = main + ':' + checkSeq;
+  await turn(worker, main, ownerQuestion, 'project', async (tool, child, content) => {
+    assert(child.PICHAT_TOKEN && !child.PICHAT_TASK_ID);
+    assert(!content.includes(delegated[0].title), 'read-only check entered the owner turn');
   });
+  const checkRetry = worker.listener.state.retries[checkKey];
+  assert(checkRetry && !worker.listener.state.wakeAcks[checkKey]);
+  await turn(worker, main, checkSeq, 'restricted', async (tool, child, content, headers) => {
+    assert(!child.PICHAT_TASK_ID && !child.PICHAT_TOKEN && !child.PICHAT_TASK_IDS);
+    const denied = await fetch(base + '/api/v1/jobs', { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId: main, label: 'must-not-launch' }) });
+    assert.equal(denied.status, 403, 'restricted model received a job-capable token');
+    await tool('task_update', { taskId: delegated[0].id, status: 'done', progress: 'Existing evidence reviewed.' });
+  }, checkRetry);
+  assert(worker.listener.state.wakeAcks[checkKey]);
+  console.log('PASS: mixed owner message and check use separate tokens, only the owner message gets project access');
   const returned = (await call('GET', '/groups/' + coord + '/messages?after=' + decision.seq)).messages
     .filter(m => m.meta?.type === 'work_result' && m.meta.taskId === parent.taskId);
   assert.equal(returned.length, 1);
@@ -328,6 +344,42 @@ try {
     assert(lead.listener.state.wakeAcks[key]);
   }
   console.log('PASS: an approval survives a shared status question, a real hold still prevents pickup');
+
+  // Off restores the legacy catalog and stops automatic pickup. The
+  // server-side verdict remains available to a later compact turn.
+  const offSeq = await ask(coord, '@Manager 请检查回退开关');
+  let offParent, offRequest, offDecision;
+  await turn(lead, coord, offSeq, 'project', async tool => {
+    offParent = await tool('task', { action: 'create', title: 'Check fallback', sourceSeq: offSeq, risk: 'medium',
+      goal: 'Review the existing reference', dependsOn: [] });
+    offRequest = await tool('task', { action: 'propose', taskId: offParent.taskId, scopeVersion: offParent.scopeVersion, evidenceSeq: evidence });
+  });
+  await turn(reviewer, coord, offRequest.seq, 'project', async tool => {
+    offDecision = await tool('task', { action: 'decide', requestSeq: offRequest.seq, verdict: 'approve' });
+  });
+  const originalMode = process.env.PICHAT_COMPACT_MCP;
+  process.env.PICHAT_COMPACT_MCP = 'off';
+  try {
+    let catalog;
+    lead.listener.runWithSession = async ({ mcp }) => {
+      const cfg = JSON.parse(readFileSync(mcp.file, 'utf8')).mcpServers.pichat;
+      const response = await fetch(cfg.url, { method: 'POST', headers: { ...cfg.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) });
+      catalog = (await response.json()).result.tools.map(t => t.name);
+      return { ok: true, text: '[SILENT]' };
+    };
+    await lead.listener.runJob({ groupId: coord, lastSeq: offDecision.seq });
+    assert(catalog?.includes('task_update') && !catalog.includes('work_status') && !catalog.includes('task'));
+  } finally {
+    if (originalMode === undefined) delete process.env.PICHAT_COMPACT_MCP;
+    else process.env.PICHAT_COMPACT_MCP = originalMode;
+  }
+  const afterOff = await ask(coord, '@Manager 进度怎么样了？');
+  await turn(lead, coord, afterOff, 'project', async tool => {
+    const view = await tool('work_status', {});
+    assert.equal(view.rulings.find(x => x.taskId === offParent.taskId)?.state, 'approve');
+  });
+  console.log('PASS: compact off removes compact actions and stops automatic pickup while preserving the approval');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });
