@@ -1,4 +1,6 @@
-import { DecisionCard, explainDecision } from './decision-card'
+import { MessageProgress } from '@/components/tasks/message-progress'
+import type { WorkGoal } from '@/lib/work-goals'
+import { DecisionCard } from './decision-card'
 import { reportEvidence } from '@/lib/report-evidence'
 import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { useReducedMotion } from 'motion/react'
@@ -32,6 +34,7 @@ import { VISUAL_REQUEST, visualAttachment, visualParts } from '@/lib/visuals'
 const Visual = lazy(() => import('./visual/visual'))
 
 export interface MessageItemProps {
+  work?: WorkGoal[]
   m: Msg
   grouped: boolean
   meId: string
@@ -304,6 +307,7 @@ const MessageRow = memo(function MessageRow({
   m,
   grouped,
   meId,
+  work,
   platform,
   ownerName,
   mainSession,
@@ -524,8 +528,7 @@ const MessageRow = memo(function MessageRow({
             )}
             {files}
             {card}
-            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer && !selecting} original={inCard ? text : undefined}
-              onExplain={() => onReply(m, explainDecision())} />}
+            {m.decision && <DecisionCard d={m.decision} canAnswer={canAnswer && !selecting} original={inCard ? text : undefined} />}
             {!pending && !selecting && !parts && !m.decision && (report || isLong(m.text)) && (
               <button type="button" className="py-1 text-[12.5px] font-medium text-brand hover:underline"
                 title={t('生成一条追问草稿，由你确认发送')}
@@ -556,6 +559,7 @@ const MessageRow = memo(function MessageRow({
             {more}
           </div>
         )}
+        {!!work?.length && !selecting && <MessageProgress goals={work}/>}
         {mine && !pending && !!m.requests?.length && (
           <div className="flex max-w-full flex-wrap justify-end gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
             {m.requests.map((r) => {

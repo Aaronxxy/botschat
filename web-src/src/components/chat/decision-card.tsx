@@ -4,15 +4,13 @@ import { useConfirm } from '@/components/pichat/confirm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { decisionBrief } from '@/lib/decision-brief'
-import { fmtTime } from '@/lib/format'
-import { answerDecision, cancelDecision, fail, notify, setState, useStore } from '@/lib/store'
+import { fmtTime, randId } from '@/lib/format'
+import { answerDecision, cancelDecision, clarifyDecision, fail, loadDecisions, notify, setState, useStore } from '@/lib/store'
 import type { Decision } from '@/lib/types'
 import { t, tk } from '@/lib/t'
 import { cn } from '@/lib/utils'
 
 const FIELD: Record<string, string> = { title: tk('职位'), duty: tk('职责'), soul: tk('灵魂'), ownerNotes: tk('长期说明') }
-
-export const explainDecision = () => t('我还没做决定。请用日常用语解释各选项有什么后果、主要风险是什么、你建议选哪项和原因。只解释，请勿执行。')
 
 /** v0.9.6: what an approval would change, per agent, each field folded until opened. */
 function Changes({ changes }: { changes: NonNullable<Decision['changes']> }) {
@@ -60,13 +58,15 @@ type DecisionCardProps = {
   canAnswer: boolean
   source?: ReactNode
   original?: ReactNode
-  onExplain?: () => void
 }
 
-export function DecisionCard({ d, canAnswer, source, original, onExplain }: DecisionCardProps) {
+export function DecisionCard({ d, canAnswer, source, original }: DecisionCardProps) {
   const id = useId()
-  const [busy, setBusy] = useState<number | 'text' | null>(null)
+  const [busy, setBusy] = useState<number | 'text' | 'question' | null>(null)
   const [note, setNote] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [question, setQuestion] = useState('')
+  const [key, newKey] = useState(randId)
   const [writing, setWriting] = useState(false)
   const { ask, dialog } = useConfirm()
   const meId = useStore((s) => s.me?.id)
@@ -74,6 +74,23 @@ export function DecisionCard({ d, canAnswer, source, original, onExplain }: Deci
   const open = d.status === 'open'
   const mayAnswer = canAnswer && ((!d.taskApproval && !d.changes?.length) || d.askTo.id === meId)
   const canDrop = open && (d.askTo.id === meId || myAgent)
+  const clarify = async (text: string) => {
+    if (busy !== null) return
+    setBusy('question')
+    try {
+      await clarifyDecision(d, text, key)
+      setQuestion('')
+      setAsking(false)
+      newKey(randId())
+      notify(t('已发出追问，仍等你做决定。'))
+    } catch (e) {
+      fail(e)
+      void loadDecisions()
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const drop = async () => {
     if (busy !== null) return
     setBusy('text')
@@ -89,13 +106,18 @@ export function DecisionCard({ d, canAnswer, source, original, onExplain }: Deci
 
   const pick = async (i: number | null) => {
     if (busy !== null) return
-    if (i === null && !note.trim()) return
+    if (i === null && (!note.trim() || d.taskApproval || d.changes?.length || !await ask({
+      title: t('确定用这段话作为最终答复吗？'),
+      description: t('提交后将结束这项决定。如果想先问清楚，请点「追问」。'),
+      confirmText: t('提交文字答复'),
+    }))) return
     setBusy(i ?? 'text')
     try {
       await answerDecision(d, i, note.trim())
       setNote('')
     } catch (e) {
       fail(e)
+      void loadDecisions()
     } finally {
       setBusy(null)
     }
@@ -220,25 +242,55 @@ export function DecisionCard({ d, canAnswer, source, original, onExplain }: Deci
             })}
           </ol>
         </div>
-        {mayAnswer && effects && dialog}
+        {d.clarification && (
+          <section className="space-y-1 rounded-control bg-muted/60 p-2">
+            <p className="text-muted-foreground">
+              <a className="mr-1 text-brand" href={`#/g/${d.groupId}?seq=${d.clarification.seq}`}>#{d.clarification.seq}</a>
+              {d.clarification.question}
+            </p>
+            {d.clarification.replySeq ? (
+              <p className="whitespace-pre-wrap">
+                <a className="mr-1 text-brand" href={`#/g/${d.groupId}?seq=${d.clarification.replySeq}`}>
+                  {d.agent.name} #{d.clarification.replySeq}
+                </a>
+                {d.clarification.reply}
+              </p>
+            ) : <p>{t('等 {name} 解释，尚未做决定。', {name: d.agent.name})}</p>}
+          </section>
+        )}
+        {mayAnswer && dialog}
+        {mayAnswer && asking && (
+          <div className="space-y-1">
+            <p className="text-xs text-muted-foreground">{t('追问会发到原对话，所有成员可见。只请对方解释，不批准或执行。')}</p>
+            <div className="flex gap-1.5">
+              <Input autoFocus value={question} onChange={e => {setQuestion(e.target.value);newKey(randId())}} aria-label={t('追问')} className="md:text-[13px]" maxLength={1000} disabled={busy !== null} />
+              <Button type="button" size="sm" variant="outline" onClick={() => clarify(question.trim())} disabled={!question.trim() || busy !== null}>
+                {t('发送追问')}
+              </Button>
+            </div>
+          </div>
+        )}
         {mayAnswer && writing && (
-          <form className="flex gap-1.5" onSubmit={e => {
-            e.preventDefault()
-            if (!d.taskApproval) pick(null)
-          }}>
-            <Input autoFocus value={note} onChange={e => setNote(e.target.value)} aria-label={t('补充说明')} placeholder={t('补充说明（可选）')} className="md:text-[13px]" maxLength={1000} />
-            {!d.taskApproval && <Button type="submit" size="sm" variant="ghost" className="h-8" disabled={!note.trim() || busy !== null}>
-              {busy === 'text' ? <LoaderCircle className="animate-spin" /> : t('只发文字')}
+          <div className="flex flex-wrap gap-1.5">
+            <Input autoFocus value={note} onChange={e => setNote(e.target.value)} aria-label={t('补充说明')} placeholder={t('补充说明（可选）')} className="min-w-28 flex-1 md:text-[13px]" maxLength={1000} />
+            {!effects && <Button type="button" onClick={() => pick(null)} size="sm" variant="outline" className="h-8" disabled={!note.trim() || busy !== null}>
+              {busy === 'text' ? <LoaderCircle className="animate-spin" /> : t('提交文字答复')}
             </Button>}
-          </form>
+          </div>
         )}
         <div className="flow-root text-xs text-muted-foreground">
           <div className="float-right flex max-w-full flex-wrap justify-end gap-x-1">
-            {mayAnswer && onExplain && !(source && note) && (
-              <Button type="button" size="xs" variant="ghost" className="px-1.5 text-brand pointer-coarse:h-8" disabled={busy !== null}
-                title={t('把追问放入输入框，不提交决定')} onClick={onExplain}>
-                {t('请解释一下')}
-              </Button>
+            {mayAnswer && (
+              <>
+                {!asking && !d.clarification && <Button type="button" size="xs" variant="ghost" className="px-1.5 text-brand pointer-coarse:h-8" disabled={busy !== null}
+                  title={t('向原对话发送解释请求，不提交决定')} onClick={() => clarify('')}>
+                  {t('请解释一下')}
+                </Button>}
+                <Button type="button" size="xs" variant="ghost" className="px-1.5 text-brand pointer-coarse:h-8"
+                  aria-expanded={asking} disabled={busy !== null} onClick={() => setAsking(!asking)}>
+                  {asking ? t('收起追问') : t('追问')}
+                </Button>
+              </>
             )}
             {/* A note that will be sent with an option must stay visible. */}
             {mayAnswer && !note && (

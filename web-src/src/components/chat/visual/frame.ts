@@ -7,10 +7,11 @@ import { visualDocument } from './document'
 export type Draft = { prompt: string; title: string }
 interface Events {
   jsx: boolean
+  checked?: boolean
   ready: () => void
   height: (px: number) => void
   warning: () => void
-  error: (message: string) => void
+  error: (message: string, retryable?: boolean) => void
   offer: (draft: Draft) => void
   escape: () => void
 }
@@ -49,7 +50,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
   const bridge = new MessageChannel()
   let channel: MessagePort | undefined
   let stopped = false
-  const timer = window.setTimeout(() => events.error(t('交互视图加载超时')), 15000)
+  const timer = window.setTimeout(() => events.error(t('交互视图加载超时'), true), 15000)
   const receive = ({ data }: MessageEvent) => {
     if (stopped || !data || typeof data !== 'object') return
     switch (data.type) {
@@ -73,8 +74,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
       case 'error':
         clearTimeout(timer)
         events.error(data.kind === 'blocked' ? t('交互视图包含被禁止的外部资源或操作')
-          : data.kind === 'blank' ? t('交互视图没有可显示的内容') : t('交互脚本运行出错') +
-            (typeof data.message === 'string' && data.message ? ' · ' + data.message.slice(0, 250) : ''))
+          : data.kind === 'blank' ? t('交互视图没有可显示的内容') : t('交互脚本运行出错'))
         break
     }
   }
@@ -84,7 +84,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
     channel.onmessage = receive
     bridge.port1.close()
   }
-  visualDocument(html, tabStore.getItem(key), events.jsx).then(doc => {
+  visualDocument(html, tabStore.getItem(key), events.jsx, events.checked).then(doc => {
     if (stopped) return
     frame.onload = () => {
       if (stopped) return
@@ -94,7 +94,7 @@ export function mountFrame(frame: HTMLIFrameElement, html: string, key: string, 
       frame.contentWindow?.postMessage(doc, '*', [bridge.port2])
     }
     frame.src = import.meta.env.BASE_URL + 'visualize.html'
-  }).catch(() => { if (!stopped) events.error(t('无法加载交互视图')) })
+  }).catch(() => { if (!stopped) events.error(t('无法加载交互视图'), true) })
   return () => {
     stopped = true
     frame.onload = null

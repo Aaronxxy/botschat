@@ -1,14 +1,15 @@
+import { RecallImpact, useRecallWork } from '@/components/tasks/message-progress'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import { ImageUp } from 'lucide-react'
 import { ChatHeader } from '@/components/chat/chat-header'
-import { Composer, type ComposerHandle, type Outgoing } from '@/components/chat/composer'
+import { Composer, type ComposerHandle } from '@/components/chat/composer'
 import { MemberPanel } from '@/components/chat/member-panel'
 import { MessageList } from '@/components/chat/message-list'
 import { ForwardDialog } from '@/components/chat/forward-dialog'
 import { SearchPanel, SEARCH_PANEL_PX } from '@/components/chat/search-panel'
 import { TaskDialog, type TaskDraft } from '@/components/tasks/task-dialog'
 import { TaskPanel, TASK_PANEL_PX } from '@/components/tasks/task-panel'
-import { mentionTargets, memberName, reportWake, type Pending } from '@/components/chat/util'
+import { mentionTargets, memberName } from '@/components/chat/util'
 import { Empty } from '@/components/pichat/page'
 import type { WorkingAgent } from '@/components/pichat/working-indicator'
 import {
@@ -24,11 +25,12 @@ import {
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { api, ApiError, errorText } from '@/lib/api'
-import { randId } from '@/lib/format'
-import { agentStateOf, fail, getState, loadTasks, markRead, openChat, receiveMessage, receiveRecall, setState, useStore } from '@/lib/store'
+import { useOutbox } from '@/components/chat/use-outbox'
+import { draftKey, readDraft, writeDraft } from '@/lib/storage'
+import { agentStateOf, fail, loadTasks, loadQuote, openChat, receiveRecall, setState, useStore } from '@/lib/store'
 import { taskTitleFrom } from '@/lib/tasks'
 import { t, tp } from '@/lib/t'
-import type { Message, SendResult } from '@/lib/types'
+import type { Message } from '@/lib/types'
 
 const EMPTY_WORKING: Record<string, number> = {}
 
@@ -44,11 +46,6 @@ function useWide() {
   return wide
 }
 
-function sendError(e: unknown) {
-  if (e instanceof ApiError && e.code === 'reply_not_found') return t('被回复的消息不存在或已撤回')
-  return errorText(e)
-}
-
 export function Chat({ gid }: { gid: string }) {
   const me = useStore((s) => s.me)
   const info = useStore((s) => s.info[gid])
@@ -60,11 +57,24 @@ export function Chat({ gid }: { gid: string }) {
   const meId = me?.id ?? ''
 
   const [err, setErr] = useState('')
-  const [reply, setReply] = useState<Message | null>(null)
-  const [pending, setPending] = useState<Pending[]>([])
-  const [keys, setKeys] = useState(() => new Map<number, string>())
-  const [sentTick, setSentTick] = useState(0)
+  const replyKey = draftKey(meId, gid) + ':reply'
+  const [replySeq, setReplySeq] = useState(() => readDraft<number | null>(replyKey, null))
+  const reply = replySeq ? (chat?.msgs.find(m => m.seq === replySeq) ?? chat?.quotes[replySeq] ?? null) : null
+  const setReply = useCallback(
+    (m: Message | null) => {
+      const seq = m?.seq ?? null
+      setReplySeq(seq)
+      writeDraft(replyKey, seq)
+    },
+    [replyKey],
+  )
+  useEffect(() => {
+    if (chat?.loaded && replySeq && !reply) loadQuote(gid, replySeq)
+  }, [chat?.loaded, gid, replySeq, reply])
+  const { pending, keys, sentTick, onSend, onRetry, onDiscard } = useOutbox(gid, meId)
   const [recalling, setRecalling] = useState<Message | null>(null)
+  const impact = useRecallWork(gid, recalling?.seq)
+  const checking = !!recalling && !__PICHAT_DEMO__ && !impact.error && !impact.snapshot
   const wide = useWide()
   const [membersOpen, setMembersOpenRaw] = useState(false)
   const [searchOpen, setSearchOpenRaw] = useState(false)
@@ -154,54 +164,6 @@ export function Chat({ gid }: { gid: string }) {
   const targets = useMemo(() => JSON.stringify(mentionTargets(info?.members ?? [], meId)), [info?.members, meId])
   const mentions = useMemo(() => JSON.parse(targets) as ReturnType<typeof mentionTargets>, [targets])
 
-  // ---- send ----
-
-  const deliver = useCallback(
-    async (p: Pending) => {
-      setPending((ps) => ps.map((x) => (x.opKey === p.opKey ? { ...x, status: 'sending', error: undefined } : x)))
-      try {
-        const r = await api<SendResult>('POST', `/groups/${gid}/messages`, {
-          text: p.text,
-          mentions: p.mentions,
-          replyTo: p.replyTo || undefined,
-          files: p.files.map((f) => f.id),
-          opKey: p.opKey,
-          ignoreNew: true,
-        })
-        setKeys((k) => new Map(k).set(r.message.seq, `p:${p.opKey}`))
-        receiveMessage(r.message)
-        setPending((ps) => ps.filter((x) => x.opKey !== p.opKey))
-        const g = getState().info[gid]
-        if (g) reportWake(r, g)
-        markRead(gid)
-      } catch (e) {
-        setPending((ps) => ps.map((x) => (x.opKey === p.opKey ? { ...x, status: 'error', error: sendError(e) } : x)))
-      }
-    },
-    [gid],
-  )
-
-  const onSend = useCallback(
-    (o: Outgoing) => {
-      const p: Pending = { ...o, opKey: randId(), createdAt: Date.now(), status: 'sending' }
-      setPending((ps) => [...ps, p])
-      setSentTick((t) => t + 1)
-      deliver(p)
-    },
-    [deliver],
-  )
-
-  const pendingRef = useRef(pending)
-  pendingRef.current = pending
-  const onRetry = useCallback(
-    (opKey: string) => {
-      const p = pendingRef.current.find((x) => x.opKey === opKey)
-      if (p) deliver(p)
-    },
-    [deliver],
-  )
-  const onDiscard = useCallback((opKey: string) => setPending((ps) => ps.filter((x) => x.opKey !== opKey)), [])
-
   const onToTask = useCallback(
     (m: Message) => setTaskDraft({ mode: 'new', gid, title: taskTitleFrom(m.text || ''), sourceSeq: m.seq > 0 ? m.seq : null }),
     [gid],
@@ -236,7 +198,7 @@ export function Chat({ gid }: { gid: string }) {
     setReply(m)
     composer.current?.focus()
     return true
-  }, [])
+  }, [setReply])
 
   const recall = async () => {
     const m = recalling
@@ -323,6 +285,8 @@ export function Chat({ gid }: { gid: string }) {
                 onRetry={onRetry}
                 onDiscard={onDiscard}
                 sentTick={sentTick}
+                onSearch={()=>setSearchOpen(true)}
+                obscured={!!recalling || !!taskDraft || forwardOpen || (!wide && (searchOpen || tasksOpen || membersOpen))}
               />
               {selecting ? (
                 <div className="chat-column flex items-center justify-between gap-3 border-t border-border px-4 py-3">
@@ -343,6 +307,7 @@ export function Chat({ gid }: { gid: string }) {
                 info={info}
                 meId={meId}
                 reply={reply}
+                missingReply={!!replySeq && (!reply || reply.recalled)}
                 onClearReply={() => setReply(null)}
                 onSend={onSend}
                 onShowMembers={() => setMembersOpen(true)}
@@ -383,12 +348,14 @@ export function Chat({ gid }: { gid: string }) {
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>{t('撤回这条消息？')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('群里所有人都会看到"你撤回了一条消息"。')}</AlertDialogDescription>
+            <AlertDialogDescription> {t('群里所有人都会看到"你撤回了一条消息"。')}
+              <RecallImpact goals={impact.goals} error={impact.error} loading={checking}/>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t('取消')}</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={recall}>
-              {t('撤回')}
+            <AlertDialogAction variant="destructive" disabled={checking} onClick={recall}>
+              {impact.goals.length || impact.error?t('仅撤回消息'):t('撤回')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

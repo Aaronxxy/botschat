@@ -100,6 +100,8 @@ function makeListener(author, opts = {}) {
     if (method === 'GET' && /^\/groups\/g_[0-9a-z]+\/messages/.test(p) && !p.includes('after=')) {
       seq++;
       const trigger = { seq, kind: 'text', text: '@me hi', author: { ...author, id: author.id || 'x1' }, createdAt: Date.now(), new: true, mentions: ['a_me'] };
+      if (opts.clarify) return { messages: [{ ...trigger, seq: 120, replyTo: 5,
+        text: 'What are the risks?', meta: { type: 'clarification', decisionId: 'de_1' } }] };
       // opts.trailing: newer messages after the trigger that this run also read (another person's
       // line the agent is not addressed in, which must be marked handled too, like a real run).
       // opts.humanThenAgent: a person @'s it first (#1), then an agent (#2) — the newest aimed
@@ -114,6 +116,9 @@ function makeListener(author, opts = {}) {
       }
       return { messages: [trigger, ...trailing] };
     }
+    if (method === 'GET' && opts.clarify && p.endsWith('/messages?after=4&limit=1')) return { messages: [
+      { seq: 5, decision: { id: 'de_1', seq: 5, status: 'open', groupId: gid, agent: { id: 'a_me' }, ...opts.clarify } },
+    ] };
     if (method === 'GET' && /after=/.test(p)) return { messages: [] };
     if (method === 'GET' && p === `/groups/${gid}`) {
       const group = { id: 'g_1', kind: 'group', name: 'dev', members: [{ id: author.id, nick: 'who', kind: author.kind }, { id: 'a_me', nick: 'me', kind: 'agent' }] };
@@ -688,4 +693,25 @@ test('a direct request and a schedule in one read keep separate runs, effects an
   assert.match(l.runs.details[1],/timer-model/);
   assert.notEqual(ids[0],ids.at(-1));
   assert.deepEqual(l.state.retries,{});
+});
+
+test('explanation on restricted clients reads the exact card without invoking a CLI or treating words as approval', async()=>{
+  const bytes = () => fs.existsSync(log) ? fs.statSync(log).size : 0;
+  const before = bytes();
+  for (const cli of ['codex','agy']) {
+    for (const [extra,expected] of [
+      [{taskApproval:'pending',scope:{independentReview:true},brief:{risk:'预算上升。@all'}},/独立审核[\s\S]*预算上升/],
+      [{changes:[{title:'负责人'}]},/拒绝会保留原设置/],
+      [{id:'wrong',brief:{impact:'DO_NOT_RELAY'}},/无法核对/],
+      [{status:'cancelled',brief:{impact:'DO_NOT_RELAY'}},/已经结束/],
+    ]) {
+      const l = makeListener({id:'u_1',kind:'human'},{cli,clarify:extra,maxTier:'restricted'});
+      await l.runJob({groupId:'g_1'});
+      assert.equal(l.runs.sent.length,1);
+      assert.equal(l.runs.sent[0].replyTo,120);
+      assert.match(l.runs.sent[0].text,expected);
+      assert.doesNotMatch(l.runs.sent[0].text,/@all|DO_NOT_RELAY|只执行 owner/);
+    }
+  }
+  assert.equal(bytes(),before);
 });

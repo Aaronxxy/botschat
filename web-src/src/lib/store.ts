@@ -1,3 +1,4 @@
+import { draftKey, tabStore } from './storage.ts'
 import { useSyncExternalStore } from 'react'
 import { toast } from 'sonner'
 import { api, ApiError, errorText, forgetGets, resetApiSession } from './api.ts'
@@ -14,7 +15,7 @@ export type Route =
   | { name: 'agents'; focus?: string; system?: boolean }
   | { name: 'admin' }
   | { name: 'me' }
-  | { name: 'tasks'; swarm?: string }
+  | { name: 'tasks'; swarm?: string; goal?: string; tool?: 'lines'|'timeline'|'files' }
   | { name: 'decisions' }
   | { name: 'usage' }
   | { name: 'org' }
@@ -44,7 +45,7 @@ export interface State {
   workingInfo: Record<string, Record<string, Working>>
   agents: Agent[] | null
   /** A message to scroll to once its chat is open (desktop notification click). */
-  focus: { gid: string; seq: number; explainDecisionId?: string } | null
+  focus: { gid: string; seq: number; search?: boolean } | null
   /** Server version from GET /api/v1. */
   serverVersion: string
   /** Admins: a newer release can be installed (GET /admin/update, SSE 'update'). */
@@ -61,6 +62,8 @@ export interface State {
   taskPanel: string | null
   /** Open decisions asked of me (v0.4.0), newest first; null until loaded. */
   decisions: Decision[] | null
+  decisionsState: 'loading' | 'fresh' | 'unknown'
+  disconnected: boolean
 }
 
 const initial = (): State => ({
@@ -82,6 +85,8 @@ const initial = (): State => ({
   lastTaskEvent: null,
   taskPanel: null,
   decisions: null,
+  decisionsState: 'loading',
+  disconnected: false,
 })
 
 let state: State = initial()
@@ -96,10 +101,12 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
 }
 
 export function resetState() {
+  decisionFetch++
+  if (state.me) tabStore.clearPrefix(draftKey(state.me.id))
   groupsRequest++
   clearTimeout(groupsTimer)
-  for (const timer of readTimers.values()) clearTimeout(timer)
-  readTimers.clear()
+  for (const p of pendingReads.values()) clearTimeout(p.timer)
+  pendingReads.clear()
   chatLoads.clear()
   catchUps.clear()
   groupVersions.clear()
@@ -163,8 +170,11 @@ function mergeMsgs({ msgs: list, recalls }: ChatState, add: Message[] | undefine
 
 export function patchMessage(gid: string, seq: number, p: Partial<Message>) {
   const c = state.chats[gid]
-  if (!c?.msgs.some((x) => x.seq === seq)) return
-  patchChat(gid, (c) => ({ msgs: c.msgs.map((x) => (x.seq === seq ? { ...x, ...p } : x)) }))
+  if (!c || (!c.quotes[seq] && !c.msgs.some(x => x.seq === seq))) return
+  patchChat(gid, c => ({
+    msgs: c.msgs.map(x => (x.seq === seq && !x.recalled ? { ...x, ...p } : x)),
+    quotes: c.quotes[seq] && !c.quotes[seq].recalled ? { ...c.quotes, [seq]: { ...c.quotes[seq], ...p } } : c.quotes,
+  }))
 }
 
 export function patchMember(gid: string, pid: string, p: Partial<Member>) {
@@ -335,11 +345,16 @@ const groupVersions = new Map<string, number>()
 // Former members receive only a 'groups' event. The individual group's events
 // (including the one reporting the removal) go to its remaining members.
 function forgetGroup(id: string) {
+  if (state.me) {
+    const key = draftKey(state.me.id, id)
+    tabStore.clearPrefix(key + ':')
+    tabStore.removeItem(key)
+  }
   groupVersions.set(id, (groupVersions.get(id) ?? 0) + 1)
   chatLoads.delete(id)
   catchUps.delete(id)
-  clearTimeout(readTimers.get(id))
-  readTimers.delete(id)
+  clearTimeout(pendingReads.get(id)?.timer)
+  pendingReads.delete(id)
   forgetGets()
   const without = <T>(map: Record<string, T>) => {
     const copy = { ...map }
@@ -482,7 +497,6 @@ export async function openChat(id: string) {
       firstUnread: myRead < g.lastSeq ? (c.msgs.find((x) => x.seq > myRead && x.author?.id !== meId)?.seq ?? null) : null,
     }))
   }
-  markRead(id)
 }
 
 // Live events can arrive before the missing pages on reconnect. The server keeps
@@ -547,6 +561,21 @@ export async function loadOlder(id: string) {
   }
 }
 
+// Fetch an independent history window. Splicing it into msgs would turn
+// the gap before today's messages into thousands of catch-up requests.
+export async function messageWindow(gid:string, seq:number, signal:AbortSignal) {
+  const version=groupVersions.get(gid)
+  const r=await api<Page>('GET',`/groups/${gid}/messages?after=${Math.max(0,seq-21)}&limit=50`,undefined,{signal})
+  if(signal.aborted || groupVersions.get(gid)!==version || !state.chats[gid]) return
+  if(!r.messages.some(m=>m.seq===seq)) throw new Error(t('找不到这条消息'))
+  patchChat(gid,c=>{
+    const quotes={...c.quotes}
+    for(const m of r.messages) quotes[m.seq]=c.recalls?.has(m.seq) || m.recalled ? recalled(m) : m
+    return {quotes}
+  })
+  return r.messages.map(m=>m.seq)
+}
+
 /** Fetch a single message (for reply quotes outside the loaded window). */
 export function loadQuote(gid: string, seq: number) {
   const c = chatOf(gid)
@@ -567,32 +596,57 @@ export function loadQuote(gid: string, seq: number) {
     })
 }
 
-const readTimers = new Map<string, ReturnType<typeof setTimeout>>()
-export function markRead(id: string) {
-  if (document.visibilityState !== 'visible' || routeGid() !== id || state.route.name !== 'chat') return
-  const chat = state.chats[id]
-  if (!chat?.loaded) return
-  const seq = loadedThrough(chat)
-  if (!seq) return
-  clearTimeout(readTimers.get(id))
-  readTimers.set(id, setTimeout(async () => {
-    readTimers.delete(id)
+// Keep the largest actually seen cursor if a read receipt is lost. A
+// reconnect may retry that number only, never the head of the conversation.
+type PendingRead = { seq: number; timer?: ReturnType<typeof setTimeout>; retry: number; busy: boolean }
+const pendingReads = new Map<string, PendingRead>()
+
+function queueReceipt(id: string, p: PendingRead, delay: number) {
+  if (p.busy) return
+  clearTimeout(p.timer)
+  p.timer = setTimeout(async () => {
+    if (pendingReads.get(id) !== p || !state.me) return
+    const seq = p.seq
+    p.busy = true
     try {
-      await api('POST', `/groups/${id}/read`, { seq })
-      setState((s) => ({ groups: s.groups.map((g) => (g.id === id && g.lastSeq <= seq ? { ...g, unread: 0, mentionsMe: 0 } : g)) }))
-    } catch {
-      /* ignore */
+      await api('POST', `/groups/${id}/read`, { seq }, { signal: AbortSignal.timeout(12000) })
+      if (pendingReads.get(id) !== p) return
+      const me = state.info[id]?.members.find(m => m.id === state.me?.id)
+      if (me && me.lastReadSeq < seq) patchMember(id, me.id, { lastReadSeq: seq })
+      setState(s => ({ groups: s.groups.map(g => g.id === id && g.lastSeq <= seq ? { ...g, unread: 0, mentionsMe: 0 } : g) }))
+      if (p.seq === seq) pendingReads.delete(id)
+      else p.retry = 0
+    } catch (e) {
+      if (e instanceof ApiError && [400,401,403,404].includes(e.status)) {
+        if (pendingReads.get(id) === p) pendingReads.delete(id)
+      } else p.retry++
+    } finally {
+      p.busy = false
+      if (pendingReads.get(id) === p && p.retry <= 2) queueReceipt(id, p, [400, 1500, 5000][p.retry])
     }
-  }, 400))
+  }, delay)
+}
+
+export function markRead(id: string, seq: number) {
+  if (document.visibilityState !== 'visible' || routeGid() !== id || state.route.name !== 'chat') return
+  if (!state.chats[id]?.loaded || !Number.isSafeInteger(seq) || seq <= 0) return
+  const p = pendingReads.get(id) ?? {seq, retry: 0, busy: false}
+  p.seq = Math.max(p.seq, seq)
+  p.retry = 0
+  pendingReads.set(id, p)
+  queueReceipt(id, p, 400)
 }
 
 export function softSync() {
+  for (const [gid, receipt] of pendingReads) {
+    receipt.retry = 0
+    queueReceipt(gid, receipt, 100)
+  }
   refreshGroupsSoon()
   const id = routeGid()
   if (id && state.chats[id]?.loaded) {
     loadInfo(id).catch(() => {})
     catchUp(id)
-      .then(() => markRead(id))
       .catch(() => {})
   }
   // Task and decision events may have been missed while disconnected.
@@ -693,19 +747,43 @@ export async function deleteTask(t: Pick<Task, 'id' | 'groupId'>) {
 
 // ---- decisions (v0.4.0) ----
 
+let decisionFetch = 0
+let decisionUpdates = 0
 export async function loadDecisions() {
+  const fetchId = ++decisionFetch
+  const revision = decisionUpdates
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
   try {
-    const r = await api<{ decisions?: Decision[] }>('GET', '/decisions')
-    setState({ decisions: (r.decisions ?? []).filter(d => !outsideGroups(d.groupId)) })
+    const r = await api<{ decisions?: Decision[] }>('GET', '/decisions', undefined, {signal: controller.signal})
+    if (fetchId !== decisionFetch) return
+    // A delayed snapshot must not bring back decisions already answered on another device.
+    if (revision !== decisionUpdates) {
+      void loadDecisions()
+      return
+    }
+    if (!Array.isArray(r.decisions)) {
+      setState({ decisionsState: 'unknown' })
+      return
+    }
+    setState({ decisions: r.decisions.filter(d => !outsideGroups(d.groupId)), decisionsState: 'fresh' })
   } catch {
-    // older server: no decisions
+    if (fetchId === decisionFetch) setState({ decisionsState: 'unknown' })
+  } finally {
+    clearTimeout(timeout)
   }
+}
+
+export async function clarifyDecision(d: Decision, text: string, opKey: string) {
+  const r = await api<{ decision: Decision }>('POST', `/decisions/${d.id}/clarify`, { text, opKey })
+  applyDecisionEvent({ groupId: d.groupId, decision: r.decision })
 }
 
 /** SSE 'decision' {groupId, decision}: update the message that asks it and my open list. */
 export function applyDecisionEvent(e: { groupId?: string; decision?: Decision }) {
   const d = e.decision
   if (!d?.id || !e.groupId || outsideGroups(e.groupId)) return
+  decisionUpdates++
   patchMessage(e.groupId, d.seq, { decision: d })
   const meId = getState().me?.id
   setState((s) => {

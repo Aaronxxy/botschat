@@ -200,3 +200,55 @@ test('never upload JSX as HTML or cut an overlong component in half', async t =>
   const example = '````md\n' + small + '\n````';
   assert.deepEqual(await prepareVisuals(example,config),{text:example,files:[]});
 });
+
+test('standalone visual hints match the same contracts as the sandbox', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { fileURLToPath } = await import('node:url');
+  execFileSync(process.execPath, [fileURLToPath(new URL('../scripts/visual-guides.mjs', import.meta.url)), '--check']);
+});
+
+test('checked JSX selects only relevant guides, including quotes and resumed turns', () => {
+  const user = {id:'u_h',kind:'human',nick:'Human',name:'Human'};
+  const bot = {id:'a_me',nick:'Bot',kind:'agent'};
+  const group = {id:'g_1',name:'Test',kind:'group',members:[user,bot]};
+  for (const lang of ['zh','en']) {
+    const en = lang === 'en';
+    const trigger = {seq:7,text:'hello',kind:'text',author:user,new:true,createdAt:Date.now()};
+    const args = {group,me:bot.id,myNick:bot.nick,nonce:'abc',tier:'restricted',cwd:'/project',
+      agent:'agy',lang,inlineVisuals:true,componentUI:true,componentChecks:true};
+    const quote = {...trigger,seq:6,text:en ? 'geofence' : '围栏'};
+    function prompt(text, overrides={}, seen={}) {
+      const current = {...trigger,text};
+      return buildPrompt({...args,trigger:current,msgs:[quote,current],seen,...overrides});
+    }
+    const checked = /```pichat-ui \{"checked":true\}/g;
+    const seen = {};
+    for (let n=0;n<2;n++) {
+      const map = prompt(en?'Map the geofences':'画一下围栏',{},seen);
+      assert.equal(map.match(checked)?.length,1);
+      assert.match(map, /GeoMap\(data\).*Metric\(label,value\)/);
+      assert.match(map, /MultiPolygon/);
+      assert.match(map, en ? /longitude first/ : /经度在前/);
+      assert.match(map, en ? /never draw a dot grid/ : /不画点阵/);
+      assert.doesNotMatch(map, /Slider\(|<Slider|<Table/);
+    }
+    const estimate = prompt(en?'What if I had a smaller deposit?':'为什么多了 1.2 万却只赚了 2,000 元？');
+    assert.match(estimate, /<Slider /);
+    assert.match(estimate, en ? /zero denominators/ : /分母为零/);
+    assert.doesNotMatch(estimate, /GeoMap|MultiPolygon|<Table/);
+    const table = prompt(en?'Give me a sortable table':'给一份能排序的明细');
+    assert.match(table, /Table\(data\).*Select\(label,options,value,onChange\)/);
+    assert.match(table, /<Table data=/);
+    assert.doesNotMatch(table, /GeoMap|<Slider/);
+    const multi = prompt('',{trigger:{...trigger,text:'filter',replyTo:6}});
+    assert.match(multi,/GeoMap\(data\)/);
+    assert.match(multi,/Table\(data\)/);
+    assert.equal(multi.match(checked)?.length,1);
+    for (const change of [{inlineVisuals:false},{componentUI:false},{componentChecks:false},
+      {planning:{outcome:'planning'}},{trigger:{...trigger,text:'geofence',author:bot}}])
+      assert.doesNotMatch(prompt('geofence',change), /"checked":true|GeoMap\(data\)/);
+    for (const simple of ['Hi','只要纯文字，列出围栏','围栏只要普通表格','Show geofences. Just a Markdown table.',
+      'Explain deposits in plain text only.', 'Fee table, no interactive views.'])
+      assert.doesNotMatch(prompt(simple), /"checked":true|GeoMap\(data\)|<Slider|<Table /);
+  }
+});

@@ -152,3 +152,7 @@ Listed from the build's source maps. License texts are in `web-src/node_modules/
 The sandbox uses local UMD builds of Observable Plot, D3 and Lucide. The build includes
 [their notices and those of bundled dependencies](web/dist/visualize-licenses.txt)
 at `/static/visualize-licenses.txt`. Chart and icon code is loaded on demand.
+
+The server uses [esbuild](https://github.com/evanw/esbuild) to check JSX syntax
+and verify display corrections. The [MIT notice](web-src/public/esbuild-LICENSE.txt)
+is included in the embedded app at `/static/esbuild-LICENSE.txt`.

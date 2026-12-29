@@ -18,18 +18,18 @@ const MAX_QUERY = 100
 type Result = { q: string; hits: SearchHit[] } | null
 
 /** Input, debounced REST search and the hit list. Clicking a hit jumps to it through the store's `focus`. */
-function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boolean; onPicked?: () => void }) {
-  const [q, setQ] = useState('')
+type Saved = {current:{q:string;top:number}}
+function SearchBody({ gid, autoFocus, onPicked, saved }: { saved:Saved; gid: string; autoFocus?: boolean; onPicked?: () => void }) {
+  const [q, setQ] = useState(saved.current.q)
+  const results=useRef<HTMLDivElement>(null)
   const [res, setRes] = useState<Result>(null)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState('')
   const input = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    setQ('')
-    setRes(null)
-    setErr('')
-  }, [gid])
+    if (res?.q === saved.current.q && results.current) results.current.scrollTop = saved.current.top
+  }, [res, saved])
 
   useEffect(() => {
     const term = q.trim()
@@ -68,7 +68,8 @@ function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boo
   }, [q, gid])
 
   const pick = (seq: number) => {
-    setState({ focus: { gid, seq } })
+    saved.current = { q, top: results.current?.scrollTop || 0 }
+    setState({ focus: { gid, seq, search: true } })
     onPicked?.()
   }
 
@@ -109,7 +110,7 @@ function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boo
           )}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-live="polite">
+      <div ref={results} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3" aria-live="polite">
         {err ? (
           <p className="px-2 py-6 text-center text-[13px] text-destructive">{err}</p>
         ) : !q.trim() ? (
@@ -159,6 +160,7 @@ function SearchBody({ gid, autoFocus, onPicked }: { gid: string; autoFocus?: boo
 /** Desktop: a side column in the chat pane (shares the slot with the member panel). Mobile: a full-screen sheet. */
 export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; open: boolean; onOpenChange: (open: boolean) => void; wide: boolean }) {
   const reduce = useReducedMotion()
+  const saved = useRef({ q: '', top: 0 })
   if (wide)
     return (
       <AnimatePresence>
@@ -181,7 +183,7 @@ export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; op
                   <X />
                 </Button>
               </div>
-              <SearchBody gid={gid} autoFocus />
+              <SearchBody saved={saved} gid={gid} autoFocus />
             </div>
           </motion.aside>
         )}
@@ -194,7 +196,7 @@ export function SearchPanel({ gid, open, onOpenChange, wide }: { gid: string; op
           <SheetTitle className="text-[14px]">{t('搜索消息')}</SheetTitle>
           <SheetDescription className="sr-only">{t('在这个群的历史消息里搜索')}</SheetDescription>
         </SheetHeader>
-        <SearchBody gid={gid} autoFocus onPicked={() => onOpenChange(false)} />
+        <SearchBody saved={saved} gid={gid} autoFocus onPicked={() => onOpenChange(false)} />
       </SheetContent>
     </Sheet>
   )

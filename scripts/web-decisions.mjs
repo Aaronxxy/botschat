@@ -42,22 +42,19 @@ await runViews(async ({ engine, page, base, gid, api, post, route, input, row, o
     assert(await fits(card), 'inbox layout exceeded ' + width)
     if (width === 390) await shot(card, 'approval-mobile')
   }
-  await button(card, '请解释一下').click()
-  await page.waitForFunction(() => document.querySelector('textarea')?.value.includes('还没做决定'))
-  assert.deepEqual(writes, [])
-  // Explicitly send the clarification to the synthetic agent. It must
-  // notify the author without closing the card or granting permission.
+  const clarify = base + '/api/v1/decisions/' + approval.id + '/clarify'
   const [sent] = await Promise.all([
-    page.waitForResponse(r => r.request().method() === 'POST' && r.url() === base + '/api/v1' + route),
-    input.press('Enter'),
+    page.waitForResponse(clarify),
+    button(card, '请解释一下').click(),
   ])
+  assert.ok(page.url().endsWith('#/decisions'))
   const question = (await sent.json()).message
   assert.equal(question.replyTo, approval.seq)
   const inbox = await api('/inbox', undefined, true, 'GET')
   assert(inbox.groups.some(g => g.id === gid && g.repliesToMe > 0 && g.lastSeq === question.seq))
   assert.deepEqual(inbox.directRequests.map(r => [r.groupId, r.seq, r.agentId]), [[gid, question.seq, report.author.id]])
   assert.equal(writes.length, 1)
-  assert(writes[0].endsWith('/messages'))
+  assert.equal(writes[0], clarify)
   writes.length = 0
   const pending = (await api('/decisions', undefined, false, 'GET')).decisions
   assert(pending.some(d => d.id === approval.id && d.status === 'open' && d.taskApproval === 'pending'))
@@ -67,14 +64,22 @@ await runViews(async ({ engine, page, base, gid, api, post, route, input, row, o
   await chat.locator('h3').waitFor()
   assert(await fits(chat))
   assert.equal((await chat.innerText()).split(approval.scope.question).length, 2)
-  const explain = button(chat, '请解释一下')
   await input.fill('未发送草稿')
-  await explain.click()
+  await button(chat, '追问').click()
+  await chat.getByRole('textbox', { name: '追问' }).fill('晚到会影响谁？')
+  const [second] = await Promise.all([
+    page.waitForResponse(clarify),
+    button(chat, '发送追问').click(),
+  ])
+  const latest = (await second.json()).message
+  assert.equal(latest.replyTo, approval.seq)
   assert.equal(await input.inputValue(), '未发送草稿')
+  assert.deepEqual(writes, [clarify])
+  writes.length = 0
   await input.fill('')
-  await explain.click()
-  assert.match(await input.inputValue(), /还没做决定.*请勿执行/)
-  await input.fill('')
+  const explanation = (await api(route, {text: '会影响等通知的值班人员。', replyTo: latest.seq, ignoreNew: true}, true)).message
+  await chat.getByText(/会影响等通知/).waitFor()
+  assert(await fits(chat))
   await button(chat, '批准此任务').click()
   const dialog = page.getByRole('alertdialog')
   const confirm = button(dialog, '确认批准')
@@ -96,7 +101,7 @@ await runViews(async ({ engine, page, base, gid, api, post, route, input, row, o
   await button(row(report.seq), '请简明解释').click()
   assert.match(await input.inputValue(), /三句白话.*请勿执行/)
   assert.deepEqual(writes, [])
-  assert.equal((await api(route, undefined, false, 'GET')).messages.at(-1).seq, question.seq)
+  assert.equal((await api(route + '?after=0&limit=50', undefined, false, 'GET')).messages.at(-1).seq, explanation.seq)
   // Explicitly approve only this synthetic card, and verify the server receipt.
   await button(chat, '批准此任务').click()
   await confirm.waitFor()
@@ -110,9 +115,18 @@ await runViews(async ({ engine, page, base, gid, api, post, route, input, row, o
   await row(approval.seq).getByText('已批准此任务', {exact: true}).waitFor()
   assert.equal(writes.length, 1)
   const regular = row(choices.seq).locator('article')
+  await button(regular, '补充说明').click()
+  const note = regular.getByRole('textbox', {name: '补充说明'})
+  await note.fill('如果周五发，周末数据怎么办？')
+  await note.press('Enter')
+  assert.equal(writes.length, 1)
+  await button(regular, '提交文字答复').click()
+  await button(dialog, '取消').click()
+  assert.equal(writes.length, 1)
+  await note.fill('')
   await button(regular, '选「周五下午」').click()
   await regular.waitFor({state:'hidden'})
-  const answer = (await api(route, undefined, false, 'GET')).messages.find(m=>m.seq===choices.seq).decision
+  const answer = (await api(route + '?after=0&limit=50', undefined, false, 'GET')).messages.find(m=>m.seq===choices.seq).decision
   assert.equal(answer.answerOption, 1)
   assert.equal(answer.answer, choices.options[1])
   assert.equal(writes.length, 2)

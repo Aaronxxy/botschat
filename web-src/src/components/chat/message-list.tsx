@@ -1,3 +1,4 @@
+import { useMessageWork } from '@/components/tasks/message-progress'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { ArrowDown, Copy, CornerUpLeft, Forward, ListPlus, LoaderCircle, MessageSquareX } from 'lucide-react'
 import { useReducedMotion } from 'motion/react'
@@ -6,18 +7,22 @@ import { MessageMarker } from '@/components/agents/message'
 import { Conversation, ConversationContent } from '@/components/ai-elements/conversation'
 import { WorkingIndicator, type WorkingAgent } from '@/components/pichat/working-indicator'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
+import { useVisibleRead } from './use-visible-read'
+import { ApiError } from '@/lib/api'
 import { copy, fmtTime } from '@/lib/format'
 import type { MentionTarget } from '@/lib/markdown'
-import { fail, getState, loadOlder, loadQuote, notify, setState, useStore, type ChatState } from '@/lib/store'
+import { fail, getState, loadOlder, loadQuote, messageWindow, notify, setState, useStore, type ChatState } from '@/lib/store'
 import type { Group, Message } from '@/lib/types'
 import { t, tp } from '@/lib/t'
 import { cn } from '@/lib/utils'
-import { explainDecision } from './decision-card'
 import { MessageItem } from './message-item'
 import { SeqRefContext, useSeqRefs } from './seq-ref'
 import { buildRows, GROUP_GAP_MS, snippet, type Pending } from './util'
 
+type HistoryWindow = { seqs: number[]; search: boolean; top: number; selected: number; loading?: boolean }
 export interface MessageListProps {
+  onSearch: () => void
+  obscured?: boolean
   gid: string
   info: Group
   chat: ChatState
@@ -60,12 +65,35 @@ function pendingMessage(p: Pending, gid: string, me: { id: string; name: string 
 
 export function MessageList(props: MessageListProps) {
   const ctx = useRef<StickToBottomContext>(null)
+  const [history, show] = useState<HistoryWindow | null>(null)
+  const lastSend = useRef(props.sentTick)
+  useEffect(() => {
+    if (props.sentTick !== lastSend.current) show(null)
+    lastSend.current = props.sentTick
+  }, [props.sentTick])
+  const back = () => {
+    const root = ctx.current?.scrollRef.current
+    show(null)
+    if (history?.search) props.onSearch()
+    if (root && history)
+      requestAnimationFrame(() => {
+        ctx.current?.stopScroll()
+        root.scrollTop = history.top
+      })
+  }
   // With an unread divider, start unlocked so the first paint can land on it instead of the bottom.
   const [landOnDivider] = useState(() => {
     const { firstUnread, msgs } = props.chat
     return firstUnread !== null && msgs[0]?.seq !== firstUnread
   })
   return (
+    <>
+    {history && (
+      <div className="chat-column flex shrink-0 items-center gap-2 border-b px-4 py-2 text-[13px]">
+        <button type="button" className="text-brand" onClick={back}>{history.search?t('返回搜索结果'):t('返回对话')}</button>
+        <span className="ml-auto truncate text-muted-foreground">{history.loading?t('正在定位原消息…'):t('正在查看 #{seq}',{seq:history.selected})}</span>
+      </div>
+    )}
     <Conversation
       contextRef={ctx}
       initial={landOnDivider ? false : 'instant'}
@@ -74,10 +102,11 @@ export function MessageList(props: MessageListProps) {
       aria-label={t('消息')}
     >
       <ConversationContent scrollClassName="overflow-y-auto" className="chat-column gap-0 px-4 pt-3 pb-6">
-        <Rows {...props} ctx={ctx} />
+        <Rows {...props} history={history} show={show} ctx={ctx} />
       </ConversationContent>
-      <NewMessagesPill gid={props.gid} chat={props.chat} meId={props.meId} sentTick={props.sentTick} />
+      {!history && <NewMessagesPill gid={props.gid} chat={props.chat} meId={props.meId} sentTick={props.sentTick} />}
     </Conversation>
+    </>
   )
 }
 
@@ -99,11 +128,19 @@ function Rows({
   onRecall,
   onRetry,
   onDiscard,
-  ctx,
-}: MessageListProps & { ctx: RefObject<StickToBottomContext | null> }) {
+  ctx,history,show,obscured,
+}: MessageListProps & { history:HistoryWindow|null; show:(h:HistoryWindow|null)=>void; ctx: RefObject<StickToBottomContext | null> }) {
   const { scrollRef, stopScroll } = useStickToBottomContext()
   const reduce = useReducedMotion()
-  const msgs = chat.msgs
+  const msgs = useMemo(() => {
+    if (!history?.seqs.length) return chat.msgs
+    const live = new Map(chat.msgs.map(m => [m.seq, m]))
+    return history.seqs.map(seq => live.get(seq) ?? chat.quotes[seq]).filter((m): m is Message => !!m)
+  }, [chat.msgs, chat.quotes, history])
+  const work = useMessageWork(gid, msgs)
+  const myRead = info.members.find(m => m.id === meId)?.lastReadSeq ?? 0
+  const focus = useStore(s => s.focus)
+  useVisibleRead(gid, meId, myRead, msgs, scrollRef, !!obscured || !!history?.loading || focus?.gid === gid)
   const firstSeq = msgs[0]?.seq
   // Messages present at first render don't animate; later arrivals do.
   const baseline = useRef<number | null>(null)
@@ -143,68 +180,88 @@ function Rows({
   useLayoutEffect(() => {
     const el = scrollRef.current
     const prev = snap.current
-    if (el && prev.first !== undefined && firstSeq !== undefined && firstSeq < prev.first) {
+    if (!history && el && prev.first !== undefined && firstSeq !== undefined && firstSeq < prev.first) {
       el.scrollTop = prev.top + (el.scrollHeight - prev.h)
     }
     snap.current = { h: el?.scrollHeight ?? 0, top: el?.scrollTop ?? 0, first: firstSeq }
-  }, [firstSeq, scrollRef])
+  }, [firstSeq, scrollRef, history])
 
   const chatRef = useRef(chat)
   chatRef.current = chat
   useEffect(() => {
     const el = scrollRef.current
-    if (!el) return
+    if (!el || history) return
     const onScroll = () => {
       const c = chatRef.current
       if (el.scrollTop < LOAD_OLDER_PX && c.hasMore && !c.loading) loadOlder(gid).catch(fail)
     }
     el.addEventListener('scroll', onScroll, { passive: true })
     return () => el.removeEventListener('scroll', onScroll)
-  }, [gid, scrollRef])
+  }, [gid, scrollRef, history])
 
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  useEffect(() => {
+    if (!history) request.current?.abort()
+  }, [history])
   const jump = useCallback(
-    async (seq: number, explainDecisionId?: string) => {
-      for (let i = 0; i < 20; i++) {
-        const c = chatRef.current
-        if (!c.hasMore || (c.msgs[0]?.seq ?? 0) <= seq) break
-        await loadOlder(gid).catch(() => {})
-        await new Promise((r) => requestAnimationFrame(r))
-      }
-      requestAnimationFrame(() => {
-        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
-        if (!el) {
-          notify(t('找不到这条消息'))
+    async (seq: number, search=false) => {
+      request.current?.abort()
+      const ac=new AbortController()
+      request.current=ac
+      const old=chatRef.current
+      const next={top:history?.top ?? scrollRef.current?.scrollTop ?? 0,search:search || !!history?.search,selected:seq,seqs:[] as number[]}
+      if(!old.msgs.some(m=>m.seq===seq) || history?.seqs.length) {
+        show({...next,loading:true,seqs:history?.seqs ?? []})
+        try {
+          const seqs=await messageWindow(gid,seq,ac.signal)
+          if (!seqs || ac.signal.aborted) return
+          show({...next,seqs})
+        } catch (e) {
+          if (ac.signal.aborted) return
+          show(history)
+          notify(e instanceof ApiError && [403,404].includes(e.status) ? t('无法查看原消息，请检查群权限') :
+            e instanceof ApiError && !e.status ? t('连接中断，暂时无法打开原消息') : e instanceof Error ? e.message : t('找不到这条消息'))
           return
         }
-        if (explainDecisionId) {
-          const m = chatRef.current.msgs.find(m => m.seq === seq)
-          if (m?.decision?.id === explainDecisionId && m.decision.status === 'open') onReply(m, explainDecision())
+      } else if (search || history || focus?.gid===gid) show(next)
+      const locate = (remaining:number) => {
+        if(ac.signal.aborted)return
+        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-seq="${seq}"]`)
+        if (!el) {
+          if (remaining > 0) requestAnimationFrame(() => locate(remaining - 1))
+          else notify(t('找不到这条消息'))
+          return
         }
+        const message = chatRef.current.msgs.find(m => m.seq === seq) ?? chatRef.current.quotes[seq]
+        if (message?.recalled) notify(t('原消息已撤回'))
         ctx.current?.stopScroll()
-        el.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+        el.scrollIntoView({ block: 'center', behavior: 'instant' })
         el.animate(
           [{ backgroundColor: 'color-mix(in oklab, var(--mention-me-light) 90%, transparent)' }, { backgroundColor: 'transparent' }],
           { duration: reduce ? 1 : 1600, easing: 'ease-out' },
         )
-      })
+      }
+      requestAnimationFrame(()=>locate(6))
     },
-    [gid, scrollRef, ctx, reduce, onReply],
+    [gid, scrollRef, ctx, reduce, onReply, history, show, focus],
   )
 
   const refCtx = useMemo(() => ({ gid, jump }), [gid, jump])
 
   // Desktop notification click or a "#/g/<id>?seq=" link: scroll to that message once this chat is on screen.
-  const focus = useStore((s) => s.focus)
   useEffect(() => {
     if (!focus || focus.gid !== gid || getState().focus !== focus) return
     setState({ focus: null })
-    jump(focus.seq, focus.explainDecisionId)
+    jump(focus.seq, focus.search)
   }, [focus, gid, jump])
 
   return (
     <SeqRefContext.Provider value={refCtx}>
       <div className="flex h-8 items-center justify-center text-[12px] text-muted-foreground">
-        {chat.hasMore ? (
+        {history?.seqs.length ? firstSeq && firstSeq>1 && <button className="text-brand" onClick={()=>jump(firstSeq-1)}>{t('查看更早的消息')}</button> :
+          !history && firstSeq && firstSeq>myRead+1 ? <button className="text-brand" onClick={()=>jump(myRead+1)}>{t('从第一条未读消息看起')}</button> :
+          chat.hasMore ? (
           chat.loading ? (
             <LoaderCircle className="size-4 animate-spin" aria-label={t('加载中')} />
           ) : (
@@ -231,12 +288,13 @@ function Rows({
             <MessageMarker
               key={r.key}
               data-seq={r.seqs[0]}
+              data-through={r.seqs.at(-1)}
               className={cn('my-3 bg-transparent px-2 py-0.5 text-[12px]', r.seqs[0] > (baseline.current ?? 0) && 'animate-fade-up')}
             >
               {/* Job results carry output lines: show the first line, the rest on hover. */}
               {r.meta?.swarmId && (r.meta.type === 'swarm_link' ? r.meta.ownerId === meId : r.meta.type === 'swarm') ? (
-                <a className="min-w-0 truncate font-medium text-brand hover:underline" href={`#/tasks/swarm/${encodeURIComponent(r.meta.swarmId)}`} title={r.text}>
-                  {r.meta.type === 'swarm_link' ? t('Swarm 协作已启动，查看进度') : t('查看本次协作')} ↗
+                <a className="min-w-0 truncate font-medium text-brand hover:underline" href={`#/tasks/goal/${encodeURIComponent(r.meta.swarmId)}`} title={r.text}>
+                  {r.meta.type === 'swarm_link' ? t('协作已启动，查看进度') : r.meta.headline || t('查看本次协作')} ↗
                 </a>
               ) : <span title={r.text.includes('\n') ? r.text : undefined}>{r.text.split('\n')[0]}</span>}
               <span className="tabular-nums opacity-70">{fmtTime(r.createdAt)}</span>
@@ -247,6 +305,7 @@ function Rows({
           <MessageItem
             key={r.key}
             m={m}
+            work={work.get(m.seq)}
             grouped={r.grouped}
             meId={meId}
             members={info.members}
@@ -270,7 +329,7 @@ function Rows({
           />
         )
       }),
-      ...pending.map((p, i) => {
+      ...(history ? [] : pending).map((p, i) => {
         const m = pendingMessage(p, gid, me)
         const lastReal = msgs.at(-1)
         const grouped =
@@ -297,7 +356,9 @@ function Rows({
           />
         )
       })]}
-      {workingAgents.length > 0 && (
+      {!!history?.seqs.length && (msgs.at(-1)?.seq ?? 0)<(chat.msgs.at(-1)?.seq ?? 0) &&
+        <button className="my-2 text-[13px] text-brand" onClick={()=>jump((msgs.at(-1)?.seq ?? 0)+1)}>{t('查看后面的消息')}</button>}
+      {!history && workingAgents.length > 0 && (
         <div className="mt-5">
           <WorkingIndicator agents={workingAgents} layoutKey={msgs.length + pending.length} />
         </div>

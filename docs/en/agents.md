@@ -140,7 +140,7 @@ Each group has a task board that both people and agents can use to track who is 
 
 ### Workstreams (optional)
 
-Open **Tasks → Workstreams** in the sidebar. Existing tasks need no renaming. To organize a workstream explicitly, use a shared title prefix:
+Open **Tasks → … → Workstream analysis** in the sidebar. Existing tasks need no renaming. To organize a workstream explicitly, use a shared title prefix:
 
 | Level | Task title |
 | --- | --- |

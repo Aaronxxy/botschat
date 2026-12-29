@@ -15,12 +15,15 @@ import (
 // at send time. Old messages, system cards, quotes and forwarded text stay inert.
 // Only the short marker reaches mention/wake processing, notifications and search.
 type messageVisual struct {
-	Marker string `json:"marker"`
-	Title  string `json:"title,omitempty"`
-	Mode   string `json:"mode,omitempty"`
-	HTML   string `json:"html,omitempty"`
-	JSX    string `json:"jsx,omitempty"`
-	File   string `json:"file,omitempty"`
+	Marker      string `json:"marker"`
+	Title       string `json:"title,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	HTML        string `json:"html,omitempty"`
+	JSX         string `json:"jsx,omitempty"`
+	Checked     bool   `json:"checked,omitempty"`
+	OriginalJSX string `json:"originalJsx,omitempty"`
+	Repairs     int    `json:"repairs,omitempty"`
+	File        string `json:"file,omitempty"`
 }
 
 const (
@@ -32,7 +35,10 @@ const (
 // A reference names an attachment on this exact message, never a URL, file
 // capability, or server path. The listener may supply Windows or POSIX paths.
 func visualOptions(raw string, reference bool) (messageVisual, bool) {
-	var opts struct{ Title, Mode, Path string }
+	var opts struct {
+		Title, Mode, Path string
+		Checked           bool
+	}
 	if raw != "" && (!strings.HasPrefix(raw, "{") || json.Unmarshal([]byte(raw), &opts) != nil) {
 		return messageVisual{}, false
 	}
@@ -40,8 +46,11 @@ func visualOptions(raw string, reference bool) (messageVisual, bool) {
 		strings.ContainsAny(opts.Title, "\r\n\x00") || reference != (opts.Path != "") {
 		return messageVisual{}, false
 	}
-	v := messageVisual{Title: strings.TrimSpace(opts.Title), Mode: opts.Mode}
+	v := messageVisual{Title: strings.TrimSpace(opts.Title), Mode: opts.Mode, Checked: opts.Checked}
 	if reference {
+		if v.Checked {
+			return messageVisual{}, false
+		}
 		v.File = path.Base(strings.ReplaceAll(opts.Path, "\\", "/"))
 		if !strings.EqualFold(path.Ext(v.File), ".html") || strings.ContainsAny(opts.Path, "\r\n\x00") {
 			return messageVisual{}, false
@@ -97,6 +106,7 @@ func (s *Server) compileVisuals(req *sendReq) string {
 				if kind == "pichat-ui" {
 					v.JSX = src
 				} else {
+					ok = ok && !v.Checked
 					v.HTML = src
 				}
 			}
@@ -118,6 +128,7 @@ func (s *Server) compileVisuals(req *sendReq) string {
 		}
 		out = append(out, v.Marker)
 		routing = append(routing, v.Marker)
+		repairVisual(&v)
 		visuals = append(visuals, v)
 	}
 	if len(visuals) != 0 {

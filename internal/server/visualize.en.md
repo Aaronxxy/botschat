@@ -12,26 +12,17 @@ Combine DOM, CSS, JS, SVG and Canvas as needed. Lead with the subject. Put suppo
 
 ## Compose components
 
-For `componentUI: 1`, compose local JSX after the Markdown finding. No imports or script tags.
+With `componentUI: 1` use local JSX after the finding. No imports or script tags. With `componentChecks: 1` prefer `"checked":true` for maps, estimates and tables. Separate observations and estimates. State assumptions and formula. Use numeric Metric.value and separate unit. Set Slider min, max and positive step. Use real Table keys, units in headings and null for gaps. On repair, check the named field and retain working items.
 
-```pichat-ui {"title":"Sample fundraiser"}
+```pichat-ui {"title":"Sample fundraiser","checked":true}
 function App() {
-  const [n, setN] = useState(13)
-  const [price, setPrice] = useState(2)
+  const [n, set] = useState(13)
   return <Stack>
-    <Heading title="Cookie sale" subtitle="Goal $100" icon="cookie"/>
-    <Grid>
-      <Metric label="Raised" prefix="$" value={n * price} digits={2}/>
-      <Metric label="Sold" value={n}/>
-    </Grid>
-    <Progress label="Goal" value={n * price}/>
-    <Slider label="Price" min={1} max={5} value={price} unit=" USD" onChange={setPrice}/>
-    <Button onClick={() => setN(n + 1)}>Sell one</Button>
+    <Metric label="Raised" prefix="$" value={n*2} digits={2}/>
+    <Slider label="Cookies sold" min={0} max={50} step={1} value={n} onChange={set}/>
   </Stack>
 }
 ```
-
-Use the built-in theme and spacing.
 
 - Stack, wrapping Row, adaptive Grid min={120} columns={3}. Heading title/subtitle/aside, Text, Badge, Metric label/value/hint, Fact label/value, Note, Divider, Details title, Progress value/max, Image src/alt (data only), Icon name. Tones positive, negative, warning, muted, accent.
 - Button onClick. Slider, NumberInput, Input, Toggle, Select, Segmented use label/value/onChange(newValue). options are values or [{label,value}]. Tabs items are [{label,content}].

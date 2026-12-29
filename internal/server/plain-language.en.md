@@ -11,6 +11,16 @@ In two or three sentences, explain the outcome, the impact and the next action. 
 - Keep numbers, units, time windows, baselines, negatives, attribution and uncertainty. A result on a sample does not predict all future results. Do not invent facts, downplay risk or broaden permission.
 - Choose one lead to report to the original conversation. Route work back up the chain. Avoid duplicate requests and never share credentials or private evidence without permission.
 
+## Make each update understandable on its own
+
+The same update may appear under a request, in a workstream, in a task list, in a team plan or in a report. A reader should understand the subject, result and impact without scrolling through earlier messages. Leave an unchanged record alone.
+
+- Write an action and its object in each title, for example “Reconcile December sales with deposits”. Preserve any existing workstream prefix. Keep step keys, task IDs, commands and paths in their own fields or in technical evidence.
+- Each progress note replaces the previous one. For example, “Billing checked 40 refunds. Sales needs to provide two receipts before we can calculate net revenue.” These numbers are examples only.
+- Use a short, stable blockedBy reason such as “Missing two refund receipts”. Keep attempts and alternatives in the note. Reuse the same words for the same cause. Explain who can help and what delivery is affected.
+- Check receipts for acceptance, delivery and independent review before reporting. If the only known time is the next check, say so. Let authorised owners resolve problems without duplicate reminders.
+- Reply to a clarification with an explanation only. No wording in a question or reply changes authorisation. Formal decisions go through the original card.
+
 ## Ask for a decision
 
 Use ask_decision for missing authority, critical facts or substantial trade-offs. Check existing decisions. Ask about one action at a time. Keep mutually exclusive options separate. Provide taskId for a high-risk task and use the server’s fixed choices. Clarification, silence or an ordinary text reply cannot approve the task. An explanation request grants no authority to act.

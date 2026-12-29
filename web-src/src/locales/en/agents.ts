@@ -514,4 +514,9 @@ export const agents: Record<string, string> = {
   '本机设置（{cli}）': 'Machine setting ({cli})',
   '这个 agent 的 listener 还没上报本机装了哪些 CLI（需要 1.6.0 以上）': 'This agent\'s listener has not reported which CLIs its machine has (needs 1.6.0 or newer)',
   '（本机没装）': ' (not installed here)',
+  '对用户先交代哪件事有了什么结果、影响和下一步。只在确实需要决策时请用户介入。': 'Lead with the outcome, its impact and the next step. Involve the user only when they need to make a decision.',
+  '派工标题写清动作和对象。汇报时说明谁接单、谁在等什么、何时复查。': 'Name the action and its object in each assignment. Say who accepted, who is waiting for what and when you will check again.',
+  '每条进度单独读也能懂，写清已核实的结果和下一步。内部编号放在依据里。': 'Make each update understandable on its own. State verified results and the next step. Keep internal IDs in supporting evidence.',
+  '先写通过与否和对使用者的影响。未通过时说明具体缺口及谁来修复。': 'Lead with the verdict and user impact. If something fails, identify the exact gap and who will fix it.',
+  '没有实质变化就不打扰。提醒要说清谁在等谁、影响什么、下次何时检查。': 'Stay quiet until something material changes. Explain who is waiting on whom, what this affects and when you will check again.',
 }

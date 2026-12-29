@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from 'preact/hooks'
 import { Icon, Note } from './components.jsx'
+import { Issue } from './issues.jsx'
 import { projectGeoJSON, viewport } from './geography.js'
 import { useWidth } from './measure.js'
 import { clamp, format, palette, tr } from './shared.js'
@@ -18,12 +19,17 @@ const nameOf = f => String(f.feature.properties?.name ?? f.id)
 const icon = (name, label, handler, disabled = false) =>
   <button type="button" aria-label={label} title={label} onClick={handler} disabled={disabled}><Icon name={name}/></button>
 
-export function GeoMap({ data, geojson, value, onChange, onSelect, height, label, color }) {
+export function GeoMap({ data, geojson, value, onChange, onSelect, height, label, color, checked }) {
   const source = data ?? geojson
   const result = useMemo(() => {
-    try { return projectGeoJSON(source) } catch (e) { return { error: errors[e.message] ?? errors.coordinates } }
+    try { return projectGeoJSON(source) } catch (e) {
+      return { error: errors[e.message] ?? errors.coordinates, path: e.path || '' }
+    }
   }, [source])
-  if (result.error) return <Note tone="warning">{result.error}</Note>
+  if (result.error) return <Issue name="GeoMap" label={label} field={(data != null || geojson == null ? 'data' : 'geojson') + result.path} why={result.error}/>
+  if (checked && value != null && !result.features.some(f => f.id === value))
+    return <Issue name="GeoMap" field="value" label={label}
+      why={tr('选中的区域编号不在地图数据中。', 'The selected ID is not present in this map.')}/>
   // Preserve pan/zoom across ordinary re-renders, refit for new extents.
   return <MapCanvas key={JSON.stringify(result.bounds)} {...result}
     {...{ value, onChange, onSelect, height, label, color }}/>

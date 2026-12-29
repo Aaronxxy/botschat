@@ -115,11 +115,19 @@ test('a supervisor proposal is scoped to an active, addressed system turn and ca
 test('a claim cannot replace a supervisor receipt, and a blocker must survive without another attempt', () => {
   const created = { runId: 'sw_actual', outcome: 'created', counts: { total: 1, queued: 1 }, teamStage: 'queued' };
   const text = planReply(created, 'sw_actual 主管已接单，下属已分派。', 'zh');
-  assert.match(text, /待接单 1/);
+  assert.match(text, /等主管接单/);
+  assert.match(text, /## 核查依据\n协作编号 sw_actual$/);
+  assert.doesNotMatch(text.split('##')[0], /sw_actual/);
   assert.doesNotMatch(text, /已接单|已分派/);
   assert.match(planReply({ ...created, teamStage: 'doing' }, 'sw_fake assigned', 'en'), /still pending/);
-  assert.match(planReply({ ...created, teamStage: 'linked' }, '已安排', 'zh'), /子计划/);
+  assert.match(planReply({ ...created, teamStage: 'linked' }, '已安排', 'zh'), /主管已分配工作.*原消息下/);
   assert.match(planReply(created, '必须先保留原件。', 'zh'), /保留原件/);
+  const evidence = planReply(created, '协作编号：`sw_actual`。\n-3.8% 尚未复核。','zh');
+  assert.match(evidence, /-3.8% 尚未复核/);
+  assert.equal(evidence.match(/协作编号/g).length, 1);
+  const conflict = planReply(created, 'sw_fake assigned\n缺少两张发票。', 'zh');
+  assert.match(conflict,/缺少两张发票/);
+  assert.doesNotMatch(conflict,/sw_fake/);
   for (const ack of ['【接单｜今天】', '已接单，已分派。', 'Assigned', '[SILENT]', '']) assert(needsHandoffFollowup(ack));
   for (const blocker of ['【接单｜通知】无法操作，接口返回 405。', '已接单，权限不足。', 'Accepted but blocked by a frozen input.']) {
     assert.equal(needsHandoffFollowup(blocker), false);

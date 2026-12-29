@@ -286,7 +286,7 @@ func (s *Server) updateHelper(tx *sql.Tx, after *[]func(), a *actor, req swarmEx
 	if state == "cancelled" {
 		branch = ""
 	}
-	if _, err = tx.Exec("UPDATE swarm_helpers SET state=?,updated_at=?,expires=0,result=?,branch=? WHERE id=?", state, now(), result, branch, h.ID); err != nil {
+	if _, err = tx.Exec("UPDATE swarm_helpers SET state=?,updated_at=?,reported_exit_at=?,expires=0,result=?,branch=? WHERE id=?", state, at, at, result, branch, h.ID); err != nil {
 		return nil, err
 	}
 	// A reissued task cannot absorb a late result from its predecessor.

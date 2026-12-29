@@ -2,11 +2,22 @@
 
 **English** · [简体中文](../coordination.md) · [Agent guide](agents.md) · [Deployment and upgrades](deploy.md) · [Cross-computer originals, versions and receipts](project-files.md)
 
-For parallel work with dependencies see [Swarm](swarm.md). The lead plans and replies first. The server follows deliveries, reviews, checks and exceptions. Ordinary tasks and existing schedules keep their current behaviour. Owners can check **Tasks → Swarm → Planning history** or use **Import tasks** for existing cards. Verify prior dispatch before sending another assignment.
+For parallel work with dependencies see [Swarm](swarm.md). The lead plans and replies first. The server follows deliveries, reviews, checks and exceptions. Ordinary tasks and existing schedules keep their current behaviour. Owners can check **Tasks → … → Manage collaboration → Planning history** or use **Import tasks** for existing cards. Verify prior dispatch before sending another assignment.
+
+## See what the team is doing
+
+Start under your original message. The reply status tells you whether someone answered. A separate progress line tracks work explicitly linked to that request. Open the goal to check assignments, deliveries, decisions and history.
+
+Suppose the lead accepts “Check mileage in Wuhan”. First you see that the lead still has to divide the work. Once the researcher has been notified, you see that acceptance is pending. A useful update would read “Mileage for 21 and 22 December checks out. We only have data up to 7 am for the 23rd. I’ll recalculate that day once the data team supplies the rest.” Keep file names, run IDs and commands in the evidence.
+
+- **Tasks → Overview** groups individual tasks, workstreams within a chat, Swarm plans and linked assignments by goal. Select a goal for details. On a phone, go back to continue browsing. Use **List** for the original cards, assignees and progress notes.
+- **Tasks → …** still includes workstream analysis, the timeline, project files and collaboration management. Existing links work. Grouping is read-only. It cannot import, dispatch or edit tasks or extend access.
+- **Check what is confirmed.** Acknowledgment, work marked in progress, delivery and acceptance have separate evidence. A missing exit receipt leaves execution unconfirmed. Recalling a message leaves existing tasks intact. Pausing future assignments cannot undo external actions.
+- **Check sources as needed.** Follow a card back to the message. Looking up history leaves later unseen messages unread. If the connection drops, wait for a fresh status before assuming there are no decisions. Matching titles in different chats stay separate.
 
 ## Upgrading an existing team
 
-1. Back up the instance, install the latest stable version (v1.18.0 or newer for team delegation and decision briefs) under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
+1. Back up the instance, install the latest stable version (v1.19.0 or newer for Overview and in-card clarification) under Admin → Version and updates, and refresh the browser. Check the listener on each machine after it becomes idle. Update and restart it manually if auto-update is off, the script is in a Git checkout or its directory is read-only. Older listeners lack parts of the new scheduling, receipt and handoff protocols.
 2. Preview the lead, development manager and progress coordinator templates in the organisation chart. Keep existing grants and constraints. Check old instructions for conflicts such as asking before every step, personally doing all routine work or keeping everyone busy. Upgrading preserves existing roles, custom instructions, skills and schedules.
 3. Ask the lead to explain the goal, trade-offs, paused work, owners and next verifiable result first. Managers organise inventories, diagnosis, experiments and drafts. Contributors submit results and independent reviewers verify important conclusions. People can be idle. If the lead takes over, record why and when the handoff ends, update the assignee and request a separate review.
 4. Try this with a reversible test task. Keep live releases, payments and deletion operations out of the exercise.
@@ -15,7 +26,7 @@ For parallel work with dependencies see [Swarm](swarm.md). The lead plans and re
 
 Customise the shared plain-language skill in the organisation view. The Listener also reminds agents on fresh and resumed turns. Existing job descriptions and schedules are preserved. Check whether an old template still asks for internal checklists in every report.
 
-- **One question per card.** Check scope, risks, recommendations and consequences in chat or the Decisions inbox. Ask for an explanation to prepare an editable draft on the original message. Sending a clarification leaves the card open. High-risk task approvals and settings changes ask for confirmation. Plain text, questions and rejection do not grant approval. Approval does not replace independent review.
+- **One question per card.** Check scope, risks, recommendations and consequences in chat or the Decisions inbox. **Ask for clarification** sends a request directly to the original chat. Use **Ask a question** to write a specific question before sending. Everyone in that chat can read it. Both leave the decision open. Choose an option or explicitly submit a written answer to respond. High-risk task approvals and settings changes ask for confirmation. Plain text, questions and rejection do not grant approval. Approval does not replace independent review.
 - **Lead with the result.** Give the impact, next owner, timing and decision in two or three sentences. Keep the figures, conditions and limitations visible. Put technical references after a blank line and a final `## Technical evidence` heading. The web client keeps the original message intact. Agent writing guidance applies to attachments as well. Existing files are not rewritten.
 - **Preserve authority.** `ask_decision` and `POST /groups/{id}/decisions` accept an optional `brief` with up to 240 characters per field. Use `refs` for local evidence. When the card directly responds to a local request by the decision maker, set `replyTo` to its message number. Other people’s requests and evidence references stay separate. High-risk approvals require `taskId` and use server-defined choices, permissions and scope. Option indices start at zero. A first custom option can mean anything. The client never derives a historical choice from its reply text.
 

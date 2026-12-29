@@ -1,0 +1,423 @@
+import { decisionBrief } from './decision-brief.ts'
+import { t, tk, tp } from './t.ts'
+import type { Task } from './tasks.ts'
+import type { Decision } from './types.ts'
+import type { SwarmRun, SwarmStep } from './swarm.ts'
+import { parsePrefix, parseProgress } from './workstream.ts'
+import { reason as stepReason } from './swarm-reason.ts'
+
+export type WorkPlan = Pick<
+  SwarmRun,
+  'id' | 'groupId' | 'goal' | 'lead' | 'state' | 'parent' | 'steps' | 'heldByParent' | 'updatedAt' | 'origin' | 'sourceSeq'
+> & { names: Record<string, string>; execution?: Partial<Record<'running' | 'stopping' | 'unknown' | 'ended', number>> }
+export interface WorkSnapshot {
+  plans: WorkPlan[]
+  tasks: Task[]
+  dispatch: Record<string, string>
+  clipped?: boolean
+}
+
+export const phaseLabels = {
+  decision: tk('等你决定'),
+  blocked: tk('受阻'),
+  stale: tk('待重新核对'),
+  paused: tk('已暂停'),
+  held: tk('未通知'),
+  pending: tk('待通知'),
+  queued: tk('待接单'),
+  doing: tk('进行中'),
+  splitting: tk('待分工'),
+  delegated: tk('已向下派工'),
+  returned: tk('待汇总'),
+  rework: tk('退回修改'),
+  approval: tk('待批准'),
+  review: tk('待审核'),
+  waiting: tk('等前置结果'),
+  scheduled: tk('待派工'),
+  todo: tk('待办'),
+  done: tk('已完成'),
+  cancelled: tk('已取消'),
+  skipped: tk('已跳过'),
+}
+export type Phase = keyof typeof phaseLabels
+export const attention = (p: Phase) => p === 'blocked' || p === 'stale' || p === 'held'
+export const closed = (p: Phase) => p === 'done' || p === 'cancelled' || p === 'skipped'
+export type WorkPart = {
+  key: string
+  title: string
+  person: string
+  personId: string
+  task?: Task
+  step?: SwarmStep
+  plan?: WorkPlan
+  child?: WorkPlan
+  phase: Phase
+  progress: string
+  depends: string[]
+  depth: number
+  check: number
+}
+export type WorkGoal = {
+  id: string
+  title: string
+  line?: string
+  lead: string
+  roots: WorkPlan[]
+  plans: WorkPlan[]
+  tasks: Task[]
+  parts: WorkPart[]
+  phase: Phase
+  summary: string
+  check: number
+  updated: number
+  decisions: Decision[]
+  groupIds: string[]
+  kind: 'line' | 'team' | 'task'
+}
+
+export function workTitle(title: string) {
+  const prefix = parsePrefix(title)
+  return prefix?.rest || prefix?.segs.at(-1) || title
+}
+
+function phaseOf(task?: Task, plan?: WorkPlan, step?: SwarmStep, child?: WorkPlan, notice?: string): Phase {
+  if (step?.state === 'cancelled') return 'cancelled'
+  if (step?.state === 'skipped') return 'skipped'
+  if (task?.freezeReason || step?.state === 'frozen' || step?.state === 'stale') return 'stale'
+  if (step?.state === 'done' || (!step && task?.status === 'done')) return 'done'
+  if (plan?.state === 'cancelled') return 'cancelled'
+  if (plan?.state === 'paused' || plan?.heldByParent) return 'paused'
+  if (step?.state === 'blocked' || task?.status === 'blocked') return 'blocked'
+  if (step?.reason?.startsWith('approval')) return ['approval', 'approval_pending'].includes(step.reason) ? 'approval' : 'blocked'
+  if (['quota', 'authority', 'turns', 'unavailable'].includes(step?.reason || '')) return 'blocked'
+  if (step?.state === 'waiting')
+    return step.needs?.some((k) => plan?.steps.some((v) => v.key === k && v.state !== 'done' && v.state !== 'skipped'))
+      ? 'waiting'
+      : 'scheduled'
+  if (step?.state === 'ready_rework') return 'rework'
+  if (
+    step?.state === 'review' ||
+    step?.state === 'ready_review' ||
+    (!step && task?.deliverySeq && task.independentReview && !task.reviewedBy)
+  )
+    return 'review'
+  if (step?.state === 'queued') return notice === 'held' ? 'held' : notice === 'sent' ? 'queued' : 'pending'
+  if (step?.state === 'doing' && !step.deliverySeq) {
+    if (child?.state === 'completed') return 'returned'
+    if (child?.state === 'cancelled') return 'blocked'
+    if (child?.state === 'paused') return 'paused'
+    if (child) return 'delegated'
+    if (step.team) return 'splitting'
+  }
+  if (step?.state === 'doing' || task?.status === 'doing') return task?.reviewRounds && !task.deliverySeq ? 'rework' : 'doing'
+  return 'todo'
+}
+
+const priority: Phase[] = [
+  'blocked',
+  'held',
+  'stale',
+  'rework',
+  'doing',
+  'splitting',
+  'review',
+  'approval',
+  'returned',
+  'queued',
+  'pending',
+  'paused',
+  'delegated',
+  'waiting',
+  'scheduled',
+  'todo',
+  'done',
+  'skipped',
+  'cancelled',
+]
+
+function workSummary(g: WorkGoal) {
+  const open = g.parts.filter((p) => !closed(p.phase) && p.phase !== 'delegated')
+  const focus = [...open].sort(
+    (a, b) =>
+      priority.indexOf(a.phase) - priority.indexOf(b.phase) ||
+      (b.task?.progressAt || b.step?.progressAt || 0) - (a.task?.progressAt || a.step?.progressAt || 0),
+  )[0]
+  if (g.decisions.length) {
+    const d = g.decisions[0]
+    const brief = decisionBrief({ ...d, options: d.options ?? [] })
+    return { phase: 'decision' as const, summary: brief.title }
+  }
+  if (!focus) {
+    if (g.roots.length && g.roots.every((r) => r.state === 'cancelled'))
+      return { phase: 'cancelled' as const, summary: t('已取消后续派工') }
+    if (g.roots.some((r) => r.state === 'running')) return { phase: 'returned' as const, summary: t('等主管汇总并验收') }
+    if (g.roots.some((r) => r.state === 'paused')) return { phase: 'paused' as const, summary: t('已暂停派工和验收') }
+    return { phase: 'done' as const, summary: g.tasks.some((x) => x.deliverySeq) ? t('已完成，可查看交付原文') : t('已标记完成') }
+  }
+  const phase = focus.phase
+  const same = open.filter((x) => x.phase === phase)
+  const owners = [...new Set(same.map((x) => x.person).filter(Boolean))]
+  const who = focus.person || focus.title
+  const what = focus.title
+  const why = stepReason(focus.step?.reason)
+  const cause = why && why !== focus.step?.reason ? why : ''
+  const counts = (p: Phase) => open.filter((x) => x.phase === p).length
+  const sentence = () => {
+    switch (phase) {
+      case 'stale':
+        return focus.task?.freezeReason || t('交付依据有变化，等 {who} 重新核对', { who })
+      case 'held':
+        return t('未能通知 {who}，还没有接单确认', { who })
+      case 'blocked': {
+        const reason =
+          readableProgress(focus.task?.blockedBy || '') ||
+          cause ||
+          (focus.child?.state === 'cancelled' ? t('下属的协作已取消，需重新安排') : focus.progress)
+        return reason ? t('{who} 受阻，{reason}', { who, reason }) : t('「{what}」受阻，等 {who} 处理', { what, who })
+      }
+      case 'doing': {
+        const status = focus.progress
+          ? focus.person
+            ? t('{who} · {progress}', { who, progress: focus.progress })
+            : focus.progress
+          : focus.step && focus.person
+            ? t('{who} 已接手「{what}」，还没有进度说明', { who, what })
+            : t('「{what}」已标为进行中，尚无进度说明', { what })
+        if (same.length > 1) return t('{doing} 项进行中，{status}', { doing: same.length, status })
+        if (counts('queued')) return t('{status}，另有 {n} 项待接单', { status, n: counts('queued') })
+        return status
+      }
+      case 'pending':
+        return t('等待通知 {who}，尚未接单', { who })
+      case 'queued':
+        if (!owners.length || owners.length > 3) return t('已派出 {n} 项，执行人尚未确认接单', { n: same.length })
+        return t('已派给{names}，等待接单', { names: owners.join(t('、')) })
+      case 'review':
+        return focus.person ? t('已提交「{what}」，等 {who} 审核', { what, who }) : t('已提交，等独立审核')
+      case 'approval':
+        return t('「{what}」还在等批准', { what })
+      case 'splitting':
+        return t('{who} 已接单，等待安排下属', { who })
+      case 'returned':
+        return t('下属已交付，等 {who} 汇总', { who })
+      case 'rework':
+        return t('「{what}」被退回，等 {who} 修改', { what, who })
+      case 'paused':
+        return t('已暂停派工和验收')
+      case 'waiting':
+        return focus.depends.length
+          ? t('等「{item}」完成后再做「{what}」', { item: focus.depends[0], what })
+          : t('等前置任务完成')
+      case 'scheduled':
+        return cause ? t('「{what}」还没派出，{cause}', { what, cause }) : t('「{what}」还没派出', { what })
+      default:
+        return focus.progress || (focus.person ? t('{who} 负责，尚未开始', { who }) : t('还没有负责人'))
+    }
+  }
+  return { phase, summary: sentence() }
+}
+
+// Never remove a qualifier such as “未通过” or a time like 12:30. Old
+// progress reports sometimes start with internal references only. Keep
+// those on the task itself and prefer a factual status in the overview.
+export function readableProgress(raw: string): string {
+  const original = raw.trim()
+  if (!original) return ''
+  const parsed = parseProgress(original)
+  const text = parsed.label || parsed.health === 'blocked' || parsed.health === 'risk' ? original : parsed.text
+  const clean = text
+    .replace(/^(?:(?:`?(?:sw|tsk|tk|job|t|msg|d)_[a-z0-9]{10,}`?|#\d+)\s*[·|,，:]?\s*)+/i, '')
+    .replace(/^\s*(?:[-*]\s+|#{1,6} )/, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .trim()
+  if (/^[{\[]\s*"[\w-]+"\s*[:,]/.test(clean) || /^(?:(?:[a-z_]+)=[^\s]+\s*){2,}$/i.test(clean)) return ''
+  return clean
+}
+
+// Connect a card to its plan exactly once. Only a valid same-group prefix
+// or an explicit plan / parent link can merge goals. Never use similar names,
+// timestamps, a shared person or a source message as evidence of identity.
+export function buildGoals(data: WorkSnapshot, decisions: Decision[] = [], now = Date.now(), forMessages = false): WorkGoal[] {
+  const tasks = new Map(data.tasks.map((x) => [x.id, x]))
+  const plans = new Map(data.plans.map((x) => [x.id, x]))
+  const parents = new Map<string, string>()
+  function find(key: string) {
+    let root = key
+    while (parents.has(root)) root = parents.get(root)!
+    if (key !== root) parents.set(key, root)
+    return root
+  }
+  function link(a: string, b: string) {
+    const left = find(a),
+      right = find(b)
+    if (left !== right) parents.set(left, right)
+  }
+  const lines = new Map<string, string>()
+  for (const x of tasks.values()) {
+    const line = parsePrefix(x.title)?.segs[0]
+    if (line) {
+      lines.set(x.id, line)
+      // Two commands about the same workstream can have different outcomes.
+      // Only explicit plan links carry progress across commands in chat.
+      if (!forMessages) link(x.id, JSON.stringify([x.groupId, line]))
+    }
+    if (x.swarmId && plans.get(x.swarmId)?.groupId === x.groupId) link(x.id, x.swarmId)
+  }
+  const childIDs = new Set<string>()
+  for (const p of plans.values())
+    for (const step of p.steps) {
+      const task = tasks.get(step.taskId || '')
+      if (task?.groupId === p.groupId && (!task.swarmId || task.swarmId === p.id)) link(task.id, p.id)
+      const child = plans.get(step.child || '')
+      if (
+        child?.parent?.id === p.id &&
+        child.parent.groupId === p.groupId &&
+        child.parent.step === step.key &&
+        child.parent.taskId === step.taskId &&
+        child.lead === step.worker
+      ) {
+        link(child.id, p.id)
+        childIDs.add(child.id)
+      }
+    }
+  const groups = new Map<string, WorkGoal>()
+  function group(id: string) {
+    const key = find(id)
+    let g = groups.get(key)
+    if (!g) {
+      g = {
+        id,
+        title: '',
+        lead: '',
+        phase: 'todo',
+        kind: 'task',
+        summary: '',
+        tasks: [],
+        parts: [],
+        plans: [],
+        roots: [],
+        groupIds: [],
+        decisions: [],
+        check: 0,
+        updated: 0,
+      }
+      groups.set(key, g)
+    }
+    return g
+  }
+  for (const x of tasks.values()) group(x.id).tasks.push(x)
+  for (const p of plans.values()) {
+    const g = group(p.id)
+    g.plans.push(p)
+    if (!childIDs.has(p.id)) g.roots.push(p)
+  }
+  for (const d of decisions)
+    if (d.status === 'open' && d.taskId && tasks.get(d.taskId)?.groupId === d.groupId) group(d.taskId).decisions.push(d)
+  for (const g of groups.values()) {
+    const seen = new Set<string>()
+    const visited = new Set<string>()
+    const add = (depth: number, task?: Task, plan?: WorkPlan, step?: SwarmStep) => {
+      if (task && seen.has(task.id)) return
+      if (task) seen.add(task.id)
+      const child = step?.child && childIDs.has(step.child) ? plans.get(step.child) : undefined
+      const phase = phaseOf(task, plan, step, child, data.dispatch[step?.taskId || task?.id || ''])
+      const reviewing = phase === 'review'
+      const personId = reviewing ? step?.reviewer || task?.reviewerId || '' : step?.worker || task?.assignee?.id || ''
+      const person = plan?.names[personId] || (!reviewing && task?.assignee?.name) || ''
+      const depends = step
+        ? (step.needs || []).flatMap((key) => {
+            const prior = plan?.steps.find((x) => x.key === key)
+            return prior && prior.state !== 'done' && prior.state !== 'skipped' ? [workTitle(prior.title)] : []
+          })
+        : (task?.dependsOn || []).flatMap((id) => {
+            const prior = tasks.get(id)
+            return prior && prior.status !== 'done' && prior.groupId === task?.groupId ? [workTitle(prior.title)] : []
+          })
+      const progress = readableProgress(
+        step?.progress && (step.progressAt || 0) >= (task?.progressAt || 0) ? step.progress : task?.progress || '',
+      )
+      const check = step?.due || task?.nextCheckAt || 0
+      if (!closed(phase) && phase !== 'paused' && phase !== 'delegated' && check > now && (!g.check || check < g.check))
+        g.check = check
+      g.parts.push({
+        key: task?.id || plan!.id + '/' + step!.key,
+        depth,
+        step,
+        task,
+        plan,
+        child,
+        phase: phase === 'todo' && depends.length ? 'waiting' : phase,
+        title: workTitle(task?.title || step!.title),
+        person,
+        personId,
+        depends,
+        progress,
+        check,
+      })
+      if (child) visit(child, depth + 1)
+    }
+    function visit(plan: WorkPlan, depth: number) {
+      if (visited.has(plan.id)) return
+      visited.add(plan.id)
+      for (const step of plan.steps) {
+        const card = tasks.get(step.taskId || '')
+        add(depth, card?.groupId === plan.groupId && (!card.swarmId || card.swarmId === plan.id) ? card : undefined, plan, step)
+      }
+    }
+    for (const p of [...g.roots, ...g.plans]) visit(p, 0)
+    for (const task of g.tasks) add(0, task)
+    // Anchor on the original card, never the most recently updated sibling.
+    // List sorting may change when people report, but the detail should stay put.
+    const byAge = [...g.tasks].sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    const first = byAge.find((x) => parsePrefix(x.title)?.segs.length === 1) || byAge[0]
+    g.roots.sort((a, b) => Number(b.state === 'running') - Number(a.state === 'running') || a.id.localeCompare(b.id))
+    const primary = g.roots[0]
+    g.line = byAge.map((x) => lines.get(x.id)).find(Boolean)
+    g.id = g.line && first ? first.id : primary?.id || first?.id || g.id
+    g.kind = g.line ? 'line' : primary ? 'team' : 'task'
+    g.title =
+      (forMessages && !primary && first ? workTitle(first.title) : undefined) || g.line || primary?.goal || first?.title || ''
+    const samePerson = first?.assignee && g.tasks.every((x) => x.assignee?.id === first.assignee?.id)
+    g.lead =
+      primary && g.roots.every((x) => x.lead === primary.lead)
+        ? primary.names[primary.lead] || ''
+        : samePerson
+          ? first.assignee?.name || ''
+          : ''
+    g.updated = Math.max(0, ...g.tasks.map((x) => x.updatedAt), ...g.plans.map((x) => x.updatedAt))
+    g.groupIds = [
+      ...new Set([...g.tasks.map((x) => x.groupId), ...g.plans.flatMap((p) => (p.origin ? [p.groupId, p.origin] : [p.groupId]))]),
+    ]
+    Object.assign(g, workSummary(g))
+  }
+  return [...groups.values()].sort((a, b) => goalRank(a) - goalRank(b) || b.updated - a.updated || a.id.localeCompare(b.id))
+}
+
+// Count only explicit runner states. No assumption about untracked work
+// or about undoing an operation after a process has exited.
+export function executionSummary(plans: WorkPlan[]) {
+  const counts = { running: 0, stopping: 0, unknown: 0, ended: 0 }
+  for (const p of plans) {
+    for (const key of ['running', 'stopping', 'unknown', 'ended'] as const) counts[key] += p.execution?.[key] || 0
+  }
+  return [
+    counts.running && tp('有 {n} 项外部作业仍记录为运行中。', counts.running),
+    counts.stopping && tp('已请求停止 {n} 项，正在等退出回执。', counts.stopping),
+    counts.unknown && tp('有 {n} 项未收到退出回执，是否停止仍待核实。', counts.unknown),
+    counts.ended && tp('已收到 {n} 项作业的结束回执。', counts.ended),
+  ]
+    .filter(Boolean)
+    .join(' ')
+}
+
+export function goalRank(g: WorkGoal) {
+  return g.phase === 'decision' ? 0 : attention(g.phase) ? 1 : closed(g.phase) ? 4 : g.kind === 'task' ? 3 : 2
+}
+
+export function anchored(g: WorkGoal, id: string) {
+  return g.id === id || g.tasks.some((x) => x.id === id) || g.plans.some((x) => x.id === id)
+}
+
+export const goalPath = (id: string) => '#/tasks/goal/' + encodeURIComponent(id)
+export const planPath = (id: string) => '#/tasks/swarm/' + encodeURIComponent(id)
+export const sourcePath = (gid: string, seq: number) => '#/g/' + encodeURIComponent(gid) + '?seq=' + seq

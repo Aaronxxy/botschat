@@ -174,11 +174,44 @@ func TestVisualSandboxIsSeparate(t *testing.T) {
 	}
 }
 
+func TestVisualChecksStayWithOneComponentBlock(t *testing.T) {
+	e := newEnv(t)
+	h := e.human("owner")
+	g := h.group("test")
+	a := e.agent(h, "Helper", g)
+	e.agent(h, "Bob", g)
+	src := "<Metric label=\"@Bob\" value={12} unit=\"km\"/>"
+	fence := "```pichat-ui {\"checked\":true,\"title\":\"distance\"}\n" + src + "\n```"
+	legacy := "```pichat-ui\n<Metric label=\"old\" value=\"12km\"/>\n```"
+	res := a.send(g, obj{"text": "Summary\n" + fence + "\n" + legacy, "ignoreNew": true})
+	m := res["message"].(obj)
+	vs := m["meta"].(obj)["visuals"].([]any)
+	if len(vs) != 2 || vs[0].(obj)["checked"] != true || vs[0].(obj)["jsx"] != src ||
+		vs[1].(obj)["checked"] != nil || strings.Contains(m["text"].(string), "@Bob") || len(res["woken"].([]any)) != 0 {
+		t.Fatalf("unexpected visual metadata or routing: %v", res)
+	}
+	if msg := h.send(g, obj{"text": fence})["message"].(obj); msg["meta"] != nil {
+		t.Fatal("human example interpreted as a view")
+	}
+	for _, raw := range []string{
+		strings.Replace(fence, "true", "\"yes\"", 1),
+		strings.Replace(fence, "pichat-ui", "pichat-visualize", 1),
+		visualStart + "{\"checked\":true,\"path\":\"plot.html\"}" + visualEnd,
+		"````md\n" + fence + "\n````", strings.TrimSuffix(fence, "```"),
+	} {
+		req := sendReq{Text: raw}
+		e.s.compileVisuals(&req)
+		if req.meta != nil || req.Text != raw {
+			t.Fatalf("activated invalid or example block: %s", raw)
+		}
+	}
+}
+
 func TestVisualSkillAndCapability(t *testing.T) {
 	e := newEnv(t)
 	h := e.human("alice")
 	a := e.agent(h, "Helper", h.group("test"))
-	if me := a.ok("GET", "/me", nil); me["inlineVisuals"] != float64(1) || me["componentUI"] != float64(1) {
+	if me := a.ok("GET", "/me", nil); me["inlineVisuals"] != float64(1) || me["componentUI"] != float64(1) || me["componentChecks"] != float64(1) {
 		t.Fatal("missing capability")
 	}
 	for _, lang := range []string{"zh", "en"} {
@@ -204,7 +237,7 @@ func TestVisualSkillAndCapability(t *testing.T) {
 			if utf8.RuneCountInString(body) > maxSkillBody {
 				t.Errorf("%s skill is too long for its editor", lang)
 			}
-			for _, s := range []string{"MultiPolygon", "d3.geoPath", "Plot.trend", "data-sortable", "viz-details"} {
+			for _, s := range []string{"componentChecks: 1", `"checked":true`, "MultiPolygon", "d3.geoPath", "Plot.trend", "data-sortable", "viz-details"} {
 				if !strings.Contains(body, s) {
 					t.Errorf("%s skill missing %q", lang, s)
 				}

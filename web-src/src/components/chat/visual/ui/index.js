@@ -3,6 +3,9 @@
 import { createElement as h, render, Fragment } from 'preact/compat'
 import { useState, useEffect, useRef, useMemo, useCallback, useReducer, useId } from 'preact/hooks'
 import { transform } from 'sucrase'
+import { prepare } from './prepare.js'
+import { readValue } from './checks.js'
+import { protect } from './issues.jsx'
 import * as components from './components.jsx'
 import * as controls from './controls.jsx'
 import { format, tr } from './shared.js'
@@ -16,6 +19,7 @@ const React = { createElement: h, Fragment, useState, useEffect, useRef, useMemo
 const api = { ...React, React, h, useSavedState, format, tr, Table, GeoMap, DonutChart, ...components, ...controls, ...charts }
 const source = document.getElementById('ui-source')
 const input = JSON.parse(source.textContent).trim()
+const checked = source.hasAttribute('data-checked')
 source.remove()
 
 // Accept a complete component, a component body, or a JSX expression.
@@ -29,15 +33,16 @@ function program(code) {
 }
 
 try {
-  const { code } = transform(program(input), {
+  protect(api, checked)
+  const src = prepare(program(input), api, checked)
+  const { code } = transform(src, {
     transforms: ['jsx'], production: true, jsxPragma: '__jsx', jsxFragmentPragma: '__fragment',
   })
   const script = document.createElement('script')
-  // The keys below are static module exports, never user-provided names.
   const names = Object.keys(api).join(',')
   const root = document.getElementById('ui-root')
-  window.__pichatUI = { ...api, mount: App => render(h(App), root) }
-  script.textContent = '(()=>{"use strict";const {' + names + ',mount:__mount,createElement:__jsx,Fragment:__fragment} = window.__pichatUI;\n' +
+  window.__pichatUI = { ...api, readValue, mount: App => render(h(App), root) }
+  script.textContent = '(()=>{"use strict";const {' + names + ',mount:__mount,readValue:__pcValue,createElement:__jsx,Fragment:__fragment} = window.__pichatUI;\n' +
     'delete window.__pichatUI;\n__mount((()=>{\n' + code + '\nreturn App})())})()'
   document.body.append(script)
   script.remove()

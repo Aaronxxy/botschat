@@ -7,7 +7,6 @@ import {
   fullSync,
   getState,
   loadInfo,
-  markRead,
   patchMember,
   patchMessage,
   receiveMessage,
@@ -52,12 +51,13 @@ export function connectEvents() {
   })
 
   on('hello', () => {
-    if (everHello) softSync()
+    const reconnecting = everHello || getState().disconnected
+    setState({disconnected: false})
+    if (reconnecting) softSync()
     everHello = true
   })
   on<Message>('message', (m) => {
     receiveMessage(m)
-    markRead(m.groupId)
     refreshGroupsSoon()
     maybeNotify(m).catch(() => {})
   })
@@ -99,7 +99,9 @@ export function connectEvents() {
   on('restarting', () => setState({ restarting: true }))
 
   src.onerror = () => {
-    if (es !== src || src.readyState !== EventSource.CLOSED) return
+    if (es !== src) return
+    setState({disconnected: true, decisionsState: 'unknown'})
+    if (src.readyState !== EventSource.CLOSED) return
     clearTimeout(retryTimer)
     // EventSource hides the status; /me routes a 401 to the login handler.
     retryTimer = setTimeout(() => {

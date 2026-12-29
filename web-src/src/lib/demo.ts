@@ -1,7 +1,9 @@
 // v1.5.0 static demo (GitHub Pages). Built with VITE_DEMO=1, the web app talks to no server: api()
 // answers from src/demo/<lang>.json, made-up data recorded from a demo instance (people, agents and
 // messages are invented; agent replies are scripted below). Changes live in memory and are gone on reload.
-import type { Decision, Message } from './types'
+import { recipients, outgoingText } from './addressing'
+import type { Task } from './tasks'
+import type { Decision, Message, Member } from './types'
 import holdingPeriod from '../demo/holding-period.html?raw'
 import compoundGrowth from '../demo/compound-growth.html?raw'
 import releaseReview from '../demo/release-review.html?raw'
@@ -21,6 +23,10 @@ function load(l: 'zh' | 'en', recording: unknown) {
   lang = l
   data = structuredClone(recording as Data)
   markOnline(data)
+  for (const entry of Object.values(data.rec)) {
+    const g = entry.body.group as { members: Member[]; visualRecipients?: string[] } | undefined
+    if (Array.isArray(g?.members)) g.visualRecipients = g.members.filter(m => m.kind === 'agent').map(m => m.id)
+  }
   addVisualExamples(data)
   return data
 }
@@ -67,7 +73,7 @@ function addVisualExamples(d: Data) {
   // i18n-ignore
   const marker = tr('[交互视图 1]', '[Interactive view 1]')
   const example = (question: string, summary: string, title: string, source: string | { jsx: string }, after = '') => {
-    const body = typeof source === 'string' ? { html: source } : source
+    const body = typeof source === 'string' ? { html: source } : { ...source, checked: true }
     const ask = post(d, id, human, '@' + agent.name + ' ' + question)
     post(d, id, agent, summary + '\n\n' + marker + after, { replyTo: ask.seq, meta: {type:'visual',visuals:[{ marker,title,...body }]} })
   }
@@ -146,11 +152,12 @@ function post(d: Data, gid: string, author: Message['author'], text: string, ext
   return m
 }
 
-function scriptReplies(d: Data, gid: string, text: string) {
+function scriptReplies(d: Data, gid: string, text: string, expected?:string[]) {
   const g = groupInfo(d, gid)
   if (!g) return
+  const { ids, all } = recipients(text, g.members as Member[])
   for (const mem of g.members) {
-    if (mem.kind !== 'agent' || !text.includes('@' + mem.nick)) continue
+    if (mem.kind !== 'agent' || !(expected ? expected.includes(mem.id) : all || ids.has(mem.id))) continue
     setTimeout(() => {
       // i18n-ignore
       const compound = /复利|年费|compound|annual fee/i.test(text)
@@ -168,7 +175,7 @@ function scriptReplies(d: Data, gid: string, text: string) {
       const author = { id: mem.id, kind: 'agent' as const, name: mem.nick }
       // i18n-ignore
       const marker = lang === 'zh' ? '[交互视图 1]' : '[Interactive view 1]'
-      const source = jsx ? { jsx } : html ? { html } : null
+      const source = jsx ? { jsx, checked: true } : html ? { html } : null
       const m = source
         ? post(d, gid, author, marker, { meta: { type: 'visual', visuals: [{ marker, ...source }] } })
         : post(d, gid, author, REPLY[lang](mem.nick))
@@ -201,6 +208,22 @@ export function demoApi(method: string, path: string, body: unknown, l: 'zh' | '
       const list = d.messages[msgs[1]] || []
       return { status: 200, body: { messages: clone(page(list, u.searchParams)), lastSeq: list.at(-1)?.seq ?? 0, skipped: 0 } }
     }
+    if (p === '/decisions') {
+      const cards = (d.rec[p]?.body.decisions as Decision[] | undefined) ?? []
+      return { status: 200, body: { decisions: clone(cards.filter(c => c.status === 'open')) } }
+    }
+    if (p === '/work-overview' || p === '/workstream') {
+      const gid = u.searchParams.get('groupId')
+      const seqs = new Set((u.searchParams.get('seqs') ?? '').split(',').map(Number))
+      const tasks = Object.entries(d.rec).flatMap(([path, record]) =>
+        /^\/groups\/[^/]+\/tasks$/.test(path) ? (record.body.tasks as Task[]) : [],
+      )
+      return {
+        status: 200,
+        body: { tasks: clone(tasks.filter(t => !gid || (t.groupId === gid && !!t.sourceSeq && seqs.has(t.sourceSeq)))) },
+      }
+    }
+    if (p === '/timeline' && !d.rec[p + u.search] && d.rec['/timeline?days=7']) return clone(d.rec['/timeline?days=7'])
     const hit = d.rec[p + u.search] ?? d.rec[p]
     if (hit) return clone(hit)
     if (p === '' || p === '/') return { status: 200, body: { name: 'pichat', version: 'demo' } }
@@ -209,10 +232,10 @@ export function demoApi(method: string, path: string, body: unknown, l: 'zh' | '
 
   const send = p.match(/^\/groups\/([^/]+)\/messages$/)
   if (method === 'POST' && send) {
-    const text = String(b.text || '').trim()
+    const text = outgoingText(String(b.text || ''))
     if (!text) return err(400, 'bad_request', lang === 'en' ? 'Message is empty' : '消息内容 1 到 10000 字') // i18n-ignore: the demo carries both languages itself
     const m = post(d, send[1], author, text, { replyTo: (b.replyTo as number) ?? null })
-    scriptReplies(d, send[1], text)
+    scriptReplies(d, send[1], text, b.expectedAgents as string[] | undefined)
     return { status: 200, body: { message: clone(m), mentioned: [], woken: [], notWoken: [] } }
   }
   if (method === 'POST' && p === '/forward') {
@@ -224,6 +247,26 @@ export function demoApi(method: string, path: string, body: unknown, l: 'zh' | '
     const m = post(d, to, author, text, { meta: { type: 'forward', fromGroupId: from, fromGroupName: fromName, items } })
     scriptReplies(d, to, text)
     return { status: 200, body: { message: clone(m), mentioned: [], woken: [], notWoken: [] } }
+  }
+  const clarify = p.match(/^\/decisions\/([^/]+)\/clarify$/)
+  if (method === 'POST' && clarify) {
+    const list = (d.rec['/decisions']?.body.decisions as Decision[] | undefined) || []
+    const dec = list.find(x => x.id === clarify[1] && x.status === 'open')
+    if (!dec) return err(404, 'not_found', 'Not found')
+    // i18n-ignore: the recording has one decision, on when to publish.
+    const text = String(b.text || (lang === 'en' ? 'What would each option mean?' : '两个选项有什么区别？'))
+    const q = post(d, dec.groupId, author, text, { replyTo: dec.seq, meta: { type: 'clarification' } })
+    const help =
+      lang === 'en'
+        ? '(Demo) Publish tonight for earlier access or tomorrow so the daytime team can assist. You still decide.'
+        : '（演示）今晚发可以提前使用，明早发有白班同事协助。仍等你决定。' // i18n-ignore: paired scripted demo response above.
+    const reply = post(d, dec.groupId, { id: dec.agent.id, kind: 'agent', name: dec.agent.name }, help, { replyTo: q.seq })
+    dec.clarification = { seq: q.seq, question: q.text, replySeq: reply.seq, reply: help }
+    const original = d.messages[dec.groupId]?.find(m => m.seq === dec.seq)
+    if (original) original.decision = clone(dec)
+    pushMessage?.(clone(q))
+    pushMessage?.(clone(reply))
+    return { status: 200, body: { decision: clone(dec) } }
   }
   const answer = p.match(/^\/decisions\/([^/]+)\/answer$/)
   if (method === 'POST' && answer) {

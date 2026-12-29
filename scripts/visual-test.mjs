@@ -141,7 +141,7 @@ export async function runViews(check) {
         'Inline frame exceeds its message ' + JSON.stringify(bounds))
     }
     await check({
-      engine, browser, name, value, output, page, base, gid, api, route, post, runFixture,
+      engine, browser, name, value, output, page, base, gid, api, route, post, runFixture, dir,
       input, row, shell, waitView, settled, aligned, screenshot, messages, network, desktop,
     })
   } catch (e) {

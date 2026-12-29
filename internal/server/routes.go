@@ -121,6 +121,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/groups/{id}/messages", anyone, s.getMessages)
 	h("GET "+p+"/groups/{id}/brief", agentTok, s.requestBrief)
 	h("POST "+p+"/groups/{id}/messages", anyone, s.sendMessage)
+	h("POST "+p+"/groups/{id}/message-receipts", human, s.messageReceipts)
 	h("POST "+p+"/forward", human|agentTok|runCmd, s.postForward) // v1.5.0
 	h("POST "+p+"/groups/{id}/read", anyone, s.markRead)
 	h("DELETE "+p+"/groups/{id}/messages/{seq}", anyone, s.recall)
@@ -134,6 +135,7 @@ func (s *Server) routes() {
 	h("GET "+p+"/tasks", anyone, s.listMyTasks)
 	// The workstreams view: a person's session only (no agent or run tokens).
 	h("GET "+p+"/workstream", human, s.getWorkstream)
+	h("GET "+p+"/work-overview", human, s.getWorkOverview)
 	h("GET "+p+"/swarms", human, s.getSwarms)
 	h("GET "+p+"/swarms/{id}", human, s.getSwarm)
 	h("POST "+p+"/swarms", human, s.postSwarm)
@@ -146,6 +148,7 @@ func (s *Server) routes() {
 	h("POST "+p+"/jobs/{id}/started", pub, s.jobStarted)
 	h("POST "+p+"/groups/{id}/decisions", agentTok|runAny, s.postDecision)
 	h("GET "+p+"/decisions", human, s.getDecisions)
+	h("POST "+p+"/decisions/{id}/clarify", human, s.clarifyDecision)
 	h("POST "+p+"/decisions/{id}/answer", human, s.answerDecision)
 	h("DELETE "+p+"/decisions/{id}", human|agentTok|runAny, s.cancelDecision)
 	h("GET "+p+"/push/key", human, s.pushKey)

@@ -372,7 +372,8 @@ func (s *Server) listGroups(c *ctx) (any, error) {
 	rows, err := s.db.R.Query(`SELECT g.id,g.kind,g.name,g.topic,g.last_seq,g.work_of,
 		(SELECT COUNT(*) FROM messages x WHERE x.group_id=g.id AND x.seq>m.last_read_seq AND (x.author_id IS NULL OR x.author_id<>m.principal_id)),
 		(SELECT COUNT(*) FROM mentions t WHERE t.target_id=m.principal_id AND t.group_id=g.id AND t.seq>m.last_read_seq AND t.reason IN ('mention','dm','reply')),
-		l.body,l.created_at,l.recalled_at,COALESCE(am.nick,author.display_name),
+		CASE WHEN json_extract(l.meta,'$.type')='swarm' THEN coalesce(json_extract(l.meta,'$.headline'),l.body) ELSE l.body END,
+        l.created_at,l.recalled_at,COALESCE(am.nick,author.display_name),
 		peer.id,peer.display_name,peer.kind,peer.platform
 		FROM members m JOIN groups g ON g.id=m.group_id
 		LEFT JOIN messages l ON l.group_id=g.id AND l.seq=g.last_seq
@@ -510,6 +511,11 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 		g["builtinTools"] = enabled
 		g["swarmPlanning"] = 1
 	}
+	if err == nil && c.a.isHuman() {
+		if ids, e := visualRecipients(s.db.R, c.a.ID, gid); e == nil {
+			g["visualRecipients"] = append([]string{}, ids...)
+		}
+	}
 	if err == nil && c.a.isHuman() && s.swarmEnabled() {
 		if leads, e := s.swarmLeads(c.a.ID, gid); e == nil && len(leads) > 0 {
 			g["swarmLeads"] = leads
@@ -522,9 +528,7 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 			}
 		}
 		// The reverse of commanders: who may actually act on my instructions here?
-		grant := strings.NewReplacer("?2", "m.principal_id", "?3", "?2").Replace(canCommandSQL)
-		if ids, err := scanStrings(s.db.R.Query(`SELECT m.principal_id FROM members m JOIN principals p ON p.id=m.principal_id
-			WHERE m.group_id=?2 AND p.kind='agent' AND p.disabled=0 AND p.deleted_at IS NULL AND `+grant+` ORDER BY m.principal_id`, c.a.ID, gid)); err == nil {
+		if ids, err := visualRecipients(s.db.R, c.a.ID, gid); err == nil {
 			g["canCommand"] = append([]string{}, ids...)
 		}
 		g["serverTime"] = time.Now().In(s.loc).Format(time.RFC3339)

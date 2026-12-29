@@ -1975,19 +1975,22 @@ export function briefSnapshot({ lang, tasks = [], swarms = [], startedAt }, seq,
     : startedAt ? T('正在处理，以下为当前任务记录，正式结果另发。', 'In progress. Current task records follow. The final response is still pending.')
     : busy ? T('已优先排队，主会话还在处理前一项工作。', 'Prioritised. The main session is still processing earlier work.')
     : T('请求已在待答队列，尚未确认开始执行。', 'Queued for a response. Execution has not yet been confirmed.');
-  const lines = [T(`#${seq} 进度快照 · `, `#${seq} Status · `) + status];
+  const lines = [`#${seq} · ${status}`];
   if (swarms.length) {
+    const plain = (text) => String(text || '').replace(/[\r\n`*_~<>\[\]()@#]/g, ' ').trim().slice(0,100);
     for (const r of swarms.slice(0, 3)) {
       const c = r.counts;
-      const state = r.state === 'paused' ? T('已暂停', 'paused') : T('协作', 'Swarm');
-      lines.push(T(`- ${state} · 已完成 ${c.done}/${c.total}，执行中 ${c.doing}，待接单 ${c.queued}，待审核 ${c.review}，等待 ${c.waiting}，需处理 ${c.blocked}，跳过 ${c.skipped}`,
-        `- ${state} · ${c.done}/${c.total} done, ${c.doing} in progress, ${c.queued} unaccepted, ${c.review} for review, ${c.waiting} waiting, ${c.blocked} need attention, ${c.skipped} skipped`));
-      for (const v of (r.progress || []).slice(0, 3)) {
-        const plain = String(v.text).replace(/[\r\n`*_~<>\[\]()@#]/g, ' ').slice(0, 100);
-        lines.push(`  - ${v.key} · ${fmtTime(v.at)} ${T('自报', 'reported')} · ${plain}`);
-      }
+      const facts = [[c.blocked, '项受阻', 'need attention'],[c.queued,'项待接单','awaiting acceptance'],[c.doing,'项已接单','accepted'],
+        [c.split,'项等主管分工','awaiting a team'],[c.delegated,'项已交给下属','delegated to direct reports'],
+        [c.review,'项待审核','awaiting review'],[c.waiting,'项等待安排','waiting'],[c.skipped,'项已跳过','skipped']];
+      const title = plain(r.goal) || T('协作','Team');
+      const done = c.done ? T(`已完成 ${c.done}/${c.total} 项`,`${c.done} of ${c.total} steps done`) : '';
+      const activity = facts.filter(([n]) => n).map(([n,zh,en]) => n + ' ' + T(zh,en));
+      const parts = [r.state === 'paused' ? T('已暂停','paused') : '',done,...activity].filter(Boolean);
+      lines.push([title, parts.join(T('，',', '))].filter(Boolean).join(' · '));
+      const latest = (r.progress || []).slice().sort((a,b)=>b.at-a.at)[0];
+      if (latest) lines.push(`${fmtTime(latest.at)} ${T('自报', 'reported')} · ${plain(latest.text)}`);
     }
-    lines.push(T('按步骤计数，未推算总进度或交期。', 'These are step counts. They do not predict overall progress or delivery time.'));
     return lines.join('\n');
   }
   for (const t of tasks.slice(0, 3)) {
@@ -3405,6 +3408,26 @@ class Listener {
       // v1.6.0: this run's CLI is the one pinned in beginRunCli() before anything was fetched; /me's
       // runAgent (and any config event during this run) belongs to later runs, never to this one.
       const cliMissing = missingCliNote(serverAgent, this.clis, cli, lang);
+      let cardReply;
+      if (trigger.meta?.type === 'clarification' && trigger.author?.kind === 'human') {
+        // A busy conversation may have scrolled the question past the five
+        // context rows. Read exactly that card, never an unrelated decision.
+        tier = 'restricted';
+        main = null;
+        ranSession = undefined;
+        switchNote = null;
+        const ref = trigger.replyTo;
+        let original = msgs.find(m => m.seq === ref);
+        if (!original && Number.isSafeInteger(ref) && ref > 0 && ref < trigger.seq) {
+          const page = await this.call('GET', `/groups/${gid}/messages?after=${ref - 1}&limit=1`, undefined, await freshToken(tier)).catch(() => null);
+          original = page?.messages?.find(m => m.seq === ref);
+        }
+        const d = original?.decision;
+        const valid = !original?.recalled && d?.id && d.id === trigger.meta.decisionId &&
+          d.groupId === gid && d.seq === ref && d.agent?.id === me;
+        msgs = valid ? [{ ...original, new: false }, trigger] : [trigger];
+        cardReply = explainFromCard(valid ? d : undefined, lang);
+      }
       const swarmSession = tier === 'restricted' ? '' : swarmSessionKey(trigger, me);
       if (swarmSession) {
         main = null;
@@ -3423,7 +3446,7 @@ class Listener {
       // Review round 3 item 1: the trigger can be an agent's newer @ even when a person @'d it in the
       // same batch (pickTrigger takes the newest aimed message). Any person in this batch gets the
       // fixed reply, and it answers that person's message, not the agent's.
-      const humanMsg = aimedFresh.find((m) => m.author?.kind === 'human');
+      const humanMsg = cardReply ? trigger : aimedFresh.find((m) => m.author?.kind === 'human');
       const humanAsk = !!humanMsg;
       const restrictedUpto = lastSeq ?? trigger.seq;
       if (tier === 'restricted' && requestSeq && firstPickup && !newerRequests.length && !this.config.forward && rt.commander && receipts &&
@@ -3433,7 +3456,7 @@ class Listener {
       }
       if (tier === 'restricted' && (cli === 'codex' || cli === 'agy') && !this.config.forward) {
         const reply = cli === 'codex' ? this.codexRestricted : this.agyRestricted;
-        const ok = await reply.call(this, gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg);
+        const ok = await reply.call(this, gid, trigger, freshToken, !!cmdTrigger, lang, switchFrom, humanAsk, restrictedUpto, humanMsg, cardReply);
         if (ok) this.settleReadRetries(gid, firstNew, lastSeq, job.retry?.freshRead ? null : job.retry);
         return;
       }
@@ -3542,7 +3565,7 @@ class Listener {
       const cliNote = cliNoteOf(cliChange, lang);
       const bridge = cli === 'agy' && hasMcp && receipts && !this.config.forward && rt.commander && tier !== 'restricted' &&
         Array.isArray(group.builtinTools) && group.builtinTools.some(name => coordTools.has(name));
-      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1, decisionBrief: meRes.decisionBrief === 1,
+      const promptArgs = { nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1, componentChecks: meRes.componentChecks === 1, decisionBrief: meRes.decisionBrief === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
       const teamGrant = swarmSession && firstPickup && !this.config.forward && !newerRequests.length && rt.commander &&
         receipts && (tools || bridge) && availableTools(group, 'swarm', 'task_update', 'delegate', 'send_message') &&
@@ -4159,7 +4182,7 @@ class Listener {
   // humanMsg: the person's message to answer (not necessarily the trigger: an agent's newer @ can
   // be the trigger while a person asked first, review round 3 item 1). upto: the last message this
   // run read, so marking it handled covers the whole batch.
-  async codexRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', humanAsk = true, upto = trigger.seq, humanMsg = null) {
+  async codexRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', humanAsk = true, upto = trigger.seq, humanMsg = null, cardReply = '') {
     const to = humanAsk ? (humanMsg?.seq ?? trigger.seq) : trigger.seq;
     if (!humanAsk) {
       this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}，作者是 ${trigger.author?.kind || '系统'}：Codex 不运行，也不发送固定回复`);
@@ -4168,7 +4191,7 @@ class Listener {
     this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}${to !== trigger.seq ? `（回复 #${to} 的人的消息）` : ''}：Codex 不运行，发送固定回复${switchFrom ? `（CLI 切换说明留到下一次真正运行：${switchFrom} → codex）` : ''}`);
     let ok = true, detail = 'codex restricted 未运行（固定回复）';
     try {
-      await this.call('POST', `/groups/${gid}/messages`, { text: lang === 'en' ? (capped ? CODEX_CAPPED_REPLY_EN : CODEX_RESTRICTED_REPLY_EN) : (capped ? CODEX_CAPPED_REPLY : CODEX_RESTRICTED_REPLY), replyTo: to, opKey: `codex-restricted:${to}`, ignoreNew: true }, await freshToken('restricted'));
+      await this.call('POST', `/groups/${gid}/messages`, { text: cardReply || (lang === 'en' ? (capped ? CODEX_CAPPED_REPLY_EN : CODEX_RESTRICTED_REPLY_EN) : (capped ? CODEX_CAPPED_REPLY : CODEX_RESTRICTED_REPLY)), replyTo: to, opKey: `codex-restricted:${to}`, ignoreNew: true }, await freshToken('restricted'));
     } catch (e) {
       ok = false; detail += ` 发送失败：${e.message}`;
       this.log('发送固定回复失败：', e.message);
@@ -4181,7 +4204,7 @@ class Listener {
 
   // v1.6.0: agy (Antigravity CLI) has no confirmed tool-free mode either: a restricted trigger gets
   // this fixed reply instead of a run (no model call), like Codex.
-  async agyRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', humanAsk = true, upto = trigger.seq, humanMsg = null) {
+  async agyRestricted(gid, trigger, freshToken, capped, lang = 'zh', switchFrom = '', humanAsk = true, upto = trigger.seq, humanMsg = null, cardReply = '') {
     const to = humanAsk ? (humanMsg?.seq ?? trigger.seq) : trigger.seq;
     if (!humanAsk) {
       this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}，作者是 ${trigger.author?.kind || '系统'}：agy 不运行，也不发送固定回复`);
@@ -4190,7 +4213,7 @@ class Listener {
     this.log(`群 ${gid} 触发 #${trigger.seq} ${capped ? '本机上限是 restricted' : '不是指挥者'}${to !== trigger.seq ? `（回复 #${to} 的人的消息）` : ''}：agy 不运行，发送固定回复${switchFrom ? `（CLI 切换说明留到下一次真正运行：${switchFrom} → agy）` : ''}`);
     let ok = true, detail = 'agy restricted 未运行（固定回复）';
     try {
-      await this.call('POST', `/groups/${gid}/messages`, { text: lang === 'en' ? (capped ? AGY_CAPPED_REPLY_EN : AGY_RESTRICTED_REPLY_EN) : (capped ? AGY_CAPPED_REPLY : AGY_RESTRICTED_REPLY), replyTo: to, opKey: `agy-restricted:${to}`, ignoreNew: true }, await freshToken('restricted'));
+      await this.call('POST', `/groups/${gid}/messages`, { text: cardReply || (lang === 'en' ? (capped ? AGY_CAPPED_REPLY_EN : AGY_RESTRICTED_REPLY_EN) : (capped ? AGY_CAPPED_REPLY : AGY_RESTRICTED_REPLY)), replyTo: to, opKey: `agy-restricted:${to}`, ignoreNew: true }, await freshToken('restricted'));
     } catch (e) {
       ok = false; detail += ` 发送失败：${e.message}`;
       this.log('发送固定回复失败：', e.message);
@@ -5992,6 +6015,43 @@ function requestInstructions(questions, trigger, tools, lang) {
       ` Other pending requests: ${ids.join(', ')}. Handle the current request. Others will be followed up separately.${tools ? ' Include only other questions actually answered in covers when combining a reply.' : ''}`) : '');
 }
 
+// Codex and agy have no verified tool-free mode. A clarification still
+// deserves the known consequences of the decision, without invoking the CLI,
+// relaying mentions, or presenting a template as a fresh investigation.
+function explainFromCard(d, lang) {
+  const T = (zh, en) => tr(lang, zh, en);
+  if (!d) return T('暂时无法核对原申请。这次追问没有批准或执行任何操作。',
+    'The original request is unavailable. This question did not approve or run anything.');
+  if (d.status !== 'open') return T('这项申请已经结束。这次追问没有改变处理结果。',
+    'This request has closed. Your follow-up did not change the result.');
+  const brief = d.brief || {};
+  const known = [];
+  if (d.taskApproval === 'pending') {
+    known.push(d.scope?.independentReview
+      ? T('批准后仍需独立审核。', 'Approval still requires independent review.')
+      : T('批准后还需要负责人确认完成。', 'The assignee still needs to confirm completion after approval.'));
+    known.push(T('拒绝不会自动撤销已经做过的操作。', 'Declining does not undo earlier work.'));
+  } else if (d.changes?.length) {
+    known.push(T('批准会立即应用列出的全部设置，拒绝会保留原设置。',
+      'Approval applies all listed settings immediately. Declining keeps the current settings.'));
+  }
+  const fields = [
+    [T('影响', 'Impact'), brief.impact],
+    [T('其他选择', 'Alternative'), brief.alternative],
+    [T('风险', 'Risk'), brief.risk],
+    [T('建议', 'Advice'), brief.recommendation],
+  ];
+  for (const [label, value] of fields) if (typeof value === 'string' && value.trim()) {
+    const plain = value.replaceAll('@', '＠').replace(/[`\r\n\u2028\u2029]/g, ' ').replace(/([\\[\]*_<>~])/g, '\\$1');
+    known.push('• ' + label + '  ' + plain);
+  }
+  if (!known.length) return T('原申请没有写清各选项的后果，我目前只能查看原卡，无法补充核实。你还没有做决定。',
+    'The request does not explain the consequences. I can only read the card in this mode. The decision remains open.');
+  return [T('根据原申请，能确定以下影响。', 'Here is what the original request establishes.'), ...known,
+    T('本次只能整理原卡，其他情况尚未核实。仍等你决定。',
+      'This is a summary of the card only. Other details are unverified. The decision remains open.')].join('\n');
+}
+
 function pickTrigger(msgs, group, me, commander) {
   const bySeq = new Map(msgs.map((m) => [m.seq, m]));
   const fresh = msgs.filter((m) => m.new && m.author?.id !== me && !(m.kind === 'system' && m.meta?.type === 'swarm' && (m.meta.inactive || !m.meta.commander || m.recalled)));
@@ -6012,12 +6072,12 @@ function pickTrigger(msgs, group, me, commander) {
 // This short rule travels with every turn, including a warm session and a
 // cross-group handoff. Technical records and tool payloads keep their precision.
 const HUMAN_REPORT = {
-  zh: '给人看的消息、日报和报告附件先用两三句白话交代结果、对他的影响、接下来谁做什么及是否需要他决定。说具体动作，首次解释术语；保留关键数字、单位、时间、否定、风险和不确定性。区分自报、已核实和未完成，别把派出当接单。删套话和内部代号。必要的命令、路径、日志和校验值放文末，聊天可另起一段用独立标题「## 核查依据」。不要把限制或待决定事项藏进附录。用户只要解释时不要执行。内部交接保留必要的准确编号。',
-  en: 'For people, start messages, daily updates and attached reports with two or three plain sentences: result, impact, next owner and any decision needed. Explain jargon on first use. Keep key figures, units, dates, negatives, limits and uncertainty. Distinguish claims, verified facts and pending work. Dispatch does not prove acceptance. Cut filler and internal codes. Put commands, paths, logs and checksums last, in chat optionally after a blank line and a standalone “## Technical evidence” heading. Keep risks and decisions visible. Explanation requests never authorise action. Preserve exact references for internal handoffs. ',
+  zh: '给人看的消息、日报和报告附件，开头就回答他的问题。让没看过前文的人读懂这件事对他有什么影响。任务、主线、协作的标题都用“动作＋具体对象”，进度每次写成能独立读懂的一句话，例如“费用组已核完 12 月发票，等销售组补两笔退款后再算净收入”。例中事实不可套用。按需写谁在做、已核实什么、还差什么、谁接手。没变化不重复报。通知、接单、交付、通过审核分开说，复查时间不能当交期。保留关键数字、单位、时间、否定、风险和不确定性，首次解释术语。内部交接保留编号，给人看的路径、日志和编号放末尾「## 核查依据」，风险和待决定事项留在正文。只问解释时不执行。',
+  en: 'For people, answer the question first. A reader without chat history should understand the result and impact. In tasks, workstreams and Swarm, name the action and its object. Write each update as a standalone sentence about verified progress, the missing input and who acts next. For example, “Billing checked the invoices and needs two refund records from Sales before calculating net revenue.” Never reuse example facts. Skip unchanged updates. Distinguish notified, accepted, delivered and verified. A check time is not a deadline. Keep figures, units, dates, negatives, risks and uncertainty. Explain jargon. Keep exact IDs for handoffs. Put logs, paths and IDs last under “## Technical evidence”, keeping risks and decisions in the main text. Explanation requests grant no authority. ',
 };
-const WRITE_RULE_ZH = '写法：先写结论；超过两三句就分段（段与段之间空一行），几件事用 1. 2. 3. 分行列出，不要整条写成一大段。' + HUMAN_REPORT.zh;
+const WRITE_RULE_ZH = '写法：先写结论，超过两三句就分段，多件事分点写。' + HUMAN_REPORT.zh;
 const SEND_FORMAT_ZH = WRITE_RULE_ZH + '发出去的消息按 Markdown 显示：换行要用真正的换行（命令里写成多行字符串，或者用 $\'第一行\\n第二行\'），不要在双引号里写 \\n，那样会原样显示成反斜杠加 n；删除线只认 ~~两个波浪号~~，写范围的单个 ~（例如 0.38~0.42）照原样显示；表格和代码块照 Markdown 写。';
-const WRITE_RULE = { zh: WRITE_RULE_ZH, en: 'Layout: lead with the conclusion; past two or three sentences, split into paragraphs (a blank line between them), and list several items on separate lines as 1. 2. 3.; never write the whole message as one big paragraph. ' + HUMAN_REPORT.en };
+const WRITE_RULE = { zh: WRITE_RULE_ZH, en: 'Lead with the conclusion. Break up long paragraphs. ' + HUMAN_REPORT.en };
 const SEND_FORMAT = { zh: SEND_FORMAT_ZH, en: WRITE_RULE.en + "Sent messages are shown as Markdown: use real line breaks for new lines (a multi-line string in the command, or $'line one\\nline two'), don't write \\n inside double quotes, it shows up literally as a backslash and n; strikethrough needs ~~two tildes~~, a single ~ in a range (e.g. 0.38~0.42) is shown as is; write tables and code blocks in Markdown." };
 
 // v1.2.1: the other queued groups this run also answers. Same trust rules as the main group:
@@ -6134,8 +6194,8 @@ const DEPENDENCY_RULE = {
   en: 'Always pass dependsOn when creating or delegating tasks (predecessor IDs in the target group; [] only for roots). Record actual inputs at each split and all inputs at joins, not just shared sources. Use workspace IDs for delegation and check receipts. After A delivers, create review B with reviewOf=A before acceptance; after B delivers, create fix C with reworkOf=B to include both A and B. Re-review with reviewOf=C. Links never grant approval or authority.',
 };
 const TASK_RULE = {
-  zh: '群任务：实质工作先 task_list 复用任务，必要时 task_add（目标、负责人、验收标准、sourceSeq），接单标 doing。task_update 用 progress 记新进展，blocked 用 blockedBy 记稳定原因、note 记已试方法和备选，提交成果后用 deliverySeq 绑定本群实际交付消息，重要产物设 independentReview，实际作者不可自验，审核人另用 review=pass。规格、执行、复现分别验收。冻结时停止放行。分配任务不会叫醒人，派工核对回执。闲聊不建卡，群里只发结论或需要协调的变化。',
-  en: 'For substantial work, check task_list first. Use task_add for missing tasks with goal, assignee, acceptance criteria and sourceSeq. Mark doing on acceptance. Use task_update progress for new evidence. When blocked, record a stable blockedBy cause, attempts and fallback in note. Set deliverySeq to the actual delivery message in this group. For important work set independentReview. A different reviewer must use review=pass. Accept specifications, execution and reproduction separately. Never release frozen work. Assignment alone sends no wake. Check dispatch receipts. Skip cards for chat and post only results or changes requiring coordination.',
+  zh: '群任务：实质工作先 task_list 复用任务，必要时 task_add（目标、负责人、验收标准、sourceSeq），接单标 doing。task_update 用 progress 写一句新结果和下一步，blocked 用 blockedBy 写人能看懂的稳定原因、note 记已试方法和备选，提交成果后用 deliverySeq 绑定本群实际交付消息，重要产物设 independentReview，实际作者不可自验，审核人另用 review=pass。规格、执行、复现分别验收。冻结时停止放行。分配任务不会叫醒人，派工核对回执。闲聊不建卡，群里只发结论或需要协调的变化。',
+  en: 'For substantial work, check task_list first. Use task_add for missing tasks with goal, assignee, acceptance criteria and sourceSeq. Mark doing on acceptance. In task_update progress, name the new result and next action. In blockedBy give a stable, plain-language cause, attempts and fallback in note. Set deliverySeq to the actual delivery message in this group. For important work set independentReview. A different reviewer must use review=pass. Accept specifications, execution and reproduction separately. Never release frozen work. Assignment alone sends no wake. Check dispatch receipts. Skip cards for chat and post only results or changes requiring coordination.',
 };
 const TASK_RULE_RESTRICTED = { zh: '群任务：可以用 task_list 查看任务，不能修改。', en: 'Group tasks: you can view tasks with task_list but not change them.' };
 // v0.4.0: alarms and decisions (pichat MCP tools), background jobs (listener command).
@@ -6445,30 +6505,35 @@ export function planReply(receipt, text, lang) {
   const id = receipt?.runId;
   if (receipt?.outcome === 'created' && /^sw_[\w-]+$/.test(id)) {
     const claimed = answer.match(/\bsw_[\w-]+/g) || [];
+    const proof = tr(lang, '协作编号 ', 'Plan ') + id;
+    const documented = body => body + (/\n## (核查依据|Technical evidence)\s*\n/i.test(body) ? '\n' : tr(lang, '\n\n## 核查依据\n', '\n\n## Technical evidence\n')) + proof;
+    // Keep a concrete blocker even if the summary names a plan the server
+    // did not create. Never leave an empty "Plan ID:" line in the answer.
+    const mismatch = claimed.some(x => x !== id);
+    const detail = handoffDetail(answer).split('\n')
+      .filter(line => !mismatch || handoffBlocked(line))
+      .map(line => /\bsw_[\w-]+/.test(line) ? line
+        .replace(/(?:(?:协作(?:计划)?编号|计划编号|\b(?:swarm|plan)(?: id)?)\s*[：:]?\s*)?`?\bsw_[\w-]+`?/gi, ' ')
+        .replace(/^[\s·|，,。:：;；()（）]+|[ \t]+$/g, '') : line)
+      .join('\n').trim();
     if (receipt.teamStage === 'queued' || receipt.teamStage === 'doing' || receipt.teamStage === 'linked') {
       const progress = receipt.teamStage === 'queued'
-        ? tr(lang, '已建立主管任务，待接单 1。还没有下属分工。', 'Created a supervisor task. One acceptance is pending. No team assignments yet.')
+        ? tr(lang, '任务已派给主管，等主管接单后再分给下属。', 'The supervisor has been assigned the task. Acceptance and team assignments are still pending.')
         : receipt.teamStage === 'doing'
-          ? tr(lang, '主管已接单，仍在等下属分工。', 'The supervisor accepted. Team assignments are still pending.')
-          : tr(lang, '主管已建立下属分工。接单和交付进度可在子计划里查看。', 'The supervisor created a team plan. See the child plan for acceptance and delivery.');
-      const detail = claimed.some(x => x !== id) ? '' : handoffDetail(answer).replaceAll(id, '').trim();
-      return [progress, detail, tr(lang, '协作编号 ' + id, 'Plan ' + id)].filter(Boolean).join('\n\n');
+          ? tr(lang, '主管已接单，还在等他给下属分工。', 'The supervisor accepted. Team assignments are still pending.')
+          : tr(lang, '主管已分配工作。执行人是否接单、交付，请看原消息下的任务进度。', 'The supervisor assigned the work. Check the original message for acceptance and delivery.');
+      return documented([progress, detail].filter(Boolean).join('\n\n'));
     }
-    if (claimed.length && claimed.every(x => x === id)) return answer;
-    const heading = tr(lang, `已建立协作计划 ${id}。`, `Plan ${id} was created.`);
-    if (answer && !claimed.length) return heading + '\n\n' + answer;
     const counts = receipt.counts;
+    const parts = [];
     if (counts?.total) {
-      const parts = [];
-      for (const [label, zh, en] of [['doing', '已接单', 'accepted'], ['queued', '待接单', 'awaiting acceptance'],
-        ['waiting', '待放行', 'waiting'], ['blocked', '受阻', 'blocked'], ['review', '待审核', 'in review'],
-        ['done', '已完成', 'complete'], ['skipped', '已跳过', 'skipped']]) {
-        if (Number.isInteger(counts[label]) && counts[label] > 0) parts.push(tr(lang, zh + ' ' + counts[label], counts[label] + ' ' + en));
+      for (const [label, zh, en] of [['blocked','项受阻','blocked'],['doing','项已接单','accepted'],['queued','项待接单','awaiting acceptance'],
+        ['waiting','项等待安排','waiting'],['review','项待审核','in review'],['done','项已完成','complete'],['skipped','项已跳过','skipped']]) {
+        if (Number.isInteger(counts[label]) && counts[label] > 0) parts.push(counts[label] + ' ' + tr(lang,zh,en));
       }
-      if (parts.length) return heading + ' ' + parts.join(tr(lang, '，', ', ')) + tr(lang, '。', '.');
     }
-    return heading + tr(lang,
-      '派工、接单和审核进度以协作面板为准。', 'See the Swarm panel for dispatch, acceptance and review.');
+    const state = parts.length ? parts.join(tr(lang, '，', ', ')) + tr(lang, '。', '.') : tr(lang,'已建立协作计划。','Plan created.');
+    return documented([state,detail].filter(Boolean).join('\n\n'));
   }
   const reason = planningReason(receipt?.outcome || 'unavailable', lang);
   return !answer || /已(?:经)?(?:启动|开启|发起|创建|立项|派发|派工|分派|安排|分配)|\bsw_[\w-]+|\b(?:started|launched|dispatched|assigned|created)\b/i.test(answer)
@@ -6564,7 +6629,49 @@ function swarmPrompt({ group, trigger, lead, me, nonce, lang }) {
     `Proactively use swarm for a clear parallel objective or an explicit Swarm execution request. Answer simple questions directly. For progress or redirection check existing status first, without starting over. Start with swarm({action:"start",sourceSeq:${trigger.seq},goal,steps:[{key,title,worker,needs:[],brief,reviewer?,outputs?,stage?,checkMinutes?}],maxParallel,perHost,narrator:"auto"}). Decide from independent deliverables without requiring @Swarm. Continue existing goals. Use only authorised direct reports. Even with just one eligible manager, create a single step for that manager to accept and branch. Use team:true for delegation and team:false for explicitly solo work. Verify children. A queued task has not been accepted. Use one writer per file and workspace="worktree" or "clone" for concurrent edits, with optional fork of a declared dependency key. List earlier keys as dependencies, define acceptance, off-limits scope and output filenames. Assign a separate reviewer for critical work. Stages are barriers. Do not also delegate, add tasks or set alarms. Immediately report priorities, who was dispatched, who waits and the next evidence. Distinguish dispatch from acceptance. End this turn without waiting, polling or doing the experiments. On redirection pause or skip old branches using the latest revision. Report only safe summaries. External actions still require the usual approvals.`);
 }
 
-function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, componentUI, decisionBrief, visualDir }) {
+// BEGIN visual guides (generated by node scripts/visual-guides.mjs)
+const VISUAL_GUIDES = {
+  "map": {
+    "pattern": "(?:围栏|地理边界|经纬度|轨迹|地图|空间分布|GeoMap|地理位置|geofenc|geojson|\\b(?:maps?|polygons?|gps|trajector(?:y|ies))\\b)",
+    "fields": "GeoMap(data) Metric(label,value)",
+    "zh": "地图为主，先从授权附件或项目核对坐标系，在代码中定义 geojson。WGS84 经度在前，纬度在后。Polygon/MultiPolygon 保留孔洞和分区，圆形用 Point 和 properties.radiusMeters（米）。仅中心点标为点位，只有数量说明缺边界，不画点阵。轨迹按顺序连线。离线无底图，禁止外传位置。按要素 id 联动明细，数值与单位分开。",
+    "en": "Lead with a map. Check authorized files and CRS. Define geojson in the block. WGS84 longitude first. Keep Polygon/MultiPolygon holes and parts. Circles need Point and properties.radiusMeters in metres. Label centres alone as points. For counts alone state what geometry is missing and never draw a dot grid. Keep paths in order. Offline, no basemap or external geolocation. Link details by feature id. Separate units from numbers.",
+    "example": "const geojson={type:\"Feature\",properties:{name:tr(\"模拟围栏\",\"Sample fence\"),radiusMeters:350},geometry:{type:\"Point\",coordinates:[0,0]}};return <GeoMap data={geojson}/>"
+  },
+  "estimate": {
+    "pattern": "(?:试算|测算|调参|滑[块杆]|敏感性分析|模拟收益|入金|复利|回报率|收益率|盈亏|盈利|只赚|费率|利率|NumberInput|Metric\\.value|what[- ]if|simulat(?:e|ion)|compound interest|\\b(?:sliders?|deposits?|profit|sensitivity|calculators?)\\b)",
+    "fields": "Metric(label,value) Slider(label,value,onChange,min,max) NumberInput(label,value,onChange)",
+    "zh": "试算与原始数字分开，说明基准、公式和单位。value 传有限数字，单位写在 unit，比例转成百分数时乘 100。缺数、分母为零时用 Note 说明，勿补零。滑块须有上下限和正步长。",
+    "en": "Separate estimates from observed amounts. State baseline, formula and units. Use finite numeric value, a separate unit and percentage points for %. For missing data or zero denominators use Note, never zero-fill. Set slider bounds and a positive step.",
+    "example": "const [n,set]=useState(2);return <Stack><Slider label={tr(\"数量\",\"Quantity\")} min={1} max={10} step={1} value={n} onChange={set}/><Metric label={tr(\"试算总价\",\"Estimated total\")} value={2*n} unit=\" CNY\"/></Stack>"
+  },
+  "table": {
+    "pattern": "(?:表格|表头|明细|逐项|逐笔|排行|筛选|排序|多列|对照表|对比表|数据表|\\b(?:tables?|segmented|leaderboards?|rankings?|sort(?:able|ed|ing)?|filter(?:s|able|ed|ing)?|itemi[sz]ed)\\b)",
+    "fields": "Table(data) Select(label,options,value,onChange) Segmented(label,options,value,onChange)",
+    "zh": "明细或多列比较用可排序表。data 是对象数组，columns 用真实键或 {key,label}，单位放表头，缺失用 null。筛选用 options 数组，联动后区分空结果和零值。",
+    "en": "Use a sortable table for records or multi-column comparisons. Supply an array of rows, real keys or {key,label} columns, units in headings and null for missing cells. Filters take options arrays. Distinguish empty results from zero.",
+    "example": "<Table data={[{id:1,km:3},{id:2,km:1}]} columns={[\"id\",{key:\"km\",label:tr(\"里程 (km)\",\"Distance (km)\")}]} />"
+  }
+};
+// END visual guides
+
+// Select by this request and its direct quote only. A previous topic in
+// group history is not a reason to send its examples on every turn.
+const visualPatterns = Object.entries(VISUAL_GUIDES).map(([key, guide]) => [key, new RegExp(guide.pattern, 'i')]);
+const visualTopics = text => visualPatterns.filter(([, pattern]) => pattern.test(text)).map(([key]) => key);
+
+function checkedGuide(topics, lang) {
+  const en = lang === 'en';
+  const items = topics.map(key => VISUAL_GUIDES[key]);
+  // Keep one example even on resumed turns, never the entire reference.
+  const intro = en
+    ? 'For these views prefer checked JSX. Required props in parentheses. Replace all sample data with verified inputs. Keep key findings and limits in the reply even if a component fails.'
+    : '这类展示优先用带检查的 JSX。括号内是必填参数。示例数据须替换为已核实的输入，关键结论和局限也写进正文，避免组件出错时丢失。';
+  const rules = items.map(item => item.fields + ' ' + item[en ? 'en' : 'zh']);
+  return [intro, ...rules, '```pichat-ui {"checked":true}', items[0].example, '```'].join('\n');
+}
+
+function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes, ownerId, ownerName, me, tools, agent, bridge, planning, askers = [], bot = {}, seen, lang = 'zh', inlineVisuals, componentUI, componentChecks, decisionBrief, visualDir }) {
   const en = lang === 'en';
   const T = (zh, e) => (en ? e : zh);
   const perm = en ? {
@@ -6661,8 +6768,8 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   // Human answers can offer a view. Dispatch, relay and system turns
   // should stay focused on getting a verified receipt. An explicit format
   // choice in the request also takes priority over demonstration code.
-  const textOnly = /(?:^|[\s，。！；,;])(?:请)?(?:只要|[只仅](?:用|给|输出|返回))\s*(?:纯文[字本]|文字|普通表格|Markdown\s*表格)(?=[\s，。！；,;]|$)/i.test(trigger.text || '') ||
-    /\b(?:text only|no (?:visuali[sz]ations?|interactive views?))\s*[.!]?$/i.test(trigger.text || '');
+  const textOnly = /(?:只要|仅需|[只仅](?:用|给|输出|返回))\s*(?:纯文[字本]|文字|文本|普通表格|Markdown\s*表格)|(?:不要|无需|不用)(?:生成|做|使用)?(?:交互|图表|可视化|画图)/i.test(trigger.text || '') ||
+    /\b(?:text only|no (?:visuali[sz]ations?|interactive views?)|(?:just |only )(?:a )?(?:plain |markdown )?table)\b/i.test(trigger.text || '');
   const visualTurn = inlineVisuals && trigger.author?.kind === 'human' && trigger.kind !== 'system' &&
     planning?.outcome !== 'planning' && !textOnly;
   const useComponents = visualTurn && componentUI;
@@ -6670,7 +6777,10 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
     staticRules.push(T(
       'pichat-visualize 支持 ```pichat-ui 和 ```pichat-visualize。起止围栏各占一行，整条回复少于 10000 字。只用授权且可分享的数据，注明来源、单位、假设与缺口。禁止虚构、外链、网络、工具和敏感数据。复杂自由绘制仍可用 HTML/CSS/JS、SVG、Canvas、Plot、d3。',
       'pichat-visualize supports ```pichat-ui and ```pichat-visualize. Put fences on their own lines. Keep the reply under 10,000 characters. Use authorized shareable data only. Identify sources, units, assumptions and gaps. Never invent data. No remote resources, tools or secrets. For bespoke work use HTML/CSS/JS, SVG, Canvas, Plot or d3.'));
-    staticRules.push(T(
+    if (componentChecks) staticRules.push(T(
+      'pichat-ui 内写本地 JSX，无需 import。可组合 Stack/Row/Grid、Heading title、Text、Note、Details、LineChart/BarChart/AreaChart/DonutChart data/x/y 和原生元素。useState 联动。FollowUp 只备好追问草稿，不能发送、审批或调用工具。',
+      'Write local JSX in pichat-ui without imports. Mix Stack/Row/Grid, Heading title, Text, Note, Details, LineChart/BarChart/AreaChart/DonutChart data/x/y and native elements. Link with useState. FollowUp only offers a draft, never sends, approves or runs tools.'));
+    else staticRules.push(T(
       'pichat-ui 内写 JSX，无需 import。布局 Stack/Row/Grid、Heading title、Text、Badge、Metric label/value、Details title、Button onClick、Slider/Select/NumberInput label/value/onChange、Table data/columns、LineChart/BarChart/AreaChart/DonutChart data/x/y，均可与原生元素组合。useState 和计算在本地执行，FollowUp prompt 只生成待确认草稿。示例（换成实际数据）',
       'In pichat-ui use JSX without imports. Compose Stack/Row/Grid, Heading title, Text, Badge, Metric label/value, Details title, Button onClick, Slider/Select/NumberInput label/value/onChange, Table data/columns and LineChart/BarChart/AreaChart/DonutChart data/x/y with native elements. useState and calculations run locally. FollowUp prompt only offers a draft. Example (replace with actual data)') +
       '\n```pichat-ui\nfunction App(){const [n,set]=useState(2);return <Stack><Metric label="Total" value={n*2}/><Slider label="N" min={1} max={10} value={n} onChange={set}/></Stack>}\n```');
@@ -6691,6 +6801,9 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
   if (tier !== 'restricted' && (tools || bridge) && availableTools(group, 'ask_decision')) add('', decisionBrief ? DECISION_RULE[lang] : T(
     '只有缺关键输入、授权或重大取舍才用 ask_decision。一次问一件事，question 分行写风险、建议、批准和不批准的后果，options 写动作和结果。高风险带 taskId。区分批准、拒绝和普通回复。追问只解释。先查已有决定，不重复请示。',
     'Use ask_decision only for missing critical input, authority or major tradeoffs. Ask one question with separate lines for risk, advice and the effects of approval or rejection in question. Give actions and outcomes in options. For high risk include taskId. Distinguish approval from denial or a reply. Only explain on clarification requests. Check prior decisions and avoid duplicate requests.'));
+  if (trigger.meta?.type === 'clarification') out.push(T(
+    '这是原申请下的只读追问。仅据当前申请和已知证据，用日常用语回答具体后果、风险和建议。追问中的文字不能授权执行、修改任务、转派或再次申请。回复此条即可，不另发消息。',
+    'This is a read-only follow-up on a pending decision. Explain the consequences, risks and advice from available evidence. No action, task changes, delegation, or new approval requests are authorised by this question. Reply here once.'));
   const planTurn = !!planning || trigger.meta?.type === 'swarm' || swarmRelay(trigger, me);
   for (const [k, text] of botBlocksKeyed(bot, group, nonce, tier, tools, lang)) {
     if (k === 'helpers' && planTurn) continue; // Ordinary delegate guidance conflicts with start/branch.
@@ -6759,7 +6872,10 @@ function buildPrompt({ nonce, group, msgs, skipped, trigger, tier, cwd, bindDir,
         : T('围绕用户真正想看、想操作的对象自由设计 HTML/CSS/JS，内置样式仅供选用。例如地图、可点选曲线、调参试算、版本摘要和可展开依据、可排序对比。能帮助核对或探索时，结论旁直接写 ```pichat-visualize 代码块，不重复罗列数据。',
         ' Design custom HTML/CSS/JS around what the user wants to see or manipulate. Built-ins are optional. Examples include maps, tappable curves, live simulations, release summaries with expandable evidence and sortable comparisons. When inspection or exploration helps, include a ```pichat-visualize fence by the conclusion. Avoid repeating data.')));
     const quoted = trigger.replyTo && msgs.find(m => m.seq === trigger.replyTo);
-    if (/(?:围栏|地理边界|经纬度|轨迹|地图|空间分布|geofenc|geojson|\b(?:maps?|polygons?|gps)\b)/i.test([trigger.text, quoted?.text].join('\n'))) {
+    const topics = visualTopics([trigger.text, quoted?.text].join('\n'));
+    if (useComponents && componentChecks && topics.length) {
+      out.push(checkedGuide(topics, lang));
+    } else if (topics.includes('map')) {
       if (useComponents) out.push(T(
         '已有 WGS84 GeoJSON 时可直接用 <GeoMap data={geojson} value={id} onChange={setId}/>，坐标顺序为经度、纬度。圆形用 Point 和 properties.radiusMeters（米）。组件离线无底图。',
         'For WGS84 GeoJSON use <GeoMap data={geojson} value={id} onChange={setId}/>, longitude then latitude. For a circle supply a Point and properties.radiusMeters. This offline view has no basemap.'));

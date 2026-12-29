@@ -25,6 +25,9 @@ export interface Pending {
   text: string
   files: FileRef[]
   mentions: string[]
+  expectedAgents?: string[]
+  visualTarget?: string
+  uncertain?: boolean
   replyTo?: number
   createdAt: number
   status: 'sending' | 'error'

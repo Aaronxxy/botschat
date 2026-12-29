@@ -88,8 +88,12 @@ export function decisionBrief(d: Request) {
     }
   }
   const extra = d.brief
-  if (extra?.risk && !risks.includes(extra.risk)) risks.push(extra.risk)
-  if (extra?.recommendation && !advice.includes(extra.recommendation)) advice.push(extra.recommendation)
+  // Keep negatives and qualifications. Remove only a redundant field
+  // heading or introductory “I recommend” under the same card heading.
+  const risk = extra?.risk?.replace(/^(?:风险(?:和限制)?|risks?)\s*[：:]\s*(?=\S)/i, '')
+  const suggestion = extra?.recommendation?.replace(/^(?:我?建议(?!书)(?:和理由)?[：:]?\s*|(?:recommendation\s*:|I recommend\b)\s*)(?=\S)/i, '')
+  if (risk && !risks.includes(risk)) risks.push(risk)
+  if (suggestion && !advice.includes(suggestion)) advice.push(suggestion)
   // Only server-defined actions have a known order. A custom first option
   // may mean "no", and prefix matching must never stand in for a click.
   if (fixed && extra) {

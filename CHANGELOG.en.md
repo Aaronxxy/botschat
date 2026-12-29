@@ -2,6 +2,57 @@
 
 **English** · [简体中文](CHANGELOG.md)
 
+## v1.19.0
+
+**To see what the team is doing, start with your original message.** Open Tasks for the whole picture. Each goal brings together its workstream, assignments, deliveries and decisions. You can tell when the lead accepted, when work reached the team and when a reviewer accepted the result without collecting IDs from several screens.
+
+### Follow an instruction through delivery
+
+- A progress line under a linked request keeps the status of the work separate from whether someone replied. Chat follows explicit request links and child plans. A later instruction about the same workstream cannot mark an earlier one complete.
+- Tasks opens with **Overview** and **List**. Browse by goal or find and edit individual cards. Compare the list with details on a desktop, or open a goal and return to the list on a phone. Narrow the view by chat, organisation, assignee, status or keyword.
+- Existing title prefixes group work within each chat. Swarm plans, actual task cards and delegated branches join through their recorded links. Unrelated cards stay independent. Identical titles across chats stay separate. Browsing requires no renaming and never imports work, triggers assignments or grants access.
+- See what matters first, such as a lead waiting to assign work, a researcher yet to accept, or a missing day of data. A decision that needs your input takes priority. A missing update stays explicit. A scheduled check is labelled separately from a promised delivery time.
+- Open a goal to inspect assignments, prerequisites, original deliveries, independent review and 30 days of activity. Pending steps explain what they need. Skipping, cancelling and submitting a result do not count as passing review. Follow links back to the evidence.
+- Find workstream analysis, the timeline, project files and collaboration management under **Tasks → …**. Old links still work. Existing reporting lines, Swarm controls, delegation and opt-in task import are preserved.
+
+### Make every update readable on its own
+
+- New and resumed conversations, task tools and role templates ask agents to explain the work, the result so far, its impact and the next step. Key figures, conditions, missing evidence and uncertainty stay in the main text. Routine updates can proceed without asking the reader to confirm each step.
+- Lead reports distinguish personal acceptance, work awaiting a split, delegation and receipts from workers. Planning replies use verified plan references. Chat activity uses the goal name where available. Keep IDs, commands and supporting details in the evidence section.
+- Original cards and notes remain available. Upgrading leaves historical messages, report attachments, schedules and custom duties unchanged. Existing project and role instructions can still influence the model’s writing.
+
+### Ask first, then decide
+
+- In Decisions or the original chat card, **Ask for clarification** sends a request directly to the proposing agent. Use **Ask a question** to write a specific question. Questions and replies are visible to everyone in the original chat. Ask again as needed without replacing your chat draft.
+- Clarification leaves the request open, grants no approval and starts no new assignment. It addresses only the original proposer. Other mentions in the question cannot wake additional agents. Updated Listeners restrict the explanation. Clients that cannot safely disable tools use the information already on the card and flag missing details.
+- **Submit written answer** warns that a free-text answer closes an ordinary choice and asks for confirmation. Adding a note, pressing Enter or requesting an explanation grants no approval. Approving high-risk tasks and settings changes still requires an explicit choice and confirmation.
+- When offline, timed out or unable to read decisions, the UI keeps the last known items and marks the status uncertain. It checks again on recovery. A late snapshot cannot reopen a decision just resolved on another device.
+
+### Fewer misdirected messages, duplicate sends and missing files
+
+- Preview which agents will be notified. Examples inside Markdown quotations, fenced or inline code and escaped mentions cannot trigger `@all`, named assignments or `@Visualize`. In groups with several eligible agents, select the intended recipient for a visual request. A changed recipient set requires a fresh check.
+- Local drafts preserve text, reply context, mode and uploaded file references per account and chat. Board drafts keep the step and recipients per run and channel. Signing out or losing access clears related drafts. Reload recovery depends on browser storage.
+- After a lost acknowledgment, PiChat checks the original send ID and merges the local bubble when receipt is confirmed. Reconnection never silently resends an unconfirmed instruction. Explicit retry reuses the same ID within 24 hours. Review older messages before sending again.
+- Combine up to eight small attachments and large originals in a single web chat message. Files over 10 MiB use project uploads, up to 256 MiB each. Failed uploads and interrupted reloads retain file names and require attention before sending. Reselect unfinished local files.
+- Removing an attachment takes effect immediately, including when you send or switch chats before the animation finishes. Retry appears only when the original file is still available and can be uploaded again.
+- Jump directly to older messages, quotes and decision evidence and return to search. Later, unseen or obscured messages remain unread. Posting a new message also preserves earlier unread items.
+- Recalling a message with linked work explains the impact and links to that work. Recall only affects the message. Pausing dispatch, requesting a stop and receiving an exit receipt are separate states. Manual release after losing contact leaves the exit unconfirmed. External actions already taken are never rolled back automatically.
+
+### Interactive views recover first
+
+- The Listener uses the current question and its direct quote to select relevant map, estimate or sortable table guidance and one example. Text-only replies, ordinary tables and internal handoffs skip these examples. Fences need real boundaries or an explicit radius. Unmatched areas no longer highlight the first feature.
+- Agents can add `{"checked":true}` to a `pichat-ui` block for field-level checks on `GeoMap`, `Metric`, `Slider`, `NumberInput`, `Table`, `Select` and `Segmented`. Independent content stays usable when a field or control fails.
+- New checked JSX receives up to two verifiable display corrections per block before storage, covering selected spelling, numeric braces, closing tags and simple table columns. Inspect both versions of the source. The server parses the code without running it or calling a model. Several viewers opening one message cannot trigger duplicate assignments.
+- The browser retries a startup timeout once. Where data, units, formulas, boundaries or shared logic still need judgment, the reply and working components stay available. Error details offer an optional repair request. The built-in draft excludes local selections, source and raw exceptions. Legacy JSX and custom HTML keep their existing runtime.
+
+### Upgrade and verification
+
+1. Back up the instance. Install v1.19.0 under **Admin → Version and updates**, then refresh the web app. Migration 55 adds a helper exit receipt timestamp and four lookup indexes. Older records without receipts remain unconfirmed. Use the pre-upgrade backup and corresponding older release if you need to roll back.
+2. Check the Listener on each machine. The default updater runs when idle. Replace the script and restart manually if updates are disabled, the script is in a Git checkout or its directory is read-only. The manual command is `node ~/.pichat/pichat-listen.mjs update --name cc`. Substitute the local instance name for `cc`. Existing pairings remain valid. Check reverse proxy upload limits for large files.
+3. Regression coverage includes two levels of delegation and independent review, membership changes, clarifications and explicit approvals, recall and stop receipts, connection loss and missing acknowledgments, jumps across a thousand messages, mixed attachment integrity and several clients viewing the same checked block. Chromium and WebKit tests include narrow layouts.
+
+[Tasks and decisions](https://github.com/Judioljuse/pi-chat/blob/v1.19.0/docs/en/coordination.md) · [Delegation](https://github.com/Judioljuse/pi-chat/blob/v1.19.0/docs/en/swarm.md) · [Interactive views](https://github.com/Judioljuse/pi-chat/blob/v1.19.0/docs/en/visualizations.md) · [Updating the Listener](https://github.com/Judioljuse/pi-chat/blob/v1.19.0/listener/README.en.md) · [Full diff](https://github.com/Judioljuse/pi-chat/compare/v1.18.0...v1.19.0)
+
 ## v1.18.0
 
 **Review the consequences of a choice and follow work through your existing reporting line.** Open a request in chat or Decisions to see what will happen and what remains uncertain. In Tasks → Swarm, check whether the manager accepted, which assignments reached the team and what still needs review.

@@ -166,3 +166,12 @@ test('legacy long requests surface the explicit final question without inventing
   assert.equal(decisionBrief({ ...q, brief: { risk:'已核实。' } }).title, history)
   assert.equal(out.advice, '')
 })
+
+test('avoid duplicated headings in a structured brief without weakening a warning', () => {
+  const card = (risk,recommendation)=>decisionBrief({question:'今晚交付吗？',options:['今晚','明天'],brief:{risk,recommendation}})
+  assert.equal(card('风险：可能漏单。','建议等到明天。').advice,'等到明天。')
+  assert.equal(card('风险：可能漏单。','建议等到明天。').risk,'可能漏单。')
+  assert.equal(card('风险尚未排除。','不建议更新。').risk,'风险尚未排除。')
+  assert.equal(card('风险尚未排除。','不建议更新。').advice,'不建议更新。')
+  assert.equal(card('Risk: Undelivered.','I recommend waiting.').advice,'waiting.')
+})

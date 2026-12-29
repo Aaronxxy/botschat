@@ -69,17 +69,34 @@ function bounds(points) {
 }
 
 export function projectGeoJSON(data) {
-  checkCRS(data)
+  try { checkCRS(data) } catch (error) { error.path = '.crs'; throw error }
   const entries = Array.isArray(data) ? data : data?.type === 'FeatureCollection' ? data.features : data ? [data] : []
-  requireGeo(Array.isArray(entries) && entries.length, 'empty')
+  if (!Array.isArray(entries) || !entries.length) {
+    const error = new Error('empty')
+    if (data?.type === 'FeatureCollection') error.path = '.features'
+    throw error
+  }
   const ids = new Set()
   const features = entries.map((source, i) => {
-    checkCRS(source)
-    const feature = source?.type === 'Feature' ? source : { type: 'Feature', properties: {}, geometry: source }
+    const isFeature = source?.type === 'Feature'
+    const feature = isFeature ? source : { type: 'Feature', properties: {}, geometry: source }
     const id = feature.id ?? feature.properties?.id ?? i
-    requireGeo((typeof id === 'string' || finite(id)) && !ids.has(id), 'id')
-    ids.add(id)
-    return { id, feature, parts: parts(feature.geometry, feature.properties?.radiusMeters) }
+    try {
+      checkCRS(source)
+      requireGeo((typeof id === 'string' || finite(id)) && !ids.has(id), 'id')
+      ids.add(id)
+      return { id, feature, parts: parts(feature.geometry, feature.properties?.radiusMeters) }
+    } catch (error) {
+      const base = Array.isArray(data) ? `[${i}]` : data?.type === 'FeatureCollection' ? `.features[${i}]` : ''
+      const geometry = isFeature ? '.geometry' : ''
+      const field = {
+        id: feature.id == null ? '.properties.id' : '.id',
+        crs: (source?.crs ? '' : geometry) + '.crs',
+        geometry, radius: '.properties.radiusMeters',
+      }[error.message] ?? (geometry + '.coordinates')
+      error.path = base + field
+      throw error
+    }
   })
   // Put the wrap seam in the widest empty longitude gap. Nearby points
   // on opposite sides of 180° must remain neighbours after projection.

@@ -36,6 +36,12 @@ func (s *Server) swarmSnapshots(lead, owner, gid string, dm, forPrompt bool) ([]
 		for _, v := range r.Steps {
 			state := v.State
 			switch state {
+			case "doing":
+				if v.Child != "" && v.Seq == 0 {
+					state = "delegated"
+				} else if v.pendingTeam() {
+					state = "split"
+				}
 			case "ready_rework":
 				state = "waiting"
 			case "ready_review":
@@ -50,11 +56,14 @@ func (s *Server) swarmSnapshots(lead, owner, gid string, dm, forPrompt bool) ([]
 				state = "blocked"
 			}
 			counts[state]++
-			if (r.Group == gid || dm) && v.Progress != "" && v.State == "doing" {
+			if (r.Group == gid || dm) && v.Progress != "" && state == "doing" {
 				progress = append(progress, obj{"key": v.Key, "text": truncRunes(v.Progress, 100), "at": v.ProgressAt})
 			}
 		}
 		x := obj{"counts": counts, "state": r.State}
+		if r.Group == gid || dm {
+			x["goal"] = truncRunes(r.Goal, 100)
+		}
 		if len(progress) > 0 {
 			x["progress"] = progress[:min(len(progress), 3)]
 		}

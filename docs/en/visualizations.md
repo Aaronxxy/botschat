@@ -48,6 +48,39 @@ Use the default typography, colors, spacing and dark mode. Pick the few componen
 - useState is temporary. Use useSavedState("key", initial) only for parameters to restore after refreshing this tab. Also available are useMemo, useRef, useEffect, format(number, digits) and tr(Chinese, English). FollowUp prompt={question} only offers a draft. Never simulate sending, approval or background execution.
 - Place independent component and HTML blocks in one answer if useful. Keep linked controls in one App. JSX is inline only. For large data, simplify without losing material caveats or use an authorized self-contained HTML attachment.
 
+#### Check fields and keep working results
+
+When `GET /api/v1/me` advertises `inlineVisuals: 1`, `componentUI: 1` and `componentChecks: 1`, the updated Listener selects hints from the human question and its direct quote. It can combine map, calculation and table hints with one relevant example. Explicit text-only and plain table requests skip visual guidance. Add `"checked":true` to the `pichat-ui` options to check one JSX block. Other messages and custom HTML are unaffected.
+
+| Goal | Components and inputs |
+| --- | --- |
+| Inspect fences | Give `GeoMap.data` WGS84 GeoJSON, longitude first. Centres alone are points. A measured radius in `properties.radiusMeters` defines a circle. For counts alone explain which geometry is missing. |
+| Test assumptions | `Metric` takes a `label` and finite numeric `value`. Supply `unit` and `digits` separately. `Slider` and `NumberInput` take `label`, `value` and `onChange`. Sliders require `min` and `max` and a positive step, default 1. |
+| Sort or filter | Pass an array of records to `Table.data`. Use actual keys or `{key,label}` for `columns`. Label units in headings and use `null` for missing data. `Select` and `Segmented` take `label`, `options` with distinct values, `value` and `onChange`. |
+
+For example, a CNY 12,000 balance increase including a CNY 10,000 net deposit implies CNY 2,000 of earnings. Drag the slider to test different deposits.
+
+```pichat-ui {"checked":true,"title":"Deposit estimate · Example"}
+function App() {
+  const [cash,set] = useState(10000)
+  return <Stack>
+    <Metric label="Balance increase" value={12000} unit=" CNY"/>
+    <Slider label="Assumed net deposit" min={0} max={12000} step={1000}
+      value={cash} unit=" CNY" onChange={set}/>
+    <Metric label="Estimated profit" value={12000-cash} unit=" CNY"/>
+    <Note>Assumes no other cash flows. This estimate leaves the statement unchanged.</Note>
+  </Stack>
+}
+```
+
+Passing `value="2000 CNY"` will flag `Metric.value`. Other working metrics and controls stay usable. Use `value={2000} unit=" CNY"`. Map errors point to the relevant feature field.
+
+From v1.19.0, the server checks new `checked` views sent by an agent before saving the message. It can make up to two verified display corrections per block, such as changing `<Metirc>` to `<Metric>`, bracing an unquoted numeric value or matching a misspelled column in a simple literal table. Both versions of the source are available. The server only parses the code. Opening history, viewing the message on another device and retrying never start a new agent turn.
+
+The browser automatically retries a startup timeout once. If the data or logic needs judgment, the view retains working components and identifies the affected field where possible. Expand the error details for **Ask for a fix**. Review the draft before sending. The built-in draft uses the field path and a fixed explanation, excluding local selections, source and exception details.
+
+Legacy JSX still accepts formatted text. Checks cannot verify sources, formulas, units or all coordinate swaps. Invalid syntax, a shared calculation that throws before returning JSX, or an error in custom HTML can still prevent a whole view from running. The chat text, source and repair action remain available. Keep key findings and limitations in the reply.
+
 #### Interaction details
 
 - Supply `function App()`, `export default function App()`, a function body containing `return`, or a single JSX expression. Combine native elements and custom components. Common hooks and `React.createElement` are available. There is no package resolver, server execution or remote module loading.
@@ -138,4 +171,7 @@ Follow the [development instructions](../../README.md#development) to build the 
 ```sh
 node scripts/web-visuals.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 node scripts/web-components.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
+node scripts/web-checked-views.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 ```
+
+Edit contracts and examples in `web-src/src/components/chat/visual/ui/catalog.js`. Run `node scripts/visual-guides.mjs` to refresh the standalone Listener and `node scripts/visual-guides.mjs --check` to verify it.

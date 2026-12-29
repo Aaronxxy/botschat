@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { api, getAndKeep, lastGet, setUnauthorizedHandler } from './api.ts'
 import {
-  applyDecisionEvent, applyTaskEvent, catchUp, chatOf, getState, loadAgents, loadGroups, loadInfo, loadOlder, loadQuote, loadTasks, markRead, patchChat, prefetchChat,
+  applyDecisionEvent, applyTaskEvent, catchUp, chatOf, getState, loadAgents, loadDecisions, loadGroups, loadInfo, loadOlder, loadQuote, loadTasks, markRead, patchChat, prefetchChat,
   receiveMessage, receiveRecall, resetState, setState,
 } from './store.ts'
 
@@ -106,7 +106,7 @@ test('an empty chat that sees #2 first still fetches #1', async t => {
   assert.deepEqual(chatOf(gid).msgs.map(m => m.seq), [1, 2])
 })
 
-test('read receipts stop at a gap and a logout cancels pending receipts', async t => {
+test('read receipts use the visible cursor and logout cancels pending receipts', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const reads = []
   t.mock.method(globalThis, 'fetch', async (_url, init) => {
@@ -115,12 +115,12 @@ test('read receipts stop at a gap and a logout cancels pending receipts', async 
   })
   setState({ route: { name: 'chat', gid } })
   patchChat(gid, () => ({ loaded: true, msgs: [message(20), message(22)] }))
-  markRead(gid)
+  markRead(gid, 20)
   t.mock.timers.tick(450)
   await setImmediate()
   assert.deepEqual(reads, [20])
   receiveMessage(message(21))
-  markRead(gid)
+  markRead(gid, 22)
   resetState()
   t.mock.timers.tick(450)
   assert.deepEqual(reads, [20])
@@ -180,4 +180,55 @@ test('a stale page cannot leave a catch-up spinning', async t => {
   })
   await catchUp(gid)
   assert.equal(calls, 1)
+})
+
+test('a lost read receipt retries the visible cursor, with no leap to the latest message', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const reads = []
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    reads.push(JSON.parse(init.body).seq)
+    if (reads.length === 1) throw Error('offline')
+    return Response.json({})
+  })
+  setState({ route: { name: 'chat', gid }, info: { [gid]: { members: [{ id: 'alice', lastReadSeq: 14 }] } } })
+  patchChat(gid, () => ({ loaded: true, msgs: page(15, 50) }))
+  markRead(gid, 19)
+  markRead(gid, 16)
+  t.mock.timers.tick(405)
+  await setImmediate()
+  assert.deepEqual(reads, [19])
+  t.mock.timers.tick(1550)
+  await setImmediate()
+  assert.deepEqual(reads, [19, 19])
+  assert.equal(getState().info[gid].members[0].lastReadSeq, 19)
+  globalThis.document.visibilityState = 'hidden'
+  markRead(gid, 55)
+  t.mock.timers.tick(6000)
+  assert.deepEqual(reads, [19, 19])
+})
+
+test('malformed decision snapshots are unknown, and late reads never reopen a closed request', async t => {
+  const d = { id: 'd', seq: 2, groupId: gid, askTo: { id: 'alice' }, status: 'open' }
+  setState({ decisions: [d] })
+  const gate = Promise.withResolvers()
+  let n = 0
+  t.mock.method(globalThis, 'fetch', async () => {
+    n++
+    if (n === 1) return Response.json({})
+    if (n === 2) {
+      await gate.promise
+      return Response.json({ decisions: [d] })
+    }
+    return Response.json({ decisions: [] })
+  })
+  await loadDecisions()
+  assert.equal(getState().decisionsState, 'unknown')
+  assert.equal(getState().decisions.length, 1)
+  const old = loadDecisions()
+  applyDecisionEvent({ groupId: gid, decision: { ...d, status: 'answered' } })
+  gate.resolve()
+  await old
+  await setImmediate()
+  assert.equal(getState().decisions.length, 0)
+  assert.equal(getState().decisionsState, 'fresh')
 })

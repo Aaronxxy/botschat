@@ -21,7 +21,7 @@ import { RISK_LABEL, STATUS_LABEL, TASK_STATUSES, type Task, type TaskStatus } f
 import type { Member } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { t } from '@/lib/t'
-import { navigate } from '@/lib/router'
+import { goalPath, planPath, phaseLabels, readableProgress, type Phase } from '@/lib/work-goals'
 
 const CHIP: Record<TaskStatus, string> = {
   doing: 'bg-brand-light text-brand',
@@ -38,23 +38,24 @@ const DOT: Record<TaskStatus, string> = {
 }
 
 /** Status chip that opens a status menu. */
-function StatusMenu({ task, disabled }: { task: Task; disabled?: boolean }) {
+function StatusMenu({ task, disabled, phase }: { task: Task; disabled?: boolean; phase?: Phase }) {
   const set = (v: string) => {
     if (v === task.status) return
     updateTask(task, { status: v }).catch(fail)
   }
+  const label = disabled && phase ? t(phaseLabels[phase]) : t(STATUS_LABEL[task.status])
   const chip = (
     <button
       type="button"
       disabled={disabled}
-      aria-label={disabled ? t(STATUS_LABEL[task.status]) : t('状态：{status}，点击修改', { status: t(STATUS_LABEL[task.status]) })}
+      aria-label={disabled ? label : t('状态：{status}，点击修改', { status: t(STATUS_LABEL[task.status]) })}
       className={cn(
         'inline-flex h-5 shrink-0 items-center gap-1 rounded-chip px-1.5 text-[11.5px] leading-none font-medium whitespace-nowrap transition-opacity hover:opacity-80 disabled:cursor-default disabled:hover:opacity-100',
         CHIP[task.status],
       )}
     >
       <span className={cn('size-1.5 rounded-full', DOT[task.status])} />
-      {t(STATUS_LABEL[task.status])}
+      {label}
     </button>
   )
   if (disabled) return chip
@@ -84,6 +85,8 @@ export interface TaskRowProps {
   canDelete: boolean
   /** Show the group name (global board). */
   showGroup?: boolean
+  linkGoal?: boolean
+  phase?: Phase
   onJump: (task: Task) => void
   onEdit: (task: Task) => void
   onDelete: (task: Task) => void
@@ -92,7 +95,7 @@ export interface TaskRowProps {
   onMenu?: (task: Task) => void
 }
 
-export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onEdit, onDelete, onGroup, onMenu }: TaskRowProps) {
+export function TaskRow({ task, meId, members, canDelete, showGroup, phase, linkGoal=true, onJump, onEdit, onDelete, onGroup, onMenu }: TaskRowProps) {
   const [open, setOpen] = useState(false)
   const a = task.assignee
   const member = a ? members?.find((m) => m.id === a.id) : undefined
@@ -103,21 +106,23 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
     updateTask(task, { assigneeId: next }).catch(fail)
   }
   const who = task.updatedBy?.name
+  const progress = readableProgress(task.progress || '')
+  const hasDetails = !!(task.note || task.progress && (task.progress!==progress || progress.length>48))
   return (
     <li className="group/task rounded-control px-2 py-1.5 hover:bg-accent/60">
       <div className="flex min-w-0 items-start gap-2">
         <span className="pt-px">
-          <StatusMenu task={task} disabled={!!task.freezeReason || !!task.swarmId} />
+          <StatusMenu task={task} phase={phase} disabled={!!task.freezeReason || !!task.swarmId} />
         </span>
         <div className="min-w-0 flex-1">
           <button
             type="button"
-            onClick={() => task.note && setOpen((o) => !o)}
-            aria-expanded={task.note ? open : undefined}
+            onClick={() => hasDetails && setOpen((o) => !o)}
+            aria-expanded={hasDetails ? open : undefined}
             className={cn(
               'flex w-full min-w-0 items-start gap-1 text-left text-[13.5px] leading-5 break-words text-foreground',
               task.status === 'done' && 'text-muted-foreground line-through decoration-muted-foreground/50',
-              !task.note && 'cursor-default',
+              !hasDetails && 'cursor-default',
             )}
           >
             <span className="min-w-0 flex-1">{task.title}</span>
@@ -136,7 +141,7 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
                 {t('打回 {n}', { n: task.reviewRounds })}
               </span>
             )}
-            {task.note &&
+            {hasDetails &&
               (open ? (
                 <ChevronDown className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
               ) : (
@@ -153,15 +158,15 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
               {t('受阻 {n} 次 · {reason}', { n: task.blockCount || 1, reason: task.blockedBy })}
             </p>
           )}
-          {!!task.nextCheckAt && task.status !== 'done' && (
+          {!!task.nextCheckAt && task.nextCheckAt > Date.now() && task.status !== 'done' && (
             <p className="mt-0.5 text-[12px] text-muted-foreground tabular-nums">
               {t('下次检查 {time}', { time: fmtTime(task.nextCheckAt) })}
             </p>
           )}
-          {task.progress && task.status !== 'done' && (
-            <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-5 break-words text-body" title={t('进度，更新于 {time}', { time: fmtTime(task.progressAt) })}>
+          {(open ? task.progress : progress) && (open || task.status !== 'done') && (
+            <p className={cn('mt-0.5 text-[12.5px] leading-5 break-words text-body',!open && 'line-clamp-2')} title={t('进度，更新于 {time}', { time: fmtTime(task.progressAt) })}>
               <span className="text-muted-foreground">{t('进度：')}</span>
-              {task.progress}
+              {open ? task.progress : progress}
               <span className="ml-1.5 text-[11.5px] text-muted-foreground tabular-nums">{fmtShort(task.progressAt)}</span>
             </p>
           )}
@@ -180,9 +185,8 @@ export function TaskRow({ task, meId, members, canDelete, showGroup, onJump, onE
             <span className="tabular-nums" title={who ? t('{who} 更新于 {time}', { who, time: fmtTime(task.updatedAt) }) : t('更新于 {time}', { time: fmtTime(task.updatedAt) })}>
               {fmtShort(task.updatedAt)}
             </span>
-            {task.swarmId && <button type="button" onClick={() => navigate('#/tasks/swarm/' + encodeURIComponent(task.swarmId!))} className="max-w-full truncate font-medium text-brand hover:underline">
-              Swarm · {task.swarmStep}
-            </button>}
+            {linkGoal && <a className="font-medium text-brand hover:underline" href={goalPath(task.id)}>{t('查看进度')}</a>}
+            {!linkGoal && task.swarmId && <a className="font-medium text-brand hover:underline" href={planPath(task.swarmId)}>{t('协作详情')}</a>}
             {!!task.deliverySeq && <button type="button" onClick={() => onJump({ ...task, sourceSeq: task.deliverySeq! })} className="text-brand tabular-nums hover:underline">
               {t('交付 #{n} · {name}', { n: task.deliverySeq, name: task.deliveredName || task.deliveredBy || '' })}
             </button>}

@@ -106,9 +106,26 @@ try {
   await modal.waitFor({ state: 'hidden' })
   await page.getByRole('heading', { name: run.goal }).waitFor()
   await page.locator('[data-swarm]').getByRole('button', { name: /^协作板/ }).click()
-  await channel.selectOption('research')
+  // An unrelated group joined. Re-check permissions and close the stale
+  // confirmation, while retaining the draft in the still-authorized channel.
+  assert.equal(await channel.inputValue(), 'research')
+  assert.equal(await draft.inputValue(), '只留在本轮频道的草稿')
+  await channel.selectOption('')
   assert.equal(await draft.inputValue(), '')
-  console.log(engine + ' PASS membership change clears the modal and prior channel draft')
+  await draft.fill('主频道留言')
+  await field('知会成员').selectOption(worker.agent.id)
+  await field('筛选步骤').selectOption('A')
+  await channel.selectOption('research')
+  assert.equal(await draft.inputValue(), '只留在本轮频道的草稿')
+  assert.equal(await field('知会成员').inputValue(), '')
+  await page.reload()
+  await page.locator('[data-swarm]').getByRole('button', { name: /^协作板/ }).click()
+  assert.equal(await channel.inputValue(), 'research')
+  await channel.selectOption('')
+  assert.equal(await draft.inputValue(), '主频道留言')
+  assert.equal(await field('知会成员').inputValue(), worker.agent.id)
+  assert.equal(await field('筛选步骤').inputValue(), 'A')
+  console.log(engine + ' PASS unrelated group invalidates the modal, scoped drafts persist across channels, recipients and reloads')
 
   // A non-plan decision is still useful in the panel and links to the
   // instruction in the correct group. Import without creating/waking tasks.

@@ -48,6 +48,39 @@ function App() {
 - useState 只在当前视图运行。需要本标签页刷新保留参数才用 useSavedState("key", 初始值)。还可用 useMemo、useRef、useEffect、format(数值, 小数位)、tr(中文, 英文)。FollowUp prompt={问题} 只打开追问草稿。不要把消息发送、审批或后台工作的假按钮放在视图中。
 - 组件和普通 HTML 可分块穿插在同一回答，状态彼此独立。需联动的内容放在同一个 App。JSX 仅限内联。数据过大时用授权的自包含 HTML 附件，或在保留结论和数据局限的前提下精简。
 
+#### 检查组件参数，保留可用结果
+
+当 `GET /api/v1/me` 同时返回 `inlineVisuals: 1`、`componentUI: 1` 和 `componentChecks: 1` 时，更新后的 Listener 根据人这轮的问题和直接引用挑选说明。围栏、试算、明细可以组合，同一轮只给一个相关示例。指定纯文字或普通表格时跳过交互提示。Agent 可以在 `pichat-ui` 的选项里写 `"checked":true`。检查仅作用于这一块 JSX，不改变其他消息或普通 HTML。
+
+| 想看的内容 | 组件和要求 |
+| --- | --- |
+| 地理围栏 | `GeoMap` 的 `data` 要提供 WGS84 GeoJSON，坐标顺序为经度、纬度。只有中心点时显示点位。已知半径时用 `properties.radiusMeters`，单位为米。只有数量就说明缺少的几何数据。 |
+| 试算 | `Metric` 的 `label` 是名称，`value` 是有限数字，单位单独放在 `unit`，精度用 `digits`。`Slider` 和 `NumberInput` 需要 `label`、`value`、`onChange`。滑块必须指定 `min` 和 `max`，步长为正数，默认 1。 |
+| 排序和筛选 | `Table.data` 是记录数组。`columns` 用实际列名或 `{key,label}`，表头注明单位，缺失填 `null`。`Select` 和 `Segmented` 使用 `label`、`options`、`value`、`onChange`，选项值唯一。 |
+
+例如，某笔账面增加 12,000 元，扣除 10,000 元净入金后，试算盈利为 2,000 元。拖动滑块可以核对其他入金假设。
+
+```pichat-ui {"checked":true,"title":"入金试算 · 示例"}
+function App() {
+  const [cash,set] = useState(10000)
+  return <Stack>
+    <Metric label="账面增加" value={12000} unit="元"/>
+    <Slider label="假设净入金" min={0} max={12000} step={1000}
+      value={cash} unit="元" onChange={set}/>
+    <Metric label="试算盈利" value={12000-cash} unit="元"/>
+    <Note>假设不存在其他资金流动。试算结果不会修改账单。</Note>
+  </Stack>
+}
+```
+
+某个指标填成 `value="2000元"` 时，检查会指出 `Metric.value`，其他可用指标和滑块仍能操作。改成 `value={2000} unit="元"` 即可。地图检查会指到出错要素的字段。
+
+从 v1.19.0 起，Agent 新发的 `checked` 视图会在消息写入前进行静态检查。每块最多修正两处能核对的显示错误，例如把 `<Metirc>` 改为 `<Metric>`，为漏写花括号的数字补上括号，或对齐简单表格里的错拼列名。修正前后源码都能查看。服务器只解析代码，打开旧消息、在其他设备查看和重试都不会启动新的 Agent 回合。
+
+遇到启动超时，浏览器会自动重试一次。仍需判断数据或逻辑时，保留可用内容和出错位置。展开错误详情可选「请 Agent 修复」，查看草稿后再决定是否发送。内置提示只含错误位置和说明，不带本地选择、源码或原始异常。
+
+旧版 JSX 仍支持已经格式化的文字。组件检查不能证明数据来源、公式或单位正确，也无法识别所有经纬度颠倒。整段语法损坏、共享计算在返回 JSX 前抛错或自由 HTML 脚本失败时，仍保留聊天正文、源码和修复入口。重要结论和限制要写在正文。
+
 #### 交互细节
 
 - 支持 `function App()`、`export default function App()`、带 `return` 的函数体或单个 JSX 表达式。可自定义子组件并混用原生标签。运行库提供常用钩子和 `React.createElement`，不提供 npm 包解析、服务器执行或远程模块。
@@ -138,4 +171,7 @@ draw()
 ```sh
 node scripts/web-visuals.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 node scripts/web-components.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
+node scripts/web-checked-views.mjs ./bin/pichat /path/to/playwright-core/index.mjs /path/to/chromium
 ```
+
+组件规则和示例统一维护在 `web-src/src/components/chat/visual/ui/catalog.js`。修改后执行 `node scripts/visual-guides.mjs` 重新生成单文件 Listener 中的说明，使用 `node scripts/visual-guides.mjs --check` 检查同步。

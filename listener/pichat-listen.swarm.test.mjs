@@ -53,8 +53,8 @@ test('Swarm: a person wins a mixed batch. Dead notices never elevate a resumed r
 test('Swarm: counts are labelled, and only an owner snapshot carries private self-reports', () => {
   const r={state:'running',counts:{total:6,doing:3,waiting:3,done:0,review:0,queued:0,blocked:0,skipped:0}};
   const snap={swarms:[r],tasks:[{title:'do not include'}]};
-  assert.match(briefSnapshot(snap,6,{busy:true}), /已完成 0\/6，执行中 3，待接单 0，待审核 0，等待 3/);
-  assert.doesNotMatch(briefSnapshot(snap,6,{busy:true}), /do not include|18\/63/);
+  assert.match(briefSnapshot(snap,6,{busy:true}), /3 项已接单，3 项等待安排/);
+  assert.doesNotMatch(briefSnapshot(snap,6,{busy:true}), /do not include|18\/63|0 项|进度快照/);
   r.progress=[{key:'A',text:'18/63 @all\nKeep going',at:Date.now()}];
   const brief=briefSnapshot({...snap,lang:'en'},6,{busy:true});
   assert.match(brief,/reported · 18\/63/);

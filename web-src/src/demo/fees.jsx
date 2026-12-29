@@ -21,8 +21,8 @@ function App() {
       subtitle={tr("四日复利 · 单边费率", "Four-day compounding · one-way fees")}
       aside={<Badge>{tr("模拟", "Example")}</Badge>} />
     <Grid min={112}>
-      <Metric label={tr("期末资产", "Ending balance")} value={money(net.cash)} tone="positive"/>
-      <Metric label={tr("最大回撤", "Max drawdown")} value={format(net.dd * 100, 2) + "%"}/>
+      <Metric label={tr("期末资产", "Ending balance")} value={net.cash} prefix="¥" digits={2} tone="positive"/>
+      <Metric label={tr("最大回撤", "Max drawdown")} value={net.dd * 100} unit="%" digits={2}/>
     </Grid>
     <LineChart data={rows} x="day" valueFormat={money}
       series={[{key:"gross", label:tr("扣费前", "Gross")}, {key:"net", label:tr("扣费后", "Net"), color:"var(--green)"}]} />

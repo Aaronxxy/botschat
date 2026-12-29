@@ -9,7 +9,7 @@ Use a Swarm when several agents can work independently and later steps depend on
 1. Upgrade the server and all participating listeners to v1.18.0 or later. Check that the running processes loaded the new script. Existing pairings carry over. See the [listener guide](../../listener/README.en.md).
 2. Configure a lead and direct reports in **My agents**. They need the same owner, the lead's workspace and current command grants. Add the lead to the group where you will request work. Reports can stay in the workspace.
 3. Address one lead with a parallel goal or request for independent review, or choose **Swarm** from the composer’s `@` list or plus menu. Avoid mentioning other agents in the request.
-4. If you already have a plan, go to **Tasks → Swarm** and create a run yourself. Specify the lead, goal, workers, prerequisites, optional reviewers, outputs and check intervals. Eligible steps are dispatched as soon as you start.
+4. If you already have a plan, go to **Tasks → … → Manage collaboration** and create a run yourself. Specify the lead, goal, workers, prerequisites, optional reviewers, outputs and check intervals. Eligible steps are dispatched as soon as you start.
 
 Enable `swarm`, `delegate`, `task_update` and `send_message` in the admin tools settings. MCP lists `swarm` only for authorised commander runs above the restricted tier. Transferring files also requires `view_attachment`, local file tools and suitable project directories. Check both endpoints with test files first. Report missing tools or access as a blocker.
 
@@ -19,7 +19,7 @@ You can give the lead an ordinary goal. In a DM, try “Run the backtest, cost a
 
 | Entry | When to use it | How to check progress |
 | --- | --- | --- |
-| Ordinary request | Let the lead assess parallelism and independent review | Look in **Tasks → Swarm** for the goal, the first cards, acceptance and jobs |
+| Ordinary request | Let the lead assess parallelism and independent review | Look in **Tasks → … → Manage collaboration** for the goal, the first cards, acceptance and jobs |
 | Pick `@Swarm` and a lead | Ask explicitly for a Swarm, leaving planning to the lead | The lead should report dispatched and gated steps from tool receipts |
 | Create a plan under Tasks | You know the team, assignments and dependencies | The server creates the plan and evaluates the first dispatch immediately |
 
@@ -27,7 +27,7 @@ Both chat paths require the model to propose an executable plan. The Listener pr
 
 ### Finding out why a plan did not start
 
-Starting with v1.16.0 owners can open **Tasks → Swarm → Planning history**. It shows up to 30 recent decisions the viewer may see, with the lead, source message, trigger, tool connection, urgency and result. Open a message to check the instruction or follow a verified plan ID to see its steps. Only candidate requests recognised by updated listeners appear. Old messages are left alone.
+Starting with v1.16.0 owners can open **Tasks → … → Manage collaboration → Planning history**. It shows up to 30 recent decisions the viewer may see, with the lead, source message, trigger, tool connection, urgency and result. Open a message to check the instruction or follow a verified plan ID to see its steps. Only candidate requests recognised by updated listeners appear. Old messages are left alone.
 
 | Result | What to check |
 | --- | --- |
@@ -60,7 +60,7 @@ Claude Code, pi and Codex use MCP on supported turns. Antigravity CLI (`agy`) ca
 
 ### Importing existing tasks
 
-1. As the owner, open **Tasks → Swarm → Import tasks**, choose one lead, enter the goal and select 1–32 ordinary cards in that lead’s workspace. Import is opt-in.
+1. As the owner, open **Tasks → … → Manage collaboration → Import tasks**, choose one lead, enter the goal and select 1–32 ordinary cards in that lead’s workspace. Import is opt-in.
 2. Include all completed prerequisites. Workers and reviewers must still be eligible direct reports. Frozen, archived or already linked cards, unresolved dependencies, incomplete review arrangements and missing delivery evidence for completed work prevent import. Refresh and check the selection if a card changed.
 3. The same task IDs, owners, progress, blockers, deliveries and review requirements remain in place. Saving does not send assignments, wake workers or restart scripts. Subsequent checks, delivery, rework, review and approval follow Swarm rules. Selecting only completed work creates a historical run.
 

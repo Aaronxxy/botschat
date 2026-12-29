@@ -59,6 +59,7 @@ export type AttachmentUploadItem = {
   duration?: number;
   status?: AttachmentUploadStatus;
   error?: string;
+  retryable?: boolean;
   file?: File;
 };
 
@@ -732,7 +733,7 @@ function AttachmentRow({
                 {item.name}
               </span>
               {failed ? (
-                <span className="block truncate text-[11px] text-destructive">
+                <span className="block text-xs leading-4 text-destructive [overflow-wrap:anywhere]">
                   {item.error ?? t("uploadFailed")}
                 </span>
               ) : null}
@@ -768,7 +769,7 @@ function AttachmentRow({
       <RowAction
         label={item.name}
         onRemove={() => onRemove(item)}
-        onRetry={onRetry ? () => onRetry(item) : undefined}
+        onRetry={onRetry && item.retryable !== false ? () => onRetry(item) : undefined}
         state={actionState}
         reduce={reduce}
         t={t}
@@ -1147,7 +1148,9 @@ export function AttachmentUpload({
                     }
                     onAudioToggle={onAudioToggle}
                     onImagePreview={setPreviewItem}
-                    onRemove={requestRemove}
+                    // A controlled composer may send or unmount on the very next click.
+                    // Update its payload immediately, leaving only the exit animation.
+                    onRemove={value === undefined ? requestRemove : finalizeRemove}
                     onRetry={onRetry}
                     reduce={reduce}
                     className={classNames?.row}

@@ -10,7 +10,7 @@ await runViews(async ({
   input, row, shell, waitView, settled, aligned, screenshot, messages, network, desktop,
 }) => {
   const ask = await api(route, { text: '@研究助手 做一个曲奇义卖的计数器，每块 2 元。' })
-  const ui = (jsx, title = '') => '```pichat-ui ' + JSON.stringify({ title }) + '\n' + jsx + '\n```'
+  const ui = (jsx, title = '', checked) => '```pichat-ui ' + JSON.stringify({ title, checked }) + '\n' + jsx + '\n```'
   const basic = `function App() {
     const [n, setN] = useSavedState('qty', 13)
     const [price, setPrice] = useState(2)
@@ -61,7 +61,8 @@ await runViews(async ({
   console.log(engine + ' PASS sale, local click and responsive layout')
 
   const demo = name => readFileSync(new URL('../web-src/src/demo/' + name + '.jsx', import.meta.url), 'utf8')
-  const report = await post('四日试算，可在本地切换费率。\n\n' + ui(demo('fees'), '单边成本'))
+  const report = await post('四日试算，可在本地切换费率。\n\n' + ui(demo('fees'), '单边成本', true))
+  assert.equal(report.meta.visuals[0].checked, true)
   const costs = shell(report.seq)
   const toolbar = row(report.seq)
   const button = (target, name) => target.getByRole('button', { name, exact: true })
@@ -122,9 +123,10 @@ await runViews(async ({
     assert.match(prompt, /```pichat-ui/)
     assert.match(prompt, /GeoMap data=/)
     assert.doesNotMatch(prompt, /用户选了 Visualize|selected Visualize/)
-    return '围栏覆盖使用模拟坐标。\n\n' + ui(demo('boundaries'), '围栏边界')
+    return '围栏覆盖使用模拟坐标。\n\n' + ui(demo('boundaries'), '围栏边界', true)
   })
   assert.equal(map.meta.visuals[0].jsx, demo('boundaries'))
+  assert.equal(map.meta.visuals[0].checked, true)
   assert(!map.text.includes('GeoMap'))
   await waitView(map.seq)
   const geo = shell(map.seq)
@@ -137,6 +139,7 @@ await runViews(async ({
   assert.equal((await west.getAttribute('d')).split('M').length - 1, 2)
   assert.equal(await features.nth(1).locator('path').count(), 2)
   await geo.getByText('276km').waitFor()
+  assert.equal(await geo.locator('.ui-issue').count(), 0)
   for (const width of [1440, 768, 390, 320]) {
     await page.setViewportSize({width,height:930})
     await snap(map.seq, 'map-' + width)

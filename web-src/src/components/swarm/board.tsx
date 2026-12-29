@@ -1,4 +1,6 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
+import { useStore } from '@/lib/store'
+import { draftKey,readDraft,writeDraft } from '@/lib/storage'
 import { ArrowDown, ArrowRight, AtSign, MessageSquare, Search, Send } from 'lucide-react'
 import { t } from '@/lib/t'
 import { cn } from '@/lib/utils'
@@ -42,15 +44,33 @@ export function EventRow({ data, event: e, jump }: { data: SwarmViewData; event:
 export function Board({ data, busy, control, jump, step, setStep, before, older, loading }: Details & {
   step: string; setStep: (s: string) => void; before: boolean; older: () => void; loading: boolean
 }) {
-  const [channel, choose] = useState('')
+  const me = useStore(s => s.me?.id || '')
+  const key = draftKey(me, data.run.groupId) + ':board:' + data.run.id
+  type Entry = { text?: string; to?: string; step?: string }
+  const [saved] = useState(() => readDraft<{ channel?: string; drafts?: Record<string, Entry> }>(key, {}))
+  const [active, choose] = useState(saved.channel || '')
+  const channel = active && data.run.channels?.[active] ? active : ''
   const [wake, setWake] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string,string>>({})
+  const [drafts, setDrafts] = useState(saved.drafts ?? {})
   const target = channel || 'main'
-  const text = Object.hasOwn(drafts,target) ? drafts[target] : ''
-  const setText = (value:string) => setDrafts(old=>({...old,[target]:value}))
+  const entry = Object.hasOwn(drafts, target) ? drafts[target] : {}
+  const text = entry.text || ''
+  const to = entry.to || ''
+  const change = (patch: Entry) => setDrafts(old => ({ ...old, [target]: { ...old[target], ...patch } }))
+  const setText = (text: string) => change({ text })
+  const setTo = (to: string) => change({ to })
   const current = data.run.channels?.[channel]
-  const [to, setTo] = useState('')
-  const select = (next:string) => { choose(next); setTo(''); setWake(false) }
+  const select = (next: string) => {
+    choose(next)
+    setWake(false)
+    setStep(drafts[next || 'main']?.step ?? '')
+  }
+  useEffect(() => {
+    if (!step && entry.step && data.run.steps.some(v => v.key === entry.step)) setStep(entry.step)
+  }, [])
+  useEffect(() => {
+    writeDraft(key, Object.values(drafts).some(v => v.text || v.to) ? { channel, drafts } : null)
+  }, [drafts, channel, key])
   const recipients = data.members.filter(m=>m.id!==data.run.narrator && (!current || m.id===data.run.lead || Object.hasOwn(current.members,m.id)))
   const chosen = data.run.steps.find(v=>v.key===step)
   const canWake = !!chosen && ['queued','doing','review'].includes(chosen.state) && data.run.state==='running'
@@ -72,7 +92,7 @@ export function Board({ data, busy, control, jump, step, setStep, before, older,
     {data.run.state !== 'cancelled' && !current?.archived && <form className={cn(card, 'space-y-2 p-3')} onSubmit={async e => {
       e.preventDefault()
       if (text.trim() && await control({ action:'post', text:text.trim(), step, to, channel:target, wake:canWake && wake })) {
-        setText('')
+        setDrafts(old => ({ ...old, [target]: {} }))
         setWake(false)
       }
     }}>
@@ -102,7 +122,7 @@ export function Board({ data, busy, control, jump, step, setStep, before, older,
         <Search className="absolute left-2 size-4 text-muted-foreground" />
         <input type="search" className={cn(input, 'pl-8')} placeholder={t('搜索协作记录')} aria-label={t('搜索协作记录')} value={find} onChange={e => setFind(e.target.value)} />
       </label>
-      <select className={input} aria-label={t('筛选步骤')} value={step} onChange={e => {setStep(e.target.value); setWake(false)}}>
+      <select className={input} aria-label={t('筛选步骤')} value={step} onChange={e => {setStep(e.target.value); change({step:e.target.value}); setWake(false)}}>
         <option value="">{t('全部步骤')}</option>
         {data.run.steps.map(v => <option key={v.key} value={v.key}>{v.key} · {v.title}</option>)}
       </select>

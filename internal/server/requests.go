@@ -115,7 +115,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 					continue
 				}
 			}
-			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(members[t.id].owner == a.ID && !shortAck(req.Text))); err != nil {
+			if _, err := tx.Exec(`INSERT INTO direct_requests(group_id,seq,agent_id,created_at,owner_direction) VALUES(?,?,?,?,?)`, gid, seq, t.id, at, b2i(req.meta["type"] != "clarification" && members[t.id].owner == a.ID && !shortAck(req.Text))); err != nil {
 				return err
 			}
 		}
@@ -156,6 +156,7 @@ func (s *Server) recordRequests(tx *sql.Tx, after *[]func(), a *actor, gid strin
 			}
 			continue
 		}
+		s.updateClarification(tx, after, gid, ref)
 		if err := s.emitRequests(tx, after, gid, ref); err != nil {
 			return err
 		}
@@ -188,7 +189,7 @@ func (s *Server) requestBrief(c *ctx) (any, error) {
 	var started int64
 	err = s.db.R.QueryRow(`SELECT m.author_id,m.body,g.kind,coalesce(d.started_at,0)
 	  FROM direct_requests d JOIN messages m ON m.group_id=d.group_id AND m.seq=d.seq JOIN groups g ON g.id=d.group_id
-	  WHERE d.group_id=? AND d.seq=? AND d.agent_id=? AND d.created_at>? AND NOT EXISTS
+	  WHERE d.group_id=? AND d.seq=? AND d.agent_id=? AND d.created_at>? AND m.recalled_at IS NULL AND `+viaCommandsSQL("m")+` AND NOT EXISTS
 	  (SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id)`,
 		gid, seq, c.a.ID, now()-time.Hour.Milliseconds()).Scan(&sender, &text, &kind, &started)
 	if err == sql.ErrNoRows {

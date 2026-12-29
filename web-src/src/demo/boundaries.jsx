@@ -30,7 +30,7 @@ function App() {
       <Metric label={tr("累计里程", "Distance")} value={item[3]} unit="km"/>
     </Grid>
     <Details title={tr("比较分区占比","Compare shares")}>
-      <Segmented value={measure} onChange={change} options={[
+      <Segmented label={tr("比较指标","Compare by")} value={measure} onChange={change} options={[
         {value:"trips",label:tr("行程数","Trips")},{value:"km",label:tr("里程","Distance")}
       ]}/>
       <DonutChart data={rows} y={measure} selected={zones.indexOf(item)}

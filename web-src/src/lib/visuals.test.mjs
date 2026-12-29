@@ -55,7 +55,10 @@ test('component source is explicit and mutually exclusive with HTML and file ref
   const view = { marker: first.marker, jsx: '<Stack><Button>Test</Button></Stack>' }
   const parts = v => visualParts({ ...message, meta: { type: 'visual', visuals: [v, last] } })
   assert.deepEqual(parts(view), ['Before\n', view, '\nBetween\n', last, '\nAfter'])
-  for (const bad of [{ html: '<b>x</b>' }, { file: 'x.html' }, { jsx: {} }, { jsx: '' }, { jsx: '  ' }, { jsx: 'x'.repeat(20001) }]) {
+  const checked = { ...view, checked: true }
+  assert.equal(parts(checked)[1], checked)
+  assert.equal(parts({ ...first, checked: true }), null)
+  for (const bad of [{ checked: 'true' }, { checked: 1 }, { html: '<b>x</b>' }, { file: 'x.html' }, { jsx: {} }, { jsx: '' }, { jsx: '  ' }, { jsx: 'x'.repeat(20001) }]) {
     assert.equal(parts({ ...view, ...bad }), null)
   }
 })

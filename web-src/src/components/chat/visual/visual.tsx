@@ -49,7 +49,21 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
   const [ready, setReady] = useState(false)
   const jsx = visual.jsx !== undefined
   const [html, setHtml] = useState(visual.jsx ?? visual.html ?? '')
+  const [original, setOriginal] = useState(false)
+  const sourceText = original && visual.originalJsx ? visual.originalJsx : html
+  const recovered = useRef(false)
   const [error, setError] = useState('')
+  // Retry a transient load once on this device. Preserve saved controls.
+  // Script failures, unavailable files and blocked resources remain final.
+  const fail = useCallback((reason: string, transient = false) => {
+    if (transient && !recovered.current) {
+      recovered.current = true
+      setGeneration(n => n + 1)
+      return
+    }
+    setDraft(null)
+    setError(reason)
+  }, [])
   const [warning, setWarning] = useState<'closed' | 'open' | null>(null)
   const [height, setHeight] = useState(176)
   const [generation, setGeneration] = useState(0)
@@ -109,17 +123,18 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
         if (!disposed && text.trim()) setHtml(text)
         else if (!disposed) setError(t('交互视图没有可显示的内容'))
       })
-      .catch(() => { if (!disposed) setError(t('无法读取这条消息的交互视图文件')) })
+      .catch(() => { if (!disposed) fail(t('无法读取这条消息的交互视图文件'), abort.signal.aborted) })
       .finally(() => clearTimeout(timeout))
     return () => { disposed = true; clearTimeout(timeout); abort.abort() }
-  }, [active, allowed, source, html, fileId, fileSize, visual.file, groupId, generation])
+  }, [active, allowed, source, html, fileId, fileSize, visual.file, groupId, generation, fail])
   useEffect(() => {
     if (!active || !allowed || !html || error || !frame.current) return
     const el = frame.current
     return mountFrame(el, html, stateKey, {
-      jsx,
+      jsx, checked: visual.checked,
       warning: () => setWarning('closed'),
-      ready: () => setReady(true), error: setError, offer: setDraft, escape: () => expand(false),
+      ready: () => setReady(true), offer: setDraft, escape: () => expand(false),
+      error: fail,
       height: next => {
         // Expanding a filter or an evidence row should not scroll the
         // clicked control out from under the user's finger.
@@ -128,9 +143,10 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
         setHeight(next)
       },
     })
-  }, [active, allowed, html, jsx, error, generation, stateKey, expand, stopScroll])
+  }, [active, allowed, html, jsx, visual.checked, error, generation, stateKey, expand, stopScroll, fail])
 
   const restart = () => {
+    recovered.current = false
     tabStore.removeItem(stateKey)
     setSource(false)
     setDraft(null)
@@ -144,7 +160,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
     <div className="visual-slot" ref={slot} data-wide={visual.mode === 'wide' || undefined} inert={selecting}
       onFocusCapture={active ? undefined : () => setActive(true)}
       onPointerDownCapture={active ? undefined : () => setActive(true)}>
-      <dialog ref={dialog} open aria-label={title} className="visual-surface"
+      <dialog ref={dialog} open aria-label={title} data-expanded={expanded || undefined} className="visual-surface"
         onCancel={e => { e.preventDefault(); expand(false) }}>
         <div className="visual-bar">
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -161,7 +177,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
               <a href={fileUrl(file.id)} download={file.name} title={file.name} aria-label={t('下载') + ' ' + file.name}
                 className="grid size-8 place-items-center rounded-lg text-muted-foreground hover:bg-accent pointer-coarse:size-11"><Download className="size-4" /></a>
             )}
-            {source && <Tool label={t('复制源代码')} action={() => void copy(html)}><Copy /></Tool>}
+            {source && <Tool label={t('复制源代码')} action={() => void copy(sourceText)}><Copy /></Tool>}
             {(html || file) && <Tool label={label} pressed={source} action={() => setSource(!source)}><CodeXml /></Tool>}
             {html && allowed && !source && <Tool label={t('重置交互视图')} action={restart}><RotateCcw /></Tool>}
             <Tool label={expanded ? t('退出大图') : t('展开交互视图')} action={() => expand(!expanded)}>
@@ -176,11 +192,23 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
               <button type="button" className="shrink-0 rounded-lg border bg-card px-3 py-2 hover:bg-accent" onClick={restart}>{t('重试')}</button>
             </div>
           )}
-          {source && html && <pre className="visual-source" dir="ltr"><code>{html}</code></pre>}
+          {source && html && <>
+            {visual.originalJsx && <div className="mb-2 flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
+              <span>{original ? t('修复前的源码') : t('已自动修复显示问题')}</span>
+              <button type="button" className="min-h-8 rounded-lg border bg-card px-2 text-foreground hover:bg-accent"
+                onClick={() => setOriginal(x => !x)}>{original ? t('查看修复后的源码') : t('查看原始源码')}</button>
+            </div>}
+            <pre className="visual-source" dir="ltr"><code>{sourceText}</code></pre>
+          </>}
           {source && !html && !error && <div className="visual-loading" role="status">{t('正在加载交互视图…')}</div>}
           {error && (!source || !html) && (
             <div role="alert" className="flex min-h-28 flex-wrap items-center justify-center gap-3 rounded-xl bg-muted/60 px-4 py-5 text-[13px]">
               <span className="min-w-0 wrap-anywhere">{error}</span>
+              {html && <button className="shrink-0 rounded-lg border bg-card px-3 py-1.5 hover:bg-accent" type="button"
+                onClick={() => setDraft({
+                  title: t('修复交互视图'),
+                  prompt: visual.marker + ' ' + t('请修复这条消息中无法正常显示的交互视图，保留原始数据、结论和限制。'),
+                })}>{t('请 Agent 修复')}</button>}
               <button className="shrink-0 rounded-lg border bg-card px-3 py-1.5 hover:bg-accent" type="button" onClick={restart}>{t('重试')}</button>
             </div>
           )}
@@ -200,7 +228,7 @@ export default function Visual({ message, visual, meId, selecting, onReply }: Pr
               <Expand className="size-3.5" aria-hidden />{t('展开完整视图')}
             </button>
           )}
-          {draft && !source && !error && (
+          {draft && !source && (
             <div className="mt-2 grid gap-2 rounded-xl border bg-card p-3 text-[13px]" role="region" aria-label={t('追问草稿')}>
               <div className="flex items-center justify-between gap-2 font-medium">
                 <span className="wrap-anywhere">{draft.title || t('追问草稿')}</span>

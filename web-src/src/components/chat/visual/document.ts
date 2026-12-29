@@ -15,7 +15,7 @@ const controls = () => import('./controls.js?raw')
 
 const script = (js: string) => '<script>' + js.replace(/<\/script/gi, '<\\/script') + '\n</script>'
 
-export async function visualDocument(source: string, saved: string | null, jsx = false): Promise<string> {
+export async function visualDocument(source: string, saved: string | null, jsx = false, checked = false): Promise<string> {
   const state = validSnapshot(saved) ? saved.replaceAll('<', '\\u003c') : 'null'
   const head = '<!doctype html><html lang="' + getLang() + '"><head><meta charset="utf-8">' +
     '<meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width,initial-scale=1">' +
@@ -26,7 +26,7 @@ export async function visualDocument(source: string, saved: string | null, jsx =
     // elements in the document before the isolated compiler has started.
     const input = JSON.stringify(source).replaceAll('<', '\\u003c')
     return head + '<style>' + css.default + '</style>' + script(runtime) +
-      '</head><body><div id="ui-root"></div><script type="application/json" id="ui-source">' +
+      '</head><body><div id="ui-root"></div><script type="application/json" id="ui-source"' + (checked ? ' data-checked' : '') + '>' +
       input + '</script>' + script(ui.default) + '</body></html>'
   }
   const usePlot = /\bPlot\s*\.|\bimport\s+\*\s+as\s+Plot\b/.test(source)

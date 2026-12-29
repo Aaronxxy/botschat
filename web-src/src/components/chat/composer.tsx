@@ -1,4 +1,6 @@
-import { tabStore } from '@/lib/storage'
+import { previewRoute, prose, outgoingText } from '@/lib/addressing'
+import { MAX_ORIGINAL_SIZE, uploadOriginal } from '@/lib/project-files'
+import { draftKey, tabStore, readDraft, writeDraft } from '@/lib/storage'
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { AtSign, ChevronDown, ImageIcon, Mic, Paperclip, Shapes, Network, Square, X } from 'lucide-react'
 import { PromptInput } from '@/components/agents/prompt-input'
@@ -33,6 +35,8 @@ import { isCoarse, MAX_FILE_SIZE, MAX_FILES, memberName, snippet } from './util'
 export interface Outgoing {
   text: string
   mentions: string[]
+  expectedAgents: string[]
+  visualTarget?: string
   replyTo?: number
   files: FileRef[]
 }
@@ -48,6 +52,7 @@ interface ComposerProps {
   info: Group
   meId: string
   reply: Message | null
+  missingReply?: boolean
   onClearReply: () => void
   onSend: (o: Outgoing) => void
   onShowMembers: () => void
@@ -57,35 +62,54 @@ interface ComposerProps {
 type Candidate = { id: string; nick: string; all?: boolean; visual?: boolean; swarm?: boolean; member?: Member }
 type Pop = { q: string; start: number }
 
-const draftKey = (meId: string, gid: string) => 'draft:' + meId + ':' + gid
+type ComposerDraft = {
+  picked?: [string, string][]
+  target?: string
+  attachments?: { name: string; size?: number; file?: FileRef }[]
+}
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { gid, info, meId, reply, onClearReply, onSend, onShowMembers, workingIds },
+  { gid, info, meId, reply, missingReply, onClearReply, onSend, onShowMembers, workingIds },
   ref,
 ) {
-  const [text, setText] = useState(() => tabStore.getItem(draftKey(meId, gid)) || '')
-  const visualKey = draftKey(meId, gid) + ':visualize'
+  const key = draftKey(meId, gid)
+  const [draft] = useState(() => readDraft<ComposerDraft>(key + ':context', {}))
+  const [visualTo, setVisualTo] = useState(draft.target ?? '')
+  const [text, setText] = useState(() => tabStore.getItem(key) || '')
+  const visualKey = key + ':visualize'
   const [visualize, setVisualize] = useState(() => tabStore.getItem(visualKey) === '1')
-  const swarmKey = draftKey(meId, gid) + ':swarm'
+  const swarmKey = key + ':swarm'
   const [swarm, setSwarm] = useState(() => tabStore.getItem(swarmKey) || '')
   const leads = useMemo(() => info.members.filter(m => info.swarmLeads?.includes(m.id)), [info.members, info.swarmLeads])
   const chooseSwarm = () => {
-    setSwarm(requestLead(leads, text, reply?.author?.id))
+    setSwarm(requestLead(leads, prose(text), reply?.author?.id))
   }
   useEffect(() => {
     if (swarm) tabStore.setItem(swarmKey, swarm)
     else tabStore.removeItem(swarmKey)
   }, [swarmKey, swarm])
   const hasAgent = info.members.some(m => m.kind === 'agent')
-  const [items, setItems] = useState<AttachmentUploadItem[]>([])
-  const uploaded = useRef(new Map<string, FileRef>())
+  const [items, setItems] = useState<AttachmentUploadItem[]>(() =>
+    (draft.attachments ?? []).map((x, i) => ({
+      id: 'draft-' + i,
+      name: x.name,
+      kind: 'file',
+      size: x.size,
+      status: x.file ? 'idle' : 'failed',
+      retryable: false,
+      error: x.file ? undefined : t('文件未上传完，请删除后重新选择'),
+    })),
+  )
+  const uploaded = useRef(
+    new Map<string, FileRef>((draft.attachments ?? []).flatMap((x, i) => (x.file ? [['draft-' + i, x.file] as const] : []))),
+  )
   const aborts = useRef(new Map<string, AbortController>())
   const [pop, setPop] = useState<Pop | null>(null)
   const [sel, setSel] = useState('')
   const ta = useRef<HTMLTextAreaElement>(null)
   const fileIn = useRef<HTMLInputElement>(null)
   const imageIn = useRef<HTMLInputElement>(null)
-  const picked = useRef(new Map<string, string>())
+  const picked = useRef(new Map<string, string>(draft.picked))
   const coarse = useMemo(isCoarse, [])
   // Room for the @ list between the top of the visible viewport and the composer: on phones the
   // keyboard shrinks the visual viewport, so a fixed max-height would hide most of the list.
@@ -111,12 +135,28 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   }, [pop])
 
   useEffect(() => {
-    tabStore.setItem(draftKey(meId, gid), text)
-  }, [gid, meId, text])
+    if (text) tabStore.setItem(key, text)
+    else tabStore.removeItem(key)
+  }, [key, text])
   useEffect(() => {
     if (visualize) tabStore.setItem(visualKey, '1')
     else tabStore.removeItem(visualKey)
   }, [visualKey, visualize])
+
+  useEffect(() => {
+    if (!visualize && visualTo) setVisualTo('')
+    const entries = [...picked.current].filter(([nick]) => text.includes('@' + nick))
+    writeDraft(
+      key + ':context',
+      entries.length || items.length || (visualize && visualTo)
+        ? {
+            picked: entries,
+            target: visualize ? visualTo : undefined,
+            attachments: items.map(it => ({ name: it.name, size: it.size, file: uploaded.current.get(it.id) })),
+          }
+        : null,
+    )
+  }, [items, key, text, visualize, visualTo])
 
   const itemsRef = useRef(items)
   itemsRef.current = items
@@ -137,9 +177,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     aborts.current.set(id, ac)
     setItems((xs) => xs.map((x) => (x.id === id ? { ...x, status: 'uploading', error: undefined } : x)))
     try {
-      const fd = new FormData()
-      fd.append('file', file)
-      const { file: f } = await api<{ file: FileRef }>('POST', '/files', fd, { signal: ac.signal })
+      let f: FileRef
+      if (file.size > MAX_FILE_SIZE) {
+        const fileId = await uploadOriginal(file, gid, ac.signal, () => {})
+        f = { id: fileId, size: file.size, mime: file.type, name: file.name }
+      } else {
+        const fd = new FormData()
+        fd.append('file', file)
+        f = (await api<{ file: FileRef }>('POST', '/files', fd, { signal: ac.signal })).file
+      }
       if (ac.signal.aborted) return
       aborts.current.delete(id)
       uploaded.current.set(id, f)
@@ -151,20 +197,21 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       aborts.current.delete(id)
       setItems((xs) => xs.map((x) => (x.id === id ? { ...x, status: 'failed', error: errorText(e) } : x)))
     }
-  }, [])
+  }, [gid])
 
   const addFiles = useCallback(
     (files: File[]) => {
-      const room = MAX_FILES - itemsRef.current.length
-      if (room <= 0) {
-        notify(tp('一条消息最多 {n} 个附件', MAX_FILES))
-        return
-      }
-      if (files.length > room) notify(tp('一条消息最多 {n} 个附件', MAX_FILES))
+      const room = Math.max(0, MAX_FILES - itemsRef.current.length)
       const added: AttachmentUploadItem[] = []
-      for (const file of files.slice(0, room)) {
-        if (file.size > MAX_FILE_SIZE) {
-          notify(t('{name} 超过 10 MB', { name: file.name }))
+      for (const file of files) {
+        const invalid = !file.size || file.size > MAX_ORIGINAL_SIZE
+        if (invalid || added.length >= room) {
+          added.push({
+            id: randId(), name: file.name, size: file.size, kind: 'file', status: 'failed',
+            file: invalid ? undefined : file,
+            retryable: !invalid,
+            error: invalid ? t('文件不能为空，单个原件最大 256 MB') : tp('一条消息最多 {n} 个附件', MAX_FILES),
+          })
           continue
         }
         const image = file.type.startsWith('image/')
@@ -180,7 +227,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
       if (!added.length) return
       setItems((xs) => [...xs, ...added])
-      for (const it of added) uploadOne(it.id, it.file!)
+      for (const it of added) if (it.status === 'uploading') uploadOne(it.id, it.file!)
     },
     [uploadOne],
   )
@@ -311,6 +358,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   // ---- send ----
 
+  const body = outgoingText(text)
+  const route = useMemo(
+    () => previewRoute(info, meId, body, reply?.author?.id, swarm, visualize ? visualTo : undefined),
+    [info, meId, body, reply, swarm, visualize, visualTo],
+  )
   const uploading = items.some((x) => x.status === 'uploading')
   const ready = items.filter((x) => uploaded.current.has(x.id))
   const failed = items.filter((x) => x.status === 'failed').length
@@ -318,31 +370,46 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const canSend = !!text.trim() || ready.length > 0 || failed > 0
 
   const send = () => {
-    const body = text.trim()
+    if (missingReply) return void notify(t('无法核对原消息，请检查后再发或取消回复'))
     if (uploading) {
       notify(t('附件上传中'))
       return
     }
-    if (failed) {
-      notify(tp('有 {n} 个附件上传失败：删除或重试后再发送', failed))
+    if (items.length > MAX_FILES) return void notify(tp('一条消息最多 {n} 个附件', MAX_FILES))
+    if (failed || ready.length !== items.length) {
+      const missing = items.find(it => it.status === 'failed' && it.retryable === false)
+      notify(missing?.error || tp('有 {n} 个附件上传失败：删除或重试后再发送', failed))
       return
     }
     if (!body && !ready.length) return
-    const mentions = [...picked.current].filter(([nick]) => body.includes('@' + nick)).map(([, id]) => id)
+    for (const [nick, id] of picked.current) {
+      if (prose(body).includes('@' + nick) && !info.members.some(m => m.id === id && memberName(m) === nick))
+        return void notify(t('成员有变化，请重新点名'))
+    }
+    if (visualize && (!route.addressed.length || !hasAgent)) return void notify(t('请先选择处理交互视图的成员'))
+    const mentions = [...route.ids].filter(id => id !== meId)
     let request = body
     if (swarm) {
       const target = leads.find(m => m.id === swarm)
       if (!target) return void notify(t('请选择本次协作的主管'))
-      if (mentions.some(id => id !== swarm) || (reply?.author?.kind === 'agent' && reply.author.id !== swarm) || /(?:^|\s)@all\b/i.test(body)) {
+      if (mentions.some(id => id !== swarm) || (reply?.author?.kind === 'agent' && reply.author.id !== swarm) || route.all) {
         return void notify(t('请只点名一名主管，由主管统一派工'))
       }
       const tag = '@' + (target.nick || target.displayName)
-      if (info.kind === 'group' && !body.includes(tag)) request = tag + ' ' + body
+      if (info.kind === 'group' && !route.ids.has(swarm))
+        request = tag + (/^(?:\s*>|    | {0,3}\t|\s*```|\s*~~~)/.test(body) ? '\n' : ' ') + body
       if (!mentions.includes(swarm)) mentions.push(swarm)
       request = '[Swarm] ' + request
     }
-    if (visualize && hasAgent) request = (VISUAL_REQUEST + ' ' + request).trim()
-    onSend({ text: request, mentions, replyTo: reply?.seq, files: ready.map((x) => uploaded.current.get(x.id)!) })
+    if (visualize && hasAgent) request = (VISUAL_REQUEST + ' ' + request).trimEnd()
+    onSend({
+      text: request,
+      mentions,
+      visualTarget: route.target?.id,
+      expectedAgents: route.addressed.map(m => m.id),
+      replyTo: reply?.seq,
+      files: ready.map(x => uploaded.current.get(x.id)!),
+    })
     for (const it of items) if (it.previewUrl) URL.revokeObjectURL(it.previewUrl)
     uploaded.current.clear()
     picked.current.clear()
@@ -400,18 +467,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </span>
         </div>
       )}
-      {visualize && hasAgent && (
+      {visualize && (
         <div className="mx-1 mb-1 flex items-center gap-2 text-xs">
           <span className="flex shrink-0 items-center gap-1 rounded-full bg-mention-me-light pl-2 text-mention-me">
             <Shapes className="size-3.5" aria-hidden />
             Visualize
             <Button type="button" variant="ghost" size="icon-xs" aria-label={t('移除交互视图请求')} onClick={() => setVisualize(false)}><X /></Button>
           </span>
-          {info.kind === 'group' && reply?.author?.kind !== 'agent' && !text.includes('@') && (
-            <button type="button" className="truncate text-muted-foreground hover:text-foreground hover:underline" onClick={insertAt}>
-              {t('选择要回答的 @agent')}
-            </button>
-          )}
+          {route.choose && (route.eligible.length ?
+            <select className="min-w-0 max-w-44 truncate bg-transparent py-1" aria-label={t('交给谁处理')} value={route.target?.id ?? ''} onChange={e=>setVisualTo(e.target.value)}>
+              <option disabled value="">{t('选择处理人')}</option>
+              {route.eligible.map(m=><option key={m.id} value={m.id}>{memberName(m)}{m.online ? '' : t('（离线）')}</option>)}
+            </select> : <button type="button" className="truncate" onClick={insertAt}>{t('选择要回答的 @agent')}</button>)}
+        </div>
+      )}
+      {info.kind==='group' && !route.choose && !swarm && !!(text.trim() || ready.length) && !pop && (
+        <div className="mx-1 mb-1 truncate text-[12px] text-muted-foreground">
+          {route.unknown ? t('有 @ 没有匹配到成员') + ' · ' : ''}
+          {route.notify.length===0 ? t('仅发到群') : route.notify.length===1
+            ? t('通知 {name}',{name:memberName(route.notify[0])}) + (route.notify[0].kind==='agent' && !route.notify[0].online ? t('（离线）') : '')
+            : tp('通知 {n} 位成员',route.notify.length)}
         </div>
       )}
       {speech.listening && (
@@ -420,7 +495,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           <span className="min-w-0 truncate">{speech.interim || t('正在听…说完点停止，文字会填进输入框')}</span>
         </div>
       )}
-      {reply && (
+      {missingReply ? <div className="mx-1 flex items-center gap-1 text-xs text-destructive">
+        {t('无法核对原消息，请检查后再发或取消回复')}
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={t('取消回复')} onClick={onClearReply}><X /></Button>
+      </div> : reply && (
         <div className="mx-1 mb-1 flex items-center gap-2 rounded-control bg-accent/70 py-1 pr-1 pl-2.5 text-[12.5px] text-muted-foreground animate-fade-up">
           <span className="min-w-0 flex-1 truncate">
             {replyTo[0]}
@@ -438,9 +516,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           dropzone={false}
           value={items}
           onValueChange={onItemsChange}
-          onRetry={(it) => it.file && uploadOne(it.id, it.file)}
+          onRetry={items.length > MAX_FILES ? undefined : it => {
+            if (it.file) uploadOne(it.id, it.file)
+          }}
           maxFiles={MAX_FILES}
-          maxFileSize={MAX_FILE_SIZE}
+          maxFileSize={MAX_ORIGINAL_SIZE}
           className="mb-1 max-h-48 overflow-y-auto px-1"
           classNames={{ row: 'min-h-11 rounded-control bg-accent/60 p-0.5 [&>div]:rounded-[6px] [&>div]:bg-card' }}
         />
@@ -491,7 +571,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 }
               }}
               actions={[
-                { value: 'file', label: t('上传附件'), description: tp('单个 10 MB 以内，最多 {n} 个', MAX_FILES), icon: <Paperclip /> },
+                { value: 'file', label: t('上传附件'), description: tp('每份最多 256 MB，最多 {n} 份', MAX_FILES), icon: <Paperclip /> },
                 { value: 'image', label: t('上传图片'), description: t('也可以直接粘贴或拖进来'), icon: <ImageIcon /> },
                 ...(leads.length && !swarm ? [{ value: 'swarm', label: 'Swarm', description: t('由主管分批派工并跟进交付'), icon: <Network /> }] : []),
                 ...(hasAgent && !visualize ? [{ value: 'visualize', label: 'Visualize', description: t('请求交互图表或小工具'), icon: <Shapes /> }] : []),

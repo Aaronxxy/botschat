@@ -1,0 +1,301 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  ArrowUpRight,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clock3,
+  CornerDownRight,
+  FileCheck2,
+  GitFork,
+  TriangleAlert,
+} from 'lucide-react'
+import { api, errorText } from '@/lib/api'
+import { fmtTime } from '@/lib/format'
+import { t } from '@/lib/t'
+import { cn } from '@/lib/utils'
+import type { Task } from '@/lib/tasks'
+import { normalizeTimeline, type TimelineData } from '@/lib/timeline'
+import { eventLabel, eventText, parsePrefix } from '@/lib/workstream'
+import {
+  attention,
+  closed,
+  executionSummary,
+  phaseLabels,
+  planPath,
+  sourcePath,
+  workTitle,
+  type Phase,
+  type WorkGoal,
+  type WorkPart,
+} from '@/lib/work-goals'
+import { reason } from '@/lib/swarm-reason'
+
+type TaskRenderer = (task: Task) => ReactNode
+export function PhaseTag({ phase }: { phase: Phase }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex max-w-full shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[11.5px] font-medium leading-4',
+        attention(phase) || phase === 'decision'
+          ? 'bg-warning/10 text-mention-me'
+          : phase === 'done'
+            ? 'bg-success/10 text-success'
+            : ['doing', 'delegated', 'review', 'rework'].includes(phase)
+              ? 'bg-tag text-brand'
+              : 'bg-muted text-muted-foreground',
+      )}
+    >
+      <span className="size-1.5 shrink-0 rounded-full bg-current" />
+      {t(phaseLabels[phase])}
+    </span>
+  )
+}
+
+export function kindLabel(g: WorkGoal) {
+  return g.kind === 'line' ? t('主线') : g.kind === 'team' ? t('多人协作') : t('独立任务')
+}
+const link = 'inline-flex max-w-full items-center gap-1 font-medium text-brand hover:underline'
+const muted = 'text-[12px] leading-5 text-muted-foreground'
+
+function Part({ part, render }: { part: WorkPart; render: TaskRenderer }) {
+  const { phase, step, task, child, person, depends, depth } = part
+  const cause = step?.reason && reason(step.reason)
+  const text =
+    task?.freezeReason ||
+    (task?.status === 'blocked' && task.blockedBy) ||
+    (depends.length ? t('等待 {items}', { items: depends.join(t('、')) }) : '') ||
+    (cause && cause !== step?.reason && cause !== t(phaseLabels[phase]) ? cause : '') ||
+    (['delegated', 'queued', 'pending', 'held', 'paused', 'cancelled', 'skipped'].includes(phase) ? '' : part.progress)
+  const subtitle = [person || (step ? t('成员信息不可用') : t('未分配')), text && text !== part.title ? text : '']
+    .filter(Boolean)
+    .join(' · ')
+  const prefix = task && parsePrefix(task.title)?.segs.slice(1).join(' · ')
+  const Icon = child ? GitFork : attention(phase) ? TriangleAlert : phase === 'done' ? Check : phase === 'waiting' ? Clock3 : null
+  return (
+    <div className="relative" style={{ marginInlineStart: depth ? `min(${Math.min(depth, 3) * 18}px,10%)` : 0 }}>
+      {depth > 0 && <CornerDownRight className="absolute top-4 -left-[17px] size-3.5 text-muted-foreground/60" />}
+      <details className="group/part rounded-card border border-border bg-card open:shadow-hairline">
+        <summary className="flex min-h-16 cursor-pointer list-none items-center gap-2 rounded-card px-3 py-2.5 hover:bg-accent/40 [&::-webkit-details-marker]:hidden">
+          {Icon ? (
+            <Icon className="hidden size-4 shrink-0 text-brand @min-[420px]:block" />
+          ) : (
+            <span className="hidden size-3.5 shrink-0 rounded-full border border-border @min-[420px]:block" />
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium">
+              {prefix && prefix !== part.title && <span className="mr-1.5 text-xs text-muted-foreground">{prefix}</span>}
+              {part.title}
+            </span>
+            <span className={cn('mt-0.5 block group-not-open/part:line-clamp-2', muted)}>{subtitle}</span>
+          </span>
+          <PhaseTag phase={phase} />
+          <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-open/part:rotate-180" />
+        </summary>
+        <div className="space-y-1.5 border-t border-border p-2 text-[13px]">
+          {child && (
+            <a className={cn(link, 'px-2')} href={planPath(child.id)}>
+              {child.goal} <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
+          {part.plan && !child && !task && (
+            <a className={cn(link, 'px-2')} href={planPath(part.plan.id)}>
+              {t('协作详情')} <ArrowUpRight className="size-3.5" />
+            </a>
+          )}
+          {task ? (
+            <ul>{render(task)}</ul>
+          ) : (
+            <p className={cn(muted, 'px-2')}>
+              {phase === 'scheduled' || phase === 'waiting' ? t('还没派出，暂不计入任务清单。') : t('暂无可查看的任务卡。')}
+            </p>
+          )}
+        </div>
+      </details>
+    </div>
+  )
+}
+
+function Records({ goal }: { goal: WorkGoal }) {
+  const [data, setData] = useState<TimelineData>()
+  const [error, setError] = useState('')
+  const singleGroup = goal.groupIds.length === 1 ? goal.groupIds[0] : ''
+  useEffect(() => {
+    const controller = new AbortController()
+    api<Record<string, unknown>>(
+      'GET',
+      '/timeline?days=30' + (singleGroup ? '&groupId=' + encodeURIComponent(singleGroup) : ''),
+      undefined,
+      { signal: controller.signal },
+    ).then(
+      (r) => {
+        if (!controller.signal.aborted) {
+          setData(normalizeTimeline(r))
+          setError('')
+        }
+      },
+      (e) => {
+        if (!controller.signal.aborted) setError(errorText(e))
+      },
+    )
+    return () => controller.abort()
+  }, [goal.id, goal.updated, singleGroup])
+  if (error) return <p className={muted}>{error}</p>
+  if (!data) return <p className={muted}>{t('加载中')}</p>
+  const tasks = new Map(goal.tasks.map((x) => [x.id, x]))
+  const events = data.events.filter((e) => e.taskId && tasks.get(e.taskId)?.groupId === e.groupId).sort((a, b) => b.at - a.at)
+  return (
+    <section className="divide-y divide-border">
+      <p className={cn('pb-3', muted)}>{events.length ? t('近 30 天的任务记录') : t('近 30 天没有可查看的记录。')}</p>
+      {events.map((e, i) => {
+        const title = workTitle(e.title)
+        const detail = ['rejected', 'progress', 'answered'].includes(e.kind) && e.detail && eventText(e)
+        return (
+          <div key={i} className="space-y-1 py-3 text-[13px]">
+            <div className="flex flex-wrap gap-x-2">
+              <span className="font-medium">
+                {data.people[e.actorId]?.name} · {eventLabel(e)}
+              </span>
+              <span className={cn(muted, 'ml-auto')}>{fmtTime(e.at)}</span>
+            </div>
+            <p>{title}</p>
+            {detail && detail !== title && <p className="text-body">{detail}</p>}
+            {!!e.seq && (
+              <a className={link} href={sourcePath(e.groupId, e.seq)}>
+                {t('查看原文')} #{e.seq}
+              </a>
+            )}
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+function Deliveries({ goal }: { goal: WorkGoal }) {
+  const deliveries = goal.tasks.filter((x) => x.deliverySeq).sort((a, b) => b.updatedAt - a.updatedAt)
+  if (!deliveries.length) return <p className={muted}>{t('还没有关联交付原文。')}</p>
+  return (
+    <section className="divide-y divide-border">
+      {deliveries.map((task) => (
+        <div className="flex flex-wrap items-center gap-3 py-3 text-[13px]" key={task.id}>
+          <FileCheck2 className="size-4 text-brand" />
+          <div className="min-w-32 flex-1">
+            <p className="font-medium">{workTitle(task.title)}</p>
+            <p className={muted}>
+              {[
+                task.deliveredName,
+                task.freezeReason
+                  ? t('待重新核对')
+                  : task.reviewedBy
+                    ? t('已独立审核')
+                    : task.independentReview
+                      ? t('待独立审核')
+                      : t('已提交'),
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          </div>
+          <a className={link} href={sourcePath(task.groupId, task.deliverySeq!)}>
+            {t('查看交付')} #{task.deliverySeq}
+            <ArrowUpRight className="size-3.5" />
+          </a>
+        </div>
+      ))}
+    </section>
+  )
+}
+
+export function GoalDetail({ goal: g, render }: { goal: WorkGoal; render: TaskRenderer }) {
+  const [tab, select] = useState('parts')
+  const primary = g.roots[0]
+  const jobs = executionSummary(g.plans)
+  const single = g.parts.length === 1 && g.kind === 'task'
+  const Icon = attention(g.phase) || g.phase === 'decision' ? TriangleAlert : g.phase === 'done' ? Check : Clock3
+  const source =
+    primary?.origin && primary.sourceSeq
+      ? sourcePath(primary.origin, primary.sourceSeq)
+      : single && g.tasks[0].origin
+        ? sourcePath(g.tasks[0].origin.groupId, g.tasks[0].origin.seq)
+        : single && g.tasks[0].sourceSeq
+          ? sourcePath(g.tasks[0].groupId, g.tasks[0].sourceSeq)
+          : ''
+  return (
+    <article
+      data-goal={g.id}
+      className="@container mx-auto w-full max-w-3xl space-y-5 p-4 text-[13px] leading-relaxed [overflow-wrap:anywhere] sm:p-6 lg:p-8"
+    >
+      <div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <span className={muted}>{kindLabel(g)}</span>
+          <PhaseTag phase={g.phase} />
+        </div>
+        <h2 className="text-[21px] leading-snug font-semibold tracking-tight @min-[460px]:text-[24px]">{g.title}</h2>
+        <div className={cn(muted, 'mt-3 flex flex-wrap items-center gap-x-3 gap-y-1')}>
+          {g.lead && <span>{t('{name} 负责', { name: g.lead })}</span>}
+          <span>{t('更新于 {time}', { time: fmtTime(g.updated) })}</span>
+          {source && (
+            <a className={link} href={source}>
+              {t('原始指令')}
+            </a>
+          )}
+          {primary && g.roots.length === 1 && (
+            <a className={cn(link, 'ml-auto')} href={planPath(primary.id)}>
+              {t('协作详情')}
+              <ChevronRight className="size-4" />
+            </a>
+          )}
+        </div>
+      </div>
+      <div className="flex items-start gap-3 rounded-card border border-border bg-muted/45 px-3.5 py-3.5">
+        <Icon className={cn('mt-0.5 size-4.5 shrink-0', attention(g.phase) ? 'text-mention-me' : 'text-brand')} />
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm leading-[1.55] font-medium">{g.summary}</p>
+          {!!g.check && !closed(g.phase) && <p className={muted}>{t('下次检查 {time}', { time: fmtTime(g.check) })}</p>}
+          {(g.phase === 'paused' || g.phase === 'cancelled') && (
+            <p className={muted}>{jobs || t('已开始的外部作业可能仍在运行。')}</p>
+          )}
+          {g.decisions.map((d) => (
+            <a key={d.id} className={cn(link, 'block')} href={sourcePath(d.groupId, d.seq)}>
+              {t('查看待决定事项')} #{d.seq} ↗
+            </a>
+          ))}
+        </div>
+      </div>
+      <div className="flex gap-6 border-b border-border" role="group" aria-label={t('任务详情')}>
+        {Object.entries({ parts: single ? t('进度') : t('分工'), records: t('任务记录'), delivery: t('交付') }).map(([id, name]) => (
+          <button
+            type="button"
+            key={id}
+            aria-pressed={tab === id}
+            onClick={() => select(id)}
+            className={cn(
+              'border-b-2 px-0.5 py-2 text-sm',
+              id === tab ? 'border-foreground font-medium' : 'border-transparent text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {name}
+          </button>
+        ))}
+      </div>
+      {tab === 'parts' ? (
+        <div className="space-y-2">
+          {(!single || primary) &&
+            g.roots.map((p) =>
+              g.roots.length > 1 || g.line ? (
+                <a key={p.id} href={planPath(p.id)} className={cn(link, 'block')}>
+                  {p.goal} ↗
+                </a>
+              ) : null,
+            )}
+          {single ? <ul>{render(g.tasks[0])}</ul> : g.parts.map((part) => <Part key={part.key} part={part} render={render} />)}
+        </div>
+      ) : tab === 'records' ? (
+        <Records goal={g} />
+      ) : (
+        <Deliveries goal={g} />
+      )}
+    </article>
+  )
+}

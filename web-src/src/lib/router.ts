@@ -41,7 +41,10 @@ export function parseRoute(hash = location.hash): Route {
     case 'me':
       return { name: 'me' }
     case 'tasks':
-      return p[1] === 'swarm' ? { name: 'tasks', swarm: p[2] || '' } : { name: 'tasks' }
+      if (p[1] === 'swarm') return { name: 'tasks', swarm: p[2] || '' }
+      if (p[1] === 'goal' && p[2]) return { name: 'tasks', goal:p[2] }
+      if (p[1] === 'lines' || p[1] === 'timeline' || p[1] === 'files') return { name:'tasks', tool:p[1] }
+      return { name: 'tasks' }
     case 'decisions':
       return { name: 'decisions' }
     case 'usage':

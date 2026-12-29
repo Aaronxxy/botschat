@@ -5,7 +5,17 @@ import "pichat/internal/i18n"
 func init() {
 	i18n.Add(map[string]string{
 		plainLanguageSkill: plainLanguageSkillEn,
-		"每项决定说明最多 %d 字，请把长篇依据放在相关消息中": "Each decision detail can be up to %d characters. Put longer evidence in related messages.",
+		"追问最多 1000 字":      "Follow-ups are limited to 1,000 characters",
+		"请用日常用语解释各选项的影响、风险和你的建议。": "Explain the impact and risk of each option in plain language, and tell me what you recommend.",
+		"申请已结束或提问人已离开，请刷新后查看":     "The request is closed or the requester left. Refresh to check.",
+		"追问（未做决定，只解释，不执行）%s":      "Follow-up (no decision made, explain only, take no action) %s",
+		"请求参数无效": "Invalid request parameters",
+		"这条追问已更改或撤回，请刷新后查看":              "This follow-up changed or was recalled. Refresh to check.",
+		"请重新选择交互视图的接收人":                  "Select the recipient for the interactive view again",
+		"接收人或权限有变化，请核对后再发":               "Recipients or permissions changed. Review before sending again.",
+		"用日常用语写具体动作和交付对象。步骤代号只放在 key 里。": "Name the action and deliverable in plain language. Keep step codes in key only.",
+		"让读者一眼看懂团队这次要解决什么问题，避免内部编号和缩写。":  "State the problem the team will solve, avoiding internal IDs and abbreviations.",
+		"每项决定说明最多 %d 字，请把长篇依据放在相关消息中":    "Each decision detail can be up to %d characters. Put longer evidence in related messages.",
 		"会发生什么": "What will happen",
 		"其他选择":  "Alternatives",
 		"风险和限制": "Risks and limits",

@@ -14,7 +14,9 @@
 
 当服务端支持 `componentUI: 1`，优先用 `pichat-ui` 做联动试算、比较和按需展开的分析。先给一句可独立阅读的 Markdown 结论，再在合适位置用独占行的代码围栏，写有实际作用的 JSX 和浏览器本地 JavaScript。不要写 import、外层 HTML、脚本标签或第二层代码围栏。
 
-```pichat-ui {"title":"义卖试算 · 示例"}
+同时有 `componentChecks: 1` 时，地图、试算和可排序明细优先加 `"checked":true`。地图先核对边界来源，试算写清基准、公式和假设，实测值与试算值分开。Metric.value 传有限数字，单位单独放在 unit，格式用 digits 或 prefix。Slider 明确最小值、最大值和正步长。Table 用对象数组和真实列名，表头注明单位，缺失值填 null。不要把缺数或除零当零。独立展示项分开写。收到某个字段的修复请求时，核对来源、参数与单位，保留可用部分，给出完整的更正视图。
+
+```pichat-ui {"title":"义卖试算 · 示例","checked":true}
 function App() {
   const [n, setN] = useState(13)
   const [price, setPrice] = useState(2)

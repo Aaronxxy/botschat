@@ -2,7 +2,6 @@
 // time shows data at once (over a slow link each request is a full round trip).
 import { getAndKeep } from './api'
 import { getState, loadAgents, prefetchChat } from './store'
-import { boardQuery } from './tasks'
 
 const RECENT_CHATS = 5
 
@@ -14,7 +13,7 @@ export function prefetchAfterLogin() {
     const me = getState().me
     if (!me) return
     // Same paths as the pages use, so lastGet finds them.
-    const paths = ['/agents/overview', '/orgs', '/orgs/chart', `/tasks?${boardQuery({ status: 'open' })}`, '/agent-groups', '/usage?days=7&scope=mine']
+    const paths = ['/agents/overview', '/orgs', '/orgs/chart', '/agent-groups', '/usage?days=7&scope=mine']
     if (me.isAdmin) paths.push('/admin/users')
     await Promise.all([loadAgents().catch(() => {}), ...paths.map((p) => getAndKeep(p).catch(() => {}))])
     const recent = [...getState().groups]

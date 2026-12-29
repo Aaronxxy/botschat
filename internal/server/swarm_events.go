@@ -183,6 +183,13 @@ func (s *Server) deliverSwarm(id int64) {
 		}
 		s.rl.allow(agentBudgetKey(ev.To, r.Group), lim.perAgent, time.Hour)
 		meta := obj{"type": "swarm", "protocol": swarmProtocol, "swarmId": r.ID, "action": ev.Kind, "agentId": ev.To, "commander": true, "eventId": id, "step": ev.Key, "taskId": ev.Task}
+		// The workspace is already authorised to read this step. Keep
+		// exact instructions in the body, a short title in human previews.
+		if v != nil {
+			meta["headline"] = truncRunes(v.Title, 100)
+		} else {
+			meta["headline"] = truncRunes(r.Goal, 100)
+		}
 		if v != nil && v.pendingTeam() && ev.To == v.Worker {
 			meta["team"] = true
 		}

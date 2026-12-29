@@ -884,7 +884,13 @@ func (s *Server) postDecision(c *ctx) (any, error) {
 }
 
 const decisionSelect = `SELECT d.id,d.group_id,g.name,g.kind,d.seq,d.agent_id,COALESCE(ma.nick,pa.display_name,''),d.ask_to,COALESCE(mt.nick,pt.display_name,''),
-	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,''),COALESCE(d.task_id,''),COALESCE(d.task_approval,''),COALESCE(d.details,''),d.answer_option
+	d.question,d.options,d.status,COALESCE(d.answer,''),COALESCE(d.answered_by,''),d.answer_seq,d.created_at,d.answered_at,COALESCE(d.changes,''),COALESCE(d.task_id,''),COALESCE(d.task_approval,''),COALESCE(d.details,''),d.answer_option,
+	(SELECT json_object('seq',q.seq,'question',q.body,'replySeq',r.seq,'reply',substr(r.body,1,1200))
+	  FROM messages q LEFT JOIN messages r ON r.group_id=q.group_id AND r.recalled_at IS NULL AND r.seq=(
+	    SELECT max(a.reply_seq) FROM request_replies a WHERE a.group_id=q.group_id AND a.seq=q.seq AND a.agent_id=d.agent_id AND a.progress=0)
+	  WHERE q.group_id=d.group_id AND q.reply_to=d.seq AND q.recalled_at IS NULL
+	    AND json_extract(q.meta,'$.type')='clarification' AND json_extract(q.meta,'$.decisionId')=d.id
+	  ORDER BY q.seq DESC LIMIT 1)
 	FROM decisions d JOIN groups g ON g.id=d.group_id
 	LEFT JOIN principals pa ON pa.id=d.agent_id LEFT JOIN members ma ON ma.group_id=d.group_id AND ma.principal_id=d.agent_id
 	LEFT JOIN principals pt ON pt.id=d.ask_to LEFT JOIN members mt ON mt.group_id=d.group_id AND mt.principal_id=d.ask_to`
@@ -899,7 +905,8 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 		var id, gid, gname, gkind, agent, agentName, to, toName, q, opts, st, ans, by, changes, taskID, approval, details string
 		var seq, created int64
 		var aseq, answered, option sql.NullInt64
-		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes, &taskID, &approval, &details, &option); err != nil {
+		var clarification sql.NullString
+		if err := rows.Scan(&id, &gid, &gname, &gkind, &seq, &agent, &agentName, &to, &toName, &q, &opts, &st, &ans, &by, &aseq, &created, &answered, &changes, &taskID, &approval, &details, &option, &clarification); err != nil {
 			return nil, err
 		}
 		var ol []string
@@ -911,6 +918,9 @@ func scanDecisions(rows *sql.Rows, err error) ([]obj, error) {
 			"askTo": obj{"id": to, "name": toName}, "question": q, "options": ol, "status": st, "answer": nil, "answeredBy": nil,
 			"answerSeq": nil, "createdAt": created, "answeredAt": nil, "changes": nil}
 		addDecisionDetails(d, details)
+		if clarification.Valid {
+			d["clarification"] = json.RawMessage(clarification.String)
+		}
 		if st == "answered" && option.Valid {
 			d["answerOption"] = option.Int64
 		}

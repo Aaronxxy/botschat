@@ -347,7 +347,7 @@ func (s *Server) swarmDefinition(a *actor) obj {
 	str := obj{"type": "string"}
 	number := obj{"type": "integer", "minimum": 1}
 	step := obj{"type": "object", "additionalProperties": false, "required": []string{"key", "title", "worker", "needs"}, "properties": obj{
-		"key": obj{"type": "string", "pattern": swarmKey.String()}, "title": str,
+		"key": obj{"type": "string", "pattern": swarmKey.String()}, "title": obj{"type": "string", "description": s.ta(a, "用日常用语写具体动作和交付对象。步骤代号只放在 key 里。")},
 		"workspace": obj{"type": "string", "enum": []string{"inherit", "worktree", "clone"}},
 		"fork":      str, "brief": str, "worker": str, "reviewer": str,
 		"team":    obj{"type": "boolean", "description": s.ta(a, "要求主管创建直属成员的子计划，核实后汇总。Agent 新建顶层单步计划且只有一位可分工的主管、没有审核人时默认开启。仅本人办理时设 false。")},
@@ -363,7 +363,7 @@ func (s *Server) swarmDefinition(a *actor) obj {
 				"branch", "post", "pause", "resume", "skip", "retry", "reassign", "cancel", "limits",
 			}},
 			"accept":    obj{"type": "boolean", "description": s.ta(a, "仅 branch 可用。获派的主管核实输入后设为 true，在同一事务中接单并派给直属下属。")},
-			"goal":      str,
+			"goal":      obj{"type": "string", "description": s.ta(a, "让读者一眼看懂团队这次要解决什么问题，避免内部编号和缩写。")},
 			"sourceSeq": number, "fork": str, "urgent": obj{"type": "boolean"},
 			"workspace": obj{"type": "string", "enum": []string{"empty", "worktree", "clone"}},
 			"helper":    str,

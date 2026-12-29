@@ -429,7 +429,7 @@ test('agents are told to lay messages out: conclusion first, paragraphs, numbere
   for (const tier of ['restricted', 'full']) {
     const p = buildPrompt({ ...base, tier });
     // The final answer is laid out the same way at every tier.
-    assert.match(p, /你的最终回答会作为一条消息发到群里并回复 #1。写法：先写结论；超过两三句就分段/, tier);
+    assert.match(p, /你的最终回答会作为一条消息发到群里并回复 #1。写法：先写结论，超过两三句就分段，多件事分点写/, tier);
   }
 });
 
@@ -538,8 +538,10 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   // Reviewed defaults for cross-group coordination, older servers and human-facing reports.
   assert.match(zh, /sourceGroupId 和 sourceSeq/);
   assert.match(zh, /给人看的消息、日报和报告附件/);
+  assert.match(zh, /任务、主线、协作的标题.*一句话/);
+  assert.match(zh, /复查时间不能当交期/);
   assert.match(zh, /追问只解释/);
-  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), 'dc19ac10a79047521417434d4d7dff3faf23728a8156de3cade305deb10253de');
+  assert.equal(crypto.createHash('sha256').update(zh).digest('hex'), '2d907cebc3051a02dba3c7e2cf13a0ce93a7a8bf1da686d38cb57d9f1efb5002');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {

@@ -171,8 +171,8 @@ export function Overview(props: Details) {
         </div>
         <span className={cn(sub, 'inline-flex items-center gap-1.5')}><UsersRound className="size-3.5" />{t('主管')} · {name(run.lead)}</span>
       </div>
-      <div className="flex h-1.5 gap-0.5" aria-hidden>
-        {run.steps.map(v => <span key={v.key} className={cn('flex-1 rounded-sm', needsAttention(v) ? 'bg-amber-500' : v.state === 'done' ? 'bg-emerald-500' : ['doing', 'review'].includes(v.state) ? 'bg-sky-500' : 'bg-muted-foreground/20')} />)}
+      <div className="h-1.5 overflow-hidden rounded-full bg-muted-foreground/20" role="progressbar" aria-label={t('步骤已完成')} aria-valuemin={0} aria-valuemax={run.steps.length} aria-valuenow={counts.done}>
+        <div className="h-full rounded-full bg-emerald-500" style={{width: `${run.steps.length ? 100 * counts.done / run.steps.length : 0}%`}} />
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-[13px]">
         {[[t('执行中'), counts.doing - split - delegated - returned - reassign - paused], [t('待接单'), counts.queued - delayed - onHold], [t('等待中'), counts.waiting], [t('待独审'), counts.review], [t('需处理'), counts.blocked + onHold], [t('待拆分'), split], [labels.delegated, delegated], [labels.returned, returned], [labels.reassign, reassign], [labels.paused, paused], [labels.pending, delayed], [t('已跳过'), counts.skipped]].map(([label, n], i) =>

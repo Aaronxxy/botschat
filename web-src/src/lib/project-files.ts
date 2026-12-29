@@ -25,7 +25,7 @@ export type FilePage = { files: ProjectFile[]; next: string }
 type Upload = { uploadId: string; chunkBytes: number; offset: number; sha256?: string; fileId?: string }
 type Progress = (percent: number) => void
 const block = 4 * 1024 * 1024
-const maxSize = 256 * 1024 * 1024
+export const MAX_ORIGINAL_SIZE = 256 * 1024 * 1024
 
 export async function digestBlob(blob: Blob, signal: AbortSignal) {
   const hash = sha256.create()
@@ -39,7 +39,7 @@ export async function digestBlob(blob: Blob, signal: AbortSignal) {
 export function validateFiles(files: File[]) {
   if (files.length < 1 || files.length > 8) throw Error(t('每次可发送 1 到 8 份文件'))
   if (new Set(files.map(f => f.name)).size !== files.length) throw Error(t('请分开发送同名文件'))
-  if (files.some(f => !f.size || f.size > maxSize)) throw Error(t('文件不能为空，单个原件最大 256 MB'))
+  if (files.some(f => !f.size || f.size > MAX_ORIGINAL_SIZE)) throw Error(t('文件不能为空，单个原件最大 256 MB'))
 }
 
 // Re-selecting the same bytes after a disconnect resumes at the server offset.
@@ -75,7 +75,7 @@ export function receipt(file: ProjectFile, state: 'downloaded' | 'verified' | 'u
 }
 
 export async function verifiedDownload(file: ProjectFile, signal: AbortSignal, progress: Progress) {
-  if (!(file.size > 0 && file.size <= maxSize)) throw Error(t('文件不能为空，单个原件最大 256 MB'))
+  if (!(file.size > 0 && file.size <= MAX_ORIGINAL_SIZE)) throw Error(t('文件不能为空，单个原件最大 256 MB'))
   const hash = sha256.create()
   const parts: ArrayBuffer[] = []
   const path = resource(file) + '/content'

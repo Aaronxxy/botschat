@@ -184,8 +184,8 @@ console.log(JSON.stringify({event:'result', result:{conversation_id:'${randomUUI
   assert(newPlan && latest.runs.length === 3, 'Listener fallback failed to create exactly one plan');
   const replies = (await messages(dm)).filter(m => m.author?.id === lead.id);
   assert(replies.at(-1).text.includes(newPlan.id) && !JSON.stringify(replies).includes('PICHAT_PLAN_'));
-  assert(replies.at(-1).text.includes('待接单 1'), 'a queued assignment must not count as accepted');
-  assert(replies.at(-1).text.includes('还没有下属分工'), 'a manager assignment is not a team receipt');
+  assert(/等主管接单|1 项待接单/.test(replies.at(-1).text), 'a queued assignment must not count as accepted');
+  assert.match(replies.at(-1).text, /等主管接单后再分给下属/, 'a manager assignment is not a team receipt');
   // A valid start with only a supervisor must reach their actual team. A
   // conversational acknowledgment alone must not change the task.
   assert.equal((await status(newPlan.id)).run.steps[0].team, true);

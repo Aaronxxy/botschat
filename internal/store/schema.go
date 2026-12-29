@@ -891,4 +891,13 @@ CREATE TABLE task_origins (
 	`
 ALTER TABLE decisions ADD COLUMN details TEXT;
 ALTER TABLE decisions ADD COLUMN answer_option INTEGER;
+`,
+	// 55: Bound lookups to the original question or instruction. A release
+	// request is distinct from a signed-in runner reporting that it exited.
+	`
+ALTER TABLE swarm_helpers ADD COLUMN reported_exit_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX ix_task_source ON tasks(group_id,source_seq) WHERE source_seq IS NOT NULL;
+CREATE INDEX ix_origin_source ON task_origins(group_id,seq);
+CREATE INDEX ix_swarm_request ON swarm_runs(origin,source_seq) WHERE source_seq>0;
+CREATE INDEX ix_message_reply ON messages(group_id,reply_to,seq) WHERE reply_to IS NOT NULL;
 `}

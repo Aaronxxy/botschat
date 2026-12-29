@@ -37,7 +37,7 @@ type waker struct {
 func newWaker(s *Server) *waker { return &waker{s: s, pending: map[string]*pendingWake{}} }
 
 // dispatch applies limits to targets and schedules wakes; it returns woken ids and skipped entries.
-func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []target, ms []gm) ([]string, []obj) {
+func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []target, ms []gm, informational bool) ([]string, []obj) {
 	s := w.s
 	woken, notWoken := []string{}, []obj{}
 	byID := map[string]gm{}
@@ -82,7 +82,7 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 		}
 		// Granted agents command too; their messages still count hops and the owner budget above.
 		// A restricted run's message never commands: it may just relay a non-commander's words.
-		commander := postCanCommand(author) && s.canCommand(s.db.R, author.ID, t.id, gid)
+		commander := !informational && postCanCommand(author) && s.canCommand(s.db.R, author.ID, t.id, gid)
 		if author.isHuman() && !commander && !s.rl.allow("sender:"+author.ID+":"+t.id, 10, time.Hour) {
 			skip("sender_limit")
 			continue

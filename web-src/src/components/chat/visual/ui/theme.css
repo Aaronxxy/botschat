@@ -209,3 +209,28 @@
 .ui-donut button i { width: .72em; height: .72em; border-radius: 4px; flex: none }
 .ui-donut b { font-weight: 590; margin-inline-start: auto; text-align: right }
 @media (pointer: coarse) { .ui-donut button { min-height: 44px } }
+
+/* Inline failures take the place of the affected component only. */
+.ui-issue {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--orange) 7%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--orange) 26%, var(--border));
+  border-radius: 12px;
+  padding: 10px 12px 5px;
+  overflow-wrap: anywhere;
+  font-size: .9rem;
+}
+.ui-grid:has(> .ui-issue) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(218px, var(--ui-min), var(--basis))), 1fr));
+}
+.ui-row > .ui-issue { flex: 1 1 218px }
+.ui-issue strong { display: block; margin-bottom: 2px }
+.ui-issue > div { display: flex; align-items: flex-start; gap: 7px }
+.ui-issue [role=status] > svg { flex: none; color: var(--orange); margin-top: 2px }
+.ui-issue summary { color: var(--muted-foreground); cursor: pointer; padding: 8px 0 5px; font-size: .93em }
+.ui-issue-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 6px }
+.ui-issue code { font-size: .93em; white-space: normal; color: var(--muted-foreground) }
+.ui-issue .ui-button { padding: 5px 0; font-size: inherit; white-space: nowrap; min-height: 36px }
+@media (pointer: coarse) {
+  .ui-issue .ui-button { min-height: 44px }
+}

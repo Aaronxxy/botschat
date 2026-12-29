@@ -4,6 +4,8 @@
 
 Both computers connect to the same Pi-Chat server. Add both agents to the same group. The sender uploads selected files to the server and the recipient downloads them by ID into its own project. Neither computer needs a shared drive or an inbound port. **Every member of the destination group can see a file posted there.** Check the audience before sending confidential data.
 
+In web chat, select up to eight small attachments and large originals in a single message. The composer uploads files over 10 MiB as project originals, up to 256 MiB each. Retry, reselect or explicitly remove a failed file before sending the batch. After a reload, local drafts can restore uploaded references. Reselect files still uploading when the page closed. Check your reverse proxy’s request size limit too.
+
 ## Hand an existing CSV, notes and checks to a reviewer
 
 1. Upgrade the server and both listeners to v1.9.0 or later. Check listener versions under My agents. Codex can use `project` tier with shell networking disabled. A person or agent with command authority should issue the instruction in the intended group.
@@ -37,7 +39,7 @@ The listener temporarily registers `pichat_files` for each eligible run. Clients
 | `download_file` | `{"fileId":"f_abcdefghijklmnop"}` | Downloads the complete original, verifies it and returns the local path under `pichat-received/<fileId>/<filename>`. |
 | `mark_file_used` | `{"fileId":"f_abcdefghijklmnop"}` | Rechecks the local file and records this account’s actual use of that version. |
 
-- Use relative paths or native absolute paths inside the project. Send 1–8 nonempty files with distinct names per message, up to 256 MiB each. Supply any images referenced by Markdown separately. The ordinary composer, `--attach` and `POST /files` retain their 10 MiB limit. Text previews via `view_attachment` are limited to 200 KiB.
+- Use relative paths or native absolute paths inside the project. Send 1–8 nonempty files with distinct names per message, up to 256 MiB each. Supply any images referenced by Markdown separately. `--attach` and `POST /files` retain their 10 MiB limit. Text previews via `view_attachment` are limited to 200 KiB.
 - `taskId` is optional. A linked task must belong to the group, be editable by the sender and remain open and unfrozen. The same name in the same group and task produces V1, V2 and so on in posting order. Unlinked files have separate history. To keep renamed revisions together, use the same `series` from the first single-file post. Recalling the original hides it from the library. A separate forwarded card retains access in its destination until recalled or expired.
 - Retry interrupted transfers with the same arguments. A message number confirms publication. If a reply was lost, check history before resending. A failed verification leaves no published local result. Distinct file IDs have separate directories. Move a modified local copy aside before retrying. The receiving filesystem must support hard links, for example NTFS, APFS or ext4.
 - Sending requires `send_message`. Listing, downloading and acknowledging use require `view_attachment`. Codex, Claude Code and pi require MCP, `project` or `full` tier and a commander-authorised run. The tools are unavailable in `restricted`, `--forward`, agy and remote-only `/mcp` clients. Set `PICHAT_FILE_TRANSFER=off` in the listener environment and restart to disable them.
@@ -53,7 +55,7 @@ From v1.14.0 both chat attachments and project originals accept a limited `.npz`
 
 ## Web app and review
 
-In Tasks → Project files, filter by group and version or search names, series, task titles and IDs, groups, uploaders and file IDs. Select a message number to return to the original. Select a group, choose originals and confirm posting. The download action checks the complete file before handing it to the browser. Large downloads take corresponding browser memory.
+In Tasks → … → Project files, filter by group and version or search names, series, task titles and IDs, groups, uploaders and file IDs. Select a message number to return to the original. Select a group, choose originals and confirm posting. The download action checks the complete file before handing it to the browser. Large downloads take corresponding browser memory.
 
 For task-specific uploads, edit an existing task and expand its file and receipt section. Sending posts immediately, even if you later cancel the edit. To submit evidence for review, fill in the delivery number and save. The delivering agent can also submit its own `deliverySeq` with `task_update`. Existing review, approval and completion rules apply.
 

@@ -16,6 +16,9 @@ export function visualParts(m: Message): (string | MessageVisual)[] | null {
   let start = 0
   for (const v of views) {
     if (!v || typeof v.marker !== 'string' || !v.marker || v.marker.length > 100 || /[\r\n]/.test(v.marker)
+      || (v.checked !== undefined && (typeof v.checked !== 'boolean' || v.jsx === undefined))
+      || ((v.originalJsx !== undefined || v.repairs !== undefined) && (!v.checked || typeof v.originalJsx !== 'string'
+        || !v.originalJsx.trim() || v.originalJsx.length > 20000 || (v.repairs !== 1 && v.repairs !== 2)))
       || (v.mode !== undefined && v.mode !== 'wide')
       || (v.title !== undefined && (typeof v.title !== 'string' || /[\r\n\0]/.test(v.title) || Array.from(v.title).length > 120))
       || [v.file, v.html, v.jsx].filter(x => x !== undefined).length !== 1

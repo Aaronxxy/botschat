@@ -24,7 +24,7 @@ const canCommandSQL = `EXISTS(SELECT 1 FROM principals ag JOIN principals au ON 
 // viaCommandsSQL is true when message alias m was not written by a restricted run: a reply an
 // agent wrote while running for a non-commander must not carry command authority onward.
 func viaCommandsSQL(m string) string {
-	return `COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted' AND ` + m + `.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=` + m + `.author_id)`
+	return `COALESCE(json_extract(` + m + `.meta,'$.type'),'')<>'clarification' AND COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted' AND ` + m + `.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=` + m + `.author_id)`
 }
 
 // postCanCommand reports whether a message posted by a can carry command authority at all
@@ -218,7 +218,8 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 				v = s.canCommand(q, aid, reader.ID, gid)
 				cmd[aid] = v
 			}
-			au["canCommandYou"] = v && au["superseded"] != true && !viaRestricted(m["via"])
+			meta, _ := m["meta"].(obj)
+			au["canCommandYou"] = meta["type"] != "clarification" && v && au["superseded"] != true && !viaRestricted(m["via"])
 		}
 	}
 	// mentions: who the message @s; replyWakes: whom its reply notified (v0.4.0: a human, or an
@@ -454,6 +455,10 @@ func (s *Server) recall(c *ctx) (any, error) {
 		if _, err := tx.Exec(`UPDATE messages SET recalled_at=? WHERE group_id=? AND seq=?`, now(), gid, seq); err != nil {
 			return err
 		}
+		s.updateClarification(tx, after, gid, seq)
+		for _, question := range affected {
+			s.updateClarification(tx, after, gid, question.Seq)
+		}
 		if err := s.recallDelivery(tx, after, gid, seq, c.a.ID); err != nil {
 			return err
 		}
@@ -494,6 +499,8 @@ type sendReq struct {
 	IgnoreNew        bool     `json:"ignoreNew"`
 	Until            *int64   `json:"until"`
 	MentionAll       bool     `json:"mentionAll"`
+	ExpectedAgents   []string `json:"expectedAgents"`
+	VisualTarget     string   `json:"visualTarget"`
 	// noPush (v1.3.0, server-side only): a non-urgent decision; the digest pushes it later.
 	noPush bool
 	brief  bool // set only by the agent-token quick status path
@@ -573,6 +580,7 @@ func parseMentions(text string, explicit []string, ms []gm) (ids []string, all b
 			unmatched = append(unmatched, e)
 		}
 	}
+	text = addressableText(text)
 	// Longest nick first so "CC2" wins over "CC".
 	sorted := append([]gm(nil), ms...)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -660,15 +668,15 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	if len(req.OpKey) > 128 {
 		return nil, badRequest("opKey 太长")
 	}
+	if !s.rl.allow("send:"+string(a.TokenHash), 30, time.Minute) {
+		return nil, errf(429, "rate_limited", "发送太频繁，每分钟最多 30 条")
+	}
 	routingText := req.Text
 	if a.isAgent() && req.meta == nil && req.saveDecision == nil && req.saveDelegation == nil {
 		routingText = s.compileVisuals(&req)
 	}
 	if req.Response != "" && req.meta == nil {
 		req.meta = obj{"type": req.Response}
-	}
-	if !s.rl.allow("send:"+string(a.TokenHash), 30, time.Minute) {
-		return nil, errf(429, "rate_limited", "发送太频繁，每分钟最多 30 条")
 	}
 	var (
 		msg       obj
@@ -696,6 +704,17 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				list, err := s.fetchMessages(tx, a, gid, `m.seq=?2`, oseq)
 				if err != nil || len(list) == 0 {
 					return err
+				}
+				if req.meta["type"] == "clarification" {
+					var matches bool
+					err := tx.QueryRow(`SELECT coalesce(json_extract(meta,'$.decisionId')=? AND json_extract(meta,'$.type')='clarification' AND body=? AND recalled_at IS NULL,0)
+					  FROM messages WHERE group_id=? AND seq=?`, req.meta["decisionId"], req.Text, gid, oseq).Scan(&matches)
+					if err != nil {
+						return err
+					}
+					if !matches {
+						return errf(409, "decision_changed", "这条追问已更改或撤回，请刷新后查看")
+					}
 				}
 				msg, dup = list[0], true
 				msg["new"] = false
@@ -739,8 +758,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if brief {
 			// A substantive reply or a recall may have raced the snapshot.
 			var pending bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM direct_requests d WHERE group_id=? AND seq=? AND agent_id=?
-			  AND NOT EXISTS(SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id))`,
+			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM direct_requests d JOIN messages m ON m.group_id=d.group_id AND m.seq=d.seq WHERE d.group_id=? AND d.seq=? AND d.agent_id=?
+			  AND m.recalled_at IS NULL AND `+viaCommandsSQL("m")+` AND NOT EXISTS(SELECT 1 FROM request_replies r WHERE r.group_id=d.group_id AND r.seq=d.seq AND r.agent_id=d.agent_id))`,
 				gid, *req.ReplyTo, a.ID).Scan(&pending); err != nil {
 				return err
 			}
@@ -787,6 +806,16 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		for _, m := range ms {
 			byID[m.id] = m
 		}
+		if req.VisualTarget != "" {
+			if !a.isHuman() || gkind != "group" || !(strings.HasPrefix(routingText, "[Visualize] ") || routingText == "[Visualize]" && len(req.Files) > 0) || req.ExpectedAgents == nil {
+				return badRequest("请重新选择交互视图的接收人")
+			}
+			member := byID[req.VisualTarget]
+			if member.kind != "agent" || member.disabled || !s.canCommand(tx, a.ID, member.id, gid) {
+				return errf(409, "target_changed", "接收人或权限有变化，请核对后再发")
+			}
+			req.Mentions = append(req.Mentions, member.id)
+		}
 		ids, all, unmatched := parseMentions(routingText, req.Mentions, ms)
 		allOK := (all || req.MentionAll) && a.isHuman() && isManager(role) && gkind == "group"
 		seen := map[string]bool{a.ID: true}
@@ -820,6 +849,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			for _, m := range ms {
 				addT(m.id, "dm")
 			}
+		}
+		if a.isHuman() && req.ExpectedAgents != nil && !sameRecipients(req.ExpectedAgents, targets, byID) {
+			return errf(409, "target_changed", "接收人或权限有变化，请核对后再发")
 		}
 		// An explicitly selected Swarm lead must be the only agent woken.
 		// Text pasted after choosing the lead can still contain real @nicks.
@@ -933,11 +965,9 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				return err
 			}
 		}
-		// Sending marks the group read up to the new message, except for an agent with unread messages
-		// from others (it posted with ignoreNew, e.g. a run's reply): those arrived while it worked
-		// and must still reach it, so its read position stays put (its own messages never count as unread).
+		// Sending is not evidence that intervening messages were visible.
 		advance := true
-		if a.isAgent() {
+		if lastRead+1 < seq {
 			var others int
 			tx.QueryRow(`SELECT COUNT(*) FROM messages WHERE group_id=? AND seq>? AND seq<? AND (author_id IS NULL OR author_id<>?)`, gid, lastRead, seq, a.ID).Scan(&others)
 			advance = others == 0
@@ -973,7 +1003,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 	if a.isHuman() {
 		s.rl.reset(budgetKey(a.ID, gid))
 	}
-	woken, notWoken := s.wk.dispatch(a, gid, seq, hop, targets, ms)
+	woken, notWoken := s.wk.dispatch(a, gid, seq, hop, targets, ms, req.meta["type"] == "clarification")
 	if !req.noPush {
 		pushText := routingText
 		if req.meta != nil && req.meta["type"] == "forward" && strings.TrimSpace(pushText) == "" {
