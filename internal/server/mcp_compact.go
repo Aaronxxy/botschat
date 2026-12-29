@@ -11,7 +11,7 @@ import (
 // Compact is a negotiated view of the existing tool grants. Direct clients,
 // restricted turns and the coordination bridge keep their original catalog.
 func compactEligible(a *actor) bool {
-	return a != nil && opsCommander(a) && a.ExecutionID != "" && repairWorker(a.ID) != ""
+	return a != nil && opsCommander(a) && a.ExecutionID != "" && (repairWorker(a.ID) != "" || decisionAgent(a.RunLabel) == a.ID && a.ID != "")
 }
 
 type compactAction struct {
@@ -28,6 +28,9 @@ var compactRoutes = []compactAction{
 	{"task", "create", "task_add"},
 	{"task", "update", "task_update"},
 	{"task", "deliver", "deliver"},
+	{"task", "propose", "propose"},
+	{"task", "decide", "decide"},
+	{"task", "dispatch", "dispatch"},
 	{"message", "send", "send_message"},
 	{"message", "forward", "forward_messages"},
 	{"lookup", "messages", "search_messages"},
@@ -55,6 +58,15 @@ var compactHelp = map[string]string{
 
 func (s *Server) compactAllowed(a *actor, h string) bool {
 	switch h {
+	case "decide", "propose", "dispatch":
+		decider := decisionAgent(a.RunLabel)
+		if decider == "" || !s.builtinFor(a, "task_update") || !s.builtinFor(a, "send_message") || !s.builtinFor(a, "delegate") {
+			return false
+		}
+		if h == "decide" {
+			return a.ID == decider
+		}
+		return repairWorker(a.ID) != "" && a.ID != decider
 	case "snapshot":
 		return s.builtinFor(a, "task_list") && s.builtinFor(a, "team_report") && s.builtinFor(a, "wake_me")
 	case "deliver":
@@ -68,6 +80,15 @@ func (s *Server) compactAllowed(a *actor, h string) bool {
 
 func compactSchema(defs map[string]obj, h string) obj {
 	switch h {
+	case "decide", "propose", "dispatch":
+		num := obj{"type": "integer", "minimum": 1}
+		if h == "decide" {
+			return obj{"properties": obj{"requestSeq": num, "verdict": obj{"type": "string", "enum": []string{"approve", "reject", "revoke"}}}, "required": []string{"requestSeq", "verdict"}}
+		}
+		if h == "dispatch" {
+			return obj{"properties": obj{"decisionSeq": num}, "required": []string{"decisionSeq"}}
+		}
+		return obj{"properties": obj{"taskId": obj{"type": "string"}, "scopeVersion": num, "evidenceSeq": num}, "required": []string{"taskId", "scopeVersion", "evidenceSeq"}}
 	case "snapshot", "alarms":
 		return obj{"properties": obj{}}
 	case "deliver":
@@ -105,6 +126,12 @@ func (s *Server) compactTools(a *actor) []obj {
 			d = obj{"name": r.name, "description": s.ta(a, compactHelp[r.name]), "annotations": ann, "inputSchema": schema}
 			tools = append(tools, d)
 			groups[r.name] = d
+		}
+		if r.handler == "decide" {
+			d["description"] = d["description"].(string) + s.ta(a, " decide 传 requestSeq、verdict，只裁决一次只读核证。")
+		}
+		if r.handler == "propose" {
+			d["description"] = d["description"].(string) + s.ta(a, " propose 传 taskId、scopeVersion、直属工作区 evidenceSeq 申请一次只读核证，dispatch 仅用有效 decisionSeq 领取。")
 		}
 		schema := d["inputSchema"].(obj)
 		props := schema["properties"].(obj)
@@ -217,7 +244,19 @@ func (s *Server) compactSnapshot(a *actor) obj {
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	summary := obj{"groupId": a.RunLabel, "pendingReturns": pending}
+	jobs, err := s.workJobStatus(a)
+	if err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	gaps, err := s.followupGaps(s.db.R, a.ID, a.RunLabel)
+	if err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	rulings, err := s.rulingStatus(a)
+	if err != nil {
+		return toolErrFrom(s.actorLang(a), err)
+	}
+	summary := obj{"groupId": a.RunLabel, "pendingReturns": pending, "jobs": jobs, "followupGaps": gaps, "rulings": rulings}
 	out := toolText(b.String() + "\n" + mustJSON(summary))
 	out["structuredContent"] = summary
 	return out

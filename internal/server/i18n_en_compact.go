@@ -4,6 +4,15 @@ import "pichat/internal/i18n"
 
 func init() {
 	i18n.Add(map[string]string{
+		"本群任务 %s 收到工作区回执（%s）。请核对交付，此通知不代表已验收。":                                                                     "Local task %s received a workspace result (%s). Check delivery. This is not acceptance.",
+		"本群任务 %s 未找到接续人或跟进回执。仅核实负责人和恢复条件，不解禁、不派工、不重跑。":                                                             "Local task %s has no assignee or follow-up receipt. Check responsibility and resumption conditions only. No release, dispatch or restart.",
+		" propose 传 taskId、scopeVersion、直属工作区 evidenceSeq 申请一次只读核证，dispatch 仅用有效 decisionSeq 领取。":                  " propose requests one read-only check with taskId, scopeVersion and the workspace evidenceSeq. dispatch requires the approved decisionSeq.",
+		" decide 传 requestSeq、verdict，只裁决一次只读核证。":                                                                  " decide with requestSeq and verdict for one read-only check only.",
+		"请裁决本群任务 %s 版本 %d 的一次只读核证。限直属工程核对已有证据，不批准运行、改动、解冻或发布。":                                                     "Decide on one read-only check of existing evidence by the direct worker for task %s version %d. No runs, changes, unfreezing or releases.",
+		"本群任务 %s 版本 %d 的只读核证裁决为 %s。限原核证范围，不批准运行、改动、解冻或发布。":                                                         "Read-only check on local task %s version %d: %s. Scope is unchanged. No runs, changes, unfreezing or releases.",
+		"仅核对本工作区 #%d 已有证据与原验收条件，提交缺口及依据。不得启动试验、执行变更、转交私有材料或发布。缺少可见依据时向主管报告。":                                       "Only compare workspace evidence #%d with the original acceptance criteria. Report gaps and evidence. No trials, changes, sharing private material or releases. Flag missing evidence to the lead.",
+		"此轮同卡同名作业已登记，请先核对原作业。":                                                                                     "A job with this label is already registered for the task and execution. Check its receipt first.",
+		"主卡 %s 尚无后续回执。只核实接单、在途动作和有效授权，更新检查点或推进已有授权内的一项。不得重复派工或解除停点。":                                               "No follow-up receipt on goal %s. Check acceptance, ongoing work and permission. Update the checkpoint or advance one authorised step. Never repeat work or lift holds.",
 		"核对回执时只传 taskId、returnSeq 和非空 progress，不能改变状态。":                                                            "Acknowledge with only taskId, returnSeq and nonempty progress. Do not change status.",
 		"仅 create 可选。已知的本人原群主卡，需 sourceSeq。结果只通知核对，不授权执行。":                                                         "Optional for create only. Known original goal assigned to you. Requires sourceSeq. Results notify without granting authority.",
 		"本群主卡 %s 收到关联事项回执（%s）。只核对原阻因和下一步，不得据此解禁、结案或派工。":                                                            "Goal %s in this room has a linked result (%s). Reconcile the blocker and next step only. This does not allow release, closure or dispatch.",

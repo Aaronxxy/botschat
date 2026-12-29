@@ -43,7 +43,7 @@ FROM task_checkpoints c JOIN tasks t ON t.id=c.task_id AND t.group_id=c.group_id
      AND json_extract(link.meta,'$.parentTaskId')=t.id)))
  AND NOT EXISTS(SELECT 1 FROM direct_requests d JOIN groups g ON g.id=d.group_id
     WHERE d.agent_id=p.id AND d.owner_direction=1 AND (d.group_id=t.group_id OR g.kind='dm')
-    AND d.created_at>=t.updated_at AND (d.group_id<>t.group_id OR d.seq>t.source_seq))`
+    AND d.created_at>=t.updated_at AND (d.group_id<>t.group_id OR d.seq>t.source_seq))` + noNextReceipt
 
 // A system notice is its own durable inbox receipt. Limit every transition
 // to one local goal, and do not wake the same checkpoint on every report.
@@ -102,6 +102,10 @@ func (s *Server) resumeGoal(tx *sql.Tx, after *[]func(), lead, execution string,
 }
 
 func (s *Server) sendPlanNotice(tx *sql.Tx, after *[]func(), lead, gid, text string, meta obj) error {
+	return s.sendLocalNotice(tx, after, lead, gid, text, meta, true)
+}
+
+func (s *Server) sendLocalNotice(tx *sql.Tx, after *[]func(), lead, gid, text string, meta obj, commander bool) error {
 	lim := s.groupLimits(tx, gid)
 	var owner string
 	if err := tx.QueryRow("SELECT owner_id FROM principals WHERE id=?", lead).Scan(&owner); err != nil {
@@ -115,7 +119,7 @@ func (s *Server) sendPlanNotice(tx *sql.Tx, after *[]func(), lead, gid, text str
 	if err != nil {
 		return err
 	}
-	*after = append(*after, func() { s.wk.schedule(lead, gid, "mention", seq, 0, true) })
+	*after = append(*after, func() { s.wk.schedule(lead, gid, "mention", seq, 0, commander) })
 	return nil
 }
 

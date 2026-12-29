@@ -402,6 +402,47 @@ export async function coordTool(server, token, name, args) {
   return text;
 }
 
+// The automatic path accepts only a typed server receipt. It never reads
+// a scope, worker, command, or approval out of natural language.
+export function approvedChecks(messages, me) {
+  return [...new Set(messages.filter(m => m.new && !m.recalled && !m.wakeHeld && m.kind === 'text'
+    && m.author?.kind === 'agent' && m.author.canCommandYou === true && m.meta?.type === 'work_decision'
+    && m.meta.agentId === me && m.meta.verdict === 'approve' && Number.isSafeInteger(m.seq) && m.seq > 0)
+    .map(m => m.seq))];
+}
+
+export function ordinaryTaskFor(m, me) {
+  const meta = m?.meta;
+  if (m?.recalled || m?.wakeHeld || !meta || meta.agentId !== me || !/^t_[a-z0-9_]+$/.test(meta.workTaskId || meta.taskId || '')) return '';
+  if (m.kind === 'system' && meta.type === 'job' && meta.commander && !meta.stale) return meta.workTaskId || '';
+  if (m.kind === 'text' && m.author?.kind === 'agent' && m.author.canCommandYou && meta.type === 'work_assignment') return meta.taskId || '';
+  return '';
+}
+
+async function dispatchChecks(server, token, seqs, lang) {
+  const outcomes = [];
+  for (const decisionSeq of seqs) {
+    const id = crypto.randomUUID();
+    try {
+      const response = await cfFetch(server.replace(/\/+$/, '') + '/mcp?profile=compact', {
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call',
+          params: { name: 'task', arguments: { action: 'dispatch', decisionSeq } } }),
+      });
+      const rpc = await response.json();
+      const receipt = rpc.result?.structuredContent;
+      if (!response.ok || rpc.id !== id || rpc.error || rpc.result?.isError !== false || !receipt?.taskId) throw Error('unconfirmed');
+      outcomes.push({ decisionSeq, taskId: receipt.taskId, state: receipt.state, duplicate: receipt.duplicate });
+    } catch {
+      outcomes.push({ decisionSeq, state: 'unconfirmed' });
+    }
+  }
+  return '\n' + tr(lang,
+    '只读核证自动派工回执。queued 不等于接单；未确认时先核原卡和 work_status，勿另发 delegate 或重跑。',
+    'Read-only check dispatch receipts. Queued is not accepted. Verify the original card and work_status before recovery. Never duplicate a delegation or rerun.') + JSON.stringify(outcomes);
+}
+
 async function cmdCoord({ pos, opt }) {
   const { PICHAT_SERVER: server, PICHAT_TOKEN: token, PICHAT_GROUP: group } = process.env;
   if (!token || !server || !group || Object.keys(opt).length || pos.length !== 2 || !coordTools.has(pos[1]))
@@ -947,13 +988,13 @@ async function cmdSend({ pos, opt }) {
   });
 }
 
-// job [--label X] [--timeout-min N] [--group G] -- <command...>: run a long command in the background,
+// job [--label X] [--task-id T] [--timeout-min N] [--group G] -- <command...>: run a long command in the background,
 // detached from this run (own process group, survives the agent run ending and the run token
 // expiring). The server is told at start and wakes this agent when the job reports back. Output
 // goes to <agent dir or ~/.pichat>/jobs/<id>.log.
 async function cmdJob({ pos, opt, rest }) {
   const cmd = (rest && rest.length ? rest : pos.slice(1)).join(' ').trim();
-  if (!cmd) die('用法: job --label "说明" [--timeout-min N] [--after HH:MM] [--mem 2G] -- <命令>');
+  if (!cmd) die('用法: job --label "说明" [--task-id T] [--timeout-min N] [--after HH:MM] [--mem 2G] -- <命令>');
   const creds = apiCreds(opt);
   const groupId = opt.group && opt.group !== true ? opt.group : process.env.PICHAT_GROUP;
   if (!groupId) die('缺少 --group <groupId>（run 里默认用 $PICHAT_GROUP）');
@@ -971,10 +1012,14 @@ async function cmdJob({ pos, opt, rest }) {
   const queued = !!(after || mem);
   const wait = [after ? `${new Date(after).toTimeString().slice(0, 5)} 以后` : '', mem ? `空闲内存 ≥ ${fmtMem(mem)}` : ''].filter(Boolean).join('、');
   const swarmTask = process.env.PICHAT_SWARM_TASK;
-  const body = { groupId, label, ...(swarmTask ? { swarmTask } : {}), ...(opt['timeout-min'] ? { timeoutMin: Number(opt['timeout-min']) } : {}), ...(queued ? { queued: true, wait } : {}) };
+  const taskId = opt['task-id'] ?? process.env.PICHAT_TASK_ID;
+  if (taskId !== undefined && (typeof taskId !== 'string' || !/^t_[a-z0-9_]+$/.test(taskId) || swarmTask ||
+      (process.env.PICHAT_TASK_ID && process.env.PICHAT_TASK_ID !== taskId))) die('普通作业必须绑定当前任务，不能与 Swarm 任务混用');
+  const body = { groupId, label, ...(taskId ? { taskId } : {}), ...(swarmTask ? { swarmTask } : {}), ...(opt['timeout-min'] ? { timeoutMin: Number(opt['timeout-min']) } : {}), ...(queued ? { queued: true, wait } : {}) };
   let res;
   try { res = await api(creds.server, creds.token, 'POST', '/jobs', body, creds.headers); } catch (e) { die(e.message); }
   const id = res.job.id;
+  if (taskId && res.job.taskId !== taskId) die('服务端未确认任务关联，未启动本地作业。');
   const dir = path.join(creds.agent?.dir || HOME, 'jobs');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = path.join(dir, `${id}.log`);
@@ -983,6 +1028,7 @@ async function cmdJob({ pos, opt, rest }) {
   const argv = rest && rest.length > 1 ? rest : null;
   const env = { ...process.env, PICHAT_JOB_SECRET: res.secret, PICHAT_JOB_SERVER: creds.server, PICHAT_JOB_CMD: argv ? JSON.stringify(argv) : cmd, PICHAT_JOB_ARGV: argv ? '1' : '', PICHAT_JOB_LOG: log,
     ...(queued ? { PICHAT_JOB_AFTER: String(after), PICHAT_JOB_MEM: String(mem), PICHAT_JOB_LABEL: label } : {}) };
+  if (taskId) env.PICHAT_TASK_ID = taskId;
   // The run's token must not outlive the run inside a long job.
   withoutBriefSettings(env);
   for (const k of ['PICHAT_TOKEN', 'PICHAT_MCP_TOKEN']) delete env[k];
@@ -1344,6 +1390,8 @@ async function cmdJobRun({ pos }) {
   const log = process.env.PICHAT_JOB_LOG, isArgv = process.env.PICHAT_JOB_ARGV === '1';
   for (const k of ['PICHAT_JOB_SECRET', 'PICHAT_JOB_SERVER', 'PICHAT_JOB_CMD', 'PICHAT_JOB_ARGV', 'PICHAT_JOB_LOG']) delete process.env[k];
   if (!id || !secret || !server || !cmd) die('job-run 只由 job 命令内部调用');
+  const boundTask = process.env.PICHAT_TASK_ID;
+  delete process.env.PICHAT_TASK_ID;
   const after = Number(process.env.PICHAT_JOB_AFTER || 0), mem = Number(process.env.PICHAT_JOB_MEM || 0), label = process.env.PICHAT_JOB_LABEL || '';
   for (const k of ['PICHAT_JOB_AFTER', 'PICHAT_JOB_MEM', 'PICHAT_JOB_LABEL']) delete process.env[k];
   const dir = log ? path.dirname(log) : path.join(HOME, 'jobs');
@@ -1466,9 +1514,12 @@ async function cmdJobRun({ pos }) {
       try {
         const ack = await api(server, '', 'POST', `/jobs/${id}/started`, { secret });
         if (ack?.start === false) return;
+        if (boundTask && ack?.start !== true) throw Error('Job start unconfirmed');
         break;
       } catch (e) {
-        if (e.status === 404 || (process.env.PICHAT_SWARM_TASK && i === 4)) return;
+        if (e.status === 404) return;
+        if (i === 4 && boundTask) { await report(1, 3); return; }
+        if (process.env.PICHAT_SWARM_TASK && i === 4) return;
         await new Promise((r) => setTimeout(r, 5e3));
       }
     }
@@ -3353,7 +3404,7 @@ class Listener {
   deferSystem(gid, messages, me, authorityVersion) {
     const deferred = new Set();
     for (const m of messages) {
-      if (m.kind !== 'system' || m.meta?.agentId !== me || !['schedule', 'alarm', 'job', 'hook', 'swarm', 'plan', 'task_return'].includes(m.meta.type) || m.meta.inactive || m.recalled) continue;
+      if (m.kind !== 'system' || m.meta?.agentId !== me || !['schedule', 'alarm', 'job', 'hook', 'swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(m.meta.type) || m.meta.inactive || m.recalled) continue;
       deferred.add(m.seq);
       const key = gid + ':' + m.seq;
       // A later successful fetch may include the complete unread range
@@ -3498,7 +3549,7 @@ class Listener {
           this.deferSystem(gid, pick.fresh, me, tok.authorityVersion);
           continue;
         }
-        if (pick.fresh.some(m => ['swarm', 'plan', 'task_return'].includes(m.meta?.type) && m.meta.agentId === me)) {
+        if (pick.fresh.some(m => ['swarm', 'plan', 'task_return', 'work_result', 'followup_gap', 'work_decision', 'work_assignment', 'work_check'].includes(m.meta?.type) && m.meta.agentId === me)) {
           // An assignment needs its own workspace, file bridge and retry identity.
           this.deferSystem(gid, pick.fresh, me, tok.authorityVersion);
           if (pick.trigger.kind === 'system') continue;
@@ -3775,7 +3826,7 @@ class Listener {
       // automatic task. Retire the read-only placeholder before the latter
       // takes the same key. The next persisted state is the normal inflight job.
       if (job.retry?.freshRead) delete this.state.retries[`${gid}:${job.lastSeq}`];
-      const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => ['swarm', 'plan', 'task_return'].includes(m.meta?.type) && m.meta.agentId === me && !m.meta.inactive);
+      const split = requestSeq || swarmRelay(trigger, me) || fresh.some(m => ['swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(m.meta?.type) && m.meta.agentId === me && !m.meta.inactive);
       const deferred = split && (!job.retry || job.retry.freshRead)
         ? this.deferSystem(gid, fresh.filter(m => m !== trigger), me, authorityVersion) : null;
       if (deferred?.size || requestSeq && job.retry) {
@@ -3897,7 +3948,7 @@ class Listener {
       // v1.2.1: other groups already waiting for this agent come along in the same run.
       // v1.6.0: agy cannot send messages part-way through a run (no pichat tools), so it must not
       // merge other groups' queued messages: nobody there could be answered (review fix 2).
-      extras = main && !requestSeq && !swarmRelay(trigger, me) && !['swarm', 'plan', 'task_return'].includes(trigger.meta?.type) && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
+      extras = main && !requestSeq && !swarmRelay(trigger, me) && !['swarm', 'plan', 'task_return', 'work_result', 'followup_gap'].includes(trigger.meta?.type) && !job.retry && !this.config.forward && tier !== 'restricted' && !NO_MCP_CLIS.has(cli) && !(cli === 'codex' && tier === 'project')
         ? await this.takeQueued(gid, tier, me, lang) : [];
 
       if (extras.length) {
@@ -3954,7 +4005,7 @@ class Listener {
       const cliNote = cliNoteOf(cliChange, lang);
       const bridge = cli === 'agy' && hasMcp && receipts && !this.config.forward && rt.commander && tier !== 'restricted' &&
         Array.isArray(group.builtinTools) && group.builtinTools.some(name => coordTools.has(name));
-      const compact = tools && !this.config.forward && rt.pilotPlanning === true && tier !== 'restricted'
+      const compact = tools && !this.config.forward && (rt.pilotPlanning === true || rt.decisionAgent === true) && tier !== 'restricted'
         && Array.isArray(group.compactTools) && group.compactTools.length > 0 && process.env.PICHAT_COMPACT_MCP !== 'off';
       const promptArgs = { compact, pilotPlanning: rt.pilotPlanning === true, nonce: crypto.randomBytes(4).toString('hex'), group, msgs, bridge, skipped: msgRes.skipped, trigger, tier, cwd, bindDir, myNick, ownerNotes: meRes.ownerNotes, ownerId, ownerName: meRes.ownerName, me, tools, agent: cli, askers, lang, inlineVisuals: meRes.inlineVisuals === 1, componentUI: meRes.componentUI === 1, decisionBrief: meRes.decisionBrief === 1,
         bot: { soul: meRes.soul, memories: meRes.memories, helpers: meRes.helpers, workspaceId: meRes.workspaceId, bots: meRes.bots, org: meRes.org, handoffNote: meRes.handoffNote } };
@@ -4019,7 +4070,11 @@ class Listener {
           if (cli === 'codex') env.PICHAT_FILES_TOKEN = fileBridge.key;
         } catch (e) { this.log('文件工具未启用', e.code || e.message); }
       }
-      const extraText = swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
+      const approvals = compact && rt.pilotPlanning && !swarmSession && !newerRequests.length && !this.stopping
+        && group.compactTools.includes('task') && availableTools(group, 'delegate', 'task_update', 'send_message')
+        ? approvedChecks(fresh, me) : [];
+      const dispatchNote = approvals.length ? await dispatchChecks(this.config.server, runToken, approvals, lang) : '';
+      const extraText = dispatchNote + swarmForkNote(swarmTurn?.context, promptArgs.nonce, lang)
         + (teamGrant ? handoffPrompt(teamGrant, lang) : '')
         + (isolated ? '\n' + tr(lang, '独立工作区，只能在本目录操作。汇报分支和提交，保留改动供验收。', 'Isolated workspace. Only work here. Report the branch and commits and keep edits for review.') + ' ' + swarmReport.branch : '')
         + (fileBridge?.note(lang) || '') + cliNote + authorityNote + requestInstructions(questions, trigger, (tools || bridge) && tier !== 'restricted' && availableTools(group, 'send_message'), lang) + (extras.length ? extraGroupsBlock(extras, promptArgs.nonce, `node ${SCRIPT}`, tools, lang) : '') + interruptNote
@@ -4034,11 +4089,13 @@ class Listener {
       // the other tiers get them, or the model can't be reached ("Not logged in" / unrecognized model).
       if (route.mode !== 'normal') this.log(`本次模型选择 ${route.mode} ${runModel || '默认'} ${effort || '默认档位'}`);
       if (tier === 'restricted' && cli === 'claude') applyClaudeGateway(env, this.runConfig(runModel, cli));
-      for (const k of ['PICHAT_SWARM_TASK', 'PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
+      for (const k of ['PICHAT_TASK_ID', 'PICHAT_SWARM_TASK', 'PICHAT_TOKEN', 'PICHAT_SERVER', 'PICHAT_GROUP', 'PICHAT_NAME', 'PICHAT_SESSION_ID', 'CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID', 'PICHAT_MCP_TOKEN']) delete env[k];
       if (tier !== 'restricted') Object.assign(env, { PICHAT_TOKEN: runToken, PICHAT_SERVER: this.config.server, PICHAT_GROUP: gid });
       if (swarmSession && trigger.meta.taskId && !trigger.meta.coordinator && !['attention', 'complete', 'stall', 'narrate'].includes(trigger.meta.action)) {
         env.PICHAT_SWARM_TASK = trigger.meta.taskId;
       }
+      const workTask = ordinaryTaskFor(trigger, me);
+      if (!swarmSession && tier !== 'restricted' && workTask) env.PICHAT_TASK_ID = workTask;
       // Codex reads the MCP bearer from this variable (bearer_token_env_var): the token is never on the command line or in a file.
       if (hasMcp && cli === 'codex') env.PICHAT_MCP_TOKEN = runToken;
 
@@ -6442,7 +6499,7 @@ function pickTrigger(msgs, group, me, commander) {
   const fresh = msgs.filter(m => {
     if (!m.new || m.author?.id === me || m.wakeHeld) return false;
     if (m.kind !== 'system') return true;
-    if (m.meta?.type === 'task_return') return m.meta.agentId === me && !m.meta.inactive && !m.meta.commander && !m.recalled;
+    if (['task_return', 'work_result', 'followup_gap'].includes(m.meta?.type)) return m.meta.agentId === me && !m.meta.inactive && !m.meta.commander && !m.recalled;
     return !['swarm', 'plan'].includes(m.meta?.type) || (!m.meta.inactive && m.meta.commander && !m.recalled);
   });
   const aimed = (m) => m.mentions?.includes(me) || m.mentionAll || (group.kind === 'dm' && m.author)
@@ -7072,7 +7129,10 @@ function buildPrompt({ compact = false, pilotPlanning, nonce, group, msgs, skipp
     lines.push(fmtMessage(m, nonce, lang));
   }
   const sys = (type) => trigger.kind === 'system' && trigger.meta?.type === type;
-  const why = sys('task_return') ? T(
+  const why = sys('followup_gap') || sys('work_result') ? T(
+    `仅核对本群任务 ${cleanName(trigger.meta.taskId, nonce)} 的进展、责任人和恢复条件。此通知不能派工、解禁、验收或重跑`,
+    `verify progress, responsibility and resumption conditions on local task ${cleanName(trigger.meta.taskId, nonce)} only. No dispatch, release, approval or replay`)
+    : sys('task_return') ? T(
     `本群主卡 ${cleanName(trigger.meta.taskId, nonce)} 收到关联回执，仅对照当前任务和原阻因核实进度。有新进度用 task_update 只传 taskId、returnSeq=${trigger.seq} 和 progress。不得解除阻塞、结案、派工或重跑。无变化输出 [SILENT]`,
     `a result arrived for local goal ${cleanName(trigger.meta.taskId, nonce)}. Only reconcile progress against the existing blocker. For a new update use task_update with only taskId, returnSeq=${trigger.seq} and progress. Do not unblock, close, dispatch or rerun. Use [SILENT] if unchanged`)
     : sys('plan') && Number.isSafeInteger(trigger.meta.receiptSeq) ? T(
@@ -7179,6 +7239,9 @@ function buildPrompt({ compact = false, pilotPlanning, nonce, group, msgs, skipp
       enabled('task') && T('task_add、task_update 用 task 的 create、update。跨群建本人跟进卡时用 sourceSeq 和已知的 returnTaskId 绑定本人原主卡。正式文字交付用 action=deliver，传 taskId、scopeVersion、text，独审另办。', 'task_add and task_update map to task actions create and update. For your own cross-room check, bind sourceSeq and a known returnTaskId at creation. action=deliver posts and links evidence with taskId, scopeVersion and text. Review separately.'),
       enabled('message') && T('send_message、forward_messages 用 message 的 send、forward。检查每位接收人的回执，queued 不代表接单。', 'send_message and forward_messages map to message actions send and forward. Check each recipient. Queued does not mean accepted.'),
       enabled('lookup') && 'lookup: messages / attachment',
+      trigger.meta?.type === 'work_request' && T(
+        `仅当工具提供 decide 时，可用 task(action=decide, requestSeq=${trigger.seq}, verdict=approve|reject) 处理一次只读核证。不得批准实跑、发布或改动。`,
+        `If offered, task(action=decide, requestSeq=${trigger.seq}, verdict=approve|reject) decides only one read-only evidence check. No runs, releases or changes.`),
       enabled('web') && 'web: search / fetch',
       T('记忆读取、写入、删除依次用 recall、remember、forget，action=personal 或 project，切勿混用。', 'Use recall, remember and forget for memory. Keep action=personal and project separate.'),
     ].filter(Boolean);
@@ -7351,7 +7414,7 @@ const HELP = `pichat listener
   read <groupId> [--limit N]         读未读消息（标为已读），--limit 看最近 N 条
   watch --name <名字> [--timeout S] [--keep]  等到有人 @ / 回复 / 私聊这个 agent，打印这些消息后退出（终端模式用）
   inbox                              列出有未读消息的群
-  job [--label X] [--timeout-min N] [--group G] -- <命令>  在后台跑长命令，结束时叫醒这个 agent（默认时限 24 小时）
+  job [--label X] [--task-id T] [--timeout-min N] [--group G] -- <命令>  在后台跑长命令，结束时叫醒这个 agent（默认时限 24 小时）
   job-stop <id>                在本机停掉一个后台任务（命令收到 SIGTERM，结束后照常回报）
   config --name <名字> --forward '<命令>'   转交模式：被叫醒时把消息交给这个命令（例如外部 bot），不启动 claude/pi/codex/agy；--forward - 关闭
   config --name <名字> --kind <类型>       转交模式下这个 bot 是什么（orca、kiro、gemini……），网页按它显示图标；--kind - 清除

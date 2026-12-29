@@ -68,11 +68,16 @@ try {
   const coord = (await call('POST', '/groups', { name: 'coordination' })).group.id;
   for (const id of [lead.id, reviewer.id]) await call('POST', '/groups/' + coord + '/members', { agentId: id });
 
+  for (const [agent, sender] of [[lead, reviewer], [reviewer, lead]]) {
+    await call('PUT', '/agents/' + agent.id + '/grants', { groupId: coord, userId: sender.id });
+  }
+
   // Only synthetic bootstrap identities enter this pilot build.
   server.kill();
   await once(server, 'exit');
   const pilot = join(home, 'pilot');
-  execFileSync('go', ['build', '-trimpath', '-ldflags', '-X pichat/internal/server.repairPairs=' + lead.id + '=' + worker.id,
+  execFileSync('go', ['build', '-trimpath', '-ldflags', '-X pichat/internal/server.repairPairs=' + lead.id + '=' + worker.id +
+    ' -X pichat/internal/server.decisionRoute=' + coord + '=' + reviewer.id,
     '-o', pilot, './cmd/pichat'], { env: buildEnv });
   server = spawn(pilot, ['serve', ...args], { env, stdio: 'ignore' });
   await ready();
@@ -140,6 +145,99 @@ try {
   assert.equal(check.status, 'blocked');
   assert.equal(check.progress, 'Reconciled the return. Hold remains.');
   console.log('PASS: compact discovery, snapshot, idempotent creation + delivery, independent review, one restricted return, explicit acknowledgment, original hold preserved');
+
+  // Use the PM's own token for automatic dispatch. The mock model only
+  // proposes and decides. It deliberately never calls dispatch or delegate.
+  async function turn(agent, groupId, lastSeq, expectedTier, act) {
+    let called = false, failed;
+    agent.listener.runWithSession = async ({ tier, prompt, mcp, env: child }) => {
+      try {
+        assert.equal(tier, expectedTier);
+        assert(!called, 'duplicate model turn');
+        called = true;
+        const cfg = JSON.parse(readFileSync(mcp.file, 'utf8')).mcpServers.pichat;
+        const tool = async (name, args) => {
+          const r = await fetch(cfg.url, { method: 'POST', headers: { ...cfg.headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
+          const reply = await r.json();
+          assert(!reply.error && reply.result.isError === false, JSON.stringify(reply));
+          return reply.result.structuredContent;
+        };
+        await act(tool, child, typeof prompt === 'string' ? prompt : prompt.full);
+      } catch (e) { failed ??= e; }
+      return { ok: true, text: 'Checked.' };
+    };
+    await agent.listener.runJob({ groupId, lastSeq, direct: true });
+    if (failed) throw failed;
+    assert(called, 'no model turn');
+  }
+  const evidence = (await call('POST', '/groups/' + main + '/messages',
+    { text: 'Synthetic reference for comparison', ignoreNew: true }, lead.token)).message.seq;
+  const taskSeq = await ask(coord, '@Manager 核实已有证据');
+  let request, decision, parent;
+  await turn(lead, coord, taskSeq, 'project', async tool => {
+    parent = await tool('task', { action: 'create', title: 'Evidence review', sourceSeq: taskSeq, risk: 'medium',
+      goal: 'Verify existing receipts only', dependsOn: [] });
+    request = await tool('task', { action: 'propose', taskId: parent.taskId, scopeVersion: parent.scopeVersion, evidenceSeq: evidence });
+  });
+  await turn(reviewer, coord, request.seq, 'project', async tool => {
+    decision = await tool('task', { action: 'decide', requestSeq: request.seq, verdict: 'approve' });
+  });
+  await turn(lead, coord, decision.seq, 'project', async (tool, child, content) => {
+    const snap = await tool('work_status', {});
+    assert(snap.rulings.some(x => x.taskId === parent.taskId && x.state === 'dispatched'));
+    assert(content.includes('decisionSeq'));
+  });
+  const delegated = (await call('GET', '/groups/' + main + '/tasks?status=all')).tasks.filter(x => x.assignee?.id === worker.id);
+  assert.equal(delegated.length, 1);
+  await turn(worker, main, delegated[0].sourceSeq, 'restricted', async (tool, child) => {
+    assert(!child.PICHAT_TASK_ID && !child.PICHAT_TOKEN);
+    await tool('task_update', { taskId: delegated[0].id, status: 'done', progress: 'Existing evidence reviewed.' });
+  });
+  const returned = (await call('GET', '/groups/' + coord + '/messages?after=' + decision.seq)).messages
+    .filter(m => m.meta?.type === 'work_result' && m.meta.taskId === parent.taskId);
+  assert.equal(returned.length, 1);
+  assert.equal(returned[0].meta.outcome, 'check_done');
+  assert.equal(returned[0].meta.commander, false);
+  console.log('PASS: scoped proposal, designated arbiter, PM Listener automatic handoff, restricted worker');
+
+  const workSeq = await ask(coord, '@Manager 准备核查关联作业');
+  let assignment;
+  await turn(lead, coord, workSeq, 'project', async tool => {
+    parent = await tool('task', { action: 'create', title: 'Isolated job', sourceSeq: workSeq,
+      returnTaskId: root.id, goal: 'Check job receipt', dependsOn: [] });
+    assignment = await tool('delegate', { helper: 'Worker', task: 'Run a synthetic job in the test directory',
+      parentTaskId: parent.taskId, sourceSeq: workSeq, dependsOn: [] });
+  });
+  await turn(worker, main, assignment.seq, 'project', async (tool, child) => {
+    assert.equal(child.PICHAT_TASK_ID, assignment.taskId);
+    // Start a real local CLI child while a second synthetic job is queued.
+    const post = await call('POST', '/jobs', { taskId: child.PICHAT_TASK_ID, groupId: main, label: 'private-label', queued: true }, child.PICHAT_TOKEN);
+    assert.equal(post.job.taskId, assignment.taskId);
+    const childEnv = { ...env, PICHAT_HOME: home, PICHAT_SERVER: base, PICHAT_GROUP: main,
+      PICHAT_TOKEN: child.PICHAT_TOKEN, PICHAT_TASK_ID: child.PICHAT_TASK_ID };
+    const started = execFileSync(process.execPath, [src, 'job', '--label', 'cli-linked-job', '--', process.execPath, '-e',
+      'if (process.env.PICHAT_TOKEN || process.env.PICHAT_JOB_SECRET || process.env.PICHAT_TASK_ID) process.exit(9); console.log("synthetic job")'],
+      { cwd: home, env: childEnv, encoding: 'utf8', timeout: 15000 });
+    const jobId = started.match(/j_[a-z0-9]+/)?.[0];
+    assert(jobId);
+    for (let i = 0; i < 100; i++) {
+      const j = (await call('GET', '/jobs', undefined, child.PICHAT_TOKEN)).jobs.find(j => j.id === jobId);
+      if (j?.status === 'done') break;
+      if (i === 99 || j?.status === 'failed') throw Error('CLI job did not finish cleanly');
+      await pause(75);
+    }
+    const start = await call('POST', '/jobs/' + post.job.id + '/started', { secret: post.secret });
+    assert.equal(start.start, true);
+    await call('POST', '/jobs/' + post.job.id + '/done', { secret: post.secret, exitCode: 0, tail: 'private-output' });
+  });
+  const result = (await call('GET', '/groups/' + main + '/messages?after=' + assignment.seq)).messages
+    .find(m => m.meta?.type === 'task_return' && m.meta.taskId === root.id);
+  assert.equal((await call('GET', '/groups/' + main + '/messages?after=' + assignment.seq)).messages
+    .filter(m => m.meta?.type === 'task_return' && m.meta.taskId === root.id).length, 1);
+  assert(result && result.meta.outcome === 'job_done' && !result.meta.commander);
+  assert(!JSON.stringify(result).includes('private-label') && !JSON.stringify(result).includes('private-output'));
+  console.log('PASS: delegated job inherits the task, revalidates on dequeue, returns a redacted result without closure');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });

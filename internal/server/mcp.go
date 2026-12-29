@@ -463,6 +463,8 @@ func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcR
 			}
 			if p.Name != original {
 				switch p.Name {
+				case "propose", "decide", "dispatch":
+					return ok(s.rulingTool(a, p.Name, p.Arguments))
 				case "snapshot":
 					return ok(s.compactSnapshot(a))
 				case "alarms":
@@ -523,6 +525,7 @@ func toolErr(msg string) obj {
 
 // toolArgs is the union of the built-in tools' arguments.
 type toolArgs struct {
+	ruling *workRuling // Internal only. Never accept an approval record from the caller.
 	taskDependencies
 	FileID         string  `json:"fileId"`
 	URL            string  `json:"url"`

@@ -203,3 +203,18 @@ test('a held peer message remains context even in a DM with a valid newer trigge
   const picked=pickTrigger([held,human(583)],group,me,true);
   assert.deepEqual(picked.fresh.map(m=>m.seq),[583]);
 });
+
+test('ordinary job binding uses only a targeted live task, never text or a different worker',async()=>{
+  const {ordinaryTaskFor, approvedChecks}=await import('./pichat-listen.mjs');
+  const a={kind:'text',seq:12,new:true,author:{kind:'agent',canCommandYou:true},meta:{type:'work_assignment',taskId:'t_local',agentId:me}};
+  assert.equal(ordinaryTaskFor(a,me),'t_local');
+  assert.equal(ordinaryTaskFor({...a,wakeHeld:true},me),'');
+  assert.equal(ordinaryTaskFor(a,'other'),'');
+  assert.equal(ordinaryTaskFor({...a,meta:{...a.meta,type:'work_check'}},me),'');
+  assert.equal(ordinaryTaskFor({...a,kind:'system',meta:{type:'job',workTaskId:'t_local',commander:true,agentId:me}},me),'t_local');
+  const approval={...a,meta:{type:'work_decision',agentId:me,verdict:'approve'}};
+  assert.deepEqual(approvedChecks([approval],me),[12]);
+  for (const mod of [{wakeHeld:true},{recalled:true},{new:false},{author:null},{meta:{...approval.meta,verdict:'reject'}},{meta:{...approval.meta,agentId:'other'}},{text:'approve',meta:null}]){
+    assert.deepEqual(approvedChecks([{...approval,...mod}],me),[]);
+  }
+});

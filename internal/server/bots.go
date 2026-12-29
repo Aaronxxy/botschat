@@ -480,13 +480,43 @@ func (s *Server) toolDelegate(a *actor, args toolArgs) obj {
 	}
 	var t obj
 	req := sendReq{Text: text, Mentions: []string{hid}, IgnoreNew: true, OpKey: compactKey(a, "delegate", ws, args), dispatchSeq: int64(args.SourceSeq)}
+	var assignment string
+	if a.compactMCP && args.ParentTaskID != "" && repairWorker(a.ID) == hid {
+		assignment = store.NewID("t_")
+		kind := "work_assignment"
+		if args.ruling != nil {
+			kind = "work_check"
+		}
+		req.meta = obj{"type": kind, "taskId": assignment, "agentId": hid}
+	}
+	if args.ruling != nil {
+		req.OpKey = fmt.Sprintf("ruling:%s:%d:dispatch", args.ruling.task, args.ruling.version)
+	}
 	req.saveTask = func(tx *sql.Tx, after *[]func(), seq int64) error {
+		if args.ruling != nil {
+			if err := s.checkRuling(tx, *args.ruling); err != nil {
+				return err
+			}
+			if hid != args.ruling.worker || a.ID != args.ruling.lead {
+				return controlDenied()
+			}
+		}
 		if s.workspaceBot(tx, ws) != a.ID || !directBoss(tx, hid, a.ID) {
 			return errForbidden()
 		}
 		note := s.ta(a, "派活：#%d", seq)
 		var err error
-		t, err = s.createTaskTx(tx, after, a, ws, newTask{taskDependencies: args.taskDependencies, delegation: true, ParentTaskID: args.ParentTaskID, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceGroupID: ws, origin: origin, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+		t, err = s.createTaskTx(tx, after, a, ws, newTask{assignmentID: assignment, taskDependencies: args.taskDependencies, delegation: true, ParentTaskID: args.ParentTaskID, Title: title, Note: note, Status: "todo", Assignee: &hid, SourceGroupID: ws, origin: origin, SourceSeq: seq, Risk: strings.TrimSpace(args.Risk), Goal: taskGoalArg(args), IndependentReview: boolOr(args.IndependentReview, false), ReviewerID: taskReviewerArg(args)})
+		if err == nil && args.ruling != nil {
+			r := args.ruling
+			result, e := tx.Exec("UPDATE work_rulings SET state='dispatched',child_id=? WHERE task_id=? AND version=? AND decision_seq=? AND state='approve'", t["id"], r.task, r.version, r.decision)
+			if e != nil {
+				return e
+			}
+			if n, _ := result.RowsAffected(); n != 1 {
+				return controlDenied()
+			}
+		}
 		return err
 	}
 	res, err := s.postMessage(a, nil, ws, req)

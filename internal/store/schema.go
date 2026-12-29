@@ -1042,4 +1042,28 @@ CREATE INDEX ix_task_return_due ON task_returns(due) WHERE due>0;
 CREATE TABLE task_create_keys (
  op_key TEXT PRIMARY KEY, task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+`,
+	// 63: Scoped decisions and explicit job-to-task provenance. No chat
+	// content or job credentials are copied into the routing records.
+	`
+CREATE TABLE work_rulings (
+ task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+ version INTEGER NOT NULL, group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+ lead_id TEXT NOT NULL, arbiter_id TEXT NOT NULL, worker_id TEXT NOT NULL,
+ lead_epoch INTEGER NOT NULL, arbiter_epoch INTEGER NOT NULL, worker_epoch INTEGER NOT NULL,
+ workspace_id TEXT NOT NULL, evidence_seq INTEGER NOT NULL, request_seq INTEGER NOT NULL, decision_seq INTEGER, expires_at INTEGER NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('pending','approve','reject','revoke','dispatched')),
+ child_id TEXT, created_at INTEGER NOT NULL,
+ PRIMARY KEY(task_id,version), UNIQUE(group_id,request_seq), UNIQUE(group_id,decision_seq)
+) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX ix_ruling_child ON work_rulings(child_id) WHERE child_id IS NOT NULL;
+CREATE INDEX ix_rulings_local ON work_rulings(group_id,expires_at);
+CREATE TABLE work_jobs (
+ job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL, parent_id TEXT NOT NULL, task_version INTEGER NOT NULL,
+ parent_version INTEGER NOT NULL, agent_epoch INTEGER NOT NULL, lead_epoch INTEGER NOT NULL,
+ execution TEXT NOT NULL, label TEXT NOT NULL, batch TEXT NOT NULL, issued_at INTEGER NOT NULL,
+ UNIQUE(task_id,execution,label)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX ix_work_job_parent ON work_jobs(parent_id,batch);
 `}

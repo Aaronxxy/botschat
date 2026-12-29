@@ -93,7 +93,7 @@ func (s *Server) taskReturnRoute(q querier, tid string) (returnRoute, error) {
  AND owner.disabled=0 AND owner.deleted_at IS NULL
  AND t.assignee_id=p.id AND t.created_by=p.id AND t.freeze_reason='' AND (t.lead_id IS NULL OR t.lead_id=p.id)
  AND g.assignee_id=p.id AND g.created_by IN (p.id,p.owner_id) AND (g.lead_id IS NULL OR g.lead_id=p.id)
- AND (h.result='' OR (h.result='done' AND t.status='done') OR (h.result='blocked' AND t.status='blocked') OR (h.result='rejected' AND t.status IN ('doing','blocked') AND t.delivery_seq=0))
+ AND (h.result='' OR (h.result IN ('job_done','job_failed','check_done','check_blocked') AND t.status IN ('doing','todo')) OR (h.result='done' AND t.status='done') OR (h.result='blocked' AND t.status='blocked') OR (h.result='rejected' AND t.status IN ('doing','blocked') AND t.delivery_seq=0))
  AND g.scope_version=h.goal_version AND g.status IN ('todo','doing','blocked') AND g.freeze_reason='' AND g.goal<>''
  AND c.tracking='active' AND c.dismissed=0 AND c.checkpoint<>''
  AND ref.recalled_at IS NULL AND src.recalled_at IS NULL AND src.kind='text'
@@ -134,15 +134,23 @@ func (s *Server) recordTaskReturn(tx *sql.Tx, after *[]func(), before, t *taskRo
 	default:
 		return nil
 	}
+	if t.Status != before.Status && (t.Status == "done" || t.Status == "blocked") {
+		if err := s.returnRulingCheck(tx, after, t); err != nil {
+			return err
+		}
+	}
+	return s.queueTaskReturn(tx, after, t.ID, result)
+}
+func (s *Server) queueTaskReturn(tx *sql.Tx, after *[]func(), id, result string) error {
 	stamp := now()
-	res, err := tx.Exec("UPDATE task_returns SET result=?,changed_at=?,due=?,notice_seq=0,ack_at=0 WHERE task_id=?", result, stamp, stamp, t.ID)
+	res, err := tx.Exec("UPDATE task_returns SET result=?,changed_at=?,due=?,notice_seq=0,ack_at=0 WHERE task_id=?", result, stamp, stamp, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return nil
 	}
-	return s.flushTaskReturn(tx, after, t.ID)
+	return s.flushTaskReturn(tx, after, id)
 }
 
 func (s *Server) flushTaskReturn(tx *sql.Tx, after *[]func(), id string) error {

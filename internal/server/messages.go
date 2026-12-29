@@ -24,7 +24,7 @@ const canCommandSQL = `EXISTS(SELECT 1 FROM principals ag JOIN principals au ON 
 // viaCommandsSQL is true when message alias m was not written by a restricted run: a reply an
 // agent wrote while running for a non-commander must not carry command authority onward.
 func viaCommandsSQL(m string) string {
-	return `COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted' AND ` + m + `.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=` + m + `.author_id)`
+	return `COALESCE(json_extract(` + m + `.meta,'$.type'),'')<>'work_check' AND COALESCE(json_extract(` + m + `.via,'$.tier'),'')<>'restricted' AND ` + m + `.authority_version=(SELECT handoff_note_seq FROM principals WHERE id=` + m + `.author_id)`
 }
 
 // postCanCommand reports whether a message posted by a can carry command authority at all
@@ -217,6 +217,12 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 				mo["inactive"] = true
 			}
 		}
+		if mo, ok := m["meta"].(obj); ok && reader.isAgent() && mo["agentId"] == reader.ID && (mo["type"] == "followup_gap" || mo["type"] == "work_result") {
+			mo["commander"] = false
+			if m["author"] != nil || mo["superseded"] == true || !s.liveFollowupNotice(q, gid, m["seq"].(int64), reader.ID) {
+				mo["inactive"] = true
+			}
+		}
 		if au, ok := m["author"].(obj); ok && reader.isAgent() {
 			aid := au["id"].(string)
 			au["isYourOwner"] = aid == reader.OwnerID
@@ -229,7 +235,8 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 			if pilotPeerStop(q, gid, aid, reader.ID, seq) > 0 {
 				peerHeld[seq] = true
 			}
-			au["canCommandYou"] = v && au["superseded"] != true && !viaRestricted(m["via"]) && !peerHeld[seq]
+			meta, _ := m["meta"].(obj)
+			au["canCommandYou"] = meta["type"] != "work_check" && v && au["superseded"] != true && !viaRestricted(m["via"]) && !peerHeld[seq]
 		}
 	}
 	// mentions: who the message @s; replyWakes: whom its reply notified (v0.4.0: a human, or an
@@ -544,6 +551,7 @@ type gm struct {
 // target is one principal the message is addressed to.
 type target struct {
 	id, nick, reason string
+	readOnlyCheck    bool
 	hopChecked       bool
 	hopStop          int
 }
@@ -960,6 +968,7 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		}
 		for i := range targets {
 			t := &targets[i]
+			t.readOnlyCheck = req.meta["type"] == "work_check"
 			// Remember the resolution even after the group's limit changes.
 			if a.isAgent() && byID[t.id].kind == "agent" && (repairWorker(a.ID) != "" || repairWorker(t.id) != "") {
 				t.hopChecked = true

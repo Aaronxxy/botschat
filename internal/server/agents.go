@@ -684,6 +684,9 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
 			res["pilotPlanning"] = true
 		}
+		if commander && tier != "restricted" && c.a.ID == decisionAgent(req.GroupID) {
+			res["decisionAgent"] = true
+		}
 		if err := pinDirections(tx, c.a.ID, req.ExecutionID, req.GroupID, req.ThroughSeq); err != nil {
 			return nil, err
 		}

@@ -313,6 +313,7 @@ func (s *Server) checkSourceSeq(q querier, gid string, seq int64) error {
 }
 
 type newTask struct {
+	assignmentID             string // Reserved before a transactional MCP delegation, never accepted from the caller.
 	Checkpoint, ParentTaskID string
 	delegation               bool
 	taskDependencies
@@ -440,7 +441,10 @@ func (s *Server) createTaskTx(tx *sql.Tx, after *[]func(), a *actor, gid string,
 	if err := in.resolve(tx, gid); err != nil {
 		return nil, err
 	}
-	id := store.NewID("t_")
+	id := in.assignmentID
+	if id == "" {
+		id = store.NewID("t_")
+	}
 	if _, err := tx.Exec(`INSERT INTO tasks(id,group_id,title,note,status,assignee_id,source_seq,created_by,created_at,updated_by,updated_at,done_at,risk,goal,independent_review,reviewer_id,lead_id,depends_on,review_of,rework_of)
 			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, id, gid, title, note, status, nullStr(assignee), src, a.ID, t, a.ID, t, done, in.Risk, goal, b2i(in.IndependentReview), nullStr(in.ReviewerID), nullStr(in.LeadID), mustJSON(in.DependsOn), in.ReviewOf, in.ReworkOf); err != nil {
 		return nil, err
