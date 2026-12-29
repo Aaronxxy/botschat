@@ -381,7 +381,7 @@ func (s *Server) swarmPlan(tx *sql.Tx, a *actor, req swarmRequest) (*swarmRun, e
 		}
 		r.Steps = append(r.Steps, &swarmStep{swarmSpec: x, State: "waiting", Updated: r.Created})
 	}
-	if err = validateRepairs(r); err != nil {
+	if err = s.validateRepairs(tx, r); err != nil {
 		return nil, err
 	}
 	if err = s.chooseNarrator(tx, r, req.Narrator); err != nil {

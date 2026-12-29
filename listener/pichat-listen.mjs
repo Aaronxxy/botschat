@@ -384,6 +384,8 @@ const coordTools = new Set(['swarm', 'task_list', 'task_update', 'delegate', 'se
 export async function coordTool(server, token, name, args) {
   if (!server || !token || !coordTools.has(name) || !args || Array.isArray(args) || typeof args !== 'object')
     throw new Error('Invalid coordination request');
+  if (name === 'swarm' && ['start', 'branch'].includes(args.action) && Array.isArray(args.steps))
+    args = { ...args, steps: args.steps.map(omitUnusedRepair) };
   const base = server.replace(/\/+$/, '');
   const options = { redirect: 'error', headers: { Authorization: `Bearer ${token}` } };
   // Long-lived terminal credentials never stand in for a run, even for reads.
@@ -6957,6 +6959,24 @@ const planningOutcomes = {
 };
 const planningReason = (outcome, lang) => tr(lang, ...(planningOutcomes[outcome] || planningOutcomes.unavailable));
 
+// Older planning clients sometimes fill optional objects. Omit only
+// inert placeholders. The server validates all actual repair settings.
+function omitUnusedRepair(step) {
+  const x = step?.repair;
+  if (x === undefined) return step;
+  if (x !== null) {
+    if (typeof x !== 'object' || Array.isArray(x)) return step;
+    const label = String(x.label ?? '').trim().toLowerCase();
+    const verify = String(x.verifyLabel ?? '').trim().toLowerCase();
+    const brief = String(x.brief ?? '').trim().toLowerCase();
+    const absent = !label && !verify && ((!brief && !x.exitCode) || ['无自动修复', 'no automatic repair'].includes(brief));
+    if (!absent && !(label === verify && ['none', 'not-authorised', 'not-authorized'].includes(label))) return step;
+  }
+  const copy = { ...step };
+  delete copy.repair;
+  return copy;
+}
+
 // Only an exact whole reply with a fresh one-turn key may propose a start.
 // The listener supplies the operation and source. Group text cannot inject
 // a tool name, actor, target group, or credential through this format.
@@ -6968,6 +6988,7 @@ function planBody(text, key) {
   if (typeof p?.goal !== 'string' || !p.goal.trim() || !Array.isArray(p.steps) || !p.steps.length || p.steps.length > 32 ||
       !Object.keys(p).every(k => ['goal', 'steps', 'maxParallel', 'perHost', 'narrator'].includes(k)) ||
       p.steps.some(s => !s?.worker || !s.key || !s.title || !Array.isArray(s.needs))) return null;
+  p.steps = p.steps.map(omitUnusedRepair);
   return p;
 }
 
@@ -7353,6 +7374,15 @@ function buildPrompt({ compact = false, pilotPlanning, nonce, group, msgs, skipp
     if (planning && planning.outcome !== 'planning') {
       add('', planningReason(planning.outcome, lang) + T(' 不要新建、重复派工或以其他脚本绕过限制。', ' Do not start, duplicate or bypass dispatch controls with scripts.'));
     } else if ((tools || bridge) && group.builtinTools?.includes('swarm')) {
+      if (pilotPlanning) {
+        const worker = bot.helpers?.find(h => h.repairEnabled === true && h.id);
+        const id = worker && cleanName(worker.id, nonce);
+        add('', T('swarm 每步默认省略整个 repair，普通派工、独立审核、只读审计和 high 步骤不要填占位值。',
+          'Omit repair by default on each Swarm step. Never add placeholders for ordinary dispatch, independent review, read-only audits or high risk steps. ')
+          + (id ? T(`仅 worker=${id} 的 low/medium 开发步骤获明确授权后可设置。`,
+            `Only explicitly authorised low/medium development with worker=${id} can use repair.`)
+            : T('本轮未确认可修复的执行人，省略 repair。', 'No repair worker confirmed. Omit repair.')));
+      }
       add('', swarmPrompt({ group, trigger, lead, me, nonce, lang, pilotPlanning }));
       if (planning?.key && bridge) add('', planPrompt(planning.key, lang));
     }

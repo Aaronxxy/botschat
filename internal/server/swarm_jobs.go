@@ -24,7 +24,7 @@ func (s *Server) swarmNewJob(tx *sql.Tx, after *[]func(), gid, agent, task, id, 
 		return swarmConflict()
 	}
 	if v.State == "doing" && v.Repair != nil && repairWorker(r.Lead) != v.Worker {
-		return controlDenied()
+		return s.repairForbidden(tx, r, v, v.Worker)
 	}
 	if v.State == "doing" && v.FailedJob != "" {
 		if v.Repair == nil || !repairUnblocked(tx, v.Task) {

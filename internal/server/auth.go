@@ -407,7 +407,17 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 	for _, x := range mems {
 		ml = append(ml, obj{"id": x.ID, "content": x.Content, "source": x.Source, "updatedAt": x.UpdatedAt})
 	}
-	m["memories"], m["helpers"], m["workspaceId"], m["bots"] = ml, s.helpersOf(a.ID), s.workspaceOf(a.ID), s.botsOf(a.ID)
+	helpers, workspace := s.helpersOf(a.ID), s.workspaceOf(a.ID)
+	// Annotate only this lead's existing roster. The plan transaction
+	// still resolves IDs and checks current grants independently.
+	if worker := repairWorker(a.ID); worker != "" && opsCommander(a) && workspace != "" {
+		for _, h := range helpers {
+			if h["id"] == worker && s.swarmWorker(s.db.R, &swarmRun{Group: workspace, Lead: a.ID, Owner: a.OwnerID}, worker) {
+				h["repairEnabled"] = true
+			}
+		}
+	}
+	m["memories"], m["helpers"], m["workspaceId"], m["bots"] = ml, helpers, workspace, s.botsOf(a.ID)
 	m["contextMax"], _, _ = s.contextInfo(a.ID)
 	m["org"] = s.orgFor(a.ID) // v0.9.1
 	if handoff != "" {

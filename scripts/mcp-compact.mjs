@@ -380,6 +380,30 @@ try {
     assert.equal(view.rulings.find(x => x.taskId === offParent.taskId)?.state, 'approve');
   });
   console.log('PASS: compact off removes compact actions and stops automatic pickup while preserving the approval');
+
+  // The engineer and the auditor can both receive assignments, but only
+  // the engineer has the extra repair capability. Exercise native MCP
+  // with the placeholder pair seen in a real parallel audit.
+  await call('PUT', '/agents/' + lead.id + '/helpers', { helperIds: [worker.id, reviewer.id] });
+  const audit = await ask(coord, '@Manager 请并行审计已有记录，安排独立复核');
+  await turn(lead, coord, audit, 'project', async (tool, child, content) => {
+    assert(content.includes('worker=' + worker.id));
+    assert(!content.includes('worker=' + reviewer.id));
+    const placeholder = { label: 'not-authorised', verifyLabel: 'not-authorised', exitCode: 76, brief: '仅静态底稿，不重跑' };
+    const plan = { action: 'start', sourceSeq: audit, goal: 'Parallel audit', steps: [
+      { key: 'evidence', title: 'Verify evidence', worker: worker.id, reviewer: reviewer.id, risk: 'high', needs: [], repair: placeholder },
+      { key: 'independent', title: 'Independent audit', worker: reviewer.id, risk: 'medium', needs: [], repair: placeholder },
+    ] };
+    await tool('swarm', plan);
+    await tool('swarm', plan);
+  });
+  const audits = (await call('GET', '/swarms')).runs.filter(x => x.goal === 'Parallel audit');
+  assert.equal(audits.length, 1);
+  const { run } = await call('GET', '/swarms/' + audits[0].id);
+  assert.deepEqual(run.steps.map(x => x.worker), [worker.id, reviewer.id]);
+  assert.equal(run.steps[0].reviewer, reviewer.id);
+  assert(run.steps.every(x => x.state === 'queued' && !Object.hasOwn(x, 'repair')));
+  console.log('PASS: parallel audit preserves independent review and omits inert repair settings on both steps');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });

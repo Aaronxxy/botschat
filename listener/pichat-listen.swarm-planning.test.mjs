@@ -152,3 +152,26 @@ test('human-facing guidance stays on warm turns, respecting tools, permissions a
   for (const muted of [{ tier: 'restricted' }, { group }, { bridge: false, tools: false }])
     assert.doesNotMatch(prompt(request, { ...opts, ...muted }), /brief 里 impact/);
 });
+
+test('pilot planning names only the live repair worker and tells auditors to omit repair', () => {
+  const trigger = human('请并行核对已有记录，另做独立审核。');
+  const opts = { tools: true, pilotPlanning: true, planning: { outcome: 'planning' },
+    bot: { helpers: [{ id: 'a_eng', name: 'Engineer', repairEnabled: true }, { id: 'a_audit', name: 'Auditor' }] } };
+  const rules = prompt(trigger, opts).split('\n').find(line => line.includes('repair') && line.includes('worker='));
+  assert(rules && rules.includes('a_eng') && rules.includes('省略') && !rules.includes('a_audit'));
+  assert.doesNotMatch(prompt(trigger, { ...opts, tier: 'restricted' }), /worker=a_eng/);
+});
+
+test('omitted repair stays absent on start and branch, active repair survives', () => {
+  const active = { label: 'compile', verifyLabel: 'verify', exitCode: 1, brief: 'repair a local build error' };
+  for (const repair of [null, {}, { label: 'none', verifyLabel: 'none', exitCode: 76, brief: '无自动修复' },
+      { label: 'not-authorised', verifyLabel: 'not-authorised', exitCode: 76, brief: '仅静态底稿，不重跑' }]) {
+    const steps = [{ worker: 'dev', key: 'A', title: 'build', needs: [], repair: active },
+      { worker: 'audit', key: 'B', title: 'review', needs: [], repair }];
+    const text = key + ' ' + JSON.stringify({ goal: 'audit', steps });
+    for (const body of [readPlan(text, key, 81), readBranch(text, { key, id: 'sw_1', step: 'a', taskId: 't_1', revision: 2 })]) {
+      assert.deepEqual(body.steps[0].repair, active);
+      assert(!Object.hasOwn(body.steps[1], 'repair'));
+    }
+  }
+});

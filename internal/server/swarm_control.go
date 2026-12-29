@@ -198,8 +198,13 @@ func (s *Server) swarmControl(a *actor, req swarmRequest) (*swarmRun, error) {
 						return teamUnavailable()
 					}
 					_, _, approved := s.dispatchApproval(tx, r)
-					if (approved != nil || v.Repair != nil) && replacement != repairWorker(r.Lead) {
-						return controlDenied()
+					if replacement != repairWorker(r.Lead) {
+						if v.Repair != nil {
+							return s.repairForbidden(tx, r, v, replacement)
+						}
+						if approved != nil {
+							return controlDenied()
+						}
 					}
 					v.Worker = replacement
 				}

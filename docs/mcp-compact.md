@@ -95,6 +95,27 @@ Listener 从收件箱补拉消息时，裁决申请、批准、只读核证、�
 {"action":"dispatch","decisionSeq":32}
 ```
 
+## Swarm 并行审计与自动修复
+
+`swarm start` 和 `swarm branch` 的每个步骤默认省略整个 `repair` 字段。普通派工、独立审计、只读核证和高风险步骤都不要填占位值。下面两步可以并行派发。示例中的昵称仅用于说明，执行时以当前直属成员为准。
+
+```json
+[
+  {"key":"evidence","title":"核对已有证据","worker":"Developer-1","reviewer":"Reviewer-1","risk":"high","needs":[]},
+  {"key":"independent","title":"独立核对底稿","worker":"Reviewer-1","risk":"medium","needs":[]}
+]
+```
+
+第一个步骤由 Developer-1 执行，Reviewer-1 负责独立审核。第二个步骤由 Reviewer-1 直接执行。修复资格按步骤的 `worker` 解析后的实际身份校验。指定 `reviewer` 不会转移执行人的修复资格。
+
+仅在明确授权的 low 或 medium 开发步骤确实需要一次技术修复时填写 `repair`。主管在有指挥权限的运行回合通过 `/me` 的 `helpers[].repairEnabled` 查看当前配对。Listener 直接提示符合条件的执行人。授权和直属关系仍由服务端在派工和实际执行时检查。`label` 和 `verifyLabel` 必须非空且不同，`exitCode` 取 1 至 255，`brief` 写清修复范围。主作业失败、验证与后续一次续跑仍受原有范围和预算约束。
+
+为兼容旧客户端，空对象、两项作业名同为 `none`、`not-authorised` 或 `not-authorized` 的占位对象会按未启用处理。旧客户端只传“无自动修复”或“no automatic repair”且没有作业名时也会省略。真实作业名与这些明确关闭的说明冲突时，请修正参数。不会按标题、角色显示名或正文中的关键词授予权限。
+
+- `swarm_repair_invalid` 表示修复参数无效。检查具体冲突字段，无修复需求就删除整个对象。
+- `swarm_repair_forbidden` 表示所选执行人缺少该步的修复资格。普通审计保留原分工，删除该步的 `repair`。若确需自动修复，核对授权执行人，不能通过改名或去掉独审绕过。
+- 两类错误均返回步骤标识、角色、执行人和字段。部分步骤不合格时整份计划回滚。确认未创建后，按原指令修正重试，避免重复派发。
+
 ## 普通后台作业
 
 主管用 delegate 给指定直属工程建卡时传入本群的 parentTaskId 和指令来源 sourceSeq。工具在工作区写入带本地任务号的委派。Listener 仅从指定接收人的有效委派或作业回执提取本群工程卡号。

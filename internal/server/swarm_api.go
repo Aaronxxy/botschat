@@ -335,7 +335,11 @@ func (s *Server) swarmTool(a *actor, raw json.RawMessage) obj {
 	}
 	result, err := s.handleSwarm(a, req)
 	if err != nil {
-		return toolErrFrom(s.actorLang(a), err)
+		failure := toolErrFrom(s.actorLang(a), err)
+		if ae, ok := err.(*apiError); ok && (ae.code == "swarm_repair_invalid" || ae.code == "swarm_repair_forbidden") {
+			failure["structuredContent"] = obj{"code": ae.code, "role": ae.extra["role"], "worker": ae.extra["worker"], "step": ae.extra["step"], "field": ae.extra["field"]}
+		}
+		return failure
 	}
 	// A mutating call needs the new revision and dispatch receipts. Fetch
 	// full board history, proof and jobs only for an explicit status call.
@@ -359,7 +363,7 @@ func (s *Server) swarmDefinition(a *actor) obj {
 			"verifyLabel": obj{"type": "string", "minLength": 1, "maxLength": maxJobLabel},
 			"exitCode":    obj{"type": "integer", "minimum": 1, "maximum": 255},
 			"brief":       obj{"type": "string", "minLength": 1, "maxLength": 1200},
-		}, "description": s.ta(a, "仅在授权内预设一次技术修复。作业名和退出码匹配时原卡交回执行人修复。verifyLabel 验证作业成功才允许一次主作业续接。仅限 low 或 medium 步骤。")},
+		}, "description": s.ta(a, "默认省略整个 repair，普通派工、只读审计、独立审核和 high 步骤不得填占位对象。仅在 worker 标有 repairEnabled 且获准修复的 low 或 medium 开发步骤填写。作业名和退出码匹配才触发，verifyLabel 验证成功后只续接一次。")},
 		"fork": str, "brief": str, "worker": str, "reviewer": str,
 		"needs":   obj{"type": "array", "items": str, "maxItems": maxSwarmSteps},
 		"outputs": obj{"type": "array", "items": str, "maxItems": 8}, "risk": obj{"type": "string", "enum": []string{"low", "medium", "high"}},

@@ -23,26 +23,76 @@ func repairWorker(lead string) string {
 	return ""
 }
 
-func validateRepairs(r *swarmRun) error {
+// Some clients fill every optional object. These exact opt-outs only
+// remove a capability. Never use a task title, a display name or a
+// substring in an instruction to infer permission to repair.
+func (x *swarmRepair) disabled() bool {
+	if x.Label == "" && x.VerifyLabel == "" {
+		return (x.ExitCode == 0 && x.Brief == "") || x.optOutBrief()
+	}
+	if strings.EqualFold(x.Label, x.VerifyLabel) {
+		switch strings.ToLower(x.Label) {
+		case "none", "not-authorised", "not-authorized":
+			return true
+		}
+	}
+	return false
+}
+
+func (x *swarmRepair) optOutBrief() bool {
+	switch strings.ToLower(x.Brief) {
+	case "无自动修复", "no automatic repair": // i18n-ignore: exact opt-outs only
+		return true
+	}
+	return false
+}
+
+func (s *Server) validateRepairs(q querier, r *swarmRun) error {
 	for _, v := range r.Steps {
 		x := v.Repair
 		if x == nil {
 			continue
 		}
-		if v.Worker == "" || v.Worker != repairWorker(r.Lead) {
-			return controlDenied()
-		}
 		x.Label = strings.Join(strings.Fields(x.Label), " ")
 		x.VerifyLabel = strings.Join(strings.Fields(x.VerifyLabel), " ")
 		x.Brief = cleanTaskNote(x.Brief)
-		if x.Label == "" || x.VerifyLabel == "" || x.Label == x.VerifyLabel ||
-			utf8.RuneCountInString(x.Label) > maxJobLabel || utf8.RuneCountInString(x.VerifyLabel) > maxJobLabel ||
-			x.ExitCode < 1 || x.ExitCode > 255 || x.Brief == "" || utf8.RuneCountInString(x.Brief) > 1200 ||
-			(v.Risk != "low" && v.Risk != "medium") {
-			return badRequest("修复需要低或中风险、不同的主作业与验证作业名、明确退出码和修复范围")
+		if x.disabled() {
+			v.Repair = nil
+			continue
+		}
+		// Report the field that needs correcting before checking the extra
+		// capability. This transaction cannot create a partial plan.
+		var field string
+		switch {
+		case x.Label == "" || utf8.RuneCountInString(x.Label) > maxJobLabel:
+			field = "repair.label"
+		case x.VerifyLabel == "" || x.VerifyLabel == x.Label || utf8.RuneCountInString(x.VerifyLabel) > maxJobLabel:
+			field = "repair.verifyLabel"
+		case x.ExitCode < 1 || x.ExitCode > 255:
+			field = "repair.exitCode"
+		case x.Brief == "" || x.optOutBrief() || utf8.RuneCountInString(x.Brief) > 1200:
+			field = "repair.brief"
+		case v.Risk != "low" && v.Risk != "medium":
+			field = "risk"
+		}
+		if field != "" {
+			name := s.principalName(q, r.Group, v.Worker)
+			return errf(400, "swarm_repair_invalid", "步骤 %s 的执行人 worker=%s，字段 %s 无效。未启用自动修复请省略整个 repair。启用时需要 low 或 medium 风险、不同的作业名、1 到 255 的退出码和明确修复范围。", v.Key, name, field).
+				with("step", v.Key).with("role", "worker").with("worker", name).with("field", field)
+		}
+		if v.Worker == "" || v.Worker != repairWorker(r.Lead) {
+			return s.repairForbidden(q, r, v, v.Worker)
 		}
 	}
 	return nil
+}
+
+// Use the resolved workspace nickname only for diagnostics. Bindings
+// and grants are always checked using the principal ID.
+func (s *Server) repairForbidden(q querier, r *swarmRun, v *swarmStep, worker string) error {
+	name := s.principalName(q, r.Group, worker)
+	return errf(403, "swarm_repair_forbidden", "步骤 %s 的执行人 worker=%s 没有 repair 自动修复权限。普通派工和独立审核请省略该步的整个 repair。已绑定修复的步骤请核对原授权执行人。", v.Key, name).
+		with("step", v.Key).with("role", "worker").with("worker", name).with("field", "repair")
 }
 
 func repairUnblocked(tx *sql.Tx, task string) bool {
