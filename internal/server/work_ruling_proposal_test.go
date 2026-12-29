@@ -67,7 +67,7 @@ func TestRulingProposalRequiresLiveSourceAuthority(t *testing.T) {
 }
 
 func TestRulingProposalExplainsRejection(t *testing.T) {
-	for _, mode := range []string{"version", "missing_source", "recalled_source", "question_source", "high_risk", "missing_grant", "frozen", "blocked", "decision", "bad_evidence", "future", "direction_dm", "status_origin"} {
+	for _, mode := range []string{"version", "missing_source", "recalled_source", "question_source", "high_risk", "missing_grant", "frozen", "blocked", "decision", "bad_evidence", "future", "status_origin"} {
 		t.Run(mode, func(t *testing.T) {
 			l, c, r, id := rulingLab(t)
 			args := rulingProposalArgs(l, t, id)
@@ -108,12 +108,6 @@ func TestRulingProposalExplainsRejection(t *testing.T) {
 			case "decision":
 				c.ok("POST", "/groups/"+l.src+"/decisions", obj{"taskId": id, "question": "Do this?", "options": []string{"yes", "no"}})
 				want = "已有决定"
-			case "direction_dm":
-				dm := l.u.ok("POST", "/chats", obj{"with": l.lead.id})["group"].(obj)["id"].(string)
-				l.u.send(dm, obj{"text": "please stop", "ignoreNew": true})
-				n := l.u.send(l.src, obj{"text": "@Coordinator 进度怎么样了？", "ignoreNew": true})["message"].(obj)["seq"]
-				c = planningRun(t, l.lead, l.src, n, "assess-after-private-hold")
-				want = "更新的 owner 指令"
 			case "future":
 				n := r.send(l.src, obj{"text": "@Coordinator compare these records", "ignoreNew": true})["message"].(obj)["seq"]
 				args["taskId"] = goalTask(l.u, l.src, obj{"title": "later task", "goal": "compare", "assigneeId": l.lead.id, "risk": "medium", "sourceSeq": n, "status": "doing"})

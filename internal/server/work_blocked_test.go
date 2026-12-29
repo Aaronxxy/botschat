@@ -6,6 +6,17 @@ import (
 	"time"
 )
 
+func linkedWorkCards(t *testing.T, l *swarmLab, c *client) (room, visible, parent string) {
+	t.Helper()
+	room = l.u.group("original goal")
+	l.u.ok("POST", "/groups/"+room+"/members", obj{"agentId": l.lead.id})
+	n := l.u.send(room, obj{"text": "@Coordinator reconcile existing evidence", "ignoreNew": true})["message"].(obj)["seq"]
+	visible = goalTask(l.u, room, obj{"title": "original", "goal": "verify existing evidence", "status": "doing", "sourceSeq": n, "assigneeId": l.lead.id, "checkpoint": "verify after return"})
+	l.u.ok("PATCH", "/tasks/"+visible, obj{"status": "blocked", "blockedBy": "missing original evidence"})
+	parent = compactCall(t, l.env, c.token, "task", obj{"action": "create", "title": "restricted coordination", "goal": "verify only", "risk": "medium", "returnTaskId": visible, "sourceSeq": l.sourceSeqForTest(t), "dependsOn": []string{}}, false)["structuredContent"].(obj)["taskId"].(string)
+	return room, visible, parent
+}
+
 // Keep the original goal, coordination and engineering rooms distinct.
 // Only the configured destination gets the outcome, even during a hold.
 func TestCompactBlockedCoordination(t *testing.T) {
@@ -15,12 +26,7 @@ func TestCompactBlockedCoordination(t *testing.T) {
 				l, c, r, parent := rulingLab(t)
 				room, visible, kind := l.src, parent, "work_result"
 				if route == "linked" {
-					room = l.u.group("original goal")
-					l.u.ok("POST", "/groups/"+room+"/members", obj{"agentId": l.lead.id})
-					n := l.u.send(room, obj{"text": "@Coordinator reconcile existing evidence", "ignoreNew": true})["message"].(obj)["seq"]
-					visible = goalTask(l.u, room, obj{"title": "original", "goal": "verify existing evidence", "status": "doing", "sourceSeq": n, "assigneeId": l.lead.id, "checkpoint": "verify after return"})
-					l.u.ok("PATCH", "/tasks/"+visible, obj{"status": "blocked", "blockedBy": "missing original evidence"})
-					parent = compactCall(t, l.env, c.token, "task", obj{"action": "create", "title": "restricted coordination", "goal": "verify only", "risk": "medium", "returnTaskId": visible, "sourceSeq": l.sourceSeqForTest(t), "dependsOn": []string{}}, false)["structuredContent"].(obj)["taskId"].(string)
+					room, visible, parent = linkedWorkCards(t, l, c)
 					kind = "task_return"
 				}
 				var child string

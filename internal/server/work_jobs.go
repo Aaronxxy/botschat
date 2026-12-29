@@ -68,7 +68,7 @@ func (s *Server) workBinding(q querier, gid, agent, task string) (workBinding, e
 		return b, controlDenied()
 	}
 	if linked {
-		route, err := s.taskReturnRoute(q, b.parent)
+		route, err := s.taskReturnRoute(q, b.parent, returnForWork)
 		if err != nil {
 			return b, err
 		}
@@ -251,7 +251,7 @@ func (s *Server) workJobStatus(a *actor) ([]obj, error) {
 	out := []obj{}
 	for _, v := range list {
 		if v.card != v.visible {
-			route, err := s.taskReturnRoute(s.db.R, v.card)
+			route, err := s.taskReturnRoute(s.db.R, v.card, returnForReceipt)
 			if err != nil {
 				return nil, err
 			}

@@ -147,13 +147,13 @@ func (s *Server) checkRuling(q querier, r workRuling) error {
  WHEN EXISTS(SELECT 1 FROM json_each(t.depends_on) d LEFT JOIN tasks dep ON dep.id=d.value AND dep.group_id=t.group_id
    WHERE dep.id IS NULL OR dep.status<>'done' OR dep.freeze_reason<>'') THEN 'dependencies'
  WHEN EXISTS(SELECT 1 FROM direct_requests n JOIN groups g ON n.group_id=g.id WHERE n.agent_id IN (?4,?5) AND n.owner_direction=1
-   AND ((n.group_id=t.group_id AND n.seq>t.source_seq) OR (g.kind='dm' AND n.created_at>src.created_at))) THEN 'direction'
+   AND ((n.group_id=t.group_id AND n.seq>t.source_seq) OR (g.kind='dm' AND n.created_at>?6))) THEN 'direction'
  ELSE '' END, EXISTS(SELECT 1 FROM task_returns WHERE task_id=t.id)
  FROM tasks t JOIN principals pm ON pm.id=t.assignee_id
  JOIN messages src ON src.group_id=t.group_id AND src.seq=t.source_seq AND src.recalled_at IS NULL
  JOIN mentions orig ON orig.group_id=src.group_id AND orig.seq=src.seq AND orig.target_id=pm.id AND orig.hop_stopped=0
  WHERE t.id=?1 AND t.scope_version=?2 AND t.group_id=?3 AND t.assignee_id=?4 AND t.created_by IN (pm.id,pm.owner_id)
- AND (src.author_id=pm.owner_id OR src.author_id=?5) AND `+viaCommandsSQL("src"), r.task, r.version, r.room, r.lead, r.arbiter).Scan(&reason, &linked)
+ AND (src.author_id=pm.owner_id OR src.author_id=?5) AND `+viaCommandsSQL("src"), r.task, r.version, r.room, r.lead, r.arbiter, r.created).Scan(&reason, &linked)
 	if err == sql.ErrNoRows {
 		return controlDenied()
 	}
@@ -167,7 +167,7 @@ func (s *Server) checkRuling(q querier, r workRuling) error {
 		return rulingRefusal(reason)
 	}
 	if linked {
-		route, err := s.taskReturnRoute(q, r.task)
+		route, err := s.taskReturnRoute(q, r.task, returnForRuling)
 		if err != nil || route.lead != r.lead {
 			return controlDenied()
 		}

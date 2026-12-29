@@ -156,12 +156,12 @@ try {
         assert(!called, 'duplicate model turn');
         called = true;
         const cfg = JSON.parse(readFileSync(mcp.file, 'utf8')).mcpServers.pichat;
-        const tool = async (name, args) => {
+        const tool = async (name, args, textOnly = false) => {
           const r = await fetch(cfg.url, { method: 'POST', headers: { ...cfg.headers, 'Content-Type': 'application/json' },
             body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
           const reply = await r.json();
           assert(!reply.error && reply.result.isError === false, JSON.stringify(reply));
-          return reply.result.structuredContent;
+          return textOnly ? reply.result.content.map(p => p.text).join('\n') : reply.result.structuredContent;
         };
         await act(tool, child, typeof prompt === 'string' ? prompt : prompt.full, cfg.headers);
       } catch (e) { failed ??= e; }
@@ -197,6 +197,15 @@ try {
   await turn(lead, coord, taskSeq, 'project', async tool => {
     parent = await tool('task', { action: 'create', title: 'Evidence review', sourceSeq: taskSeq, risk: 'medium',
       goal: 'Verify existing receipts only', dependsOn: [] });
+  });
+  // DMs between creation and a fresh proposal turn do not retire the
+  // card. Test both participants before the same application.
+  const leadDM = (await call('POST', '/chats', { with: lead.id })).group.id;
+  const reviewerDM = (await call('POST', '/chats', { with: reviewer.id })).group.id;
+  await ask(leadDM, '顺便把周报整理一下');
+  await ask(reviewerDM, '请核对会议清单');
+  const resumeSeq = await ask(coord, '@Manager 进度怎么样了？');
+  await turn(lead, coord, resumeSeq, 'project', async tool => {
     request = await tool('task', { action: 'propose', taskId: parent.taskId, scopeVersion: parent.scopeVersion, evidenceSeq: evidence });
   });
   await turn(reviewer, coord, request.seq, 'project', async tool => {
@@ -265,6 +274,7 @@ try {
     await ask(main, '@Worker 进度怎么样了？');
     const start = await call('POST', '/jobs/' + post.job.id + '/started', { secret: post.secret });
     assert.equal(start.start, true);
+    await ask(leadDM, '整理本周其它工作记录');
     await call('POST', '/jobs/' + post.job.id + '/done', { secret: post.secret, exitCode: 0, tail: 'private-output' });
   });
   const result = (await call('GET', '/groups/' + main + '/messages?after=' + assignment.seq)).messages
@@ -273,7 +283,15 @@ try {
     .filter(m => m.meta?.type === 'task_return' && m.meta.taskId === root.id).length, 1);
   assert(result && result.meta.outcome === 'job_done' && !result.meta.commander);
   assert(!JSON.stringify(result).includes('private-label') && !JSON.stringify(result).includes('private-output'));
-  console.log('PASS: inbox-only assignment keeps its workspace and binding, revalidates on dequeue, returns a redacted result without closure');
+  assert(!JSON.stringify(result).includes('其它工作记录'));
+  await turn(lead, main, result.seq, 'restricted', async (tool, child, content) => {
+    assert(content.includes('returnSeq=' + result.seq));
+    await tool('task_update', { taskId: root.id, returnSeq: result.seq, progress: 'Acknowledged result without release' });
+  });
+  const held = (await call('GET', '/groups/' + main + '/tasks?status=all')).tasks.find(t => t.id === root.id);
+  assert.equal(held.status, 'blocked');
+  assert.equal(held.progress, 'Acknowledged result without release');
+  console.log('PASS: inbox-only assignment keeps its binding and delivers one restricted, acknowledged result despite an owner DM');
 
   // Clear earlier callbacks, then present two simultaneous assignments as
   // one unread page. A missing/foreign ID must fail before registration.
@@ -404,6 +422,30 @@ try {
   assert.equal(run.steps[0].reviewer, reviewer.id);
   assert(run.steps.every(x => x.state === 'queued' && !Object.hasOwn(x, 'repair')));
   console.log('PASS: parallel audit preserves independent review and omits inert repair settings on both steps');
+
+  // Each agent has a single global quota. All five slots can belong to
+  // other rooms while the current work_status view is empty.
+  const alarms = (await call('GET', '/alarms', undefined, lead.token)).alarms;
+  for (const x of alarms) await call('DELETE', '/alarms/' + x.id, undefined, lead.token);
+  const outside = [];
+  for (let i = 0; i < 5; i++) {
+    const item = await call('POST', '/alarms', { groupId: leadDM, inMinutes: 30, note: 'private-reminder-' + i }, lead.token);
+    outside.push(item.alarm.id);
+  }
+  const alarmSeq = await ask(coord, '@Manager 请核对当前提醒');
+  await turn(lead, coord, alarmSeq, 'project', async tool => {
+    for (const action of ['snapshot', 'alarms']) {
+      const local = await tool('work_status', { action }, true);
+      assert(!local.includes('private-reminder') && outside.every(id => !local.includes(id)));
+    }
+    const all = await tool('wake_me', { action: 'list' }, true);
+    assert(outside.every(id => all.includes(id)));
+    await tool('wake_me', { action: 'cancel', cancel: outside[0] });
+    await tool('wake_me', { action: 'set', inMinutes: 30, note: 'local-check' });
+    const local = await tool('work_status', { action: 'alarms' }, true);
+    assert(local.includes('local-check') && !local.includes('private-reminder'));
+  });
+  console.log('PASS: work_status stays local, wake_me can reclaim a global slot when all five reminders are elsewhere');
 } finally {
   if (server.exitCode == null) { server.kill(); await once(server, 'exit'); }
   rmSync(home, { recursive: true, force: true });

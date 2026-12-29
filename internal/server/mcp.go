@@ -468,7 +468,7 @@ func (s *Server) mcpCall(ctx context.Context, a *actor, q rpcReq) (response rpcR
 				case "snapshot":
 					return ok(s.compactSnapshot(a))
 				case "alarms":
-					return ok(s.toolWakeMe(a, toolArgs{Action: "list"}))
+					return ok(s.toolWorkStatusAlarms(a))
 				case "deliver":
 					return ok(s.compactDeliver(a, p.Arguments))
 				}

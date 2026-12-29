@@ -57,7 +57,7 @@ func (s *Server) createCompactTask(a *actor, gid string, in newTask, args toolAr
 		if n, _ := res.RowsAffected(); n != 1 {
 			return controlDenied()
 		}
-		route, err := s.taskReturnRoute(tx, tid)
+		route, err := s.taskReturnRoute(tx, tid, returnForWork)
 		if err != nil {
 			return err
 		}
@@ -79,9 +79,18 @@ type returnRoute struct {
 	seq                             int64
 }
 
-// Always re-check membership, identity and the two source messages. A
-// later owner instruction in either room or an owner DM takes precedence.
-func (s *Server) taskReturnRoute(q querier, tid string) (returnRoute, error) {
+// Every use must still validate the link, identities, original grants,
+// card versions, recalls and tracking state. New instructions gate work,
+// never the delivery or reading of a non-command result.
+type returnUse uint8
+
+const (
+	returnForWork    returnUse = iota // Binding and job admission use the original DM boundary.
+	returnForRuling                   // checkRuling checks DMs to both actors since the request.
+	returnForReceipt                  // Includes budget retries, inbox validation and snapshots.
+)
+
+func (s *Server) taskReturnRoute(q querier, tid string, use returnUse) (returnRoute, error) {
 	var r returnRoute
 	var from, other, body string
 	var source int64
@@ -111,9 +120,10 @@ func (s *Server) taskReturnRoute(q querier, tid string) (returnRoute, error) {
  AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id IN (t.id,g.id))
  AND NOT EXISTS(SELECT 1 FROM task_parents WHERE task_id=g.id)
  AND NOT EXISTS(SELECT 1 FROM task_checkpoints z WHERE z.task_id=t.id AND z.tracking<>'active')
- AND NOT EXISTS(SELECT 1 FROM direct_requests n JOIN groups room ON room.id=n.group_id WHERE n.agent_id=p.id AND n.owner_direction=1
+ AND (?2 OR NOT EXISTS(SELECT 1 FROM direct_requests n JOIN groups room ON room.id=n.group_id WHERE n.agent_id=p.id AND n.owner_direction=1
  AND ((n.group_id=g.group_id AND n.seq>g.source_seq AND (n.created_at>=g.updated_at OR n.created_at>h.bound_at))
- OR (n.group_id=t.group_id AND n.seq>t.source_seq) OR (room.kind='dm' AND n.created_at>h.bound_at)))`, tid).Scan(&r.lead, &r.room, &r.goal, &r.owner, &r.result, &r.seq, &from, &other, &source, &body)
+ OR (n.group_id=t.group_id AND n.seq>t.source_seq) OR (?3 AND room.kind='dm' AND n.created_at>h.bound_at))))`,
+		tid, use == returnForReceipt, use != returnForRuling).Scan(&r.lead, &r.room, &r.goal, &r.owner, &r.result, &r.seq, &from, &other, &source, &body)
 	if err == sql.ErrNoRows {
 		return returnRoute{}, nil
 	}
@@ -172,7 +182,7 @@ func (s *Server) flushTaskReturn(tx *sql.Tx, after *[]func(), id string) error {
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM task_returns WHERE task_id=? AND due>0 AND due<=? AND notice_seq=0)", id, now()).Scan(&due); err != nil || !due {
 		return err
 	}
-	r, err := s.taskReturnRoute(tx, id)
+	r, err := s.taskReturnRoute(tx, id, returnForReceipt)
 	if err != nil {
 		return err
 	}
@@ -208,7 +218,7 @@ func (s *Server) liveTaskReturn(q querier, gid string, seq int64, lead string) b
  WHERE g.group_id=? AND h.notice_seq=? AND h.agent_id=? AND h.ack_at=0`, gid, seq, lead).Scan(&id) != nil {
 		return false
 	}
-	r, err := s.taskReturnRoute(q, id)
+	r, err := s.taskReturnRoute(q, id, returnForReceipt)
 	return err == nil && r.lead == lead && r.room == gid && r.seq == seq
 }
 
@@ -283,7 +293,7 @@ func (s *Server) pendingTaskReturns(a *actor) ([]obj, error) {
 	}
 	pending := []obj{}
 	for _, id := range ids {
-		r, err := s.taskReturnRoute(s.db.R, id)
+		r, err := s.taskReturnRoute(s.db.R, id, returnForReceipt)
 		if err != nil {
 			return nil, err
 		}

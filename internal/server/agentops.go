@@ -252,14 +252,51 @@ func (s *Server) listAlarms(a *actor) ([]obj, error) {
 		if err := rows.Scan(&id, &gid, &gname, &at, &note, &taskID); err != nil {
 			return nil, err
 		}
-		// A commander may work across groups, but alarm notes belong
-		// only in the originating room. Keep the agent's own global view.
-		if !a.canGroup(gid) || (a.TokenKind == "run" && gid != a.RunLabel) {
+		if !a.canGroup(gid) {
 			continue
 		}
 		out = append(out, obj{"id": id, "groupId": gid, "groupName": gname, "fireAt": at, "note": note, "taskId": taskID})
 	}
 	return out, rows.Err()
+}
+
+// The compact work_status view describes this room only. The public
+// wake_me list and alarm API retain the original all-room permission view.
+func (s *Server) localAlarms(a *actor) ([]obj, error) {
+	all, err := s.listAlarms(a)
+	if err != nil {
+		return nil, err
+	}
+	local := []obj{}
+	for _, alarm := range all {
+		if alarm["groupId"] == a.RunLabel {
+			local = append(local, alarm)
+		}
+	}
+	return local, nil
+}
+
+func (s *Server) alarmListTool(a *actor, alarms []obj) obj {
+	if len(alarms) == 0 {
+		return toolText(s.ta(a, "你没有定时。"))
+	}
+	var b strings.Builder
+	b.WriteString(s.ta(a, "你的定时："))
+	for _, x := range alarms {
+		b.WriteString(s.ta(a, "\n%s %s 「%s」 %s", x["id"], time.UnixMilli(x["fireAt"].(int64)).In(s.loc).Format("01-02 15:04"), x["groupName"], x["note"]))
+		if x["taskId"] != "" {
+			fmt.Fprintf(&b, " [%s]", x["taskId"])
+		}
+	}
+	return toolText(b.String())
+}
+
+func (s *Server) toolWorkStatusAlarms(a *actor) obj {
+	alarms, err := s.localAlarms(a)
+	if err != nil {
+		return toolErr(s.ta(a, "读取定时失败"))
+	}
+	return s.alarmListTool(a, alarms)
 }
 
 func (s *Server) deleteAlarm(a *actor, id string) error {
@@ -1228,18 +1265,7 @@ func (s *Server) toolWakeMe(a *actor, args toolArgs) obj {
 		if err != nil {
 			return toolErr(s.ta(a, "读取定时失败"))
 		}
-		if len(l) == 0 {
-			return toolText(s.ta(a, "你没有定时。"))
-		}
-		var b strings.Builder
-		b.WriteString(s.ta(a, "你的定时："))
-		for _, x := range l {
-			b.WriteString(s.ta(a, "\n%s %s 「%s」 %s", x["id"], time.UnixMilli(x["fireAt"].(int64)).In(s.loc).Format("01-02 15:04"), x["groupName"], x["note"]))
-			if x["taskId"] != "" {
-				fmt.Fprintf(&b, " [%s]", x["taskId"])
-			}
-		}
-		return toolText(b.String())
+		return s.alarmListTool(a, l)
 	}
 	al, err := s.createAlarm(a, alarmReq{GroupID: args.GroupID, TaskID: args.TaskID, InMinutes: args.InMinutes, At: args.At, Note: args.Note})
 	if err != nil {

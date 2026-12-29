@@ -205,7 +205,9 @@ func TestCompactReturn(t *testing.T) {
 			if err := l.s.db.R.QueryRow("select count(*),coalesce(max(seq),0),coalesce(max(body||meta),'') from messages where group_id=? and json_extract(meta,'$.type')='task_return'", l.ws).Scan(&count, &seq, &data); err != nil {
 				t.Fatal(err)
 			}
-			want := mode == "review" || mode == "reject" || mode == "done" || mode == "blocked"
+			// A new direction prevents further execution. A committed
+			// result still reaches the same owner as a restricted notice.
+			want := mode == "review" || mode == "reject" || mode == "done" || mode == "blocked" || mode == "superseded"
 			if (count == 1) != want || count > 1 {
 				t.Fatal(mode, count)
 			}
