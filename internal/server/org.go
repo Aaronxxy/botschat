@@ -62,7 +62,7 @@ func (p wakePolicy) held(authorID, authorKind string, at int64) bool {
 // heldMentions: per group, how many of the agent's unread mentions and replies are held.
 func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 	p := s.wakePolicy(agent)
-	if p.batch == 0 && p.chain == nil && s.orgOf(agent) == "" {
+	if p.batch == 0 && p.chain == nil && s.orgOf(agent) == "" && !isRelayArbiter(agent) {
 		return nil, nil
 	}
 	rows, err := s.db.R.Query(`SELECT t.seq,t.group_id,t.reason,COALESCE(x.author_id,''),COALESCE(a.kind,''),x.created_at,
@@ -109,6 +109,18 @@ func (s *Server) heldMentions(agent string) (map[string][2]int64, error) {
 		if r.urgent {
 			policy.batch = 0
 		} // Match the scheduler, including after a reconnect. Keep chain policy.
+		if author == "" && isRelayArbiter(agent) && decisionAgent(gid) == agent {
+			var isNotice bool
+			if err := s.db.R.QueryRow("SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND seq=? AND json_extract(meta,'$.type')='pm_relay')", gid, r.seq).Scan(&isNotice); err != nil {
+				return nil, err
+			}
+			if isNotice && !s.relayCommand(s.db.R, gid, r.seq, agent) {
+				c := out[gid]
+				c[0]++
+				out[gid] = c
+				continue
+			}
+		}
 		if !policy.held(author, kind, at) && !(kind == "agent" && (blocked[author] || pilotPeerStop(s.db.R, gid, author, agent, r.seq) > 0)) {
 			continue
 		}

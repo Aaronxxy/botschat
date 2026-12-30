@@ -56,6 +56,12 @@ func (w *waker) dispatch(author *actor, gid string, seq, hop int64, targets []ta
 			skip("disabled")
 			continue
 		}
+		// The scoped relay has already persisted a single arbiter notice
+		// in the originating transaction. Do not also request a human wake.
+		if t.relayHold != "" {
+			skip(t.relayHold)
+			continue
+		}
 		// Unlimited hops (-1): hops still count up for display but never block.
 		if t.hopStop > 0 || (!t.hopChecked && !lim.unlimitedHops && hop >= int64(lim.hop)) {
 			skip("hop_limit")

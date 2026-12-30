@@ -503,11 +503,12 @@ func pilotPeerStop(q querier, gid, from, to string, seq int64) int {
 		return 0
 	}
 	var limit int
-	err := q.QueryRow(`SELECT CASE WHEN a.org_id=b.org_id THEN o.peer_limit ELSE ?3 END
+	var crossOrg bool
+	err := q.QueryRow(`SELECT CASE WHEN a.org_id=b.org_id THEN o.peer_limit ELSE ?3 END, a.org_id<>b.org_id
  FROM principals a JOIN principals b ON b.id=?2 JOIN orgs o ON o.id=a.org_id
  WHERE a.id=?1 AND b.org_id IS NOT NULL
  AND coalesce((SELECT bot_id FROM bot_helpers WHERE helper_id=a.id ORDER BY created_at LIMIT 1),'')<>b.id
- AND coalesce((SELECT bot_id FROM bot_helpers WHERE helper_id=b.id ORDER BY created_at LIMIT 1),'')<>a.id`, from, to, maxPingPong).Scan(&limit)
+ AND coalesce((SELECT bot_id FROM bot_helpers WHERE helper_id=b.id ORDER BY created_at LIMIT 1),'')<>a.id`, from, to, maxPingPong).Scan(&limit, &crossOrg)
 	if err == sql.ErrNoRows {
 		return 0
 	}
@@ -516,6 +517,9 @@ func pilotPeerStop(q querier, gid, from, to string, seq int64) int {
 	}
 	if limit <= 0 {
 		return 0
+	}
+	if r, ok := relayFor(gid); ok && crossOrg && r.matches(from, to, seq) {
+		return r.limitAt(q, seq)
 	}
 	var over bool
 	err = q.QueryRow(`SELECT EXISTS(SELECT 1 FROM mentions t JOIN messages m ON m.group_id=t.group_id AND m.seq=t.seq

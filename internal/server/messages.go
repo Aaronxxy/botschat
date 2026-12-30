@@ -211,6 +211,15 @@ func (s *Server) fetchMessages(q querier, reader *actor, gid, cond string, args 
 	peerHeld := map[int64]bool{}
 	for _, m := range out {
 		bySeq[m["seq"].(int64)] = m
+		if mo, ok := m["meta"].(obj); ok && reader.isAgent() && mo["type"] == "pm_relay" && mo["agentId"] == reader.ID {
+			n := m["seq"].(int64)
+			if !s.relayCommand(q, gid, n, reader.ID) {
+				mo["commander"] = false
+				mo["inactive"] = true
+				peerHeld[n] = true
+				m["wakeHeld"] = true
+			}
+		}
 		if mo, ok := m["meta"].(obj); ok && reader.isAgent() && mo["type"] == "task_return" && mo["agentId"] == reader.ID {
 			mo["commander"] = false
 			if m["author"] != nil || mo["superseded"] == true || !s.liveTaskReturn(q, gid, m["seq"].(int64), reader.ID) {
@@ -554,6 +563,7 @@ type target struct {
 	readOnlyCheck    bool
 	hopChecked       bool
 	hopStop          int
+	relayHold        string
 }
 
 func isNickEnd(r rune) bool {
@@ -932,6 +942,13 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 				hop = 1
 			}
 		}
+		restart, err := s.decideRelay(tx, a, gid, &req, targets, all || req.MentionAll || len(unmatched) > 0)
+		if err != nil {
+			return err
+		}
+		if restart {
+			hop = 1
+		}
 		if err := tx.QueryRow(`UPDATE groups SET last_seq=last_seq+1 WHERE id=? RETURNING last_seq`, gid).Scan(&seq); err != nil {
 			return err
 		}
@@ -966,6 +983,8 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 		if a.isAgent() && repairPairs != "" && len(targets) > 0 {
 			limits = s.groupLimits(tx, gid)
 		}
+		pair, configured := relayFor(gid)
+		var hold string
 		for i := range targets {
 			t := &targets[i]
 			t.readOnlyCheck = req.meta["type"] == "work_check"
@@ -978,6 +997,17 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			}
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO mentions(target_id,group_id,seq,reason,hop_stopped) VALUES(?,?,?,?,?)`, t.id, gid, seq, t.reason, b2i(t.hopStop > 0)); err != nil {
 				return err
+			}
+			if configured && pair.matches(a.ID, t.id, seq) && postCanCommand(a) && !t.readOnlyCheck &&
+				(t.hopStop > 0 || pair.limitAt(tx, seq) > 0) && pair.eligible(s, tx) {
+				hold = "ping_pong"
+				if t.hopStop > 0 {
+					hold = "hop_limit"
+				}
+				t.relayHold = hold
+				if _, err := tx.Exec("UPDATE mentions SET hop_stopped=1 WHERE group_id=? AND seq=? AND target_id=?", gid, seq, t.id); err != nil {
+					return err
+				}
 			}
 		}
 		if err := messageEffect(tx, a, gid, seq, req); err != nil {
@@ -1029,7 +1059,12 @@ func (s *Server) postMessage(a *actor, r *http.Request, gid string, req sendReq)
 			return err
 		}
 		if req.saveTask != nil {
-			return req.saveTask(tx, after, seq)
+			if err := req.saveTask(tx, after, seq); err != nil {
+				return err
+			}
+		}
+		if hold != "" {
+			return s.relayNotice(tx, after, pair, seq, hold)
 		}
 		return nil
 	})
@@ -1196,6 +1231,8 @@ func stripReplyPrefix(t string) (string, bool) {
 
 func (s *Server) liveCommand(q querier, kind, gid string, seq int64, lead string) bool {
 	switch kind {
+	case "pm_relay":
+		return s.relayCommand(q, gid, seq, lead)
 	case "swarm":
 		return s.swarmCommand(q, gid, seq, lead)
 	case "plan":

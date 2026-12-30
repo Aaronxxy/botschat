@@ -127,6 +127,9 @@ func (s *Server) compactTools(a *actor) []obj {
 			tools = append(tools, d)
 			groups[r.name] = d
 		}
+		if r.handler == "send_message" && isRelayArbiter(a.ID) && decisionAgent(a.RunLabel) == a.ID {
+			d["description"] = d["description"].(string) + s.ta(a, relayToolHelp)
+		}
 		if r.handler == "decide" {
 			d["description"] = d["description"].(string) + s.ta(a, " decide 传 requestSeq、verdict，只裁决一次只读核证。")
 		}
