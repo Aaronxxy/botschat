@@ -208,7 +208,15 @@ func TestCommandRelayHopStopAndPause(t *testing.T) {
 	// Another authorised message can give the arbiter a new opportunity.
 	fresh := l.right.send(l.g, obj{"text": "@Arbiter the missing check arrived", "ignoreNew": true})["message"].(obj)["seq"]
 	retry := planningRun(t, l.lead, l.g, fresh, "hop-stop-resume-002")
-	res := compactCall(t, l.env, retry.token, "message", obj{"action": "send", "text": "【继续接力】 @Left @Right reconcile new evidence", "replyTo": n}, false)
+	snapshot := compactCall(t, l.env, retry.token, "work_status", obj{}, false)["structuredContent"].(obj)
+	notice, ok := snapshot["pmRelay"].(obj)
+	if !ok || notice["state"] != "paused" || notice["replyTo"] != float64(n) {
+		t.Fatal("paused relay is not discoverable from a fresh run", notice)
+	}
+	res := compactCall(t, l.env, retry.token, "message", obj{"action": "send", "text": "【继续接力】 @Left @Right reconcile new evidence", "replyTo": notice["replyTo"]}, false)
+	if compactCall(t, l.env, retry.token, "work_status", obj{}, false)["structuredContent"].(obj)["pmRelay"] != nil {
+		t.Fatal("resolved notification still suggested")
+	}
 	if res["structuredContent"].(obj)["state"] != "queued" {
 		t.Fatal("resume inherited the old hop cap")
 	}
@@ -260,6 +268,14 @@ func TestCommandRelayNoImpliedDecision(t *testing.T) {
 	l := newCommandLab(t)
 	n, _ := l.stop(t)
 	rt := planningRun(t, l.lead, l.g, n, "relay-typed-pause-01")
+	var body string
+	if err := l.s.db.R.QueryRow("SELECT body FROM messages WHERE group_id=? AND seq=?", l.g, n).Scan(&body); err != nil || !strings.Contains(body, "action=send") {
+		t.Error("incorrect compact tool guidance", body)
+	}
+	info, ok := compactCall(t, l.env, rt.token, "work_status", obj{}, false)["structuredContent"].(obj)["pmRelay"].(obj)
+	if !ok || info["replyTo"] != float64(n) || info["state"] != "pending" {
+		t.Error("missing pending relay")
+	}
 	tools := compactRPC(t, l.env, rt.token, "tools/list", nil)["result"].(obj)["tools"].([]any)
 	if !strings.Contains(mustJSON(tools), resumeRelay) {
 		t.Error("arbiter has no relay instructions")

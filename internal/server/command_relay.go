@@ -123,9 +123,14 @@ func (s *Server) relayCommand(q querier, gid string, n int64, id string) bool {
 	if !ok || id != r.arbiter || !r.pending(s, q, n) {
 		return false
 	}
-	var answered bool
-	err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND author_id=? AND reply_to=? AND json_extract(meta,'$.relayState')='pause')`, gid, id, n).Scan(&answered)
-	return err == nil && !answered
+	paused, err := r.paused(q, n)
+	return err == nil && !paused
+}
+
+func (r relayPair) paused(q querier, n int64) (bool, error) {
+	var paused bool
+	err := q.QueryRow("SELECT EXISTS(SELECT 1 FROM messages WHERE group_id=? AND author_id=? AND reply_to=? AND json_extract(meta,'$.relayState')='pause')", r.room, r.arbiter, n).Scan(&paused)
+	return paused, err
 }
 
 func (s *Server) relayNotice(tx *sql.Tx, after *[]func(), r relayPair, source int64, reason string) error {
@@ -140,13 +145,46 @@ func (s *Server) relayNotice(tx *sql.Tx, after *[]func(), r relayPair, source in
 	// A single addressed system notification replaces the old human-only
 	// notice. No failed message is resent, and no additional PM wake is issued.
 	meta := obj{"type": "pm_relay", "relayPair": commandRelay, "relayState": "held", "agentId": r.arbiter, "commander": true, "sourceSeq": source, "reason": reason, "leftEpoch": x, "rightEpoch": y}
-	text := s.t("两位主管的接力已到上限，原消息 #%d 未唤醒对方。请核对任务、最新授权和已接单情况，自行决定。用 message.send 回复本条系统通知（replyTo 取本条序号），以【继续接力】开头并点名需要行动的主管，写明下一步和停止条件；或以【暂停接力】开头、不点名并说明原因。无新工作就暂停，不重放旧消息，不扩大业务授权。每轮最多互叫 %d 次。", source, relayTurns)
+	text := s.t("两位主管的接力已到上限，原消息 #%d 未唤醒对方。请核对任务、最新授权和已接单情况，自行决定。用 message 工具（action=send，replyTo 取本条通知序号）回复。继续时以【继续接力】开头并点名需要行动的主管，写明下一步和停止条件。暂停时以【暂停接力】开头，不点名并说明原因。无新工作就暂停，不重放旧消息，不扩大业务授权。每轮最多互叫 %d 次。", source, relayTurns)
 	seq, err := s.systemMessageFor(tx, after, r.room, text, meta, r.arbiter)
 	if err != nil {
 		return err
 	}
 	*after = append(*after, func() { s.wk.schedule(r.arbiter, r.room, "mention", seq, 0, true) })
 	return nil
+}
+
+func relayInRun(q querier, a *actor, n int64) bool {
+	var saw bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM run_directions x WHERE agent_id=?1 AND execution_id=?2 AND group_id=?3 AND through_seq>=?4
+ AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.group_id=?3 AND p.reply_to=?4 AND p.author_id=?1 AND p.seq>=x.through_seq
+ AND json_extract(p.meta,'$.relayState')='pause'))`, a.ID, a.ExecutionID, a.RunLabel, n).Scan(&saw); err != nil {
+		return false
+	}
+	return saw
+}
+
+// A paused notice is no longer an inbox trigger. Make the reply target
+// discoverable on fresh evidence without waking the arbiter again.
+func (s *Server) relayStatus(a *actor) obj {
+	r, ok := relayFor(a.RunLabel)
+	if !ok || a.ID != r.arbiter || !opsCommander(a) {
+		return nil
+	}
+	q := s.db.R
+	n, state, err := r.boundary(q, 0)
+	if err != nil || state != "held" || !r.pending(s, q, n) || !relayInRun(q, a, n) || checkDirections(q, a) != nil {
+		return nil
+	}
+	paused, err := r.paused(q, n)
+	if err != nil {
+		return nil
+	}
+	status := "pending"
+	if paused {
+		status = "paused"
+	}
+	return obj{"state": status, "replyTo": n}
 }
 
 // Returning true starts a new hop chain only for the specific decision
@@ -170,10 +208,7 @@ func (s *Server) decideRelay(tx *sql.Tx, a *actor, gid string, req *sendReq, tar
 	if err := checkDirections(tx, a); err != nil {
 		return false, err
 	}
-	var saw bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM run_directions x WHERE agent_id=?1 AND execution_id=?2 AND group_id=?3 AND through_seq>=?4
- AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.group_id=?3 AND p.reply_to=?4 AND p.author_id=?1 AND p.seq>=x.through_seq
- AND json_extract(p.meta,'$.relayState')='pause'))`, a.ID, a.ExecutionID, gid, n).Scan(&saw); err != nil || !saw {
+	if !relayInRun(tx, a, n) {
 		return false, controlDenied()
 	}
 	text := strings.TrimSpace(req.Text)
@@ -195,4 +230,4 @@ func (s *Server) decideRelay(tx *sql.Tx, a *actor, gid string, req *sendReq, tar
 	return action == "resume", nil
 }
 
-var relayToolHelp = i18n.K(" 仅处理当前系统接力通知时，send 的 replyTo 必须是通知序号。继续时以【继续接力】开头并 @ 需行动的主管，暂停时以【暂停接力】开头且不点名。只恢复沟通，不代表批准业务。")
+var relayToolHelp = i18n.K(" 仅处理当前系统接力通知时，send 的 replyTo 必须是通知序号。继续时以【继续接力】开头并 @ 需行动的主管，暂停时以【暂停接力】开头且不点名。暂停后有新依据时，可在新回合用 work_status 的 pmRelay.replyTo 回复原通知继续。只恢复沟通，不代表批准业务。")

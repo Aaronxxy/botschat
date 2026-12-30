@@ -332,6 +332,9 @@ func (s *Server) compactSnapshot(a *actor) obj {
 		return toolErrFrom(s.actorLang(a), err)
 	}
 	summary := obj{"groupId": a.RunLabel, "pendingReturns": pending, "jobs": jobs, "followupGaps": gaps, "rulings": rulings}
+	if notice := s.relayStatus(a); notice != nil {
+		summary["pmRelay"] = notice
+	}
 	out := toolText(b.String() + "\n" + mustJSON(summary))
 	out["structuredContent"] = summary
 	return out
