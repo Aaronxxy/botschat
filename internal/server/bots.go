@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -21,12 +22,13 @@ import (
 )
 
 const (
-	maxSoulChars     = 4000
-	maxMemoryChars   = 1000
-	maxMemories      = 200
-	promptMemories   = 50
-	maxHelpers       = 10
-	maxReportedModel = 300
+	maxSoulChars          = 4000
+	maxMemoryChars        = 1000
+	maxMemories           = 200
+	promptPreferences     = 8
+	promptPreferenceChars = 800
+	maxHelpers            = 10
+	maxReportedModel      = 300
 )
 
 // ---- soul ----
@@ -43,16 +45,21 @@ func (s *Server) setSoul(id, soul string) error {
 // ---- memories ----
 
 type memory struct {
-	ID, Content, Source  string
-	CreatedAt, UpdatedAt int64
+	ID, Content, Source, Purpose string
+	OriginGroup                  string
+	CreatedAt, UpdatedAt         int64
 }
 
 func (m memory) json() obj {
-	return obj{"id": m.ID, "content": m.Content, "source": m.Source, "createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt}
+	return obj{"id": m.ID, "content": m.Content, "source": m.Source, "purpose": m.Purpose, "createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt}
 }
 
-func (s *Server) memories(agent string, limit int) ([]memory, error) {
-	rows, err := s.db.R.Query(`SELECT id,content,source,created_at,updated_at FROM bot_memories WHERE agent_id=? ORDER BY updated_at DESC, id LIMIT ?`, agent, limit)
+func (s *Server) memories(agent string, activeOnly bool) ([]memory, error) {
+	where := "agent_id=?"
+	if activeOnly {
+		where += " AND (source='owner' OR purpose IN ('handoff','preference','note'))"
+	}
+	rows, err := s.db.R.Query(`SELECT id,content,source,purpose,created_at,updated_at,origin_group FROM bot_memories WHERE `+where+` ORDER BY updated_at DESC,id`, agent)
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +67,7 @@ func (s *Server) memories(agent string, limit int) ([]memory, error) {
 	var out []memory
 	for rows.Next() {
 		var m memory
-		if err := rows.Scan(&m.ID, &m.Content, &m.Source, &m.CreatedAt, &m.UpdatedAt); err != nil {
+		if err := rows.Scan(&m.ID, &m.Content, &m.Source, &m.Purpose, &m.CreatedAt, &m.UpdatedAt, &m.OriginGroup); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -76,26 +83,131 @@ func cleanMemory(c string) (string, error) {
 	return c, nil
 }
 
+// A label alone must not turn a task, incident or a grant into a standing
+// preference. Ambiguous entries stay searchable without being broadcast.
+var taskReference = regexp.MustCompile(`(?i)\b(?:t|j|g|sw|pmem)_[a-z0-9_]+\b|(?:^|\s)#[0-9]+\b|(?:^|\s)(?:~/|/home/|/Users/)|\b[0-9a-f]{8,40}\b|(?:已批准|批准派工|暂停执行|停止执行|停工|封存期|验收通过|权限变更)`) // i18n-ignore: stored data patterns
+
+func memoryPurpose(content, source string) string {
+	if source == "owner" {
+		return "owner"
+	}
+	prefix, body, ok := strings.Cut(strings.Replace(content, "：", ":", 1), ":") // i18n-ignore: bilingual prefix syntax
+	if ok && strings.TrimSpace(body) != "" {
+		switch strings.ToLower(prefix) {
+		case "交接", "hand-off": // i18n-ignore: stored prefixes
+			return "handoff"
+		case "偏好", "preference": // i18n-ignore: stored prefixes
+			if taskReference.MatchString(body) || utf8.RuneCountInString(content) > promptPreferenceChars {
+				return "archive"
+			}
+			return "preference"
+		}
+	}
+	// Untyped writes from older MCP clients can still be read back in
+	// the current cycle. They never enter the automatic prompt.
+	return "note"
+}
+
 func (s *Server) addMemory(agent, content, source string) (memory, error) {
+	return s.saveMemory(agent, content, source, nil)
+}
+
+func (s *Server) ownerMemoryContext(a *actor) bool {
+	if a.TokenKind != "run" {
+		return true
+	}
+	if !opsCommander(a) || a.OwnerID == "" {
+		return false
+	}
+	var found bool
+	err := s.db.R.QueryRow(`SELECT EXISTS(SELECT 1 FROM groups WHERE id=? AND kind='dm' AND dm_key=?)`,
+		a.RunLabel, min(a.ID, a.OwnerID)+"|"+max(a.ID, a.OwnerID)).Scan(&found)
+	return err == nil && found
+}
+
+// Match the token's exact command against the latest scheduled reset.
+// Claim and insert in the same transaction, so a failed insert cannot
+// retire a good hand-off. Token rotation preserves the execution ID.
+func claimHandoff(tx *sql.Tx, a *actor, m *memory) (bool, error) {
+	if !opsCommander(a) || a.ExecutionID == "" {
+		m.Purpose = "archive"
+		return false, nil
+	}
+	var execution, mid string
+	err := tx.QueryRow(`SELECT h.execution_id,h.memory_id FROM tidy_handoffs h
+		JOIN tokens t ON t.hash=? AND t.command_seq=h.seq AND t.label=h.group_id
+		JOIN messages msg ON msg.group_id=h.group_id AND msg.seq=h.seq
+		JOIN agent_schedules sc ON sc.id=h.schedule_id AND sc.agent_id=h.agent_id AND sc.group_id=h.group_id
+		WHERE h.agent_id=? AND h.group_id=? AND msg.recalled_at IS NULL AND msg.authority_version=?
+		AND sc.enabled=1 AND sc.name IN (?,?)`,
+		a.TokenHash, a.ID, a.RunLabel, a.AuthorityVersion, defaultTidyName, i18n.T("en", defaultTidyName)).Scan(&execution, &mid)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && execution != "" && execution != a.ExecutionID) {
+		m.Purpose = "archive"
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if execution != "" {
+		m.ID = mid
+		err = tx.QueryRow(`SELECT content,created_at,updated_at FROM bot_memories WHERE agent_id=? AND id=? AND purpose='handoff'`, a.ID, mid).Scan(&m.Content, &m.CreatedAt, &m.UpdatedAt)
+		return true, err
+	}
+	_, err = tx.Exec(`UPDATE tidy_handoffs SET execution_id=?,memory_id=? WHERE agent_id=?`, a.ExecutionID, m.ID, a.ID)
+	return false, err
+}
+
+func (s *Server) saveMemory(agent, content, source string, caller *actor) (memory, error) {
 	c, err := cleanMemory(content)
 	if err != nil {
 		return memory{}, err
 	}
-	var n int
-	s.db.R.QueryRow(`SELECT COUNT(*) FROM bot_memories WHERE agent_id=?`, agent).Scan(&n)
-	if n >= maxMemories {
-		return memory{}, errf(409, "conflict", "记忆已经有 %d 条了，先删掉过时的", maxMemories)
-	}
-	m := memory{ID: store.NewID("mem_"), Content: c, Source: source, CreatedAt: now(), UpdatedAt: now()}
-	_, err = s.db.W.Exec(`INSERT INTO bot_memories(id,agent_id,content,source,created_at,updated_at) VALUES(?,?,?,?,?,?)`, m.ID, agent, m.Content, m.Source, m.CreatedAt, m.UpdatedAt)
+	m := memory{ID: store.NewID("mem_"), Content: c, Source: source, Purpose: memoryPurpose(c, source)}
+	err = s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		m.CreatedAt = now()
+		m.UpdatedAt = m.CreatedAt
+		if m.Purpose == "handoff" && caller != nil {
+			if replay, err := claimHandoff(tx, caller, &m); err != nil || replay {
+				return err
+			}
+		}
+		if caller != nil && caller.TokenKind == "run" && (m.Purpose == "note" || m.Purpose == "archive") {
+			m.OriginGroup = caller.RunLabel
+		}
+		if m.Purpose == "handoff" {
+			// Retire the old bridge only if its replacement commits. Its
+			// text remains private and is never revived by a later deletion.
+			if _, err := tx.Exec(`UPDATE bot_memories SET purpose=CASE purpose WHEN 'handoff' THEN 'retired' ELSE 'archive' END
+				WHERE agent_id=? AND source='agent' AND purpose IN ('handoff','note')`, agent); err != nil {
+				return err
+			}
+		} else {
+			// A retried write must not consume another slot. Never let a
+			// client deduplicate into an owner's record or a retired bridge.
+			err := tx.QueryRow(`SELECT id,created_at,updated_at FROM bot_memories
+				WHERE agent_id=? AND source=? AND purpose=? AND content=? AND origin_group=? LIMIT 1`, agent, source, m.Purpose, c, m.OriginGroup).Scan(&m.ID, &m.CreatedAt, &m.UpdatedAt)
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			var n int
+			if err := tx.QueryRow(`SELECT count(*) FROM bot_memories WHERE agent_id=? AND purpose=?`, agent, m.Purpose).Scan(&n); err != nil {
+				return err
+			}
+			if n >= maxMemories && m.Purpose != "archive" {
+				return errf(409, "conflict", "记忆已经有 %d 条了，先删掉过时的", maxMemories)
+			}
+		}
+		_, err := tx.Exec(`INSERT INTO bot_memories(id,agent_id,content,source,created_at,updated_at,purpose,origin_group) VALUES(?,?,?,?,?,?,?,?)`, m.ID, agent, m.Content, m.Source, m.CreatedAt, m.UpdatedAt, m.Purpose, m.OriginGroup)
+		return err
+	})
 	return m, err
 }
 
 // memoryOwner returns the agent a memory belongs to, if caller may change it: the agent itself
 // (not from a restricted run) or the agent's owner.
 func (s *Server) memoryOwner(a *actor, mid string) (string, error) {
-	var agent string
-	if err := s.db.R.QueryRow(`SELECT agent_id FROM bot_memories WHERE id=?`, mid).Scan(&agent); err != nil {
+	var agent, source, purpose, origin string
+	if err := s.db.R.QueryRow(`SELECT agent_id,source,purpose,origin_group FROM bot_memories WHERE id=?`, mid).Scan(&agent, &source, &purpose, &origin); err != nil {
 		return "", errf(404, "not_found", "没有这条记忆")
 	}
 	if a.isHuman() {
@@ -104,7 +216,8 @@ func (s *Server) memoryOwner(a *actor, mid string) (string, error) {
 		}
 		return agent, nil
 	}
-	if a.ID != agent || opsAllowed(a) != nil {
+	if source == "owner" || purpose == "handoff" || purpose == "retired" || purpose == "review" || a.ID != agent || opsAllowed(a) != nil ||
+		(a.TokenKind == "run" && purpose != "preference" && (origin == "" || origin != a.RunLabel)) {
 		return "", errf(404, "not_found", "没有这条记忆")
 	}
 	return agent, nil
@@ -115,7 +228,7 @@ func (s *Server) getAgentMemories(c *ctx) (any, error) {
 	if err := s.ownAgent(s.db.R, c.a, id); err != nil {
 		return nil, err
 	}
-	ms, err := s.memories(id, maxMemories)
+	ms, err := s.memories(id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -147,15 +260,35 @@ func (s *Server) patchMemory(c *ctx) (any, error) {
 	if _, err := s.memoryOwner(c.a, mid); err != nil {
 		return nil, err
 	}
-	var req struct{ Content string }
+	var req struct{ Content, Purpose string }
 	if err := c.decode(&req); err != nil {
 		return nil, err
+	}
+	if req.Purpose != "" {
+		// Only the owner can resolve or reopen a review. Neither state
+		// publishes the text or promotes it to standing instructions.
+		if !c.a.isHuman() || req.Content != "" || (req.Purpose != "archive" && req.Purpose != "review") {
+			return nil, errf(404, "not_found", "没有这条记忆")
+		}
+		r, err := s.db.W.Exec(`UPDATE bot_memories SET purpose=? WHERE id=? AND source='agent' AND purpose IN ('review','archive')`, req.Purpose, mid)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			return nil, errf(404, "not_found", "没有这条记忆")
+		}
+		return obj{}, nil
 	}
 	content, err := cleanMemory(req.Content)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.db.W.Exec(`UPDATE bot_memories SET content=?,updated_at=? WHERE id=?`, content, now(), mid); err != nil {
+	// Editing a past handoff must never reactivate it or confirm a reset.
+	purpose := memoryPurpose(content, "agent")
+	if _, err := s.db.W.Exec(`UPDATE bot_memories SET content=?,updated_at=?,purpose=CASE
+		WHEN source='owner' THEN 'owner' WHEN purpose IN ('review','archive','retired') THEN purpose
+		WHEN ?='handoff' AND purpose<>'handoff' THEN 'retired'
+		ELSE ? END WHERE id=?`, content, now(), purpose, purpose, mid); err != nil {
 		return nil, err
 	}
 	return obj{}, nil
@@ -361,30 +494,38 @@ func (s *Server) toolMemoryWrite(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	m, err := s.addMemory(a.ID, args.Content, "agent")
+	m, err := s.saveMemory(a.ID, args.Content, "agent", a)
 	if err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	return toolText(s.ta(a, "已记下（%s）。以后每次运行，这条都会出现在你的提示词里。", m.ID))
+	if m.Purpose == "note" || m.Purpose == "archive" {
+		return toolText(s.ta(a, "已记下（%s），仅供本人检索。项目事实请在获准的项目群维护。", m.ID))
+	}
+	return toolText(s.ta(a, "已记下（%s）。", m.ID))
 }
 
 func (s *Server) toolMemoryList(a *actor, args toolArgs) obj {
 	if err := opsAllowed(a); err != nil {
 		return toolErrFrom(s.actorLang(a), err)
 	}
-	ms, err := s.memories(a.ID, maxMemories)
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	ms, err := s.memories(a.ID, q == "")
 	if err != nil {
 		return toolErr(s.ta(a, "读取记忆失败"))
 	}
-	q := strings.ToLower(strings.TrimSpace(args.Query))
 	var b strings.Builder
 	n := 0
+	private := s.ownerMemoryContext(a)
 	for _, m := range ms {
-		if q != "" && !strings.Contains(strings.ToLower(m.Content), q) {
+		if !private && m.Source != "owner" && m.Purpose != "preference" &&
+			(m.Purpose == "review" || m.OriginGroup == "" || m.OriginGroup != a.RunLabel) {
+			continue
+		}
+		if q != "" && m.ID != q && !strings.Contains(strings.ToLower(m.Content), q) {
 			continue
 		}
 		n++
-		fmt.Fprintf(&b, "\n%s [%s %s] %s", m.ID, s.ta(a, map[string]string{"agent": i18n.K("你记的"), "owner": i18n.K("owner 写的")}[m.Source]), time.UnixMilli(m.UpdatedAt).In(s.loc).Format("01-02"), m.Content)
+		fmt.Fprintf(&b, "\n%s [%s %s] %s", m.ID, m.Purpose, time.UnixMilli(m.UpdatedAt).In(s.loc).Format("01-02"), m.Content)
 	}
 	if n == 0 {
 		if q != "" {

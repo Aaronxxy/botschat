@@ -10,6 +10,7 @@ import sqlite3
 
 
 def report(db, since):
+    has_purpose = any(row[1] == 'purpose' for row in db.execute('PRAGMA table_info(bot_memories)'))
     schedules = db.execute("""
         SELECT s.id,s.agent_id,s.group_id,p.runtime_name,s.enabled,s.skip_idle
         FROM agent_schedules s JOIN principals p ON p.id=s.agent_id
@@ -47,10 +48,22 @@ def report(db, since):
                       AND created_at BETWEEN ? AND ?
                 """, (agent,at,end)).fetchone()
                 row.update(new_handoffs=handoffs, exact_project_copies=copies)
+                where = "purpose='handoff'" if has_purpose else """(
+                    trim(content) LIKE '交接：_%' OR trim(content) LIKE '交接:_%'
+                    OR trim(content) LIKE 'Hand-off:_%' OR trim(content) LIKE 'Hand-off：_%')"""
+                total, current = db.execute(
+                    "SELECT count(*),count(*) FILTER (WHERE created_at BETWEEN ? AND ?) "
+                    "FROM bot_memories WHERE agent_id=? AND source='agent' AND " + where,
+                    (at, end, agent)).fetchone()
+                row['active_handoffs'] = total
                 if not ok:
                     row['status'] = 'failed'
                 elif copies:
                     row['status'] = 'check_project_copy'
+                elif total > 1:
+                    row['status'] = 'multiple_active_handoffs'
+                elif verified and not current:
+                    row['status'] = 'handoff_missing'
                 elif verified:
                     row['status'] = 'verified' if handoffs == 1 else (
                         'handoff_missing' if not handoffs else 'multiple_new_handoffs')

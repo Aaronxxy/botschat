@@ -405,6 +405,11 @@ func (s *Server) fireSchedule(id string, advance bool) error {
 		text := s.t("🗓 定时任务「%s」：%s\n%s", name, s.principalName(tx, gid, agent), s.dispatchSchedule(prompt))
 		// The memory tidy ends the day: the listener starts a fresh session after it (v0.8.8).
 		seq, err = s.systemMessageFor(tx, after, gid, text, obj{"type": "schedule", "exceptionsOnly": exceptionsOnly, "scheduleId": id, "name": name, "agentId": agent, "commander": true, "resetAfter": isTidyName(name), "runModel": model}, agent)
+		if err == nil && seq > 0 && isTidyName(name) {
+			_, err = tx.Exec(`INSERT INTO tidy_handoffs(agent_id,group_id,seq,schedule_id) VALUES(?,?,?,?)
+				ON CONFLICT(agent_id) DO UPDATE SET group_id=excluded.group_id,seq=excluded.seq,
+				schedule_id=excluded.schedule_id,execution_id='',memory_id=''`, agent, gid, seq, id)
+		}
 		return err
 	})
 	if err != nil {
@@ -462,12 +467,7 @@ func isTidyName(name string) bool {
 
 // defaultTidyPrompt (a translation key, English in i18n_en_work.go): about what happened in pichat. Bots with their own memory (an external bot in
 // forward mode) keep that; this is only about the groups. i18n-ignore
-const defaultTidyPrompt = `每晚整理你的 Agent 长期记忆（只整理个人偏好；项目共享记忆由各项目群的 agent 单独维护）：
-1. 用 memory_list 看一遍：合并重复项，删除过时、记错、一次性进度、取证过程和事故操作流水；可保留一条当前交接。
-2. 除交接外，只新记与你本人长期相关的稳定偏好、角色约定和做事方式，用 memory_write，一条一件事。
-3. 不要把项目事实、决定、约束、路径或群内约定写进 Agent 记忆；发现已有这类内容时，本私聊不要复制、猜群或删除，留给对应项目群正常运行时查重转存，写入成功后再用 memory_forget 删除。
-4. 换会话前用 memory_write 写一条以「交接：」开头的临时衔接，只写未完事项、下一步和注意点，引用任务号，不写项目事实。确认写入成功后才用 memory_forget 清理自己旧的「交接：」记录，保留新记录和未覆盖的信息；写入失败保留原件并报告。
-5. 合并时先写新的再删旧的。做完只回复一句新增、合并、删除几条；什么都没变就输出 [SILENT]。`
+const defaultTidyPrompt = `每晚整理你的 Agent 长期记忆。只看变化和 memory_list 中的当前记录，不扫描历史档案，不建任务。只用「偏好：」记录跨项目仍适用的本人偏好。职责以当前角色设定和长期说明为准。项目事实留在获准的项目群，私聊不转存。进度和下一步以各任务卡为准。换会话前用 memory_write 写一条「交接：」，只列未完事项的任务号和注意点，无待办也写明。旧交接自动归档，不删除原件。写入失败时报告，成功后只回复一句。`
 
 // ensureDefaultSchedule gives agent the nightly memory tidy (02:00, in its owner DM) once.
 func (s *Server) ensureDefaultSchedule(agent string) error {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { api } from '@/lib/api'
@@ -11,7 +11,14 @@ export interface MemoryItem {
   id: string
   content: string
   source: string
+  purpose?: 'owner' | 'preference' | 'handoff' | 'archive' | 'retired' | 'note' | 'review'
   updatedAt: number
+}
+
+function category(m: MemoryItem) {
+  if (m.purpose === 'review') return 'review'
+  if (m.purpose === 'retired' || m.purpose === 'archive' || m.purpose === 'note') return 'history'
+  return 'active'
 }
 
 interface Props {
@@ -28,6 +35,8 @@ interface Props {
 export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, emptyText, addText, maxLength }: Props) {
   const [list, setList] = useState<MemoryItem[] | null>(null)
   const [draft, setDraft] = useState('')
+  const [section, setSection] = useState<ReturnType<typeof category>>('active')
+  const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const currentEndpoint = useRef(endpoint)
   currentEndpoint.current = endpoint
@@ -45,6 +54,9 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
   useEffect(() => {
     setList(null)
     setEditing(null)
+    setSection('active')
+    setQuery('')
+    setDraft('')
     load()
   }, [endpoint])
   const run = async (f: () => Promise<unknown>, ok: string) => {
@@ -58,11 +70,27 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
       return false
     }
   }
+  const grouped = itemEndpoint === '/memories' && !!list?.some(m => m.purpose)
+  const search = query.trim().toLowerCase()
+  const visible = (list || []).filter(m => (!grouped || category(m) === section) && m.content.toLowerCase().includes(search))
+  const labels = { active: t('当前记忆'), review: t('待核实'), history: t('历史记录') }
   return (
     <>
-      {list && list.length > 0 && (
+      {grouped && (
+        <div className="flex flex-wrap items-center gap-1">
+          {(['active','review','history'] as const).map(key => (
+            <Button key={key} type="button" size="sm" variant={section === key ? 'secondary' : 'ghost'} aria-pressed={section === key}
+              onClick={() => { setSection(key); setEditing(null); setQuery('') }}>
+              {labels[key]} {list?.filter(m => category(m) === key).length}
+            </Button>
+          ))}
+          <input type="search" className="h-8 min-w-24 flex-1 rounded-control border border-input bg-background px-2 text-[12px]"
+            placeholder={t('搜索记忆')} aria-label={t('搜索记忆')} value={query} onChange={e => setQuery(e.target.value)} />
+        </div>
+      )}
+      {visible.length > 0 && (
         <ul className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded-control border border-border bg-background p-1.5">
-          {list.map((m) => (
+          {visible.map((m) => (
             <li key={m.id} className="group/mem flex items-start gap-2 rounded-chip px-1.5 py-1 hover:bg-accent/50">
               {editing?.id === m.id ? (
                 <form
@@ -87,9 +115,21 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
                   <button type="button" onClick={() => setEditing({ id: m.id, text: m.content })} className="min-w-0 flex-1 text-left text-[12.5px] whitespace-pre-wrap text-body" title={t('点一下修改')}>
                     {m.content}
                     <span className="ml-1.5 text-[11px] text-muted-foreground">
-                      {m.source === 'agent' ? t('agent 记的') : humanLabel} · {fmtTime(m.updatedAt)}
+                      {m.source === 'agent' ? t('agent 记的') : humanLabel}
+                      {m.purpose === 'preference' && <> · {t('个人偏好')}</>}
+                      {m.purpose === 'handoff' && <> · {t('当前交接')}</>}
+                      {(m.purpose === 'archive' || m.purpose === 'retired' || m.purpose === 'note') && <> · {t('仅供检索')}</>}
+                      {' · '}{fmtTime(m.updatedAt)}
                     </span>
                   </button>
+                  {(m.purpose === 'review' || m.purpose === 'archive') && (
+                    <Button type="button" variant="ghost" size="sm" className="size-6 shrink-0 p-0"
+                      title={m.purpose === 'review' ? t('核实后归档') : t('移回待核实')}
+                      aria-label={m.purpose === 'review' ? t('核实后归档') : t('移回待核实')}
+                      onClick={() => run(() => api('PATCH', `${itemEndpoint}/${m.id}`, { purpose: m.purpose === 'review' ? 'archive' : 'review' }), t('已修改'))}>
+                      {m.purpose === 'review' ? <Archive /> : <ArchiveRestore />}
+                    </Button>
+                  )}
                   <button
                     type="button"
                     aria-label={t('删除这条记忆')}
@@ -104,12 +144,13 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
           ))}
         </ul>
       )}
-      {list && list.length === 0 && <p className="text-[12.5px] text-muted-foreground">{emptyText}</p>}
+      {list && !visible.length && <p className="text-[12.5px] text-muted-foreground">{list.length ? t('暂无匹配的记忆') : emptyText}</p>}
+      {section === 'active' && (
       <form
         className="flex gap-1.5"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (draft.trim() && await run(() => api('POST', endpoint, { content: draft.trim() }), t('已记下'))) setDraft('')
+          if (draft.trim() && await run(() => api('POST', endpoint, { content: draft.trim() }), t('已记下'))) { setDraft(''); setQuery('') }
         }}
       >
         <input
@@ -125,6 +166,7 @@ export function MemoryEditor({ endpoint, itemEndpoint, humanLabel, placeholder, 
           {addText}
         </Button>
       </form>
+      )}
     </>
   )
 }

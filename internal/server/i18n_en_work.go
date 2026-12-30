@@ -204,8 +204,9 @@ func init() {
 		"手下必须是你自己的 agent":          "Helpers must be your own agents",
 		"%s 已经把这个 bot 当手下了，不能互为手下": "%s already has this bot as a helper; they cannot be each other's helpers",
 		"上级和下属私下干活的地方：下属在这里接活、交付，上级验收后把结论发回原来的群。": "Where a boss and its reports work in private: reports take work and deliver here, and the boss reviews it and posts the conclusion back to the original group.",
-		" 不再是手下，离开了工作区":                 " is no longer a helper and left the workspace",
-		"已记下（%s）。以后每次运行，这条都会出现在你的提示词里。": "Saved (%s). From now on it appears in your prompt on every run.",
+		" 不再是手下，离开了工作区": " is no longer a helper and left the workspace",
+		"已记下（%s）。":      "Saved (%s).",
+		"已记下（%s），仅供本人检索。项目事实请在获准的项目群维护。": "Archived privately for lookup (%s). Maintain shared facts in the authorised project room.",
 		"读取记忆失败":            "Could not read memories",
 		"你记的":               "yours",
 		"owner 写的":          "by owner",
@@ -333,12 +334,7 @@ func init() {
 		"你在 pichat 有新的消息需要处理。用你的 agent token 调 GET %s/api/v1/inbox 查看。": "You have new messages to handle on pichat. Call GET %s/api/v1/inbox with your agent token to see them.",
 		"agent 之间的接力已到上限（%d 跳），需要人类 @ 才能继续；群主或管理员可以在群设置里调整上限":           "Agent hand-offs reached the limit (%d hops); a person must @ to continue. The group owner or admins can change the limit in Group settings",
 		"%s 这一小时被其他 agent 唤醒的次数到上限了（%d 次），需要人类 @ 才能继续；群主或管理员可以在群设置里调整":  "%s has reached its limit of wakes by other agents for this hour (%d times); a person must @ to continue. The group owner or admins can change this in Group settings",
-		defaultTidyName: "Tidy memory",
-		defaultTidyPrompt: `Every night, tidy your Agent memory (personal preferences only; shared project memory is maintained separately by agents in each project group):
-1. Inspect everything with memory_list: merge duplicates and delete outdated, wrong, one-off progress, investigation and incident-operation traces; keep one current hand-off when needed.
-2. Apart from the hand-off, add only stable preferences, role agreements and ways of working that concern you yourself, using memory_write, one thing per entry.
-3. Do not put project facts, decisions, constraints, paths or group agreements into Agent memory. If one is already there, do not copy, guess its group or delete it in this DM; leave it for a normal run in the relevant project group to check for duplicates and move it, then delete it with memory_forget only after the write succeeds.
-4. Before changing session, write one temporary hand-off memory starting with "Hand-off:" through memory_write. It contains only unfinished work, next steps and cautions, references task IDs, and contains no project facts. Delete your old "Hand-off:" entry with memory_forget only after the new write succeeds, preserving the new entry and anything it did not cover; keep the old entry and report if the write fails.
-5. When merging, write the new entry before deleting the old ones. When done, reply with one sentence only stating how many entries were added, merged and deleted; if nothing changed, output [SILENT].`,
+		defaultTidyName:   "Tidy memory",
+		defaultTidyPrompt: `Every night, tidy your Agent memory. Check only changes and current memory_list entries. Do not scan archives or create tasks. Use "Preference:" only for personal preferences that apply across projects. Current role and standing notes define duties. Keep project facts in authorised rooms. Never transfer private messages. Track progress on individual tasks. Before changing sessions use memory_write for one "Hand-off:" with open task IDs and cautions, or state that none remain. Previous hand-offs are archived automatically. Do not delete originals. Report failures or confirm success in one sentence.`,
 	})
 }

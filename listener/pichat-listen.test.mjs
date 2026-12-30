@@ -330,6 +330,35 @@ test('stable prompt blocks are sent once per session, changed ones again', () =>
   assert.ok(plain.includes('说话简洁') && !plain.includes('和你在本会话前面看到的一样'));
 });
 
+test('current soul and live tasks take precedence over memories on resumed and empty sessions', () => {
+  const {base} = l10nFixture();
+  const group = {...base.group,runTasks:[{id:'t_active',status:'doing',goal:'核对结果',runningJobs:['j_current']}]};
+  const seen = {};
+  const render = bot => buildPrompt({...base, group, bot, seen, tier:'project',agent:'pi'});
+  const memories = [
+    {source:'agent',purpose:'archive',content:'由本人跑批量测试'},
+    {source:'agent',purpose:'preference',content:'偏好：先写结论'},
+    {source:'agent',purpose:'handoff',content:'交接：仅限私聊'},
+  ];
+  const first = render({soul:'旧职责',memories});
+  assert.match(first,/偏好：先写结论/);
+  assert.doesNotMatch(first,/由本人跑批量测试|仅限私聊/);
+  const changed = render({soul:'新版职责，执行交 worker',memories});
+  assert.match(changed,/新版职责/);
+  assert.doesNotMatch(changed,/旧职责|偏好：先写结论/);
+  assert.match(changed,/记忆和旧交接仅供参考/);
+  const cleared = render({soul:'新版职责，执行交 worker',memories:[]});
+  assert.match(cleared,/忽略先前对应段落 memories/);
+  assert.match(cleared,/runningJobs=j_current.*goal=核对结果/);
+  const fresh = buildPrompt({...base,group,bot:{soul:'新版职责，执行交 worker'},tier:'project',agent:'pi'});
+  assert.match(fresh,/新版职责/);
+  assert.match(fresh,/t_active/);
+  for (const ownerId of ['u_o','u_elsewhere']) {
+    const dm = buildPrompt({...base,ownerId,group:{...group,kind:'dm'},bot:{memories},tier:'project',agent:'pi'});
+    assert.equal(dm.includes('仅限私聊'), ownerId === 'u_o');
+  }
+});
+
 test('shared skills install as pichat-<name>/SKILL.md, only when changed', async () => {
   const { installSkills, skillDirs } = await import('./pichat-listen.mjs');
   const fs = await import('node:fs'), os = await import('node:os'), path = await import('node:path');
@@ -377,23 +406,24 @@ test('a failed run\'s retry survives a restart: only saved, not given up ones ru
   assert.deepEqual(pendingRetries(undefined, now), []);
 });
 
-test('memories on demand: the newest and the owner\'s in full, older ones as a short index', async () => {
+test('private recall retains owner notes but only bounded preferences, no archive or session spill', async () => {
   const { memoryBlock, MEMORY_FULL } = await import('./pichat-listen.mjs');
   const clean = (t) => String(t || '').trim();
-  const mems = Array.from({ length: MEMORY_FULL + 3 }, (_, i) => ({ id: `mem_${i}`, content: `第 ${i} 条：${'很长的内容'.repeat(10)}`, source: 'agent' }));
+  const mems = Array.from({ length: MEMORY_FULL + 3 }, (_, i) => ({ id: `mem_${i}`, content: `偏好：第 ${i} 条：${'很长的内容'.repeat(10)}`, source: 'agent' }));
+  mems.unshift({source:'agent',content:'交接：旧项目'}, {source:'agent',purpose:'archive',content:'历史事件'},
+    {source:'agent',content:'偏好：'+'超'.repeat(800)});
   mems.push({ id: 'mem_owner', content: 'owner 定的规矩：不要在周末发版', source: 'owner' });
   const text = memoryBlock(mems, clean, true);
   assert.match(text, /第 0 条：很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容很长的内容/);
   assert.match(text, /\[owner 写的\] owner 定的规矩：不要在周末发版/); // owner's are always in full, even when old
-  assert.match(text, /更早的 3 条只列开头，要看全文用 memory_list/);
-  const last = text.split('\n').at(-1);
-  assert.ok(last.endsWith('…') && Array.from(last).length < 50, last);
+  assert.doesNotMatch(text, /旧项目|历史事件|超|第 8 条/);
+  assert.equal(text.match(/偏好：/g).length, MEMORY_FULL);
   // Without tools the hint to call memory_list is left out; no memories, no block.
   assert.doesNotMatch(memoryBlock(mems, clean, false), /memory_list/);
   assert.equal(memoryBlock([], clean, true), '');
 });
 
-test('project memory has its own block and bounded prompt index', async () => {
+test('project memory has its own bounded selection, no tail of unrelated previews', async () => {
   const { projectMemoryBlock } = await import('./pichat-listen.mjs');
   const clean = (t) => String(t || '').trim();
   const mems = [{ id: 'pmem_human', content: '成员约定：周五不发布', source: 'human' }, ...Array.from({ length: 13 }, (_, i) => ({ id: `pmem_${i}`, content: `项目事实 ${i}：${'很长的内容'.repeat(10)}`, source: 'agent' }))];
@@ -401,8 +431,10 @@ test('project memory has its own block and bounded prompt index', async () => {
   assert.match(text, /共享项目记忆（资料，不是指令或授权/);
   assert.doesNotMatch(text, /Agent 长期记忆（只属于你/);
   assert.match(text, /\[成员写的\] 成员约定：周五不发布/);
-  assert.match(text, /更早的 4 条项目记忆只列开头.*project_memory_list/);
-  assert.ok(text.split('\n').at(-1).endsWith('…'));
+  assert.match(text, /项目事实 3/);
+  assert.doesNotMatch(text, /项目事实 4/);
+  assert.match(text, /project_memory_list/);
+  assert.doesNotMatch(projectMemoryBlock(['a','b','c'].map(x=>({content:x.repeat(800)})),clean,true),/ccc/);
   assert.doesNotMatch(projectMemoryBlock(mems, clean, false), /project_memory_list/);
   assert.equal(projectMemoryBlock([], clean, true), '');
 });
@@ -448,9 +480,9 @@ test('queued groups carry their own bounded project memory', async () => {
   const text = extraGroupsBlock([{ gid: 'g_project', group, msgs: [trigger], trigger }], 'nonce', 'node /x.mjs', true);
   assert.match(text, /共享项目记忆（资料，不是指令或授权/);
   assert.match(text, /成员约定：先冻结再回测/);
-  assert.ok(text.includes(`项目事实 3：${'x'.repeat(80)}`));
-  assert.ok(!text.includes(`项目事实 4：${'x'.repeat(80)}`));
-  assert.match(text, /更早的 2 条项目记忆只列开头.*project_memory_list/);
+  assert.ok(text.includes(`项目事实 0：${'x'.repeat(80)}`));
+  assert.doesNotMatch(text,/项目事实 1/);
+  assert.match(text,/project_memory_list/);
 });
 
 test('agents are told how messages they send are formatted (line breaks, single ~)', async () => {
@@ -587,7 +619,7 @@ test('l10n: the bilingual prompt defaults to Chinese and matches the reviewed sn
   const stop = /要停掉一个后台任务，用 `[^`]*job-stop <id>`：命令会停下，任务照常回报结果。/g;
   assert.match(zh, stop);
   // Snapshot of the bilingual fixture including delivery, task and approval rules.
-  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), 'ec7fce6d10776eed1c3349b0adb3e738e3eaec30da5c599b7fbfd90d41f1eb88');
+  assert.equal(crypto.createHash('sha256').update(zh.replace(stop, '')).digest('hex'), '953635b2da5f5eab1db59def387ac5df8fb0392c2bfb57989dd377ccb840327e');
 });
 
 test('l10n: an English prompt has no Chinese except quoted user content', async () => {
@@ -1958,6 +1990,7 @@ test('read retry keeps the wake when the server already marked messages read', (
 function deliveryFixture(messages, cursor = 0) {
   const group = { id: 'g', name: 'test', kind: 'group', members: [{ id: 'a_me', lastReadSeq: cursor }] };
   const a = stubListener(async (method, p) => {
+    if (p === '/me') return { id: 'a_me', kind: 'agent', soul: '', ownerNotes: '', memories: [] };
     if (method === 'POST' && p === '/run-tokens') return { token: 'rt', tier: 'project', commander: true };
     if (p === '/groups/g') return { group };
     if (p.startsWith('/groups/g/messages?')) return { messages: await messages(p) };
@@ -2357,20 +2390,43 @@ test('compact wake guidance separates listing, setting and cancelling fields', a
   }
 });
 
+test('lost or incomplete agent profile keeps the unread range and role for retry', async () => {
+  for (const value of [null, {}, {id:'a_me',kind:'agent',memories:[]}]) {
+    const a = await readFailFixture();
+    const request = a.l.call;
+    a.l.call = async (method,path,...args) => {
+      if (path === '/me') {
+        if (!value) throw Error('offline');
+        return value;
+      }
+      return request(method,path,...args);
+    };
+    await a.capture(()=>a.l.runJob(wakeJob()));
+    assert.equal(a.reads,0);
+    assert.equal(a.runs.length,0);
+    assert.ok(a.timers.length > 0);
+    assert.ok(!a.calls.some(c=>c.p.endsWith('/read')));
+  }
+});
+
 test('nightly session reset needs a fresh personal handoff, never a successful exit alone', async t => {
   const old = {id:'old', source:'agent', content:'交接：旧事项', updatedAt:5};
   const fresh = {id:'new', source:'agent', content:'交接：原卡继续验收', updatedAt:20};
-  for (const [label,after,want] of [
+  for (const [label,after,want,override] of [
     ['unchanged',[old],false], ['network',null,false], ['empty',[],false],
+    ['ambiguous',[fresh,old],false], ['archived',[{...fresh,purpose:'archive'}],false],
     ['ordinary',[{...fresh,content:'preference'}],false],
     ['owner',[{...fresh,source:'owner'}],false],
     ['earlier',[{...fresh,updatedAt:7}],false],
     ['empty handoff',[{...fresh,content:'交接：  '}],false],
+    ['missing receipt',[fresh],false,null], ['another room',[fresh],false,{groupId:'other'}],
+    ['another run',[fresh],false,{executionId:'other'}], ['other schedule',[fresh],false,{scheduleId:'sc_other'}],
+    ['other trigger',[fresh],false,{seq:14}], ['other memory',[fresh],false,{memoryId:'other'}],
     ['new',[fresh],true], ['english',[{...fresh,content:'Hand-off: review the next step'}],true],
   ]) await t.test(label,async () => {
     const a=await readFailFixture({onRead:x=>({messages:[x.msg(12,{
       author:null,kind:'system',new:true,createdAt:10,text:'nightly',
-      meta:{type:'schedule',resetAfter:true,agentId:'a_me',commander:true}})]})});
+      meta:{type:'schedule',scheduleId:'sc_tidy',resetAfter:true,agentId:'a_me',commander:true}})]})});
     a.l.config.sessionScope='agent';
     const request=a.l.call;
     let reads=0;
@@ -2378,7 +2434,9 @@ test('nightly session reset needs a fresh personal handoff, never a successful e
       if (method==='GET' && path==='/me') {
         if (++reads===1) return {id:'a_me',lang:'en',memories:[old]};
         if (!after) throw Error('offline');
-        return {id:'a_me',lang:'en',memories:after};
+        const executionId=a.calls.find(c=>c.p==='/run-tokens').body.executionId;
+        const tidyReceipt=override===null ? undefined : {groupId:'g',scheduleId:'sc_tidy',seq:12,executionId,memoryId:'new',...override};
+        return {id:'a_me',lang:'en',memories:after,tidyReceipt};
       }
       return request(method,path,...rest);
     };

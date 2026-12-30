@@ -381,12 +381,12 @@ func (s *Server) me(c *ctx) (any, error) {
 
 func (s *Server) agentMe(a *actor) (obj, error) {
 	var platform, ownerName sql.NullString
-	var intro, tier, notes, handoff, routing, successor, bridge string
+	var intro, tier, notes, handoff, routing, successor, bridge, soul string
 	var handoffSeq int64
 	var runMax sql.NullInt64
 	var runModel, runEffort, runAgent sql.NullString
-	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort,p.run_agent,p.handoff_note,p.handoff_note_seq,p.routing,coalesce(p.successor_id,''),p.bridge_identity FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
-		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort, &runAgent, &handoff, &handoffSeq, &routing, &successor, &bridge)
+	err := s.db.R.QueryRow(`SELECT p.platform,p.intro,p.commander_tier,p.owner_notes,o.display_name,p.run_max_min,p.run_model,p.run_effort,p.run_agent,p.handoff_note,p.handoff_note_seq,p.routing,coalesce(p.successor_id,''),p.bridge_identity,p.soul FROM principals p LEFT JOIN principals o ON o.id=p.owner_id WHERE p.id=?`, a.ID).
+		Scan(&platform, &intro, &tier, &notes, &ownerName, &runMax, &runModel, &runEffort, &runAgent, &handoff, &handoffSeq, &routing, &successor, &bridge, &soul)
 	if err != nil {
 		return nil, err
 	}
@@ -394,18 +394,45 @@ func (s *Server) agentMe(a *actor) (obj, error) {
 		"platform": platform.String, "intro": intro, "commanderTier": tier, "ownerNotes": notes, "runMaxMinutes": runMaxOf(runMax),
 		"routing": parseRouting(routing), "runModel": runModel.String, "runEffort": runEffort.String, "runAgent": runAgent.String, "lang": s.actorLang(a)}
 	// v0.7.0: the bot's soul, recent memories, helpers and workspace go into every prompt.
-	var soul string
-	s.db.R.QueryRow(`SELECT soul FROM principals WHERE id=?`, a.ID).Scan(&soul)
 	m["authorityVersion"], m["successorId"], m["bridgeIdentity"] = handoffSeq, successor, bridge
 	m["fileTransfer"] = 1
 	m["inlineVisuals"] = 1
 	m["componentUI"] = 1
 	m["decisionBrief"] = 1
 	m["soul"] = soul
-	mems, _ := s.memories(a.ID, promptMemories)
+	mems, err := s.memories(a.ID, true)
+	if err != nil {
+		return nil, err
+	}
 	ml := []obj{}
+	preferences, remaining := 0, promptPreferenceChars
 	for _, x := range mems {
-		ml = append(ml, obj{"id": x.ID, "content": x.Content, "source": x.Source, "updatedAt": x.UpdatedAt})
+		if x.Purpose == "note" {
+			continue
+		}
+		if x.Purpose == "preference" {
+			size := utf8.RuneCountInString(x.Content)
+			if preferences >= promptPreferences || size > remaining || memoryPurpose(x.Content, x.Source) != "preference" {
+				continue
+			}
+			remaining -= size
+			preferences++
+		}
+		if x.Purpose == "handoff" && a.TokenKind == "run" {
+			var seq int64
+			var sid string
+			err = s.db.R.QueryRow(`SELECT h.seq,h.schedule_id FROM tidy_handoffs h JOIN tokens t ON t.hash=? AND t.command_seq=h.seq
+				WHERE h.agent_id=? AND h.group_id=? AND h.execution_id=? AND h.execution_id<>'' AND h.memory_id=?`,
+				a.TokenHash, a.ID, a.RunLabel, a.ExecutionID, x.ID).Scan(&seq, &sid)
+			if err == nil {
+				m["tidyReceipt"] = obj{"groupId": a.RunLabel, "seq": seq, "scheduleId": sid, "executionId": a.ExecutionID, "memoryId": x.ID}
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			} else if !s.ownerMemoryContext(a) {
+				continue
+			}
+		}
+		ml = append(ml, x.json())
 	}
 	helpers, workspace := s.helpersOf(a.ID), s.workspaceOf(a.ID)
 	// Annotate only this lead's existing roster. The plan transaction

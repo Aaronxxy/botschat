@@ -22,7 +22,7 @@ class TidyReceipts(unittest.TestCase):
                 CREATE TABLE principals(id,runtime_name,disabled,deleted_at,successor_id);
                 INSERT INTO project_memories VALUES ('secret project text');
             """)
-            for agent in ('ok', 'stale', 'failed', 'pending', 'disabled', 'skip', 'unconfirmed', 'unrelated', 'duplicate'):
+            for agent in ('ok', 'stale', 'failed', 'pending', 'disabled', 'skip', 'unconfirmed', 'unrelated', 'duplicate','two'):
                 db.execute("INSERT INTO principals VALUES (?,?,0,NULL,NULL)", (agent, agent))
                 db.execute("INSERT INTO agent_schedules VALUES (?,?,'dm','整理记忆',?,5000,1,900,100)",
                            (agent,agent,agent!='disabled'))
@@ -40,6 +40,8 @@ class TidyReceipts(unittest.TestCase):
                            (agent, 1000 if agent=='stale' else 2200))
                 if agent=='duplicate':
                     db.execute("INSERT INTO bot_memories VALUES (?, 'secret project text','agent',2300)", (agent,))
+                if agent=='two':
+                    db.execute("INSERT INTO bot_memories VALUES (?, '交接：secret stale','agent',900)", (agent,))
             db.commit()
             db.close()
             before = path.read_bytes()
@@ -52,6 +54,7 @@ class TidyReceipts(unittest.TestCase):
                 'disabled':'disabled', 'ok':'verified', 'failed':'failed', 'pending':'unconfirmed',
                 'stale':'handoff_missing', 'skip':'idle_or_not_due','unrelated':'unconfirmed',
                 'unconfirmed':'unconfirmed', 'duplicate':'check_project_copy',
+                'two': 'multiple_active_handoffs',
             })
 
 

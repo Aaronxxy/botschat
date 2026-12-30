@@ -291,6 +291,50 @@ func TestGoalCheckMigration(t *testing.T) {
 	}
 }
 
+func TestPrivateMemoryMigrationFrom64(t *testing.T) {
+	dir := t.TempDir()
+	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range migrations[:64] {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := old.Exec(`PRAGMA user_version=64;
+		INSERT INTO principals(id,kind,name,display_name,created_at) VALUES('u','human','owner','Owner',1);
+		INSERT INTO principals(id,kind,name,display_name,owner_id,platform,created_at) VALUES
+		 ('a','agent','first','First','u','claude_code',1),
+		 ('b','agent','second','Second','u','claude_code',1);`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO bot_memories(id,agent_id,content,source,created_at,updated_at) VALUES
+	 ('m1','a','交接：do not use','owner',1,1),
+	 ('m2','a','Hand-off: stale','agent',2,8),
+	 ('m3','a','交接：latest','agent',3,3),
+	 ('m4','a','legacy project detail','agent',4,4),
+	 ('m5','a','偏好：简明','agent',5,5),
+	 ('m6','b','Hand-off: another task','agent',6,6),
+	 ('m7','b','原项目已停办','agent',7,7)`); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+	db, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var purposes string
+	if err := db.R.QueryRow(`SELECT group_concat(purpose,',') FROM (SELECT purpose FROM bot_memories ORDER BY id)`).Scan(&purposes); err != nil || purposes != "owner,retired,handoff,archive,preference,handoff,review" {
+		t.Fatal(purposes, err)
+	}
+	var count int
+	if err := db.R.QueryRow("SELECT count(*) FROM project_memories").Scan(&count); err != nil || count != 0 {
+		t.Fatal("private notes were shared", count, err)
+	}
+}
+
 func TestOldTidyScheduleUpgradesWithoutTouchingCustomPrompt(t *testing.T) {
 	dir := t.TempDir()
 	old, err := sql.Open("sqlite", dsn(filepath.Join(dir, "pichat.db")))

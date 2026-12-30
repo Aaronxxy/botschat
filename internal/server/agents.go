@@ -700,11 +700,16 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=?, execution_id=? WHERE hash=?`,
-		nullStr(cleanSession(req.Session)), nullStr(cleanLabel(req.Host, 64)), tier, req.ExecutionID, store.Hash(tok)); err != nil {
+	var commandSeq int64
+	if commander && tier != "restricted" && req.FromSeq == req.UntilSeq && req.FromSeq > 0 {
+		commandSeq = req.FromSeq
+	}
+	if _, err := tx.Exec(`UPDATE tokens SET run_session=?, run_host=?, run_tier=?, execution_id=?,command_seq=? WHERE hash=?`,
+		nullStr(cleanSession(req.Session)), nullStr(cleanLabel(req.Host, 64)), tier, req.ExecutionID, commandSeq, store.Hash(tok)); err != nil {
 		return nil, err
 	}
 	res := obj{"authorityVersion": c.a.AuthorityVersion, "token": tok, "expiresAt": exp, "commander": commander, "tier": tier}
+	res["commandSeq"] = commandSeq
 	if splitWorkCheck {
 		res["splitWorkCheck"] = true
 	}

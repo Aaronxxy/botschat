@@ -522,6 +522,7 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 			g["swarmLeads"] = leads
 		}
 	}
+	var current []obj
 	if err == nil && c.a.isAgent() && !taskReadOnly(c.a) {
 		if s.builtinFor(c.a, "swarm") && opsCommander(c.a) && c.a.RunLabel == gid {
 			if runs, e := s.swarmSnapshots(c.a.ID, c.a.OwnerID, gid, false, true); e == nil && len(runs) > 0 {
@@ -536,8 +537,9 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 		}
 		g["serverTime"] = time.Now().In(s.loc).Format(time.RFC3339)
 		if s.builtinFor(c.a, "task_list") {
-			if tasks, err := s.runTasks(c.a.ID, gid); err == nil {
+			if tasks, err := s.runTasks(c.a.ID, gid, c.a.RunWake); err == nil {
 				g["runTasks"] = tasks
+				current = tasks
 			} else {
 				s.log.Warn("run tasks", "err", err)
 			}
@@ -547,12 +549,20 @@ func (s *Server) getGroup(c *ctx) (any, error) {
 	// memory here avoids another HTTP round trip while preserving separate
 	// storage and a separate prompt block from the agent's own memory.
 	if err == nil && c.a.isAgent() {
-		if ms, e := s.projectMemories(gid, promptProjectMemories); e == nil {
+		if ms, e := s.projectMemories(gid, maxProjectMemories); e == nil {
 			out := []obj{}
-			for _, m := range ms {
+			var subject string
+			if len(ms) > 0 && c.a.RunWake != "" && c.a.RunLabel == gid && !taskReadOnly(c.a) {
+				_ = s.db.R.QueryRow(`SELECT substr(m.body,1,512) FROM wakes w JOIN messages m
+					ON m.group_id=w.group_id AND m.seq=w.command_seq
+					WHERE w.id=? AND w.agent_id=? AND w.group_id=? AND m.recalled_at IS NULL`, c.a.RunWake, c.a.ID, gid).Scan(&subject)
+			}
+			for _, m := range relevantProjectMemories(ms, subject, current) {
 				out = append(out, obj{"id": m.ID, "content": m.Content, "source": m.Source, "updatedAt": m.UpdatedAt})
 			}
 			g["projectMemories"] = out
+		} else {
+			return nil, e
 		}
 	}
 	return obj{"group": g}, err

@@ -67,7 +67,7 @@ function SoulEditor({ a, onSave }: { a: Agent; onSave: (soul: string) => Promise
 /** Agent-owned memory is separate from a group's shared project memory. */
 function Memories({ a }: { a: Agent }) {
   return (
-    <Block label={t('Agent 长期记忆')} hint={t('只保存这个 agent 自己的稳定偏好、角色约定和做事方式；每日整理换会话时允许一条临时交接。项目事实不放在这里。最近 50 条中，最新 15 条和个人条目完整放进提示词，其余按需查询。')}>
+    <Block label={t('Agent 长期记忆')} hint={t('个人偏好与角色设定分开保留。历史资料只供检索，项目事实保存在所属群。')}>
       <MemoryEditor
         endpoint={`/agents/${a.id}/memories`}
         itemEndpoint="/memories"
@@ -159,7 +159,7 @@ const TIDY: Preset = {
   name: tk('整理记忆'),
   at: '02:00',
   prompt:
-    tk('整理你的 Agent 长期记忆：用 memory_list 合并重复项，删除过时、记错和一次性进度，并保留一条当前交接。除交接外只记你自己的稳定偏好、角色约定和做事方式。项目事实、决定、约束、路径和群内约定不写进这里；发现时本私聊不要猜群、复制或删除，交给对应项目群正常运行查重转存，写入成功后再删除。换会话前写一条「交接：」，确认成功后清理旧交接；失败保留原件。做完只回复新增、合并、删除几条。'),
+    tk('每晚整理你的 Agent 长期记忆。只看变化和 memory_list 中的当前记录，不扫描历史档案，不建任务。只用「偏好：」记录跨项目仍适用的本人偏好。职责以当前角色设定和长期说明为准。项目事实留在获准的项目群，私聊不转存。进度和下一步以各任务卡为准。换会话前用 memory_write 写一条「交接：」，只列未完事项的任务号和注意点，无待办也写明。旧交接自动归档，不删除原件。写入失败时报告，成功后只回复一句。'),
 }
 
 /** Recurring tasks the owner sets for the agent (v0.8.2): daily at HH:MM or every N minutes. */
@@ -364,7 +364,7 @@ function PromptView({ a }: { a: Agent }) {
     [t('直接下属'), o?.reports?.length ? o.reports.map((r) => (r.title ? t('{name}（{title}）', { name: r.name, title: r.title }) : r.name)).join(t('、')) : ''],
     [t('灵魂'), a.soul ?? ''],
     [t('长期说明'), a.ownerNotes ?? ''],
-    [t('长期记忆'), memCount ? tp('{n} 条（最近 50 条会进入提示词，其中最新 15 条和个人条目为全文）', memCount) : ''],
+    [t('长期记忆'), memCount ? tp('{n} 条（含历史记录）', memCount) : ''],
   ]
   return (
     <Block label={t('它收到的提示词')} hint={t('每次运行时，这些内容会放进它的提示词。在这里确认你改的设定已经生效。')}>

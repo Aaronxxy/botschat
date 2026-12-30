@@ -1199,35 +1199,71 @@ func (s *Server) openTaskCount(q querier, gid string) int64 {
 
 // A bounded, fresh view for the listener. Only the caller's own checks and
 // tasks in this group, never private notes or the text of a decision.
-func (s *Server) runTasks(agent, gid string) ([]obj, error) {
-	rows, err := s.db.R.Query(`SELECT t.id,substr(t.title,1,72),t.status,COALESCE(t.assignee_id,''),
+func (s *Server) runTasks(agent, gid, wake string) ([]obj, error) {
+	// Wake and checkpoint information only rank the caller's own tasks.
+	// Reserve space for a current goal and blocker before filling with work.
+	rows, err := s.db.R.Query(`WITH focus AS (
+		SELECT w.command_seq seq,CASE WHEN json_valid(m.meta) THEN
+		 CASE WHEN json_extract(m.meta,'$.type')='job' THEN
+		   CASE WHEN json_extract(m.meta,'$.agentId')=?1 AND json_extract(m.meta,'$.commander')=1
+		     AND NOT coalesce(json_extract(m.meta,'$.stale'),0)
+		     THEN coalesce(json_extract(m.meta,'$.workTaskId'),json_extract(m.meta,'$.taskId')) END
+		 ELSE json_extract(m.meta,'$.taskId') END END task
+		FROM wakes w JOIN messages m ON m.group_id=w.group_id AND m.seq=w.command_seq
+		WHERE w.id=?3 AND w.agent_id=?1 AND w.group_id=?2 AND m.recalled_at IS NULL
+	), candidates AS (
+		SELECT t.id,t.updated_at,
+			CASE WHEN t.id=f.task OR t.source_seq=f.seq OR t.delivery_seq=f.seq THEN 0
+				 WHEN cp.tracking IN ('paused','taken_over') THEN 6
+				 WHEN cp.tracking='active' AND cp.dismissed=0 AND t.goal<>'' THEN 1
+				 WHEN t.status='blocked' THEN 2
+				 WHEN t.status='doing' THEN 3 ELSE 4 END AS priority
+		FROM tasks t LEFT JOIN task_checkpoints cp ON cp.task_id=t.id LEFT JOIN focus f ON 1
+		WHERE t.group_id=?2 AND t.status<>'done' AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id AND archived=1)
+			AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
+	), ranked AS (
+		SELECT *, row_number() OVER(PARTITION BY priority ORDER BY updated_at DESC,id) AS pos FROM candidates
+	), picked AS (
+		SELECT id,updated_at,CASE WHEN priority=1 AND pos>1 THEN 3 ELSE priority END AS rank
+		FROM ranked WHERE priority<>6 AND (priority<>2 OR pos=1)
+		ORDER BY rank,updated_at DESC,id LIMIT 6
+	)
+	SELECT t.id,substr(t.title,1,72),t.status,COALESCE(t.assignee_id,''),
 		t.risk,substr(t.progress,1,96),t.progress_at,substr(t.blocked_by,1,64),t.block_count,
 		COALESCE(a.fire_at,0),substr(COALESCE(a.note,''),1,80),COALESCE(t.source_seq,0),
    substr(t.goal,1,100),t.delivery_seq,coalesce(t.delivered_by,''),t.independent_review,
    coalesce(t.reviewer_id,''),coalesce(t.lead_id,''),substr(t.freeze_reason,1,80),t.scope_version,t.depends_on,t.review_of,t.rework_of,substr(coalesce(cp.checkpoint,''),1,100),coalesce(cp.tracking,''),
         COALESCE((SELECT COALESCE(d.task_approval,d.status) FROM decisions d
 		WHERE d.task_id=t.id AND d.group_id=t.group_id AND d.status<>'canceled' ORDER BY d.seq DESC LIMIT 1),'')
-		FROM tasks t LEFT JOIN task_checkpoints cp ON cp.task_id=t.id LEFT JOIN alarms a ON a.task_id=t.id AND a.agent_id=?1
-		WHERE t.group_id=?2 AND t.status<>'done' AND NOT EXISTS(SELECT 1 FROM swarm_links WHERE task_id=t.id AND archived=1) AND (t.created_by=?1 OR t.assignee_id=?1 OR t.lead_id=?1 OR t.reviewer_id=?1)
-		ORDER BY t.status='blocked' DESC,t.updated_at DESC,t.id LIMIT 6`, agent, gid)
+		,COALESCE((SELECT group_concat(job_id,',') FROM (
+			SELECT j.id job_id FROM jobs j LEFT JOIN work_jobs w ON j.id=w.job_id
+			WHERE j.group_id=t.group_id AND j.agent_id=?1 AND j.status='running'
+			 AND (j.swarm_task=t.id OR (w.task_id=t.id AND w.task_version=t.scope_version))
+			 ORDER BY j.started_at DESC LIMIT 5)), '')
+		FROM picked p JOIN tasks t ON t.id=p.id LEFT JOIN task_checkpoints cp ON cp.task_id=t.id
+		LEFT JOIN alarms a ON a.id=(SELECT al.id FROM alarms al WHERE al.task_id=t.id AND al.agent_id=?1 AND al.group_id=?2 ORDER BY al.fire_at,al.id LIMIT 1)
+		ORDER BY p.rank,p.updated_at DESC,p.id`, agent, gid, wake)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []obj{}
 	for rows.Next() {
-		var id, title, status, assignee, risk, progress, cause, action, decision string
+		var id, title, status, assignee, risk, progress, cause, action, decision, running string
 		var goal, author, reviewer, lead, frozen, checkpoint, tracking string
 		var deps sql.NullString
 		var links taskDependencies
 		var independent bool
 		var progressAt, fire, source, delivery, scope int64
 		var count int
-		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &deps, &links.ReviewOf, &links.ReworkOf, &checkpoint, &tracking, &decision); err != nil {
+		if err := rows.Scan(&id, &title, &status, &assignee, &risk, &progress, &progressAt, &cause, &count, &fire, &action, &source, &goal, &delivery, &author, &independent, &reviewer, &lead, &frozen, &scope, &deps, &links.ReviewOf, &links.ReworkOf, &checkpoint, &tracking, &decision, &running); err != nil {
 			return nil, err
 		}
 		t := obj{"id": id, "title": title, "status": status, "assigneeId": assignee, "sourceSeq": source, "risk": risk,
 			"progress": progress, "progressAt": progressAt, "decision": decision, "goal": goal, "checkpoint": checkpoint, "deliverySeq": delivery, "deliveredBy": author, "independentReview": independent, "reviewerId": reviewer, "leadId": lead, "freezeReason": frozen, "scopeVersion": scope}
+		if running != "" {
+			t["runningJobs"] = strings.Split(running, ",")
+		}
 		if onHold(tracking) {
 			t["tracking"], t["checkpoint"] = tracking, ""
 		}

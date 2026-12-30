@@ -8,8 +8,10 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"pichat/internal/i18n"
@@ -19,7 +21,7 @@ import (
 const (
 	maxProjectMemoryChars = 800
 	maxProjectMemories    = 100
-	promptProjectMemories = 30
+	promptProjectMemories = 5
 )
 
 type projectMemory struct {
@@ -29,6 +31,80 @@ type projectMemory struct {
 
 func (m projectMemory) json() obj {
 	return obj{"id": m.ID, "content": m.Content, "source": m.Source, "createdAt": m.CreatedAt, "updatedAt": m.UpdatedAt}
+}
+
+// Groups hold at most 100 short facts. Use the same room's current work,
+// never another room's text or the agent's private notes, to rank them.
+// Adjacent Han characters work without a word-segmentation dependency.
+func memoryTerms(text string) map[string]bool {
+	terms := map[string]bool{}
+	var prev rune
+	text = strings.ToLower(text)
+	for _, r := range text {
+		if unicode.Is(unicode.Han, r) {
+			if prev != 0 {
+				terms[string([]rune{prev, r})] = true
+			}
+			prev = r
+		} else {
+			prev = 0
+		}
+	}
+	words := strings.FieldsFunc(text, func(r rune) bool {
+		return unicode.Is(unicode.Han, r) || !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_'
+	})
+	for _, word := range words {
+		if len(word) > 1 {
+			terms[word] = true
+		}
+	}
+	return terms
+}
+
+func relevantProjectMemories(ms []projectMemory, subject string, tasks []obj) []projectMemory {
+	if len(ms) == 0 {
+		return nil
+	}
+	weights := map[string]int{}
+	for _, t := range tasks {
+		if t["status"] == "blocked" && t["tracking"] != "active" {
+			continue
+		}
+		for _, key := range []string{"title", "goal", "checkpoint"} {
+			value, _ := t[key].(string)
+			for word := range memoryTerms(value) {
+				weights[word] = 1
+			}
+		}
+	}
+	for word := range memoryTerms(subject) {
+		weights[word] = 4
+	}
+	scores := map[string]int{}
+	for _, m := range ms {
+		for word := range memoryTerms(m.Content) {
+			scores[m.ID] += weights[word]
+		}
+	}
+	// Input is newest first. Keep that tie break, without padding a
+	// relevant selection with pages of unrelated material.
+	sort.SliceStable(ms, func(i, j int) bool { return scores[ms[i].ID] > scores[ms[j].ID] })
+	var picked []projectMemory
+	seen := map[string]bool{}
+	for _, m := range ms {
+		if scores[m.ID] == 0 && (len(weights) > 0 || m.Source != "human" || len(picked) > 0) {
+			break
+		}
+		if seen[m.Content] {
+			continue
+		}
+		seen[m.Content] = true
+		picked = append(picked, m)
+		if len(picked) == promptProjectMemories {
+			break
+		}
+	}
+	return picked
 }
 
 func cleanProjectMemory(content string) (string, error) {
@@ -61,16 +137,24 @@ func (s *Server) addProjectMemory(gid, content, source, creator string) (project
 	if err != nil {
 		return projectMemory{}, err
 	}
-	var n int
-	if err := s.db.R.QueryRow(`SELECT COUNT(*) FROM project_memories WHERE group_id=?`, gid).Scan(&n); err != nil {
-		return projectMemory{}, err
-	}
-	if n >= maxProjectMemories {
-		return projectMemory{}, errf(409, "conflict", "这个群的共享项目记忆已经有 %d 条了，先删掉过时的", maxProjectMemories)
-	}
 	m := projectMemory{ID: store.NewID("pmem_"), Content: content, Source: source, CreatedAt: now(), UpdatedAt: now()}
-	_, err = s.db.W.Exec(`INSERT INTO project_memories(id,group_id,content,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
-		m.ID, gid, m.Content, m.Source, creator, m.CreatedAt, m.UpdatedAt)
+	err = s.tx(func(tx *sql.Tx, _ *[]func()) error {
+		err := tx.QueryRow(`SELECT id,source,created_at,updated_at FROM project_memories
+			WHERE group_id=? AND content=? LIMIT 1`, gid, content).Scan(&m.ID, &m.Source, &m.CreatedAt, &m.UpdatedAt)
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM project_memories WHERE group_id=?`, gid).Scan(&n); err != nil {
+			return err
+		}
+		if n >= maxProjectMemories {
+			return errf(409, "conflict", "这个群的共享项目记忆已经有 %d 条了，先删掉过时的", maxProjectMemories)
+		}
+		_, err = tx.Exec(`INSERT INTO project_memories(id,group_id,content,source,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)`,
+			m.ID, gid, m.Content, m.Source, creator, m.CreatedAt, m.UpdatedAt)
+		return err
+	})
 	return m, err
 }
 
