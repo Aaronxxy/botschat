@@ -2754,6 +2754,23 @@ class Listener {
     return { ...this.config, agent: cli, model: model || this.serverModel || this.config.model || '', effort: effort || this.serverEffort || this.config.effort || '' };
   }
   call(method, p, body, token = this.token) { return api(this.config.server, token, method, p, body); }
+
+  // Retry transport only. A fresh model attempt can have the same executionId
+  // and must receive a different reportId. Older servers cannot deduplicate.
+  async reportCompletedRun(body, supported, delays = [750, 2500]) {
+    if (!supported || !body.executionId) return this.call('POST', '/runs', body);
+    const report = { ...body, reportId: crypto.randomUUID() };
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const ack = await this.call('POST', '/runs', report);
+        if (ack?.reportId !== report.reportId) throw new Error('Missing run report acknowledgement');
+        return ack;
+      } catch (e) {
+        if (attempt >= delays.length || (e?.status && e.status !== 408 && e.status !== 429 && e.status < 500)) throw e;
+        await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+      }
+    }
+  }
   reloadConfig() { this.config = readJSON(path.join(this.dir, 'config.json'), this.config); this.scope = sessionScope(this.config); }
 
   // ---- agent runtime (main session, attach lock) ----
@@ -4735,7 +4752,7 @@ class Listener {
       if (!retryPending && trigger.kind === 'system' && trigger.meta?.type === 'plan') usage.planSeq = trigger.seq;
       if (extras.length) detail += ` 一起处理了 ${extras.length} 个排队的群`;
       const handoffNoteSeq = r.ok && meRes.handoffNote?.trim() ? meRes.handoffNoteSeq : undefined;
-      await this.call('POST', '/runs', { groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage, handoffNoteSeq, executionId, sseReconnects: (this.streamAttempts || 0) - streamStart }).catch((e) => this.log('上报 run 失败：', e.message));
+      await this.reportCompletedRun({ groupId: gid, ok: r.ok, detail: detail.slice(0, 1000), ...usage, handoffNoteSeq, executionId, sseReconnects: (this.streamAttempts || 0) - streamStart }, rt.runReportRetry === true).catch((e) => this.log('上报 run 失败：', e.message));
       if (extras.length) await this.settleExtras(extras, r.ok, me, gid);
       extrasDone = true;
     } finally {

@@ -721,6 +721,7 @@ func (s *Server) createRunToken(c *ctx) (any, error) {
 		res["wakeListReadOnly"] = true
 	}
 	if req.ExecutionID != "" {
+		res["runReportRetry"] = true
 		if commander && tier != "restricted" && repairWorker(c.a.ID) != "" {
 			res["pilotPlanning"] = true
 		}
@@ -785,6 +786,7 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		ContextWindow  int64  `json:"contextWindow"`
 		HandoffNoteSeq int64  `json:"handoffNoteSeq"`
 		ExecutionID    string `json:"executionId"`
+		ReportID       string `json:"reportId"`
 		SSEReconnects  int64  `json:"sseReconnects"`
 		PlanSeq        int64  `json:"planSeq"`
 	}
@@ -800,11 +802,34 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	if req.ExecutionID != "" && !executionIDPattern.MatchString(req.ExecutionID) {
 		return nil, badRequest("无效的 executionId")
 	}
-	diag, _ := json.Marshal(s.metrics.finish(c.a.ID, req.ExecutionID, req.SSEReconnects))
+	ack := obj{}
+	if req.ReportID != "" {
+		if req.ExecutionID == "" || !executionIDPattern.MatchString(req.ReportID) {
+			return nil, badRequest("invalid reportId")
+		}
+		ack["reportId"] = req.ReportID
+	}
 	// Usage is self-reported by the agent's listener: clamp it so a bad report can't wreck the totals.
 	clamp := func(v, hi int64) int64 { return min(max(v, 0), hi) }
 	cost := min(max(req.CostUSD, 0), 1000)
+	duplicate := false
 	err := s.tx(func(tx *sql.Tx, after *[]func()) error {
+		// A model retry can legitimately share an execution ID. Only deduplicate
+		// delivery of the same report, atomically with its usage and side effects.
+		if req.ReportID != "" {
+			result, err := tx.Exec(`INSERT INTO run_effects(agent_id,execution_id,kind,ref,created_at)
+				VALUES(?,?,'run_report',?,?) ON CONFLICT(agent_id,execution_id,kind,ref) DO NOTHING`,
+				c.a.ID, req.ExecutionID, req.GroupID+"#"+req.ReportID, now())
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil || n == 0 {
+				duplicate = n == 0
+				return err
+			}
+		}
+		diag, _ := json.Marshal(s.metrics.finish(c.a.ID, req.ExecutionID, req.SSEReconnects))
 		_, err := tx.Exec(`INSERT INTO runs(agent_id,group_id,ok,detail,created_at,input_tokens,output_tokens,cache_tokens,cost_usd,duration_ms,model,provider,prompt_mode,prompt_chars,context_tokens,reply_seq,execution_id,diagnostics) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			c.a.ID, nullStr(req.GroupID), b2i(req.OK), truncRunes(req.Detail, 1000), now(),
 			clamp(req.InputTokens, 1e9), clamp(req.OutputTokens, 1e9), clamp(req.CacheTokens, 1e10), cost, clamp(req.DurationMs, 7*24*3600e3), truncRunes(cleanLabel(req.Model, 64), 64), cleanLabel(req.Provider, 32), map[string]string{"full": "full", "lean": "lean"}[req.PromptMode], clamp(req.PromptChars, 1e7),
@@ -818,6 +843,9 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 		}
 		return err
 	})
+	if duplicate {
+		return ack, err
+	}
 	if req.ContextWindow >= 8000 && req.ContextWindow <= 1e8 {
 		s.db.W.Exec(`UPDATE principals SET context_window=? WHERE id=?`, req.ContextWindow, c.a.ID)
 	}
@@ -828,7 +856,7 @@ func (s *Server) reportRun(c *ctx) (any, error) {
 	if err == nil {
 		s.failureAlerts(c.a.ID, req.GroupID, req.OK, req.Detail)
 	}
-	return obj{}, err
+	return ack, err
 }
 
 // Both listener details represent a completed run with no message, including

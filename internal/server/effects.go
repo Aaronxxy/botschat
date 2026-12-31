@@ -39,7 +39,7 @@ func messageEffect(q querier, a *actor, gid string, seq int64, r sendReq) error 
 
 func executionEffects(q querier, id, key string) ([]obj, error) {
 	// Prefer changes over status updates even for exceptionally long runs.
-	rows, err := q.Query(`SELECT kind,ref FROM run_effects WHERE agent_id=? AND execution_id=?
+	rows, err := q.Query(`SELECT kind,ref FROM run_effects WHERE agent_id=? AND execution_id=? AND kind<>'run_report'
  ORDER BY kind='progress',created_at DESC,kind,ref LIMIT 64`, id, key)
 	if err != nil {
 		return nil, err
