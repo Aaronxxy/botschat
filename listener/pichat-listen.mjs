@@ -2760,12 +2760,20 @@ class Listener {
   async reportCompletedRun(body, supported, delays = [750, 2500]) {
     if (!supported || !body.executionId) return this.call('POST', '/runs', body);
     const report = { ...body, reportId: crypto.randomUUID() };
+    return this.sendReport(delays, async () => {
+      const ack = await this.call('POST', '/runs', report);
+      if (ack?.reportId !== report.reportId) throw new Error('Missing run report acknowledgement');
+      return ack;
+    });
+  }
+
+  async sendReport(delays, send, current = () => true) {
     for (let attempt = 0; ; attempt++) {
+      if (!current()) return;
       try {
-        const ack = await this.call('POST', '/runs', report);
-        if (ack?.reportId !== report.reportId) throw new Error('Missing run report acknowledgement');
-        return ack;
+        return await send();
       } catch (e) {
+        if (!current()) return;
         if (attempt >= delays.length || (e?.status && e.status !== 408 && e.status !== 429 && e.status < 500)) throw e;
         await new Promise(resolve => setTimeout(resolve, delays[attempt]));
       }
@@ -2800,7 +2808,11 @@ class Listener {
     if (this.models) body.models = this.models;
     body.dirs = runtimeDirs(this.state.main?.cwd, this.config.dir, this.config.binds);
     addRepos(body.dirs);
-    return this.call('PUT', '/me/runtime', body).catch((e) => this.log('上报运行状态失败：', e.message));
+    // During a network outage a newer state may arrive while we are backing
+    // off. Never resend an old "idle" over the next active turn (or vice versa).
+    this.latestRuntime = body;
+    return this.sendReport([750, 2500], () => this.call('PUT', '/me/runtime', body),
+      () => this.latestRuntime === body && !this.stopping).catch((e) => this.log('上报运行状态失败：', e.message));
   }
 
   // `attach` (another process) may have created or replaced the main session in state.json.
